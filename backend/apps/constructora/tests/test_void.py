@@ -21,7 +21,7 @@ from apps.cashbox.models import BankAccount, BankMovement, CashMovement, CashReg
 from apps.constructora.models import PaymentAllocation, PlanItem, Sale, SalePayment, Unit
 from apps.constructora.payments import PaymentError, void_payment
 from apps.constructora.plan import build_plan
-from apps.constructora.sales import create_sale
+from apps.constructora.sales import cancel_sale, create_sale
 from apps.core.models import ReferenceRate
 from tests.factories import BuildingFactory, CustomerFactory, ProjectFactory, UnitFactory
 
@@ -206,7 +206,7 @@ def test_anular_exige_motivo_autorizador_y_codigo(gerente_client, auth_client, v
     assert not AuditLog.objects.filter(action__startswith='payment_void').exists()
 
 
-def test_codigo_incorrecto_cuenta_y_bloquea_al_tercero(gerente_client, auth_client, venta_rd, turno, autorizador,
+def test_tres_codigos_incorrectos_dan_400_y_el_cuarto_intento_429(gerente_client, auth_client, venta_rd, turno, autorizador,
                                                          reloj):
     pago = _pagar(auth_client, venta_rd)
     for quedan in (2, 1, 0):
@@ -415,3 +415,48 @@ def test_anular_efectivo_sin_turno_da_400_y_no_cambia_nada(gerente_client, auth_
     assert _estado(venta_rd) == 'activa'
     assert not AuditLog.objects.filter(action='payment_void').exists()
     assert PaymentAllocation.objects.count() == 1
+
+
+def test_anular_un_pago_de_venta_entregada_da_400_y_no_cambia_nada(gerente_client, auth_client, venta_rd, turno,
+                                                                    autorizador, reloj):
+    pago = _pagar(auth_client, venta_rd, amount='33473.50')  # salda el inicial
+    assert _estado(venta_rd) == 'inicial_saldado'
+    Sale.objects.filter(pk=venta_rd.pk).update(status='entregada')
+    items = list(PlanItem.objects.filter(sale=venta_rd).values_list('pk', 'paid_amount', 'status'))
+
+    r = _anular(gerente_client, pago, reason='Error', authorizer_id=autorizador.pk, code=_codigo(autorizador, reloj))
+    assert r.status_code == 400
+    assert r.json() == {'detail': 'No se puede anular un pago de una venta entregada.', 'code': 'venta_entregada'}
+    assert _fallos(autorizador) is None  # ni cuenta intento ni gasta el código
+    pago.refresh_from_db()
+    assert (pago.status, pago.voided_at, pago.authorized_by) == ('completado', None, None)
+    assert list(PlanItem.objects.filter(sale=venta_rd).values_list('pk', 'paid_amount', 'status')) == items
+    assert not CashMovement.objects.filter(movement_type='outflow').exists()
+    assert not BankMovement.objects.exists()
+    assert not AuditLog.objects.filter(action__startswith='payment_void').exists()
+    assert (_estado(venta_rd), _estado_unidad(venta_rd)) == ('entregada', 'vendida')
+
+    # El servicio también lo rechaza (otra petición pudo entregar la venta tras la vista).
+    with pytest.raises(PaymentError) as exc:
+        void_payment(pago, reason='Error', authorizer=autorizador, user=autorizador)
+    assert exc.value.code == 'venta_entregada'
+
+    # El código no se gastó: sirve en cuanto la venta admite la anulación.
+    Sale.objects.filter(pk=venta_rd.pk).update(status='inicial_saldado')
+    _anular_ok(gerente_client, pago, autorizador, reloj)
+
+
+def test_anular_un_pago_de_venta_cancelada_registra_la_devolucion(gerente_client, auth_client, admin_user, venta_rd,
+                                                                  turno, autorizador, reloj):
+    pago = _pagar(auth_client, venta_rd)
+    cancel_sale(venta_rd, reason='Desistió', user=admin_user)
+    assert (_estado(venta_rd), _estado_unidad(venta_rd)) == ('cancelada', 'disponible')
+
+    r = _anular_ok(gerente_client, pago, autorizador, reloj, reason='Devolución por cancelación')
+    assert r.json()['status'] == 'anulado'
+    sep = _item(venta_rd, 1)
+    assert (sep.paid_amount, sep.status) == (Money(D('0'), 'DOP'), 'pendiente')
+    salida = CashMovement.objects.get(movement_type='outflow')
+    assert (salida.session, salida.category, salida.amount) == (turno, 'refund', Money(D('1000.00'), 'DOP'))
+    assert AuditLog.objects.filter(action='payment_void', object_id=str(pago.pk)).exists()
+    assert (_estado(venta_rd), _estado_unidad(venta_rd)) == ('cancelada', 'disponible')

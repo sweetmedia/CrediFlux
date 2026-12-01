@@ -29,7 +29,7 @@ from .models import (
     Unit,
     UnitType,
 )
-from .payments import PaymentError, register_payment, void_payment
+from .payments import VENTA_ENTREGADA, PaymentError, register_payment, void_payment
 from .payments import confirm_deposit as confirm_payment_deposit
 from .rates import PAIR, rate_for
 from .sales import SaleError, _tenant, cancel_sale, create_sale, initial_for, mark_delivered
@@ -346,7 +346,7 @@ class SalePaymentViewSet(viewsets.GenericViewSet):
         """Anula el pago. Exige `payments.void`, `reason` y la autorización de un dueño o
         administrador con 2FA (`authorizer_id` + `code`, su TOTP), aunque quien anula sea admin.
 
-        Orden: permiso → el pago existe → motivo → no está anulado → TOTP → anulación. Un TOTP
+        Orden: permiso → el pago existe → motivo → no está anulado ni la venta entregada → TOTP → anulación. Un TOTP
         fallido no cambia nada del pago.
         """
         payment = self.get_object()
@@ -355,6 +355,8 @@ class SalePaymentViewSet(viewsets.GenericViewSet):
             return Response({'reason': ['Indica el motivo de la anulación.']}, status=status.HTTP_400_BAD_REQUEST)
         if payment.status == SalePayment.Status.ANULADO:
             return _payment_error(PaymentError('ya_anulado', 'El pago ya está anulado.'))
+        if payment.sale.status == Sale.Status.ENTREGADA:
+            return _payment_error(PaymentError('venta_entregada', VENTA_ENTREGADA))
 
         authorizer, error = authorize_with_totp(
             request,

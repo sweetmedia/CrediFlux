@@ -25,6 +25,8 @@ RATE_PLACES = Decimal('0.0001')
 ZERO = Decimal('0')
 CASH_CURRENCY = 'DOP'
 
+VENTA_ENTREGADA = 'No se puede anular un pago de una venta entregada.'
+
 PAYABLE = (Sale.Status.SEPARADA, Sale.Status.ACTIVA, Sale.Status.INICIAL_SALDADO)
 
 
@@ -337,6 +339,8 @@ def void_payment(payment, *, reason: str, authorizer, user) -> None:
         raise PaymentError('sin_motivo', 'Indica el motivo de la anulación.')
     with transaction.atomic():
         sale = _lock_sale(payment.sale)
+        if sale.status == Sale.Status.ENTREGADA:
+            raise PaymentError('venta_entregada', VENTA_ENTREGADA)
         locked = SalePayment.objects.select_for_update().get(pk=payment.pk)
         if locked.status == SalePayment.Status.ANULADO:
             raise PaymentError('ya_anulado', 'El pago ya está anulado.')
