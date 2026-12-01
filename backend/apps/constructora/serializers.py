@@ -10,7 +10,7 @@ from rest_framework import serializers
 from apps.core.media import SignedFilesModelSerializer, signed_media_url
 from apps.loans.models import Customer
 
-from .models import Building, PlanItem, Project, Sale, Unit, UnitType
+from .models import Building, ExchangeRate, PlanItem, Project, Sale, Unit, UnitType
 from .plan import PlanError, PlanLine, _add_months, build_plan, validate_plan
 from .sales import initial_for
 
@@ -358,3 +358,19 @@ class SaleDetailSerializer(SaleSerializer):
 
 class SaleCancelSerializer(serializers.Serializer):
     reason = serializers.CharField(required=False, allow_blank=True, default='')
+
+
+class ExchangeRateSerializer(serializers.ModelSerializer):
+    """Tasa manual del tenant (compra y venta, 4 decimales, mayores que 0)."""
+
+    date = serializers.DateField(required=False)
+    buy = serializers.DecimalField(max_digits=12, decimal_places=4, min_value=Decimal('0.0001'), error_messages={
+        'min_value': 'Debe ser mayor que 0.'})
+    sell = serializers.DecimalField(max_digits=12, decimal_places=4, min_value=Decimal('0.0001'), error_messages={
+        'min_value': 'Debe ser mayor que 0.'})
+
+    class Meta:
+        model = ExchangeRate
+        fields = ['id', 'date', 'pair', 'buy', 'sell', 'set_by']
+        read_only_fields = ['id', 'pair', 'set_by']
+        validators = []  # la vista hace upsert por (date, pair); el UniqueTogether lo rechazaría

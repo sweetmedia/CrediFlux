@@ -3,6 +3,8 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from .views import (
+    ExchangeRateTodayView,
+    ExchangeRateView,
     BuildingViewSet,
     PlanPreviewView,
     ProjectViewSet,
@@ -21,6 +23,8 @@ router.register(r'sales', SaleViewSet, basename='sale')
 app_name = 'constructora'
 
 urlpatterns = [
+    path('exchange-rates/today/', ExchangeRateTodayView.as_view(), name='exchange-rate-today'),
+    path('exchange-rates/', ExchangeRateView.as_view(), name='exchange-rates'),
     path('plan-preview/', PlanPreviewView.as_view(), name='plan-preview'),
     path('', include(router.urls)),
 ]

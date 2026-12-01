@@ -254,3 +254,25 @@ class PlanItem(UUIDModel, AuditModel):
     @property
     def pending(self) -> Money:
         return self.amount - self.paid_amount
+
+
+class ExchangeRate(UUIDModel, AuditModel):
+    """Tasa manual del tenant para un día; gana sobre la de referencia."""
+
+    date = models.DateField()
+    pair = models.CharField(max_length=10, default='USD/DOP')
+    buy = models.DecimalField(max_digits=12, decimal_places=4)
+    sell = models.DecimalField(max_digits=12, decimal_places=4)
+    set_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name='+'
+    )
+
+    class Meta:
+        db_table = 'constructora_exchange_rates'
+        ordering = ['-date']
+        constraints = [
+            models.UniqueConstraint(fields=['date', 'pair'], name='uniq_exchange_rate_day_pair'),
+        ]
+
+    def __str__(self):
+        return f'{self.pair} {self.date} {self.buy}/{self.sell}'

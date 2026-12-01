@@ -95,6 +95,30 @@ class Command(BaseCommand):
                 )
             )
 
+        # Tasa de referencia (divisa.do): 08:15, 12:15 y 17:15 hora de Santo Domingo.
+        rate_schedule, _ = CrontabSchedule.objects.get_or_create(
+            minute='15',
+            hour='8,12,17',
+            day_of_week='*',
+            day_of_month='*',
+            month_of_year='*',
+            timezone='America/Santo_Domingo'
+        )
+        rate_task, created = PeriodicTask.objects.update_or_create(
+            name='Fetch reference exchange rate (divisa.do)',
+            defaults={
+                'task': 'apps.constructora.tasks.fetch_reference_rate',
+                'crontab': rate_schedule,
+                'enabled': True,
+                'description': 'Trae la tasa USD/DOP del Banco Central desde divisa.do (08:15, 12:15 y 17:15)',
+            }
+        )
+        self.stdout.write(
+            self.style.SUCCESS(
+                f'✓ {"Created" if created else "Updated"} periodic task: {rate_task.name} (08:15, 12:15, 17:15)'
+            )
+        )
+
         # Show summary
         self.stdout.write('\n' + '='*60)
         self.stdout.write('Periodic Tasks Summary:')

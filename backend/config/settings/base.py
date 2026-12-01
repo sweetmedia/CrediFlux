@@ -266,6 +266,10 @@ ACCOUNT_EMAIL_CONFIRMATION_AUTHENTICATED_REDIRECT_URL = config('FRONTEND_URL', d
 
 # Backend URL for email links (used by django.contrib.sites)
 BACKEND_URL = config('BACKEND_URL', default='http://localhost:8000')
+
+# divisa.do: tasa de cambio de referencia (Banco Central). La clave sólo vive en el entorno.
+DIVISA_API_KEY = config('DIVISA_API_KEY', default='')
+DIVISA_BASE_URL = config('DIVISA_BASE_URL', default='https://api.divisa.do')
 # Extract protocol from BACKEND_URL
 ACCOUNT_DEFAULT_HTTP_PROTOCOL = 'https' if BACKEND_URL.startswith('https') else 'http'
 

@@ -2,6 +2,7 @@
 from decimal import Decimal
 
 from django.db import transaction
+from django.utils import timezone
 from django.db.models import DecimalField, F, Q, Sum, Value
 from django.db.models.functions import Coalesce
 from rest_framework import mixins, status, viewsets
@@ -11,12 +12,15 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.audit.models import AuditLog
 from apps.core.permissions import ModuleEnabled
 from apps.users.authz import ViewPermissionRequired
 
-from .models import Building, PlanItem, Project, Sale, Unit, UnitType
-from .sales import SaleError, cancel_sale, create_sale, initial_for, mark_delivered
+from .models import Building, ExchangeRate, PlanItem, Project, Sale, Unit, UnitType
+from .rates import PAIR, rate_for
+from .sales import SaleError, _tenant, cancel_sale, create_sale, initial_for, mark_delivered
 from .serializers import (
+    ExchangeRateSerializer,
     BuildingSerializer,
     PlanParamsSerializer,
     PlanPreviewLineSerializer,
@@ -33,6 +37,7 @@ PERMISSION_CLASSES = [IsAuthenticated, ModuleEnabled.de('constructora'), ViewPer
 SALES_VIEW = 'constructora.sales.view'
 SALES_CREATE = 'constructora.sales.create'
 SALES_CANCEL = 'constructora.sales.cancel'
+SETTINGS = 'constructora.settings'
 
 VIEW = 'constructora.projects.view'
 MANAGE = 'constructora.projects.manage'
@@ -229,3 +234,72 @@ class SaleViewSet(
         except SaleError as exc:
             raise _sale_error(exc) from exc
         return Response(self._detail(sale))
+
+
+class ExchangeRateTodayView(APIView):
+    """Tasa vigente hoy (manual del tenant o de referencia); `rate` es null si no hay ninguna."""
+
+    permission_classes = PERMISSION_CLASSES
+    permission_codes = {'GET': SALES_VIEW}
+
+    def get(self, request):
+        rate = rate_for(timezone.localdate())
+        if rate is None:
+            return Response({'rate': None})
+        data = {
+            'buy': f'{rate.buy:.4f}',
+            'sell': f'{rate.sell:.4f}',
+            'date': rate.date.isoformat(),
+            'source': rate.source,
+            'is_fallback': rate.is_fallback,
+        }
+        if rate.source == 'bcrd':
+            data['credit'] = {'label': 'Tasa: Divisa', 'url': 'https://divisa.do'}
+        return Response({'rate': data})
+
+
+class ExchangeRateView(APIView):
+    """GET: tasas manuales del tenant. POST: pone la manual del día (una por fecha; repetir actualiza)."""
+
+    permission_classes = PERMISSION_CLASSES
+    permission_codes = {'GET': SALES_VIEW, 'POST': SETTINGS}
+
+    def get(self, request):
+        qs = ExchangeRate.objects.filter(pair=PAIR).order_by('-date')
+        return Response(ExchangeRateSerializer(qs, many=True).data)
+
+    def post(self, request):
+        serializer = ExchangeRateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        day = data.get('date') or timezone.localdate()
+        with transaction.atomic():
+            existing = ExchangeRate.objects.select_for_update().filter(date=day, pair=PAIR).first()
+            old = None if existing is None else {'buy': str(existing.buy), 'sell': str(existing.sell)}
+            if existing is None:
+                rate = ExchangeRate.objects.create(
+                    date=day, pair=PAIR, buy=data['buy'], sell=data['sell'],
+                    set_by=request.user, created_by=request.user, updated_by=request.user,
+                )
+            else:
+                rate = existing
+                rate.buy, rate.sell = data['buy'], data['sell']
+                rate.set_by = rate.updated_by = request.user
+                rate.save()
+            AuditLog.log(
+                tenant=_tenant(),
+                user=request.user,
+                action='create' if existing is None else 'update',
+                model_name='ExchangeRate',
+                object_id=rate.pk,
+                object_repr=str(rate),
+                changes={
+                    'buy': {'old': old and old['buy'], 'new': str(rate.buy)},
+                    'sell': {'old': old and old['sell'], 'new': str(rate.sell)},
+                },
+                extra_data={'date': day.isoformat(), 'pair': PAIR},
+            )
+        return Response(
+            ExchangeRateSerializer(rate).data,
+            status=status.HTTP_201_CREATED if existing is None else status.HTTP_200_OK,
+        )

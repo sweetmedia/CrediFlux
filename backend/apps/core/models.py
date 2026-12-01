@@ -116,3 +116,31 @@ class PadronJCE(models.Model):
         if len(c) == 11:
             return f'{c[:3]}-{c[3:10]}-{c[10]}'
         return c
+
+
+# ============================================================
+# Tasa de referencia (public schema, compartida entre tenants)
+# ============================================================
+
+class ReferenceRate(models.Model):
+    """Tasa de cambio de referencia de toda la plataforma (compra/venta del Banco Central vía divisa.do).
+
+    La tabla vive en el schema public; los tenants la leen por el search_path.
+    """
+    date = models.DateField()
+    pair = models.CharField(max_length=10, default='USD/DOP')
+    buy = models.DecimalField(max_digits=12, decimal_places=4)
+    sell = models.DecimalField(max_digits=12, decimal_places=4)
+    source = models.CharField(max_length=20, default='bcrd')
+    fetched_at = models.DateTimeField(auto_now=True)
+    stale = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = 'core_reference_rates'
+        ordering = ['-date']
+        constraints = [
+            models.UniqueConstraint(fields=['date', 'pair', 'source'], name='uniq_reference_rate'),
+        ]
+
+    def __str__(self):
+        return f'{self.pair} {self.date} {self.buy}/{self.sell} ({self.source})'
