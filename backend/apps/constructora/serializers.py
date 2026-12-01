@@ -2,6 +2,7 @@
 from decimal import Decimal
 
 from django.db import connection
+from django.db.models import Max
 from rest_framework import serializers
 
 from apps.core.media import SignedFilesModelSerializer, signed_media_url
@@ -14,6 +15,24 @@ class MoneyAmountField(serializers.DecimalField):
 
     def to_representation(self, value):
         return super().to_representation(getattr(value, "amount", value))
+
+
+def _positivo(value):
+    if value is not None and value <= 0:
+        raise serializers.ValidationError("Debe ser mayor que 0.")
+    return value
+
+
+def _no_negativo(value):
+    if value is not None and value < 0:
+        raise serializers.ValidationError("No puede ser negativo.")
+    return value
+
+
+def _proyecto_inmutable(serializer, attrs):
+    instance = serializer.instance
+    if instance is not None and "project" in attrs and attrs["project"].pk != instance.project_id:
+        raise serializers.ValidationError({"project": "No se puede cambiar el proyecto."})
 
 
 class ProjectSerializer(SignedFilesModelSerializer):
@@ -39,8 +58,28 @@ class ProjectSerializer(SignedFilesModelSerializer):
         return value
 
     def validate_default_initial_pct(self, value):
-        if value > Decimal('100'):
-            raise serializers.ValidationError('El porcentaje de inicial no puede pasar de 100.')
+        if not Decimal('0') < value <= Decimal('100'):
+            raise serializers.ValidationError('El porcentaje de inicial debe ser mayor que 0 y no pasar de 100.')
+        return value
+
+    def validate_base_price(self, value):
+        return _positivo(value)
+
+    def validate_price_per_floor(self, value):
+        return _no_negativo(value)
+
+    def validate_default_reservation(self, value):
+        return _no_negativo(value)
+
+    def validate_default_signing(self, value):
+        return _no_negativo(value)
+
+    def validate_min_installment(self, value):
+        return _no_negativo(value)
+
+    def validate_default_installments(self, value):
+        if value < 1:
+            raise serializers.ValidationError('Debe haber al menos una cuota.')
         return value
 
     def validate_currency(self, value):
@@ -59,6 +98,19 @@ class BuildingSerializer(serializers.ModelSerializer):
         fields = ['id', 'project', 'name', 'floors', 'created_at', 'updated_at']
         read_only_fields = ['id', 'created_at', 'updated_at']
 
+    def validate_floors(self, value):
+        if value < 1:
+            raise serializers.ValidationError("Debe tener al menos un piso.")
+        if self.instance is not None:
+            maximo = self.instance.units.aggregate(m=Max("floor"))["m"]
+            if maximo is not None and value < maximo:
+                raise serializers.ValidationError(f"El edificio tiene unidades hasta el piso {maximo}.")
+        return value
+
+    def validate(self, attrs):
+        _proyecto_inmutable(self, attrs)
+        return attrs
+
 
 class UnitTypeSerializer(SignedFilesModelSerializer):
     class Meta:
@@ -68,6 +120,13 @@ class UnitTypeSerializer(SignedFilesModelSerializer):
             'floor_plan', 'thumbnail', 'created_at', 'updated_at',
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def validate_area_m2(self, value):
+        return _positivo(value)
+
+    def validate(self, attrs):
+        _proyecto_inmutable(self, attrs)
+        return attrs
 
 
 class UnitSerializer(SignedFilesModelSerializer):
@@ -89,12 +148,16 @@ class UnitSerializer(SignedFilesModelSerializer):
         read_only_fields = ['id', 'status', 'created_at', 'updated_at']
         validators = []  # la unicidad (edificio, número) se valida abajo, con mensaje en español
 
+    def validate_area_m2(self, value):
+        return _positivo(value)
+
+    def validate_list_price(self, value):
+        return _positivo(value)
+
     def get_effective_floor_plan(self, obj):
         plano = obj.effective_floor_plan
         if not plano:
             return None
-
-
         url = signed_media_url(plano.name, connection.schema_name)
         request = self.context.get('request')
         return request.build_absolute_uri(url) if request is not None else url

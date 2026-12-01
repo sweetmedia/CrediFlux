@@ -174,3 +174,59 @@ def test_mapa_de_unidades_no_hace_n_mas_1(auth_client, constructora_on, proyecto
     datos = r.json()
     assert len(datos) == 40
     assert {'building_name', 'floor', 'unit_type_name', 'status'} <= set(datos[0])
+
+
+def test_edificio_y_tipo_no_cambian_de_proyecto(auth_client, constructora_on, proyecto):
+    otro = ProjectFactory(currency='DOP')
+    edificio = BuildingFactory(project=proyecto)
+    tipo = UnitTypeFactory(project=proyecto)
+    UnitFactory(building=edificio, unit_type=tipo)
+    r = auth_client.patch(f'{BASE}/buildings/{edificio.pk}/', {'project': str(otro.pk)})
+    assert r.status_code == 400 and 'project' in r.json()
+    r = auth_client.patch(f'{BASE}/unit-types/{tipo.pk}/', {'project': str(otro.pk)})
+    assert r.status_code == 400 and 'project' in r.json()
+    edificio.refresh_from_db()
+    tipo.refresh_from_db()
+    assert edificio.project_id == tipo.project_id == proyecto.pk
+    # Reenviar el mismo proyecto sí es válido.
+    r = auth_client.patch(f'{BASE}/buildings/{edificio.pk}/', {'project': str(proyecto.pk), 'name': 'Z'})
+    assert r.status_code == 200
+
+
+def test_no_se_bajan_los_pisos_del_edificio_bajo_la_unidad_mas_alta(auth_client, constructora_on, proyecto):
+    edificio = BuildingFactory(project=proyecto, floors=10)
+    UnitFactory(building=edificio, floor=8)
+    r = auth_client.patch(f'{BASE}/buildings/{edificio.pk}/', {'floors': 7})
+    assert r.status_code == 400 and 'floors' in r.json()
+    assert auth_client.patch(f'{BASE}/buildings/{edificio.pk}/', {'floors': 8}).status_code == 200
+
+
+@pytest.mark.parametrize('campo,valor', [
+    ('base_price', '0'), ('price_per_floor', '-1'), ('default_reservation', '-1'),
+    ('default_signing', '-1'), ('min_installment', '-1'), ('default_installments', 0),
+    ('default_initial_pct', '0'), ('default_initial_pct', '100.01'),
+])
+def test_rangos_del_proyecto(auth_client, constructora_on, campo, valor):
+    r = auth_client.post(
+        f'{BASE}/projects/', {'name': 'P', 'code': 'RNG', 'currency': 'USD', campo: valor},
+    )
+    assert r.status_code == 400 and campo in r.json()
+
+
+def test_rangos_de_unidad_tipo_y_edificio(auth_client, constructora_on, proyecto):
+    edificio = BuildingFactory(project=proyecto)
+    tipo = UnitTypeFactory(project=proyecto)
+    for extra in ({'list_price': '0'}, {'area_m2': '0'}):
+        r = auth_client.post(f'{BASE}/units/', _datos_unidad(edificio, tipo, **extra))
+        assert r.status_code == 400 and next(iter(extra)) in r.json()
+    r = auth_client.post(f'{BASE}/unit-types/', {'project': str(proyecto.pk), 'name': 'T', 'area_m2': '0'})
+    assert r.status_code == 400 and 'area_m2' in r.json()
+    r = auth_client.post(f'{BASE}/buildings/', {'project': str(proyecto.pk), 'name': 'B', 'floors': 0})
+    assert r.status_code == 400 and 'floors' in r.json()
+    # Los límites válidos pasan.
+    r = auth_client.post(f'{BASE}/projects/', {
+        'name': 'P', 'code': 'OK1', 'currency': 'USD', 'base_price': '1', 'price_per_floor': '0',
+        'default_reservation': '0', 'default_signing': '0', 'min_installment': '0',
+        'default_installments': 1, 'default_initial_pct': '100',
+    })
+    assert r.status_code == 201, r.json()
