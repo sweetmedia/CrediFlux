@@ -127,3 +127,11 @@ def validate_plan(lines: list[PlanLine], initial: Decimal) -> None:
     for prev, nxt in zip(cuotas, cuotas[1:]):
         if nxt.due_date <= prev.due_date:
             raise PlanError("Las fechas de las cuotas deben ir en orden creciente.")
+
+
+def validate_delivery(lines: list[PlanLine], price: Decimal, initial: Decimal) -> None:
+    """A lo sumo una línea ``entrega`` y, si está, por el saldo (precio − inicial)."""
+    balance = price - initial
+    entregas = [line for line in lines if line.kind == "entrega"]
+    if len(entregas) > 1 or any(line.amount != balance for line in entregas):
+        raise PlanError(f"La entrega debe ser una sola línea por el saldo ({balance}).")

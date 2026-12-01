@@ -256,6 +256,27 @@ class PlanItem(UUIDModel, AuditModel):
         return self.amount - self.paid_amount
 
 
+class PlanRevision(UUIDModel, AuditModel):
+    """Versión anterior del plan, guardada al reacomodarlo (1, 2, …)."""
+
+    sale = models.ForeignKey(Sale, on_delete=models.CASCADE, related_name='plan_revisions')
+    version = models.PositiveIntegerField()
+    reason = models.TextField()
+    previous_items = models.JSONField(
+        help_text='Ítems cobrables antes del reacomodo: id, kind, order, due_date, amount, paid_amount, status',
+    )
+
+    class Meta:
+        db_table = 'constructora_plan_revisions'
+        ordering = ['sale', 'version']
+        constraints = [
+            models.UniqueConstraint(fields=['sale', 'version'], name='constructora_revision_version_unica'),
+        ]
+
+    def __str__(self):
+        return f'{self.sale} v{self.version}'
+
+
 class SalePayment(UUIDModel, AuditModel):
     """Pago de una venta en la moneda recibida, convertido a la del proyecto y repartido en el plan.
 

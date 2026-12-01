@@ -7,13 +7,14 @@ from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
 from django.db import IntegrityError, connection, transaction
+from django.db.models import Sum
 from django.utils import timezone
 from djmoney.money import Money
 
 from apps.audit.models import AuditLog
 
 from .models import PlanItem, Sale, SalePayment, SaleSequence, Unit
-from .plan import PlanError, PlanLine, validate_plan
+from .plan import PlanError, PlanLine, validate_delivery, validate_plan
 
 CENT = Decimal('0.01')
 
@@ -38,6 +39,10 @@ _CANCELABLE = (Sale.Status.SEPARADA, Sale.Status.ACTIVA, Sale.Status.INICIAL_SAL
 
 class SaleError(ValueError):
     """La operación sobre la venta no procede; el mensaje es para el usuario."""
+
+
+class PlanInvariantError(RuntimeError):
+    """Los ítems cobrables del plan no suman el inicial: error de programación, no del usuario."""
 
 
 def _money(value: Decimal) -> Decimal:
@@ -119,6 +124,22 @@ def _lock_sale(sale):
     return Sale.objects.select_for_update(of=('self',)).get(pk=sale.pk)
 
 
+def check_plan_total(sale) -> None:
+    """Invariante: los ítems cobrables (todo menos `entrega`) suman el inicial de la venta.
+
+    Se llama dentro de la transacción que cambió el plan; si falla, la deshace.
+    """
+    total = (
+        PlanItem.objects.filter(sale_id=sale.pk).exclude(kind=PlanItem.Kind.ENTREGA)
+        .aggregate(total=Sum('amount'))['total']
+    ) or Decimal('0')
+    initial = sale.initial_amount.amount
+    if total != initial:
+        raise PlanInvariantError(
+            f'El plan de la venta {sale.number} suma {total} y su inicial es {initial}.'
+        )
+
+
 # ---------------------------------------------------------------------------
 # Alta
 # ---------------------------------------------------------------------------
@@ -149,6 +170,7 @@ def create_sale(
     initial = initial_for(agreed_price, initial_pct)
     try:
         validate_plan(lines, initial)
+        validate_delivery(lines, agreed_price, initial)
     except PlanError as exc:
         raise SaleError(str(exc)) from exc
 

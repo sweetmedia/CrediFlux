@@ -577,3 +577,23 @@ def test_no_se_borra_unidad_que_no_esta_disponible(auth_client, constructora_on,
     assert 'disponible' in r.json()['detail']
     Unit.objects.filter(pk=unidad.pk).update(status='disponible')
     assert auth_client.delete(f'{BASE}/units/{unidad.pk}/').status_code == 204
+
+
+@pytest.mark.parametrize('cambio', ['monto', 'dos'])
+def test_create_sale_valida_la_entrega_igual_que_el_serializer(unidad, cliente, admin_user, cambio):
+    """La regla «una sola entrega por el saldo» vive en plan.validate_delivery y la usa el servicio."""
+    from dataclasses import replace
+
+    lineas = _lineas_canonicas()
+    entrega = lineas[-1]
+    assert entrega.kind == 'entrega'
+    if cambio == 'monto':
+        lineas[-1] = replace(entrega, amount=entrega.amount + 1)
+    else:
+        lineas.append(replace(entrega, order=entrega.order + 1, amount=D('0.01')))
+    with pytest.raises(SaleError, match='entrega'):
+        create_sale(
+            customer=cliente, unit=unidad, seller=admin_user, agreed_price=D('133894.00'),
+            initial_pct=D('25'), lines=lineas, reservation_date=date(2026, 6, 1), user=admin_user,
+        )
+    assert not Sale.objects.exists()

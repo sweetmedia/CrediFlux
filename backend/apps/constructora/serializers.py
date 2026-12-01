@@ -17,13 +17,14 @@ from .models import (
     ExchangeRate,
     PaymentAllocation,
     PlanItem,
+    PlanRevision,
     Project,
     Sale,
     SalePayment,
     Unit,
     UnitType,
 )
-from .plan import PlanError, PlanLine, _add_months, build_plan, validate_plan
+from .plan import PlanError, PlanLine, _add_months, build_plan, validate_delivery, validate_plan
 from .sales import initial_for
 
 
@@ -271,9 +272,7 @@ class PlanParamsSerializer(serializers.Serializer):
                 lines = [PlanLine(**line) for line in attrs['lines']]
                 initial = initial_for(price, pct)
                 validate_plan(lines, initial)
-                entregas = [line for line in lines if line.kind == PlanItem.Kind.ENTREGA]
-                if len(entregas) > 1 or any(line.amount != price - initial for line in entregas):
-                    raise PlanError(f'La entrega debe ser una sola línea por el saldo ({price - initial}).')
+                validate_delivery(lines, price, initial)
             else:
                 lines = build_plan(
                     price=price,
@@ -426,6 +425,45 @@ class SaleDetailSerializer(SaleSerializer):
     class Meta(SaleSerializer.Meta):
         fields = SaleSerializer.Meta.fields + ['items', 'payments']
         read_only_fields = fields
+
+
+class TramoSerializer(serializers.Serializer):
+    count = serializers.IntegerField(min_value=1)
+    amount = serializers.DecimalField(max_digits=14, decimal_places=2, required=False, allow_null=True, default=None)
+
+
+class ReplanLineSerializer(serializers.Serializer):
+    kind = serializers.ChoiceField(choices=[
+        PlanItem.Kind.SEPARACION, PlanItem.Kind.FIRMA, PlanItem.Kind.ADICIONAL, PlanItem.Kind.CUOTA,
+    ])
+    due_date = serializers.DateField()
+    amount = serializers.DecimalField(max_digits=14, decimal_places=2)
+
+
+class ReplanSerializer(serializers.Serializer):
+    """Reacomodo del plan: `tramos` (sólo las cuotas) o `lines` (todo lo pendiente), no ambos."""
+
+    tramos = TramoSerializer(many=True, required=False)
+    lines = ReplanLineSerializer(many=True, required=False)
+    reason = serializers.CharField(required=False, allow_blank=True, default='')
+    confirm_warnings = serializers.BooleanField(required=False, default=False)
+
+    def validate(self, attrs):
+        if ('tramos' in attrs) == ('lines' in attrs):
+            raise serializers.ValidationError('Indique tramos o líneas (uno de los dos).')
+        return attrs
+
+
+class PlanRevisionSerializer(serializers.ModelSerializer):
+    created_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = PlanRevision
+        fields = ['id', 'version', 'reason', 'previous_items', 'created_by', 'created_by_name', 'created_at']
+        read_only_fields = fields
+
+    def get_created_by_name(self, obj):
+        return obj.created_by.get_full_name() if obj.created_by else None
 
 
 class SaleCancelSerializer(serializers.Serializer):

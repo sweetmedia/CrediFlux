@@ -18,7 +18,7 @@ from apps.users.authz import has_perm
 
 from .models import PaymentAllocation, PlanItem, Sale, SalePayment, SaleSequence
 from .rates import CURRENCIES, convert, rate_for
-from .sales import _lock_sale, _money, _tenant, next_number, refresh_sale_status
+from .sales import _lock_sale, _money, _tenant, check_plan_total, next_number, refresh_sale_status
 
 RATE_OVERRIDE = 'constructora.rate.override'
 RATE_PLACES = Decimal('0.0001')
@@ -331,7 +331,8 @@ def void_payment(payment, *, reason: str, authorizer, user) -> None:
     movimiento contrario (`outflow`, `refund`), marca el pago `anulado` y recalcula la venta.
 
     Las asignaciones se conservan como historia; `paid_amount` de cada ítem baja en lo que el pago
-    le aplicó. Si fue efectivo exige un turno abierto. Quien llama ya validó el motivo y la
+    le aplicó, también si un reacomodo lo encogió (vuelve a pendiente con su fecha). Verifica que el
+    plan siga sumando el inicial. Si fue efectivo exige un turno abierto. Quien llama ya validó el motivo y la
     autorización. Mismo orden de bloqueo que `register_payment`: venta → pago → turno o cuenta.
     """
     reason = (reason or '').strip()
@@ -372,6 +373,8 @@ def void_payment(payment, *, reason: str, authorizer, user) -> None:
             item.status = _item_status(item)
             item.updated_by = user
             item.save(update_fields=['paid_amount', 'paid_amount_currency', 'status', 'updated_by', 'updated_at'])
+        # La reversión sólo baja `paid_amount`: el plan debe seguir sumando el inicial.
+        check_plan_total(sale)
 
         locked.status = SalePayment.Status.ANULADO
         locked.voided_at = timezone.now()

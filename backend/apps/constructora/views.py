@@ -31,14 +31,18 @@ from .models import (
 )
 from .payments import VENTA_ENTREGADA, PaymentError, register_payment, void_payment
 from .payments import confirm_deposit as confirm_payment_deposit
+from .plan import PlanLine
 from .rates import PAIR, rate_for
+from .replan import ReplanError, ReplanWarnings, Tramo, apply_replan, preview_replan
 from .sales import SaleError, _tenant, cancel_sale, create_sale, initial_for, mark_delivered
 from .serializers import (
     ExchangeRateSerializer,
     BuildingSerializer,
     PlanParamsSerializer,
     PlanPreviewLineSerializer,
+    PlanRevisionSerializer,
     ProjectSerializer,
+    ReplanSerializer,
     SaleCancelSerializer,
     SaleCreateSerializer,
     SaleDetailSerializer,
@@ -53,6 +57,7 @@ PERMISSION_CLASSES = [IsAuthenticated, ModuleEnabled.de('constructora'), ViewPer
 SALES_VIEW = 'constructora.sales.view'
 SALES_CREATE = 'constructora.sales.create'
 SALES_CANCEL = 'constructora.sales.cancel'
+SALES_EDIT_PLAN = 'constructora.sales.edit_plan'
 PAYMENTS_CREATE = 'constructora.payments.create'
 PAYMENTS_CONFIRM_DEPOSIT = 'constructora.payments.confirm_deposit'
 PAYMENTS_VOID = 'constructora.payments.void'
@@ -190,7 +195,7 @@ class SaleViewSet(
     mixins.CreateModelMixin,
     viewsets.GenericViewSet,
 ):
-    """Ventas: listar, ver (con plan), crear, cancelar y entregar. No hay PATCH ni DELETE."""
+    """Ventas: listar, ver (con plan), crear, reacomodar el plan, cancelar y entregar. No hay PATCH ni DELETE."""
 
     permission_classes = PERMISSION_CLASSES
     permission_codes = {
@@ -200,6 +205,9 @@ class SaleViewSet(
         'cancel': SALES_CANCEL,
         'deliver': SALES_CREATE,
         'payments': {'GET': SALES_VIEW, 'POST': PAYMENTS_CREATE},
+        'plan_preview': SALES_EDIT_PLAN,
+        'plan': SALES_EDIT_PLAN,
+        'plan_revisions': SALES_VIEW,
     }
     filterset_fields = ['status', 'unit', 'unit__building__project', 'customer', 'seller']
 
@@ -278,6 +286,65 @@ class SaleViewSet(
             Prefetch('allocations', queryset=PaymentAllocation.objects.select_related('item')),
         ).get(pk=payment.pk)
         return Response(SalePaymentSerializer(payment).data, status=status.HTTP_201_CREATED)
+
+    @staticmethod
+    def _replan_input(data):
+        tramos = lines = None
+        if 'tramos' in data:
+            tramos = [Tramo(t['count'], t['amount']) for t in data['tramos']]
+        else:
+            lines = [
+                PlanLine(line['kind'], n, line['due_date'], line['amount'])
+                for n, line in enumerate(data['lines'], start=1)
+            ]
+        return {'tramos': tramos, 'lines': lines}
+
+    @action(detail=True, methods=['post'], url_path='plan/preview')
+    def plan_preview(self, request, pk=None):
+        """Líneas nuevas y avisos del reacomodo, sin guardar."""
+        sale = self.get_object()
+        serializer = ReplanSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            result = preview_replan(sale, **self._replan_input(serializer.validated_data))
+        except ReplanError as exc:
+            return Response({'detail': str(exc), 'code': exc.code}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({
+            'pending_total': f"{result['pending_total']:.2f}",
+            'warnings': result['warnings'],
+            'lines': PlanPreviewLineSerializer(result['lines'], many=True).data,
+        })
+
+    @action(detail=True, methods=['post'], url_path='plan')
+    def plan(self, request, pk=None):
+        """Reacomoda el plan (exige `reason`; con avisos sin `confirm_warnings` da 409)."""
+        sale = self.get_object()
+        reason = str(request.data.get('reason') or '').strip()
+        if not reason:
+            return Response({'reason': ['Indica el motivo del reacomodo.']}, status=status.HTTP_400_BAD_REQUEST)
+        serializer = ReplanSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            revision = apply_replan(
+                sale, **self._replan_input(data), reason=reason,
+                confirm_warnings=data['confirm_warnings'], user=request.user,
+            )
+        except ReplanWarnings as exc:
+            return Response({'warnings': exc.warnings}, status=status.HTTP_409_CONFLICT)
+        except ReplanError as exc:
+            return Response({'detail': str(exc), 'code': exc.code}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(
+            {'revision': PlanRevisionSerializer(revision).data, 'sale': self._detail(sale)},
+            status=status.HTTP_201_CREATED,
+        )
+
+    @action(detail=True, methods=['get'], url_path='plan/revisions', pagination_class=None)
+    def plan_revisions(self, request, pk=None):
+        """Versiones anteriores del plan, de la más vieja a la más nueva."""
+        sale = self.get_object()
+        revisions = sale.plan_revisions.select_related('created_by').order_by('version')
+        return Response(PlanRevisionSerializer(revisions, many=True).data)
 
     @action(detail=True, methods=['post'])
     def cancel(self, request, pk=None):
