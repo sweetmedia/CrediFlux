@@ -8,6 +8,7 @@ Tracks daily cash register operations for financieras:
 - Daily reconciliation
 - Denomination counting (billetes y monedas)
 """
+from django.core.validators import RegexValidator
 from django.db import models
 from django.conf import settings
 from djmoney.models.fields import MoneyField
@@ -152,6 +153,7 @@ class CashMovement(UUIDModel, TimeStampedModel):
             ('commission', 'Comisión cobrada'),
             ('late_fee', 'Mora cobrada'),
             ('insurance', 'Seguro cobrado'),
+            ('sale_payment', 'Pago de venta'),
             ('other_income', 'Otro ingreso'),
             # Outflows
             ('loan_disbursement', 'Desembolso de préstamo'),
@@ -251,3 +253,59 @@ class DenominationCount(UUIDModel):
 
     def __str__(self):
         return f'{self.get_count_type_display()} — RD${self.total:,.2f}'
+
+
+class BankAccount(UUIDModel, AuditModel):
+    """Cuenta de banco de la financiera. Sólo guarda los últimos 4 dígitos del número."""
+    bank_name = models.CharField(max_length=100, help_text='Banco (ej: Banco Popular)')
+    name = models.CharField(max_length=100, help_text='Nombre de la cuenta (ej: Cuenta operativa)')
+    number_last4 = models.CharField(
+        max_length=4,
+        validators=[RegexValidator(r'^\d{4}$', 'Deben ser exactamente 4 dígitos.')],
+        help_text='Últimos 4 dígitos del número de cuenta',
+    )
+    currency = models.CharField(max_length=3, choices=[('DOP', 'RD$'), ('USD', 'US$')], default='DOP')
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = 'cashbox_bank_accounts'
+        ordering = ['bank_name', 'name']
+
+    def __str__(self):
+        return f'{self.bank_name} {self.name} ****{self.number_last4}'
+
+
+class BankMovement(UUIDModel, AuditModel):
+    """Entrada o salida de una cuenta de banco; `confirmed` indica que ya se vio en el estado de cuenta."""
+    account = models.ForeignKey(BankAccount, on_delete=models.PROTECT, related_name='movements')
+    movement_type = models.CharField(max_length=10, choices=[('inflow', 'Entrada'), ('outflow', 'Salida')])
+    category = models.CharField(
+        max_length=30,
+        choices=[
+            ('sale_payment', 'Pago de venta'),
+            ('refund', 'Devolución'),
+            ('other', 'Otro'),
+        ],
+    )
+    amount = MoneyField(max_digits=14, decimal_places=2, default_currency='DOP')
+    date = models.DateField()
+    reference = models.CharField(max_length=100, blank=True, help_text='Referencia de la transferencia o depósito')
+    description = models.CharField(max_length=300, blank=True)
+    confirmed = models.BooleanField(default=False)
+    confirmed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='bank_movements_confirmed',
+    )
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='bank_movements_recorded',
+    )
+
+    class Meta:
+        db_table = 'cashbox_bank_movements'
+        ordering = ['-date', '-created_at']
+
+    def __str__(self):
+        direction = '↑' if self.movement_type == 'inflow' else '↓'
+        return f'{direction} {self.amount} — {self.account}'

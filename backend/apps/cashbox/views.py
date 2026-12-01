@@ -3,7 +3,7 @@ import logging
 from decimal import Decimal
 from django.utils import timezone
 from django.db.models import Sum, Q
-from rest_framework import viewsets, status
+from rest_framework import mixins, viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
@@ -13,8 +13,9 @@ from rest_framework import filters
 
 from apps.users.authz import ViewPermissionRequired
 
-from .models import CashRegister, CashSession, CashMovement, DenominationCount
+from .models import BankAccount, CashRegister, CashSession, CashMovement, DenominationCount
 from .serializers import (
+    BankAccountSerializer,
     CashRegisterSerializer,
     CashSessionSerializer,
     CashSessionOpenSerializer,
@@ -284,3 +285,33 @@ class DenominationCountViewSet(viewsets.ModelViewSet):
     def perform_destroy(self, instance):
         self._ensure_session_open(instance.session)
         instance.delete()
+
+
+class BankAccountViewSet(mixins.CreateModelMixin, mixins.RetrieveModelMixin,
+                         mixins.UpdateModelMixin, mixins.ListModelMixin,
+                         viewsets.GenericViewSet):
+    """Cuentas de banco: sin DELETE, una cuenta con movimientos se desactiva (`is_active`)."""
+    queryset = BankAccount.objects.all()
+    serializer_class = BankAccountSerializer
+    permission_classes = [IsAuthenticated, CanManageCashOperations]
+    permission_codes = {
+        'list': 'cashbox.view',
+        'retrieve': 'cashbox.view',
+        'create': 'cashbox.registers',
+        'update': 'cashbox.registers',
+        'partial_update': 'cashbox.registers',
+    }
+    filter_backends = [filters.SearchFilter]
+    search_fields = ['bank_name', 'name']
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if self.request.query_params.get('active') in ('1', 'true', 'True'):
+            qs = qs.filter(is_active=True)
+        return qs
+
+    def perform_create(self, serializer):
+        serializer.save(created_by=self.request.user, updated_by=self.request.user)
+
+    def perform_update(self, serializer):
+        serializer.save(updated_by=self.request.user)

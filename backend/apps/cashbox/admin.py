@@ -1,6 +1,6 @@
 from django.contrib import admin
 from apps.core.admin_mixins import TenantHistoryMixin, TenantUserFKMixin
-from .models import CashRegister, CashSession, CashMovement, DenominationCount
+from .models import BankAccount, BankMovement, CashRegister, CashSession, CashMovement, DenominationCount
 
 
 @admin.register(CashRegister)
@@ -27,3 +27,18 @@ class CashMovementAdmin(TenantHistoryMixin, TenantUserFKMixin, admin.ModelAdmin)
 class DenominationCountAdmin(TenantHistoryMixin, admin.ModelAdmin):
     list_display = ['session', 'count_type', 'total']
     list_filter = ['count_type']
+
+
+@admin.register(BankAccount)
+class BankAccountAdmin(TenantHistoryMixin, TenantUserFKMixin, admin.ModelAdmin):
+    list_display = ['bank_name', 'name', 'number_last4', 'currency', 'is_active']
+    list_filter = ['is_active', 'currency']
+    search_fields = ['bank_name', 'name']
+
+
+@admin.register(BankMovement)
+class BankMovementAdmin(TenantHistoryMixin, TenantUserFKMixin, admin.ModelAdmin):
+    list_display = ['account', 'movement_type', 'category', 'amount', 'date', 'confirmed']
+    list_filter = ['movement_type', 'category', 'confirmed']
+    search_fields = ['reference', 'description']
+    date_hierarchy = 'date'

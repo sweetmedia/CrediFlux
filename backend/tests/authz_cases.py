@@ -79,6 +79,8 @@ CASES = [
     ('turno_abrir', 'POST', '/api/cashbox/sessions/open/', {}),  # views.py:84
     ('turno_cerrar', 'POST', '/api/cashbox/sessions/{turno_cerrado}/close/', {}),  # views.py:121
     ('movimiento_caja_crear', 'POST', '/api/cashbox/movements/', {}),  # views.py:217
+    # Cuentas de banco: crear/editar exigen cashbox.registers (sólo dueño/admin); lectura abierta.
+    ('cuenta_banco_crear', 'POST', '/api/cashbox/bank-accounts/', {}),
     ('conteo_denominaciones_crear', 'POST', '/api/cashbox/denominations/', {}),  # views.py:250
 
     # --- Ajustes del tenant: dueño/admin/superusuario (tenants/views.py:483)
@@ -142,6 +144,7 @@ CASES = [
     ('caja_leer', 'GET', '/api/cashbox/registers/', {}),  # CanManageCashOperations, lectura abierta
     ('turno_leer', 'GET', '/api/cashbox/sessions/', {}),  # IsAuthenticated (cashbox/views.py:78)
     ('movimiento_caja_leer', 'GET', '/api/cashbox/movements/', {}),
+    ('cuenta_banco_leer', 'GET', '/api/cashbox/bank-accounts/', {}),
     ('factura_leer', 'GET', '/api/billing/invoices/', {}),  # CanManageBilling, lectura abierta
     ('certificado_leer', 'GET', '/api/billing/certificates/', {}),
     ('proveedor_ecf_config_leer', 'GET', '/api/billing/ecf-provider/config/', {}),  # billing/views.py:409
@@ -175,6 +178,7 @@ CASES = [
     ('tarea_borrar', 'DELETE', f'/api/communications/tasks/{UUID_INEXISTENTE}/', {}),
     # Editar caja: sólo CanManageCashOperations (el borrado, con chequeo propio, es caja_borrar).
     ('caja_editar', 'PATCH', f'/api/cashbox/registers/{UUID_INEXISTENTE}/', {}),
+    ('cuenta_banco_editar', 'PATCH', f'/api/cashbox/bank-accounts/{UUID_INEXISTENTE}/', {}),
 
     # --- Acciones: documentos de cliente (CanManageLoans, loans/views.py:191,218)
     ('cliente_documento_verificar', 'POST', f'/api/loans/customer-documents/{UUID_INEXISTENTE}/verify/', {}),
@@ -265,6 +269,7 @@ EXPECTED = {
     'turno_abrir': _matrix(CASH, {400}),
     'turno_cerrar': _matrix(CASH, {400}),
     'movimiento_caja_crear': _matrix(CASH, {400}),
+    'cuenta_banco_crear': _matrix(OWNER_ADMIN, {400}),
     'conteo_denominaciones_crear': _matrix(CASH, {400}),
 
     'ajustes_tenant_editar': _matrix(OWNER_ADMIN, {200}),
@@ -314,6 +319,7 @@ EXPECTED = {
     'caja_leer': _matrix(EVERYONE, {200}),
     'turno_leer': _matrix(EVERYONE, {200}),
     'movimiento_caja_leer': _matrix(EVERYONE, {200}),
+    'cuenta_banco_leer': _matrix(EVERYONE, {200}),
     'factura_leer': _matrix(EVERYONE, {200}),
     'certificado_leer': _matrix(EVERYONE, {200}),
     'proveedor_ecf_config_leer': _matrix(EVERYONE, {200}),
@@ -339,6 +345,7 @@ EXPECTED = {
     'tarea_editar': _matrix(COLLECTIONS, {404}),
     'tarea_borrar': _matrix(COLLECTIONS, {404}),
     'caja_editar': _matrix(CASH, {404}),
+    'cuenta_banco_editar': _matrix(OWNER_ADMIN, {404}),
 
     # Acciones
     'cliente_documento_verificar': _matrix(LOAN_MANAGERS, {404}),
@@ -429,6 +436,7 @@ CODE = {
     'turno_abrir': 'cashbox.open',
     'turno_cerrar': 'cashbox.close',
     'movimiento_caja_crear': 'cashbox.movements',
+    'cuenta_banco_crear': 'cashbox.registers',
     # Conteo de billetes de apertura o cierre: se registra como movimiento de caja.
     'conteo_denominaciones_crear': 'cashbox.movements',
 
@@ -483,6 +491,7 @@ CODE = {
     'caja_leer': 'cashbox.view',
     'turno_leer': 'cashbox.view',
     'movimiento_caja_leer': 'cashbox.view',
+    'cuenta_banco_leer': 'cashbox.view',
     'factura_leer': 'billing.view',
     'certificado_leer': 'billing.view',
     'proveedor_ecf_config_leer': 'billing.view',  # billing.config queda para escribir
@@ -509,6 +518,7 @@ CODE = {
     'tarea_editar': 'comms.tasks',
     'tarea_borrar': 'comms.tasks',
     'caja_editar': 'cashbox.open',  # igual que caja_crear
+    'cuenta_banco_editar': 'cashbox.registers',
 
     # Acciones
     'cliente_documento_verificar': 'customers.documents.verify',

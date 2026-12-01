@@ -1,6 +1,6 @@
 """Serializers for Cash Management."""
 from rest_framework import serializers
-from .models import CashRegister, CashSession, CashMovement, DenominationCount
+from .models import BankAccount, CashRegister, CashSession, CashMovement, DenominationCount
 
 
 class CashRegisterSerializer(serializers.ModelSerializer):
@@ -138,3 +138,18 @@ class CashSessionCloseSerializer(serializers.Serializer):
     """Serializer for closing a cash session."""
     closing_balance = serializers.DecimalField(max_digits=14, decimal_places=2)
     closing_notes = serializers.CharField(required=False, allow_blank=True, default='')
+
+
+class BankAccountSerializer(serializers.ModelSerializer):
+    number_last4 = serializers.RegexField(
+        r'^\d{4}$', max_length=4,
+        error_messages={'invalid': 'Deben ser exactamente 4 dígitos.'},
+    )
+
+    class Meta:
+        model = BankAccount
+        fields = [
+            'id', 'bank_name', 'name', 'number_last4', 'currency', 'is_active',
+            'created_at', 'updated_at',
+        ]
+        read_only_fields = ['id', 'created_at', 'updated_at']
