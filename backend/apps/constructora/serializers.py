@@ -1,13 +1,18 @@
-"""Serializers del inventario de la constructora."""
+"""Serializers del inventario y las ventas de la constructora."""
 from decimal import Decimal
 
+from django.contrib.auth import get_user_model
 from django.db import connection
 from django.db.models import Max
+from django.utils import timezone
 from rest_framework import serializers
 
 from apps.core.media import SignedFilesModelSerializer, signed_media_url
+from apps.loans.models import Customer
 
-from .models import Building, Project, Unit, UnitType
+from .models import Building, PlanItem, Project, Sale, Unit, UnitType
+from .plan import PlanError, PlanLine, _add_months, build_plan, validate_plan
+from .sales import initial_for
 
 
 class MoneyAmountField(serializers.DecimalField):
@@ -193,3 +198,163 @@ class UnitSerializer(SignedFilesModelSerializer):
                 )
             attrs['list_price'] = precio
         return attrs
+
+
+# ---------------------------------------------------------------------------
+# Ventas
+# ---------------------------------------------------------------------------
+
+
+class PlanExtraSerializer(serializers.Serializer):
+    due_date = serializers.DateField()
+    amount = serializers.DecimalField(max_digits=14, decimal_places=2)
+
+
+class PlanLineSerializer(serializers.Serializer):
+    kind = serializers.ChoiceField(choices=PlanItem.Kind.choices)
+    order = serializers.IntegerField(min_value=1)
+    due_date = serializers.DateField()
+    amount = serializers.DecimalField(max_digits=14, decimal_places=2)
+
+
+class PlanParamsSerializer(serializers.Serializer):
+    """Parámetros del plan de una venta, o la lista de líneas ya editada.
+
+    Lo omitido toma el valor de la unidad (precio de lista) o de su proyecto (% de inicial,
+    separación, firma, cuotas, entrega). Fechas por defecto: separación hoy, firma el mismo día
+    y primera cuota un mes después. Con `lines` se usa ese plan tal cual, validado contra el
+    inicial; si no, se genera con `build_plan`.
+    """
+
+    unit = serializers.PrimaryKeyRelatedField(queryset=Unit.objects.select_related('building__project'))
+    agreed_price = serializers.DecimalField(max_digits=14, decimal_places=2, required=False)
+    initial_pct = serializers.DecimalField(max_digits=5, decimal_places=2, required=False)
+    reservation = serializers.DecimalField(max_digits=14, decimal_places=2, required=False)
+    signing = serializers.DecimalField(max_digits=14, decimal_places=2, required=False)
+    extras = PlanExtraSerializer(many=True, required=False)
+    installments = serializers.IntegerField(min_value=0, required=False)
+    reservation_date = serializers.DateField(required=False)
+    signing_date = serializers.DateField(required=False)
+    first_due = serializers.DateField(required=False)
+    delivery_date = serializers.DateField(required=False, allow_null=True)
+    lines = PlanLineSerializer(many=True, required=False)
+
+    def validate_agreed_price(self, value):
+        return _positivo(value)
+
+    def validate_initial_pct(self, value):
+        if not Decimal('0') < value <= Decimal('100'):
+            raise serializers.ValidationError('El porcentaje de inicial debe ser mayor que 0 y no pasar de 100.')
+        return value
+
+    def validate(self, attrs):
+        unit = attrs['unit']
+        project = unit.building.project
+        price = attrs.setdefault('agreed_price', unit.list_price.amount)
+        pct = attrs.setdefault('initial_pct', project.default_initial_pct)
+        reservation_date = attrs.setdefault('reservation_date', timezone.localdate())
+        attrs['currency'] = project.currency
+        try:
+            if 'lines' in attrs:
+                lines = [PlanLine(**line) for line in attrs['lines']]
+                initial = initial_for(price, pct)
+                validate_plan(lines, initial)
+                entregas = [line for line in lines if line.kind == PlanItem.Kind.ENTREGA]
+                if len(entregas) > 1 or any(line.amount != price - initial for line in entregas):
+                    raise PlanError(f'La entrega debe ser una sola línea por el saldo ({price - initial}).')
+            else:
+                lines = build_plan(
+                    price=price,
+                    initial_pct=pct,
+                    reservation=attrs.get('reservation', project.default_reservation),
+                    signing=attrs.get('signing', project.default_signing),
+                    extras=[(e['due_date'], e['amount']) for e in attrs.get('extras', [])],
+                    installments=attrs.get('installments', project.default_installments),
+                    first_due=attrs.get('first_due') or _add_months(reservation_date, 1),
+                    reservation_date=reservation_date,
+                    signing_date=attrs.get('signing_date') or reservation_date,
+                    delivery_date=attrs.get('delivery_date', project.delivery_date),
+                )
+        except PlanError as exc:
+            raise serializers.ValidationError({'plan': [str(exc)]}) from exc
+        attrs['plan_lines'] = lines
+        return attrs
+
+
+class SaleCreateSerializer(PlanParamsSerializer):
+    customer = serializers.PrimaryKeyRelatedField(queryset=Customer.objects.all())
+    seller = serializers.PrimaryKeyRelatedField(queryset=get_user_model().objects.all(), required=False)
+
+    def validate_seller(self, value):
+        tenant = getattr(self.context.get('request'), 'tenant', None)
+        if not value.is_active or tenant is None or value.tenant_id != tenant.pk:
+            raise serializers.ValidationError('El vendedor no es un usuario activo de la financiera.')
+        return value
+
+
+class PlanPreviewLineSerializer(serializers.Serializer):
+    kind = serializers.CharField()
+    order = serializers.IntegerField()
+    due_date = serializers.DateField()
+    amount = serializers.DecimalField(max_digits=14, decimal_places=2)
+
+
+class PlanItemSerializer(serializers.ModelSerializer):
+    amount = MoneyAmountField(max_digits=14, decimal_places=2)
+    paid_amount = MoneyAmountField(max_digits=14, decimal_places=2)
+    pending = MoneyAmountField(max_digits=14, decimal_places=2)
+
+    class Meta:
+        model = PlanItem
+        fields = ['id', 'kind', 'order', 'due_date', 'amount', 'paid_amount', 'pending', 'status']
+        read_only_fields = fields
+
+
+class SaleSerializer(serializers.ModelSerializer):
+    agreed_price = MoneyAmountField(max_digits=14, decimal_places=2)
+    initial_amount = MoneyAmountField(max_digits=14, decimal_places=2)
+    delivery_balance = MoneyAmountField(max_digits=14, decimal_places=2)
+    customer_name = serializers.CharField(source='customer.get_full_name', read_only=True)
+    seller_name = serializers.CharField(source='seller.get_full_name', read_only=True)
+    unit_number = serializers.CharField(source='unit.number', read_only=True)
+    building_name = serializers.CharField(source='unit.building.name', read_only=True)
+    project = serializers.UUIDField(source='unit.building.project_id', read_only=True)
+    project_code = serializers.CharField(source='unit.building.project.code', read_only=True)
+    paid_total = serializers.SerializerMethodField()
+    pending_total = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Sale
+        fields = [
+            'id', 'number', 'customer', 'customer_name', 'unit', 'unit_number', 'building_name',
+            'project', 'project_code', 'seller', 'seller_name', 'reservation_date', 'agreed_price',
+            'initial_pct', 'initial_amount', 'delivery_balance', 'currency', 'status',
+            'paid_total', 'pending_total', 'cancel_reason', 'cancelled_at', 'cancelled_by',
+            'created_at', 'updated_at',
+        ]
+        read_only_fields = fields
+
+    def _total(self, obj, name):
+        # El listado anota los totales (una consulta); el detalle los calcula del plan.
+        value = getattr(obj, f'{name}_annotated', None)
+        if value is None:
+            value = getattr(obj, name)
+        return f'{Decimal(value):.2f}'
+
+    def get_paid_total(self, obj):
+        return self._total(obj, 'paid_total')
+
+    def get_pending_total(self, obj):
+        return self._total(obj, 'pending_total')
+
+
+class SaleDetailSerializer(SaleSerializer):
+    items = PlanItemSerializer(many=True, read_only=True)
+
+    class Meta(SaleSerializer.Meta):
+        fields = SaleSerializer.Meta.fields + ['items']
+        read_only_fields = fields
+
+
+class SaleCancelSerializer(serializers.Serializer):
+    reason = serializers.CharField(required=False, allow_blank=True, default='')

@@ -63,3 +63,22 @@ class UnitFactory(factory.django.DjangoModelFactory):
     number = factory.Sequence(lambda n: f"{100 + n}")
     area_m2 = "85.50"
     list_price = 120000
+
+
+class CustomerFactory(factory.django.DjangoModelFactory):
+    class Meta:
+        model = "loans.Customer"
+
+    first_name = factory.Faker("first_name", locale="es_ES")
+    last_name = factory.Faker("last_name", locale="es_ES")
+    date_of_birth = "1990-01-01"
+    gender = "F"
+    email = factory.Sequence(lambda n: f"cliente{n}@crediflux.test")
+    phone = "+18095550000"
+    address_line1 = "Calle 1"
+    city = "Santo Domingo"
+    state = "DN"
+    postal_code = "10101"
+    id_type = "cedula"
+    id_number = factory.Sequence(lambda n: f"402-{n:07d}-0")
+    employment_status = "employed"

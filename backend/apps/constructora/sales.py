@@ -1,0 +1,294 @@
+"""Servicios de ventas: numeración, alta con candado de la unidad, estado, cancelación y entrega.
+
+Orden de bloqueo del módulo: venta → unidad. El alta sólo bloquea la unidad (la venta aún no
+existe). Toda transición de estado deja `AuditLog` en la misma transacción.
+"""
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
+
+from django.db import IntegrityError, connection, transaction
+from django.utils import timezone
+from djmoney.money import Money
+
+from apps.audit.models import AuditLog
+
+from .models import PlanItem, Sale, SaleSequence, Unit
+from .plan import PlanError, PlanLine, validate_plan
+
+CENT = Decimal('0.01')
+
+NUMBER_FORMATS = {
+    SaleSequence.Kind.VENTA: 'VT-{year}-{n:04d}',
+    SaleSequence.Kind.PAGO: 'PV-{year}-{n:06d}',
+}
+
+# Estado de la unidad que corresponde a cada estado de la venta.
+UNIT_STATUS_FOR_SALE = {
+    Sale.Status.SEPARADA: Unit.Status.BLOQUEADA,
+    Sale.Status.ACTIVA: Unit.Status.VENDIDA,
+    Sale.Status.INICIAL_SALDADO: Unit.Status.VENDIDA,
+    Sale.Status.ENTREGADA: Unit.Status.VENDIDA,
+    Sale.Status.CANCELADA: Unit.Status.DISPONIBLE,
+}
+
+# Estados que `refresh_sale_status` puede recalcular (el resto sólo cambia por acción explícita).
+_RECALCULABLE = (Sale.Status.SEPARADA, Sale.Status.ACTIVA, Sale.Status.INICIAL_SALDADO)
+_CANCELABLE = (Sale.Status.SEPARADA, Sale.Status.ACTIVA, Sale.Status.INICIAL_SALDADO)
+
+
+class SaleError(ValueError):
+    """La operación sobre la venta no procede; el mensaje es para el usuario."""
+
+
+def _money(value: Decimal) -> Decimal:
+    return value.quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def initial_for(price: Decimal, initial_pct: Decimal) -> Decimal:
+    """Inicial = precio × % al centavo (ROUND_HALF_UP), igual que `build_plan`."""
+    return _money(price * initial_pct / 100)
+
+
+# ---------------------------------------------------------------------------
+# Numeración
+# ---------------------------------------------------------------------------
+
+
+def next_number(kind: str, year: int) -> str:
+    """Siguiente número del contador `(kind, year)`, tomado con `select_for_update`.
+
+    `venta` → `VT-AAAA-NNNN`; `pago` → `PV-AAAA-NNNNNN`. Si se llama dentro de una transacción,
+    el número sólo se consume si esa transacción confirma.
+    """
+    if kind not in NUMBER_FORMATS:
+        raise ValueError(f'Clase de contador desconocida: {kind}.')
+    with transaction.atomic():
+        # Crea la fila del año si falta, sin carrera: ON CONFLICT DO NOTHING.
+        SaleSequence.objects.bulk_create([SaleSequence(kind=kind, year=year)], ignore_conflicts=True)
+        seq = SaleSequence.objects.select_for_update().get(kind=kind, year=year)
+        seq.last += 1
+        seq.save(update_fields=['last', 'updated_at'])
+    return NUMBER_FORMATS[kind].format(year=year, n=seq.last)
+
+
+def next_sale_number(year: int) -> str:
+    return next_number(SaleSequence.Kind.VENTA, year)
+
+
+# ---------------------------------------------------------------------------
+# Auditoría y unidad
+# ---------------------------------------------------------------------------
+
+
+def _tenant():
+    """Tenant real del schema activo (un FakeTenant de `set_schema` no sirve para la FK)."""
+    from apps.tenants.models import Tenant
+
+    tenant = getattr(connection, 'tenant', None)
+    return tenant if isinstance(tenant, Tenant) and tenant.pk else None
+
+
+def _audit(sale, user, action, old_status, **extra):
+    AuditLog.log(
+        tenant=_tenant(),
+        user=user,
+        action=action,
+        model_name='Sale',
+        object_id=sale.pk,
+        object_repr=str(sale),
+        changes={'status': {'old': old_status, 'new': sale.status}},
+        extra_data={'number': sale.number, 'unit': str(sale.unit_id), **extra},
+    )
+
+
+def _sync_unit(sale, user):
+    """Pone la unidad (bloqueada) en el estado que corresponde al de la venta; devuelve el estado."""
+    unit = Unit.objects.select_for_update(of=('self',)).get(pk=sale.unit_id)
+    new_status = UNIT_STATUS_FOR_SALE[sale.status]
+    if unit.status != new_status:
+        unit.status = new_status
+        unit.updated_by = user
+        unit.save(update_fields=['status', 'updated_by', 'updated_at'])
+    return new_status
+
+
+def _lock_sale(sale):
+    return Sale.objects.select_for_update(of=('self',)).get(pk=sale.pk)
+
+
+# ---------------------------------------------------------------------------
+# Alta
+# ---------------------------------------------------------------------------
+
+
+def create_sale(
+    *,
+    customer,
+    unit,
+    seller,
+    agreed_price: Decimal,
+    initial_pct: Decimal,
+    lines: list[PlanLine],
+    reservation_date: date,
+    user,
+) -> Sale:
+    """Crea la venta `separada` con su plan y deja la unidad `bloqueada`.
+
+    Bloquea la unidad con `select_for_update` y exige que esté disponible: de dos altas
+    simultáneas sobre la misma unidad, la segunda espera y encuentra la unidad ya bloqueada.
+    """
+    if agreed_price <= 0:
+        raise SaleError('El precio pactado debe ser mayor que cero.')
+    if _money(agreed_price) != agreed_price:
+        raise SaleError('El precio pactado debe tener como máximo 2 decimales.')
+    if not Decimal('0') < initial_pct <= Decimal('100'):
+        raise SaleError('El porcentaje de inicial debe ser mayor que 0 y no pasar de 100.')
+    initial = initial_for(agreed_price, initial_pct)
+    try:
+        validate_plan(lines, initial)
+    except PlanError as exc:
+        raise SaleError(str(exc)) from exc
+
+    with transaction.atomic():
+        locked = (
+            Unit.objects.select_for_update(of=('self',))
+            .select_related('building__project')
+            .get(pk=unit.pk)
+        )
+        if locked.status != Unit.Status.DISPONIBLE:
+            raise SaleError(f'La unidad {locked.number} no está disponible ({locked.get_status_display()}).')
+        currency = locked.building.project.currency
+        try:
+            with transaction.atomic():
+                sale = Sale.objects.create(
+                    number=next_sale_number(reservation_date.year),
+                    customer=customer,
+                    unit=locked,
+                    seller=seller,
+                    reservation_date=reservation_date,
+                    agreed_price=Money(agreed_price, currency),
+                    initial_pct=initial_pct,
+                    initial_amount=Money(initial, currency),
+                    delivery_balance=Money(agreed_price - initial, currency),
+                    currency=currency,
+                    status=Sale.Status.SEPARADA,
+                    created_by=user,
+                    updated_by=user,
+                )
+        except IntegrityError as exc:
+            # Respaldo del candado: la restricción de la base no deja dos ventas vivas.
+            raise SaleError('La unidad ya tiene una venta vigente.') from exc
+        PlanItem.objects.bulk_create([
+            PlanItem(
+                sale=sale, kind=line.kind, order=line.order, due_date=line.due_date,
+                amount=Money(line.amount, currency), paid_amount=Money(Decimal('0'), currency),
+                created_by=user, updated_by=user,
+            )
+            for line in sorted(lines, key=lambda line: line.order)
+        ])
+        unit_status = _sync_unit(sale, user)
+        _audit(
+            sale, user, 'create', None, unit_status=unit_status,
+            customer=str(customer.pk), seller=str(seller.pk),
+            agreed_price=str(sale.agreed_price.amount), initial_amount=str(initial), currency=currency,
+        )
+    return sale
+
+
+# ---------------------------------------------------------------------------
+# Estado
+# ---------------------------------------------------------------------------
+
+
+def separation_item(sale):
+    """Ítem cuyo pago activa la venta: la separación o, si el plan no la tiene, el primer cobrable."""
+    items = sale.items.exclude(kind=PlanItem.Kind.ENTREGA).order_by('order')
+    return items.filter(kind=PlanItem.Kind.SEPARACION).first() or items.first()
+
+
+def separation_confirmed(item) -> bool:
+    """P3: ¿el pago que saldó la separación es de caja o tiene el depósito confirmado?
+
+    Gancho para la Task 8 (pagos): sin `SalePayment` no hay pago que lo confirme, así que una
+    venta sin pagos se queda `separada`.
+    """
+    return False
+
+
+def _target_status(sale) -> str:
+    item = separation_item(sale)
+    secured = (
+        item is not None
+        and item.status == PlanItem.Status.PAGADO
+        and separation_confirmed(item)
+    )
+    if not secured:
+        return Sale.Status.SEPARADA
+    if sale.pending_total == 0:
+        return Sale.Status.INICIAL_SALDADO
+    return Sale.Status.ACTIVA
+
+
+def refresh_sale_status(sale, *, user=None) -> None:
+    """Recalcula el estado según el plan (P3): `separada` hasta que la separación esté pagada y
+    confirmada, `activa` después, `inicial_saldado` sin pendiente. También retrocede (anulación
+    de pagos). `borrador`, `entregada` y `cancelada` no se tocan. La unidad sigue a la venta.
+    """
+    with transaction.atomic():
+        locked = _lock_sale(sale)
+        if locked.status not in _RECALCULABLE:
+            return
+        new_status = _target_status(locked)
+        if new_status == locked.status:
+            return
+        old_status = locked.status
+        locked.status = new_status
+        locked.updated_by = user
+        locked.save(update_fields=['status', 'updated_by', 'updated_at'])
+        unit_status = _sync_unit(locked, user)
+        _audit(locked, user, 'update', old_status, unit_status=unit_status)
+    sale.status = locked.status
+
+
+def cancel_sale(sale, *, reason: str, user) -> Decimal:
+    """Cancela la venta con motivo y libera la unidad. Los pagos no se anulan (P8): devuelve lo
+    cobrado del inicial para registrar la devolución aparte."""
+    reason = (reason or '').strip()
+    if not reason:
+        raise SaleError('Indique el motivo de la cancelación.')
+    with transaction.atomic():
+        locked = _lock_sale(sale)
+        if locked.status not in _CANCELABLE:
+            raise SaleError(f'Una venta {locked.get_status_display().lower()} no se puede cancelar.')
+        collected = locked.paid_total
+        old_status = locked.status
+        locked.status = Sale.Status.CANCELADA
+        locked.cancel_reason = reason
+        locked.cancelled_at = timezone.now()
+        locked.cancelled_by = user
+        locked.updated_by = user
+        locked.save(update_fields=[
+            'status', 'cancel_reason', 'cancelled_at', 'cancelled_by', 'updated_by', 'updated_at',
+        ])
+        unit_status = _sync_unit(locked, user)
+        _audit(
+            locked, user, 'update', old_status, unit_status=unit_status,
+            reason=reason, collected=str(_money(collected)),
+        )
+    sale.refresh_from_db()
+    return _money(collected)
+
+
+def mark_delivered(sale, user) -> None:
+    """Marca la venta `entregada`; sólo desde `inicial_saldado`."""
+    with transaction.atomic():
+        locked = _lock_sale(sale)
+        if locked.status != Sale.Status.INICIAL_SALDADO:
+            raise SaleError('Sólo se entrega una venta con el inicial saldado.')
+        old_status = locked.status
+        locked.status = Sale.Status.ENTREGADA
+        locked.updated_by = user
+        locked.save(update_fields=['status', 'updated_by', 'updated_at'])
+        unit_status = _sync_unit(locked, user)
+        _audit(locked, user, 'update', old_status, unit_status=unit_status)
+    sale.refresh_from_db()

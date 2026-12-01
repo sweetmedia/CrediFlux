@@ -1,8 +1,10 @@
 """Inventario de la constructora: proyectos, edificios, tipos de unidad y unidades."""
 from decimal import Decimal
 
+from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
+from django.db.models import Q
 from djmoney.models.fields import MoneyField
 from djmoney.money import Money
 
@@ -134,3 +136,121 @@ class Unit(UUIDModel, AuditModel):
 
     def __str__(self):
         return f'{self.building} / {self.number}'
+
+
+class SaleSequence(UUIDModel, AuditModel):
+    """Contador por clase y año para numerar ventas (VT-AAAA-NNNN) y pagos (PV-AAAA-NNNNNN)."""
+
+    class Kind(models.TextChoices):
+        VENTA = 'venta', 'Venta'
+        PAGO = 'pago', 'Pago'
+
+    kind = models.CharField(max_length=10, choices=Kind.choices)
+    year = models.PositiveIntegerField()
+    last = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = 'constructora_sale_sequences'
+        constraints = [
+            models.UniqueConstraint(fields=['kind', 'year'], name='constructora_sale_sequence_unique'),
+        ]
+
+    def __str__(self):
+        return f'{self.kind} {self.year}: {self.last}'
+
+
+class Sale(UUIDModel, AuditModel):
+    """Venta de una unidad. Su moneda es la del proyecto y no cambia."""
+
+    class Status(models.TextChoices):
+        BORRADOR = 'borrador', 'Borrador'
+        SEPARADA = 'separada', 'Separada'
+        ACTIVA = 'activa', 'Activa'
+        INICIAL_SALDADO = 'inicial_saldado', 'Inicial saldado'
+        ENTREGADA = 'entregada', 'Entregada'
+        CANCELADA = 'cancelada', 'Cancelada'
+
+    number = models.CharField(max_length=20, unique=True)
+    customer = models.ForeignKey(
+        'loans.Customer', on_delete=models.PROTECT, related_name='constructora_sales',
+    )
+    unit = models.ForeignKey(Unit, on_delete=models.PROTECT, related_name='sales')
+    seller = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='constructora_sales',
+    )
+    reservation_date = models.DateField()
+    agreed_price = MoneyField(max_digits=14, decimal_places=2, default_currency='USD')
+    initial_pct = models.DecimalField(max_digits=5, decimal_places=2)
+    initial_amount = MoneyField(max_digits=14, decimal_places=2, default_currency='USD')
+    delivery_balance = MoneyField(max_digits=14, decimal_places=2, default_currency='USD')
+    currency = models.CharField(max_length=3, choices=CURRENCY_CHOICES)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.BORRADOR)
+    cancel_reason = models.TextField(blank=True)
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancelled_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='constructora_sales_cancelled',
+    )
+
+    class Meta:
+        db_table = 'constructora_sales'
+        ordering = ['-reservation_date', '-number']
+        constraints = [
+            # Candado: una sola venta viva (que ocupa la unidad) por unidad.
+            models.UniqueConstraint(
+                fields=['unit'],
+                condition=Q(status__in=['separada', 'activa', 'inicial_saldado', 'entregada']),
+                name='constructora_unidad_una_venta_viva',
+            ),
+        ]
+
+    def __str__(self):
+        return self.number
+
+    def _chargeable(self):
+        return self.items.exclude(kind=PlanItem.Kind.ENTREGA)
+
+    @property
+    def paid_total(self) -> Decimal:
+        """Cobrado del inicial (sólo ítems cobrables), en la moneda de la venta."""
+        return sum((i.paid_amount.amount for i in self._chargeable()), Decimal('0'))
+
+    @property
+    def pending_total(self) -> Decimal:
+        """Pendiente del inicial (sólo ítems cobrables), en la moneda de la venta."""
+        return sum((i.pending.amount for i in self._chargeable()), Decimal('0'))
+
+
+class PlanItem(UUIDModel, AuditModel):
+    """Línea del plan de pago. `entrega` es informativa: no se cobra ni se vence."""
+
+    class Kind(models.TextChoices):
+        SEPARACION = 'separacion', 'Separación'
+        FIRMA = 'firma', 'Firma'
+        ADICIONAL = 'adicional', 'Adicional'
+        CUOTA = 'cuota', 'Cuota'
+        ENTREGA = 'entrega', 'Entrega'
+
+    class Status(models.TextChoices):
+        PENDIENTE = 'pendiente', 'Pendiente'
+        PARCIAL = 'parcial', 'Parcial'
+        PAGADO = 'pagado', 'Pagado'
+
+    sale = models.ForeignKey(Sale, on_delete=models.CASCADE, related_name='items')
+    kind = models.CharField(max_length=20, choices=Kind.choices)
+    order = models.PositiveIntegerField()
+    due_date = models.DateField()
+    amount = MoneyField(max_digits=14, decimal_places=2, default_currency='USD')
+    paid_amount = MoneyField(max_digits=14, decimal_places=2, default=0, default_currency='USD')
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDIENTE)
+
+    class Meta:
+        db_table = 'constructora_plan_items'
+        ordering = ['sale', 'order']
+
+    def __str__(self):
+        return f'{self.sale} #{self.order} {self.kind}'
+
+    @property
+    def pending(self) -> Money:
+        return self.amount - self.paid_amount
