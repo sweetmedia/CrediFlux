@@ -183,7 +183,7 @@ _ROLES_POR_CODIGO = {
     'settings.edit': _SOLO_ADMIN,
     'settings.audit': _AUDITORIA,
     'ai.access': _TODOS,                 # caso ia_agentes_leer: chat y agentes (ai/views.py)
-    # Constructora: sin casos en la matriz hasta la Task 11.
+    # Constructora: casos `cstr_*` en tests/authz_cases.py.
     'constructora.projects.view': _GERENTE_Y_CAJA,
     'constructora.projects.manage': _GERENTE,
     'constructora.sales.view': _GERENTE_Y_CAJA,

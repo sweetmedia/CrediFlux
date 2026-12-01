@@ -190,6 +190,31 @@ def _politica_permisiva(ctx):
     return tenant
 
 
+def _proyecto(ctx):
+    from tests.factories import ProjectFactory
+
+    return ProjectFactory()
+
+
+def _venta_activa(ctx):
+    """Venta del caso canónico (la de `apps/constructora/tests/test_payments.py`), vendida por `otro`."""
+    from apps.constructora.tests.test_payments import _nueva_venta
+
+    return _nueva_venta(ctx['otro'])
+
+
+def _pago_venta(ctx):
+    """Pago a la caja de una venta: confirmar su depósito o anularlo sin motivo da 400 y no cambia nada."""
+    from apps.constructora.models import SalePayment
+
+    n = next(_seq)
+    return SalePayment.objects.create(
+        number=f'PV-MTZ-{n:06d}', sale=_venta_activa(ctx), date=date(2026, 6, 1),
+        amount=Money(Decimal('100.00'), 'USD'), rate=Decimal('1'), rate_source='none',
+        converted_amount=Money(Decimal('100.00'), 'USD'), method='cash', destination='caja',
+    )
+
+
 OBJETOS = {
     'prestamo_activo': _prestamo_activo,
     'prestamo_aprobado_por_mi': _prestamo_aprobado_por_mi,
@@ -203,6 +228,9 @@ OBJETOS = {
     'ubicacion_ajena': _ubicacion_ajena,
     'registro_auditoria': _registro_auditoria,
     'politica_permisiva': _politica_permisiva,
+    'proyecto': _proyecto,
+    'venta_activa': _venta_activa,
+    'pago_venta': _pago_venta,
 }
 
 
@@ -233,8 +261,11 @@ def test_la_matriz_cubre_todos_los_casos():
 
 @pytest.mark.parametrize('persona', PERSONAS)
 @pytest.mark.parametrize('case', CASES, ids=[case[0] for case in CASES])
-def test_matriz_de_autorizacion(case, persona, api_client, user_factory, tenant_schema):
+def test_matriz_de_autorizacion(case, persona, api_client, user_factory, tenant_schema, request):
     name, method, path, body = case
+    if path.startswith('/api/constructora/'):
+        # Los casos de constructora corren con el módulo encendido; el resto, como siempre.
+        request.getfixturevalue('constructora_on')
     actor = _persona(user_factory, persona)
     ctx = {
         'actor': actor,

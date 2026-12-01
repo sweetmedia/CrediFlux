@@ -37,6 +37,7 @@ Multi-tenant loan management SaaS. Django REST backend + Vite/React SPA frontend
 - `apps.billing` — billing/subscriptions
 - `apps.cashbox` — cash register / payments
 - `apps.ai` — AI integrations via `djangosdk`
+- `apps.constructora` — módulo opcional por tenant (`modules`): proyectos, unidades, ventas con plan de pagos y tasas de cambio
 
 `SHARED_APPS` vs `TENANT_APPS` split is in `backend/config/settings/base.py`. Tenant apps are duplicated in shared so they exist in the public schema for single-tenant dev.
 

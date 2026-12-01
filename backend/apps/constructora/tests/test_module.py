@@ -1,4 +1,13 @@
 """Módulo Constructora: catálogo de permisos y compuerta por módulo del tenant."""
+import uuid
+from datetime import date
+from decimal import Decimal as D
+
+import pytest
+from django.urls import URLPattern, URLResolver, reverse
+from djmoney.money import Money
+
+from apps.constructora import urls as constructora_urls
 from apps.users.permissions_catalog import ALL_CODES, DEFAULT_ROLE_PERMISSIONS, MODULES
 
 
@@ -38,3 +47,125 @@ def test_fixture_restaura_los_modulos(tenant, auth_client):
     assert 'constructora' not in Tenant.objects.get(pk=tenant.pk).modules
     assert 'constructora' not in tenant.modules
     assert auth_client.get('/api/constructora/projects/').status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Barrido: con el módulo apagado, TODA ruta de apps.constructora.urls da 404
+# ---------------------------------------------------------------------------
+
+METODOS_HTTP = ('get', 'post', 'put', 'patch', 'delete')
+
+
+def _patrones(lista):
+    for patron in lista:
+        if isinstance(patron, URLResolver):
+            yield from _patrones(patron.url_patterns)
+        elif isinstance(patron, URLPattern):
+            yield patron
+
+
+def _metodos(callback):
+    """Métodos que soporta la vista: acciones del viewset o handlers de la APIView."""
+    actions = getattr(callback, 'actions', None)
+    if actions:
+        return sorted(actions)
+    vista = callback.view_class
+    return [m for m in METODOS_HTTP if hasattr(vista, m)]
+
+
+def _rutas_de_constructora():
+    """(nombre, método, ruta) de cada patrón de `urlpatterns`, con los parámetros en un uuid
+    inexistente. Las variantes con sufijo de formato (`.json`) comparten nombre con la ruta
+    base y se omiten."""
+    rutas = {}
+    for patron in _patrones(constructora_urls.urlpatterns):
+        params = {k: str(uuid.UUID(int=0)) for k in patron.pattern.regex.groupindex if k != 'format'}
+        if 'format' in patron.pattern.regex.groupindex and patron.name in rutas:
+            continue
+        url = reverse(f'constructora:{patron.name}', kwargs=params)
+        for metodo in _metodos(patron.callback):
+            rutas[(patron.name, metodo)] = url
+    return [(nombre, metodo, url) for (nombre, metodo), url in sorted(rutas.items())]
+
+
+RUTAS = _rutas_de_constructora()
+
+
+def test_el_barrido_ve_todas_las_rutas():
+    """Guarda del barrido: si el generador no ve las rutas conocidas, el 404 no prueba nada."""
+    nombres = {nombre for nombre, _, _ in RUTAS}
+    assert {
+        'project-list', 'project-detail', 'project-units', 'building-list', 'unit-type-list',
+        'unit-list', 'sale-list', 'sale-detail', 'sale-cancel', 'sale-deliver', 'sale-payments',
+        'sale-plan', 'sale-plan-preview', 'sale-plan-revisions', 'sale-payment-confirm-deposit',
+        'sale-payment-void', 'plan-preview', 'exchange-rate-today', 'exchange-rates',
+    } <= nombres
+    assert len(RUTAS) >= 30
+
+
+# HALLAZGO conocido: la raíz de la API (`api-root` del DefaultRouter) no pasa por
+# `ModuleEnabled`, así que responde 200 con el módulo apagado. xfail estricto: al cerrar la
+# compuerta el test pasa y el xfail obliga a quitarlo.
+CONOCIDOS = {
+    'api-root': 'la raíz del router no lleva ModuleEnabled (200 con el módulo apagado)',
+}
+
+
+def _caso(nombre, metodo, url):
+    marcas = []
+    if nombre in CONOCIDOS:
+        marcas.append(pytest.mark.xfail(strict=True, reason=CONOCIDOS[nombre]))
+    return pytest.param(metodo, url, id=f'{metodo} {nombre}', marks=marcas)
+
+
+@pytest.mark.parametrize('metodo,url', [_caso(n, m, u) for n, m, u in RUTAS])
+def test_modulo_apagado_toda_ruta_da_404(auth_client, tenant_modules, metodo, url):
+    tenant_modules(['loans'])
+    respuesta = getattr(auth_client, metodo)(url, {}, format='json')
+    assert respuesta.status_code == 404, f'{metodo.upper()} {url}: {respuesta.status_code}'
+
+
+# ---------------------------------------------------------------------------
+# Coexistencia con préstamos
+# ---------------------------------------------------------------------------
+
+
+def test_prestamos_y_venta_al_mismo_cliente(auth_client, tenant_modules, tenant_schema, admin_user):
+    from apps.constructora.sales import create_sale
+    from apps.constructora.tests.test_payments import _lineas
+    from apps.loans.models import Customer, Loan
+    from tests.factories import BuildingFactory, CustomerFactory, ProjectFactory, UnitFactory
+
+    tenant_modules(['loans', 'constructora'])
+    cliente = CustomerFactory()
+    prestamo = Loan.objects.create(
+        customer=cliente, loan_type='personal', principal_amount=Money(D('25000.00'), 'DOP'),
+        interest_rate=D('5.00'), interest_type='french', term_months=6,
+        payment_frequency='monthly', payment_amount=Money(D('1.00'), 'DOP'), status='active',
+        disbursement_date=date(2026, 1, 1), first_payment_date=date(2026, 2, 1),
+    )
+    unidad = UnitFactory(building=BuildingFactory(project=ProjectFactory()), list_price=D('133894.00'))
+    venta = create_sale(
+        customer=cliente, unit=unidad, seller=admin_user, agreed_price=D('133894.00'),
+        initial_pct=D('25'), lines=_lineas(), reservation_date=date(2026, 6, 1), user=admin_user,
+    )
+
+    assert venta.customer_id == prestamo.customer_id == cliente.pk
+    assert Customer.objects.filter(pk=cliente.pk).count() == 1
+    # La API de cada módulo ve al mismo cliente.
+    r = auth_client.get(f'/api/constructora/sales/{venta.pk}/')
+    assert r.status_code == 200 and r.json()['customer'] == str(cliente.pk)
+    r = auth_client.get(f'/api/loans/customers/{cliente.pk}/')
+    assert r.status_code == 200
+    assert Loan.objects.get(pk=prestamo.pk).status == 'active'
+
+
+def test_solo_constructora_responde_y_los_prestamos_siguen_como_hoy(auth_client, tenant_modules):
+    tenant_modules(['constructora'])
+    assert auth_client.get('/api/constructora/').status_code == 200
+    assert auth_client.get('/api/constructora/projects/').status_code == 200
+    # El flag `loans` todavía NO cierra las rutas de préstamos (sólo `constructora` tiene
+    # compuerta): sin el módulo siguen respondiendo igual que con él. Si se agrega la compuerta
+    # de `loans`, este test debe cambiar a 404.
+    assert auth_client.get('/api/loans/').status_code == 200
+    assert auth_client.get('/api/loans/customers/').status_code == 200

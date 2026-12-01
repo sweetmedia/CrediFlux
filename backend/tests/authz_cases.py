@@ -194,6 +194,54 @@ CASES = [
     ('contrato_enviar_a_firma', 'POST', f'/api/loans/contracts/{UUID_INEXISTENTE}/send_for_signature/', {}),
     # --- Certificado digital (CanManageBilling, billing/views.py:69)
     ('certificado_crear', 'POST', '/api/billing/certificates/', {}),
+
+    # =====================================================================================
+    # Constructora (apps/constructora/views.py; `permission_codes` de cada vista). El módulo va
+    # encendido en el tenant para estos casos (test_authz_matrix.py). Las escrituras mandan un
+    # cuerpo inválido (400) o un uuid inexistente (404): el permiso se comprueba antes y no se
+    # escribe nada.
+    # =====================================================================================
+    # Inventario: lectura = projects.view; escritura = projects.manage
+    ('cstr_proyecto_leer', 'GET', '/api/constructora/projects/', {}),
+    ('cstr_edificio_leer', 'GET', '/api/constructora/buildings/', {}),
+    ('cstr_tipo_unidad_leer', 'GET', '/api/constructora/unit-types/', {}),
+    ('cstr_unidad_leer', 'GET', '/api/constructora/units/', {}),
+    ('cstr_proyecto_mapa_unidades', 'GET', '/api/constructora/projects/{proyecto}/units/', {}),
+    ('cstr_proyecto_crear', 'POST', '/api/constructora/projects/', {}),
+    ('cstr_proyecto_editar', 'PATCH', f'/api/constructora/projects/{UUID_INEXISTENTE}/', {}),
+    ('cstr_proyecto_borrar', 'DELETE', f'/api/constructora/projects/{UUID_INEXISTENTE}/', {}),
+    ('cstr_edificio_crear', 'POST', '/api/constructora/buildings/', {}),
+    ('cstr_edificio_editar', 'PATCH', f'/api/constructora/buildings/{UUID_INEXISTENTE}/', {}),
+    ('cstr_edificio_borrar', 'DELETE', f'/api/constructora/buildings/{UUID_INEXISTENTE}/', {}),
+    ('cstr_tipo_unidad_crear', 'POST', '/api/constructora/unit-types/', {}),
+    ('cstr_tipo_unidad_editar', 'PATCH', f'/api/constructora/unit-types/{UUID_INEXISTENTE}/', {}),
+    ('cstr_tipo_unidad_borrar', 'DELETE', f'/api/constructora/unit-types/{UUID_INEXISTENTE}/', {}),
+    ('cstr_unidad_crear', 'POST', '/api/constructora/units/', {}),
+    ('cstr_unidad_editar', 'PATCH', f'/api/constructora/units/{UUID_INEXISTENTE}/', {}),
+    ('cstr_unidad_borrar', 'DELETE', f'/api/constructora/units/{UUID_INEXISTENTE}/', {}),
+    # Ventas
+    ('cstr_venta_leer', 'GET', '/api/constructora/sales/', {}),
+    ('cstr_venta_detalle', 'GET', '/api/constructora/sales/{venta_activa}/', {}),
+    ('cstr_plan_preview', 'POST', '/api/constructora/plan-preview/', {}),
+    ('cstr_venta_crear', 'POST', '/api/constructora/sales/', {}),
+    ('cstr_venta_cancelar', 'POST', '/api/constructora/sales/{venta_activa}/cancel/', {}),
+    # Entregar exige sales.create; la venta no tiene el inicial saldado → 400 y no cambia.
+    ('cstr_venta_entregar', 'POST', '/api/constructora/sales/{venta_activa}/deliver/', {}),
+    # Pagos de venta
+    ('cstr_venta_pagos_leer', 'GET', '/api/constructora/sales/{venta_activa}/payments/', {}),
+    ('cstr_venta_pago_crear', 'POST', '/api/constructora/sales/{venta_activa}/payments/', {}),
+    # El pago de la prueba es a la caja: confirmar un depósito que no lo es da 400 sin cambios.
+    ('cstr_pago_confirmar_deposito', 'POST', '/api/constructora/payments/{pago_venta}/confirm-deposit/', {}),
+    # Anular sin motivo: 400 antes de pedir el TOTP.
+    ('cstr_pago_anular', 'POST', '/api/constructora/payments/{pago_venta}/void/', {}),
+    # Plan de la venta
+    ('cstr_plan_previsualizar', 'POST', '/api/constructora/sales/{venta_activa}/plan/preview/', {}),
+    ('cstr_plan_aplicar', 'POST', '/api/constructora/sales/{venta_activa}/plan/', {}),
+    ('cstr_plan_revisiones', 'GET', '/api/constructora/sales/{venta_activa}/plan/revisions/', {}),
+    # Tasas de cambio
+    ('cstr_tasa_hoy', 'GET', '/api/constructora/exchange-rates/today/', {}),
+    ('cstr_tasas_leer', 'GET', '/api/constructora/exchange-rates/', {}),
+    ('cstr_tasa_manual_crear', 'POST', '/api/constructora/exchange-rates/', {}),
 ]
 
 CASE_NAMES = [case[0] for case in CASES]
@@ -222,6 +270,11 @@ BILLING = {'admin', 'accountant'} | OWNERS                                   # C
 AUDIT = {'admin', 'manager'} | OWNERS                                        # settings.audit
 OVERSIGHT = {'admin', 'manager', 'collection_supervisor'} | OWNERS           # COLLECTOR_OVERSIGHT_ROLES
 EVERYONE = set(PERSONAS)
+# Constructora (default de `DEFAULT_ROLE_PERMISSIONS`): admin y dueños todo; gerente todo menos
+# `constructora.settings`; cajero sólo ver proyectos y ventas y registrar pagos.
+CSTR_VER = {'admin', 'manager', 'cashier'} | OWNERS          # projects.view, sales.view, payments.create
+CSTR_GERENTE = {'admin', 'manager'} | OWNERS                 # projects.manage, sales.create/cancel/edit_plan, ...
+CSTR_AJUSTES = OWNER_ADMIN                                   # constructora.settings
 
 EXPECTED = {
     'prestamo_aprobar': _matrix(APPROVERS, {400}),
@@ -359,6 +412,41 @@ EXPECTED = {
     'contrato_desarchivar': _matrix(LOAN_MANAGERS, {404}),
     'contrato_enviar_a_firma': _matrix(LOAN_MANAGERS, {404}),
     'certificado_crear': _matrix(BILLING, {400}),
+
+    # Constructora
+    'cstr_proyecto_leer': _matrix(CSTR_VER, {200}),
+    'cstr_edificio_leer': _matrix(CSTR_VER, {200}),
+    'cstr_tipo_unidad_leer': _matrix(CSTR_VER, {200}),
+    'cstr_unidad_leer': _matrix(CSTR_VER, {200}),
+    'cstr_proyecto_mapa_unidades': _matrix(CSTR_VER, {200}),
+    'cstr_proyecto_crear': _matrix(CSTR_GERENTE, {400}),
+    'cstr_proyecto_editar': _matrix(CSTR_GERENTE, {404}),
+    'cstr_proyecto_borrar': _matrix(CSTR_GERENTE, {404}),
+    'cstr_edificio_crear': _matrix(CSTR_GERENTE, {400}),
+    'cstr_edificio_editar': _matrix(CSTR_GERENTE, {404}),
+    'cstr_edificio_borrar': _matrix(CSTR_GERENTE, {404}),
+    'cstr_tipo_unidad_crear': _matrix(CSTR_GERENTE, {400}),
+    'cstr_tipo_unidad_editar': _matrix(CSTR_GERENTE, {404}),
+    'cstr_tipo_unidad_borrar': _matrix(CSTR_GERENTE, {404}),
+    'cstr_unidad_crear': _matrix(CSTR_GERENTE, {400}),
+    'cstr_unidad_editar': _matrix(CSTR_GERENTE, {404}),
+    'cstr_unidad_borrar': _matrix(CSTR_GERENTE, {404}),
+    'cstr_venta_leer': _matrix(CSTR_VER, {200}),
+    'cstr_venta_detalle': _matrix(CSTR_VER, {200}),
+    'cstr_plan_preview': _matrix(CSTR_GERENTE, {400}),
+    'cstr_venta_crear': _matrix(CSTR_GERENTE, {400}),
+    'cstr_venta_cancelar': _matrix(CSTR_GERENTE, {400}),
+    'cstr_venta_entregar': _matrix(CSTR_GERENTE, {400}),
+    'cstr_venta_pagos_leer': _matrix(CSTR_VER, {200}),
+    'cstr_venta_pago_crear': _matrix(CSTR_VER, {400}),
+    'cstr_pago_confirmar_deposito': _matrix(CSTR_GERENTE, {400}),
+    'cstr_pago_anular': _matrix(CSTR_GERENTE, {400}),
+    'cstr_plan_previsualizar': _matrix(CSTR_GERENTE, {400}),
+    'cstr_plan_aplicar': _matrix(CSTR_GERENTE, {400}),
+    'cstr_plan_revisiones': _matrix(CSTR_VER, {200}),
+    'cstr_tasa_hoy': _matrix(CSTR_VER, {200}),
+    'cstr_tasas_leer': _matrix(CSTR_VER, {200}),
+    'cstr_tasa_manual_crear': _matrix(CSTR_AJUSTES, {400}),
 }
 
 # Casos de alcance: ¿la respuesta incluye el objeto de otro usuario?
@@ -536,6 +624,41 @@ CODE = {
     'contrato_enviar_a_firma': 'contracts.create',
     # El certificado digital es la llave con que se firman los e-CF.
     'certificado_crear': 'billing.sign',
+
+    # Constructora (permission_codes de apps/constructora/views.py)
+    'cstr_proyecto_leer': 'constructora.projects.view',
+    'cstr_edificio_leer': 'constructora.projects.view',
+    'cstr_tipo_unidad_leer': 'constructora.projects.view',
+    'cstr_unidad_leer': 'constructora.projects.view',
+    'cstr_proyecto_mapa_unidades': 'constructora.projects.view',
+    'cstr_proyecto_crear': 'constructora.projects.manage',
+    'cstr_proyecto_editar': 'constructora.projects.manage',
+    'cstr_proyecto_borrar': 'constructora.projects.manage',
+    'cstr_edificio_crear': 'constructora.projects.manage',
+    'cstr_edificio_editar': 'constructora.projects.manage',
+    'cstr_edificio_borrar': 'constructora.projects.manage',
+    'cstr_tipo_unidad_crear': 'constructora.projects.manage',
+    'cstr_tipo_unidad_editar': 'constructora.projects.manage',
+    'cstr_tipo_unidad_borrar': 'constructora.projects.manage',
+    'cstr_unidad_crear': 'constructora.projects.manage',
+    'cstr_unidad_editar': 'constructora.projects.manage',
+    'cstr_unidad_borrar': 'constructora.projects.manage',
+    'cstr_venta_leer': 'constructora.sales.view',
+    'cstr_venta_detalle': 'constructora.sales.view',
+    'cstr_plan_preview': 'constructora.sales.create',
+    'cstr_venta_crear': 'constructora.sales.create',
+    'cstr_venta_cancelar': 'constructora.sales.cancel',
+    'cstr_venta_entregar': 'constructora.sales.create',
+    'cstr_venta_pagos_leer': 'constructora.sales.view',
+    'cstr_venta_pago_crear': 'constructora.payments.create',
+    'cstr_pago_confirmar_deposito': 'constructora.payments.confirm_deposit',
+    'cstr_pago_anular': 'constructora.payments.void',
+    'cstr_plan_previsualizar': 'constructora.sales.edit_plan',
+    'cstr_plan_aplicar': 'constructora.sales.edit_plan',
+    'cstr_plan_revisiones': 'constructora.sales.view',
+    'cstr_tasa_hoy': 'constructora.sales.view',
+    'cstr_tasas_leer': 'constructora.sales.view',
+    'cstr_tasa_manual_crear': 'constructora.settings',
 }
 
 # Respuesta que significa «denegado» cuando no es 403 (restricción por queryset).

@@ -123,6 +123,31 @@ def constructora_on(db, tenant, public_tenant):
 
 
 @pytest.fixture
+def tenant_modules(db, tenant, public_tenant):
+    """Devuelve una función que fija la lista exacta de módulos del tenant de pruebas
+    (BD y objeto de sesión, como `constructora_on`) y la restaura al terminar."""
+    original = list(tenant.modules)
+    schema_anterior = connection.schema_name
+
+    def fijar(modules):
+        connection.set_schema_to_public()
+        try:
+            tenant.modules = list(modules)
+            tenant.save(update_fields=["modules"])
+        finally:
+            connection.set_schema(schema_anterior)
+        return tenant
+
+    try:
+        yield fijar
+    finally:
+        tenant.modules = original
+        connection.set_schema_to_public()
+        tenant.save(update_fields=["modules"])
+        connection.set_schema(schema_anterior)
+
+
+@pytest.fixture
 def tenant_schema(db, tenant):
     """Activa el schema del tenant de pruebas durante el test."""
     connection.set_tenant(tenant)
