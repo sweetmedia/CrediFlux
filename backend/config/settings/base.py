@@ -60,6 +60,7 @@ SHARED_APPS = [
     'apps.communications',
     'apps.billing',
     'apps.cashbox',
+    'apps.constructora',
 
     # AI SDK
     'djangosdk',
@@ -72,6 +73,7 @@ TENANT_APPS = [
     'apps.communications',
     'apps.billing',
     'apps.cashbox',
+    'apps.constructora',
     'djangosdk',
     'apps.ai',
 ]

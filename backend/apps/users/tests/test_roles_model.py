@@ -26,6 +26,13 @@ CODIGOS_PROTOTIPO = {
     'ai.access',
 }
 CODIGOS_EXTRA = {'collections.supervise', 'cashbox.registers', 'billing.config'}
+# Módulo Constructora (plan 1): aún sin casos en la matriz de autorización (llegan en la Task 11).
+CODIGOS_CONSTRUCTORA = {
+    'constructora.projects.view', 'constructora.projects.manage', 'constructora.sales.view',
+    'constructora.sales.create', 'constructora.sales.edit_plan', 'constructora.sales.cancel',
+    'constructora.payments.create', 'constructora.payments.confirm_deposit',
+    'constructora.payments.void', 'constructora.rate.override', 'constructora.settings',
+}
 
 
 def _financiera(schema_name):
@@ -44,17 +51,17 @@ def _financiera(schema_name):
 # ---------------------------------------------------------------------------
 
 
-def test_catalogo_tiene_50_codigos_unicos():
+def test_catalogo_tiene_61_codigos_unicos():
     from apps.users.permissions_catalog import ALL_CODES, MODULES
 
     codigos = [codigo for _, _, items in MODULES for codigo, _ in items]
-    assert len(codigos) == 50
-    assert len(set(codigos)) == 50
-    assert set(codigos) == ALL_CODES == CODIGOS_PROTOTIPO | CODIGOS_EXTRA
+    assert len(codigos) == 61
+    assert len(set(codigos)) == 61
+    assert set(codigos) == ALL_CODES == CODIGOS_PROTOTIPO | CODIGOS_EXTRA | CODIGOS_CONSTRUCTORA
     assert len(CODIGOS_PROTOTIPO) == 47
     assert [clave for clave, _, _ in MODULES] == [
         'customers', 'loans', 'payments', 'collections', 'cashbox', 'contracts',
-        'billing', 'comms', 'team', 'settings', 'ai',
+        'billing', 'comms', 'team', 'settings', 'ai', 'constructora',
     ]
     # Cada código pertenece al módulo cuya clave lleva de prefijo y tiene etiqueta.
     for clave, etiqueta, items in MODULES:

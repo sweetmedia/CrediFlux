@@ -88,6 +88,19 @@ MODULES = [
     ('ai', 'Asistente IA', [
         ('ai.access', 'Acceso al asistente'),
     ]),
+    ('constructora', 'Constructora', [
+        ('constructora.projects.view', 'Ver proyectos'),
+        ('constructora.projects.manage', 'Administrar proyectos y unidades'),
+        ('constructora.sales.view', 'Ver ventas'),
+        ('constructora.sales.create', 'Crear ventas'),
+        ('constructora.sales.edit_plan', 'Reacomodar el plan'),
+        ('constructora.sales.cancel', 'Cancelar ventas'),
+        ('constructora.payments.create', 'Registrar pagos de ventas'),
+        ('constructora.payments.confirm_deposit', 'Confirmar depósitos'),
+        ('constructora.payments.void', 'Anular pagos de ventas'),
+        ('constructora.rate.override', 'Cambiar la tasa de un pago'),
+        ('constructora.settings', 'Configurar la constructora'),
+    ]),
 ]
 
 CODE_LABELS = {code: label for _, _, items in MODULES for code, label in items}
@@ -115,6 +128,8 @@ _FACTURACION = {'accountant'}                                                # C
 _SUPERVISION = {'manager', 'collection_supervisor'}                          # COLLECTOR_OVERSIGHT_ROLES
 _AUDITORIA = {'manager'}                                                     # audit/views.py
 _SOLO_ADMIN = set()                                                          # dueño/admin
+_GERENTE = {'manager'}                                                       # módulo Constructora
+_GERENTE_Y_CAJA = {'manager', 'cashier'}                                     # módulo Constructora
 
 # Código → roles (además de admin) que lo tienen por defecto.
 _ROLES_POR_CODIGO = {
@@ -168,6 +183,18 @@ _ROLES_POR_CODIGO = {
     'settings.edit': _SOLO_ADMIN,
     'settings.audit': _AUDITORIA,
     'ai.access': _TODOS,                 # caso ia_agentes_leer: chat y agentes (ai/views.py)
+    # Constructora: sin casos en la matriz hasta la Task 11.
+    'constructora.projects.view': _GERENTE_Y_CAJA,
+    'constructora.projects.manage': _GERENTE,
+    'constructora.sales.view': _GERENTE_Y_CAJA,
+    'constructora.sales.create': _GERENTE,
+    'constructora.sales.edit_plan': _GERENTE,
+    'constructora.sales.cancel': _GERENTE,
+    'constructora.payments.create': _GERENTE_Y_CAJA,
+    'constructora.payments.confirm_deposit': _GERENTE,
+    'constructora.payments.void': _GERENTE,
+    'constructora.rate.override': _GERENTE,
+    'constructora.settings': _SOLO_ADMIN,
 }
 assert set(_ROLES_POR_CODIGO) == ALL_CODES, set(_ROLES_POR_CODIGO) ^ ALL_CODES
 

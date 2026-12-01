@@ -100,6 +100,29 @@ def other_tenant(db, public_schema):
 
 
 @pytest.fixture
+def constructora_on(db, tenant, public_tenant):
+    """Enciende el módulo `constructora` en el tenant de pruebas y lo restaura al terminar.
+
+    `tenant` es de sesión, y el middleware carga el tenant del Host desde la BD en cada
+    request: por eso se guarda en la BD (schema público) y también en el objeto de sesión.
+    El rollback del test deshace la fila; el objeto en memoria se restaura a mano.
+    """
+    original = list(tenant.modules)
+    schema_anterior = connection.schema_name
+    connection.set_schema_to_public()
+    try:
+        tenant.modules = sorted({*original, "constructora"})
+        tenant.save(update_fields=["modules"])
+        connection.set_schema(schema_anterior)
+        yield tenant
+    finally:
+        tenant.modules = original
+        connection.set_schema_to_public()
+        tenant.save(update_fields=["modules"])
+        connection.set_schema(schema_anterior)
+
+
+@pytest.fixture
 def tenant_schema(db, tenant):
     """Activa el schema del tenant de pruebas durante el test."""
     connection.set_tenant(tenant)

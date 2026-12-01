@@ -61,6 +61,7 @@ urlpatterns = [
     path('api/audit/', include('apps.audit.urls')),
     path('api/billing/', include('apps.billing.urls')),
     path('api/cashbox/', include('apps.cashbox.urls')),
+    path('api/constructora/', include('apps.constructora.urls')),
     path('api/ai/', include('apps.ai.urls')),
 
     # Archivos privados: sólo por URL firmada (no se sirve MEDIA_ROOT)
