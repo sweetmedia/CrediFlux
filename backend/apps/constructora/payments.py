@@ -317,3 +317,88 @@ def confirm_deposit(payment, user) -> None:
         )
         refresh_sale_status(sale, user=user)
     payment.refresh_from_db()
+
+
+# ---------------------------------------------------------------------------
+# Anulación
+# ---------------------------------------------------------------------------
+
+
+def void_payment(payment, *, reason: str, authorizer, user) -> None:
+    """Anula el pago: revierte su reparto en el plan, saca el dinero de la caja o del banco con un
+    movimiento contrario (`outflow`, `refund`), marca el pago `anulado` y recalcula la venta.
+
+    Las asignaciones se conservan como historia; `paid_amount` de cada ítem baja en lo que el pago
+    le aplicó. Si fue efectivo exige un turno abierto. Quien llama ya validó el motivo y la
+    autorización. Mismo orden de bloqueo que `register_payment`: venta → pago → turno o cuenta.
+    """
+    reason = (reason or '').strip()
+    if not reason:
+        raise PaymentError('sin_motivo', 'Indica el motivo de la anulación.')
+    with transaction.atomic():
+        sale = _lock_sale(payment.sale)
+        locked = SalePayment.objects.select_for_update().get(pk=payment.pk)
+        if locked.status == SalePayment.Status.ANULADO:
+            raise PaymentError('ya_anulado', 'El pago ya está anulado.')
+        customer_name = sale.customer.get_full_name()
+
+        cash_movement = bank_movement = None
+        if locked.destination == SalePayment.Destination.CAJA:
+            session = find_open_session(user)
+            if session is None:
+                raise PaymentError('sin_turno', 'No hay un turno de caja abierto para devolver el efectivo.')
+            cash_movement = CashMovement.objects.create(
+                session=session, movement_type='outflow', category='refund',
+                amount=locked.amount, description=f'Anulación del pago {locked.number} de la venta {sale.number}',
+                reference=locked.number, customer_name=customer_name, recorded_by=user,
+            )
+        else:
+            account = BankAccount.objects.select_for_update().get(pk=locked.bank_account_id)
+            bank_movement = BankMovement.objects.create(
+                account=account, movement_type='outflow', category='refund',
+                amount=locked.amount, date=timezone.localdate(), reference=locked.reference,
+                description=f'Anulación del pago {locked.number} de la venta {sale.number} ({customer_name})'[:300],
+                confirmed=False, recorded_by=user, created_by=user, updated_by=user,
+            )
+
+        allocations = list(locked.allocations.select_related('item').order_by('position'))
+        for allocation in allocations:
+            item = PlanItem.objects.select_for_update().get(pk=allocation.item_id)
+            item.paid_amount = item.paid_amount - allocation.amount
+            item.status = _item_status(item)
+            item.updated_by = user
+            item.save(update_fields=['paid_amount', 'paid_amount_currency', 'status', 'updated_by', 'updated_at'])
+
+        locked.status = SalePayment.Status.ANULADO
+        locked.voided_at = timezone.now()
+        locked.voided_by = user
+        locked.void_reason = reason
+        locked.authorized_by = authorizer
+        locked.updated_by = user
+        locked.save(update_fields=[
+            'status', 'voided_at', 'voided_by', 'void_reason', 'authorized_by', 'updated_by', 'updated_at',
+        ])
+        refresh_sale_status(sale, user=user)
+        AuditLog.log(
+            tenant=_tenant(),
+            user=user,
+            action='payment_void',
+            model_name='SalePayment',
+            object_id=locked.pk,
+            object_repr=str(locked),
+            changes={'status': {'old': SalePayment.Status.COMPLETADO, 'new': locked.status}},
+            extra_data={
+                'sale': sale.number,
+                'reason': reason,
+                'authorized_by': {'id': authorizer.pk, 'name': authorizer.get_full_name()},
+                'amount': str(locked.amount.amount), 'currency': str(locked.amount.currency),
+                'converted_amount': str(locked.converted_amount.amount),
+                'destination': locked.destination,
+                'cash_movement': str(cash_movement.pk) if cash_movement else None,
+                'bank_movement': str(bank_movement.pk) if bank_movement else None,
+                'allocations': [
+                    {'item': str(a.item_id), 'amount': str(a.amount.amount)} for a in allocations
+                ],
+            },
+        )
+    payment.refresh_from_db()

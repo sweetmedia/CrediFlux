@@ -1145,54 +1145,15 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
     def _authorize_reversal(self, request, payment):
         """Valida el autorizador y su TOTP. Devuelve (autorizador, None) o (None, Response).
 
-        Orden: autorizador válido (si no, 400 en `authorizer_id` SIN contar fallo) → formato
-        del código (400 sin contar) → intento contado por autorizador (bloqueado → 429 aunque
-        el código sea bueno) → `verify_totp_once` (fallo → 400 con los intentos que quedan y
-        traza en AuditLog; acierto → se borran los fallos).
+        Delega en `authorize_with_totp` (orden y respuestas allí); un código fallido deja su
+        traza en AuditLog con `_log_void_auth_failed`.
         """
-        from apps.users.authorizers import authorizer_or_none
-        from apps.users.lockout import (
-            REVERT_AUTH_FAIL_LIMIT, REVERT_AUTH_LOCK_MESSAGE, authorizer_locked,
-            count_authorizer_attempt, reset_authorizer,
+        from apps.users.totp_authorization import authorize_with_totp
+
+        return authorize_with_totp(
+            request,
+            lambda authorizer, attempts: self._log_void_auth_failed(request, payment, authorizer, attempts),
         )
-        from apps.users.totp import verify_totp_once
-
-        authorizer = authorizer_or_none(request, request.data.get('authorizer_id'))
-        if authorizer is None:
-            return None, Response(
-                {'authorizer_id': [
-                    'Elige un autorizador válido: el dueño o un administrador con 2FA activa.'
-                ]},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        # Bloqueado → 429 siempre, aun con un código mal escrito (que no cuenta fallo).
-        if authorizer_locked(authorizer):
-            return None, Response(
-                {'detail': REVERT_AUTH_LOCK_MESSAGE}, status=status.HTTP_429_TOO_MANY_REQUESTS,
-            )
-
-        code = str(request.data.get('code') or '').strip()
-        if not re.fullmatch(r'[0-9]{6}', code):
-            return None, Response(
-                {'code': ['Ingresa el código de 6 dígitos del autorizador.']},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        attempts = count_authorizer_attempt(authorizer)
-        if attempts > REVERT_AUTH_FAIL_LIMIT:
-            return None, Response(
-                {'detail': REVERT_AUTH_LOCK_MESSAGE}, status=status.HTTP_429_TOO_MANY_REQUESTS,
-            )
-        if not verify_totp_once(authorizer, code):
-            self._log_void_auth_failed(request, payment, authorizer, attempts)
-            quedan = REVERT_AUTH_FAIL_LIMIT - attempts
-            return None, Response(
-                {'code': [f'Código incorrecto. Quedan {quedan} intentos.']},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        reset_authorizer(authorizer)
-        return authorizer, None
 
     @staticmethod
     def _reverse_status_error(payment):

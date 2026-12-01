@@ -16,6 +16,7 @@ from rest_framework.views import APIView
 from apps.audit.models import AuditLog
 from apps.core.permissions import ModuleEnabled
 from apps.users.authz import ViewPermissionRequired
+from apps.users.totp_authorization import authorize_with_totp
 
 from .models import (
     Building,
@@ -28,7 +29,7 @@ from .models import (
     Unit,
     UnitType,
 )
-from .payments import PaymentError, register_payment
+from .payments import PaymentError, register_payment, void_payment
 from .payments import confirm_deposit as confirm_payment_deposit
 from .rates import PAIR, rate_for
 from .sales import SaleError, _tenant, cancel_sale, create_sale, initial_for, mark_delivered
@@ -54,6 +55,7 @@ SALES_CREATE = 'constructora.sales.create'
 SALES_CANCEL = 'constructora.sales.cancel'
 PAYMENTS_CREATE = 'constructora.payments.create'
 PAYMENTS_CONFIRM_DEPOSIT = 'constructora.payments.confirm_deposit'
+PAYMENTS_VOID = 'constructora.payments.void'
 SETTINGS = 'constructora.settings'
 
 VIEW = 'constructora.projects.view'
@@ -302,7 +304,7 @@ class SalePaymentViewSet(viewsets.GenericViewSet):
     """Acciones sobre un pago de venta. El listado vive en `sales/{id}/payments/`."""
 
     permission_classes = PERMISSION_CLASSES
-    permission_codes = {'confirm_deposit': PAYMENTS_CONFIRM_DEPOSIT}
+    permission_codes = {'confirm_deposit': PAYMENTS_CONFIRM_DEPOSIT, 'void': PAYMENTS_VOID}
     queryset = SalePayment.objects.select_related('sale')
     serializer_class = SalePaymentSerializer
 
@@ -311,6 +313,57 @@ class SalePaymentViewSet(viewsets.GenericViewSet):
         payment = self.get_object()
         try:
             confirm_payment_deposit(payment, request.user)
+        except PaymentError as exc:
+            return _payment_error(exc)
+        payment = SalePayment.objects.prefetch_related(
+            Prefetch('allocations', queryset=PaymentAllocation.objects.select_related('item')),
+        ).get(pk=payment.pk)
+        return Response(SalePaymentSerializer(payment).data)
+
+    def _log_void_auth_failed(self, request, payment, authorizer, attempts):
+        """Traza de un código de autorización fallido (nunca el código)."""
+        from apps.audit.middleware import get_client_ip, get_user_agent
+
+        AuditLog.log(
+            tenant=request.tenant,
+            user=request.user,
+            action='payment_void_auth_failed',
+            model_name='SalePayment',
+            object_id=payment.pk,
+            object_repr=str(payment),
+            ip_address=get_client_ip(request),
+            user_agent=get_user_agent(request),
+            extra_data={
+                'authorizer_id': authorizer.id,
+                'authorizer_name': authorizer.get_full_name(),
+                'attempts': attempts,
+                'payment_number': payment.number,
+            },
+        )
+
+    @action(detail=True, methods=['post'])
+    def void(self, request, pk=None):
+        """Anula el pago. Exige `payments.void`, `reason` y la autorización de un dueño o
+        administrador con 2FA (`authorizer_id` + `code`, su TOTP), aunque quien anula sea admin.
+
+        Orden: permiso → el pago existe → motivo → no está anulado → TOTP → anulación. Un TOTP
+        fallido no cambia nada del pago.
+        """
+        payment = self.get_object()
+        reason = str(request.data.get('reason') or '').strip()
+        if not reason:
+            return Response({'reason': ['Indica el motivo de la anulación.']}, status=status.HTTP_400_BAD_REQUEST)
+        if payment.status == SalePayment.Status.ANULADO:
+            return _payment_error(PaymentError('ya_anulado', 'El pago ya está anulado.'))
+
+        authorizer, error = authorize_with_totp(
+            request,
+            lambda authorizer, attempts: self._log_void_auth_failed(request, payment, authorizer, attempts),
+        )
+        if error is not None:
+            return error
+        try:
+            void_payment(payment, reason=reason, authorizer=authorizer, user=request.user)
         except PaymentError as exc:
             return _payment_error(exc)
         payment = SalePayment.objects.prefetch_related(
