@@ -28,7 +28,7 @@ def test_modulo_apagado_da_404(auth_client):
 def test_modulo_encendido_responde(auth_client, constructora_on):
     response = auth_client.get('/api/constructora/projects/')
     assert response.status_code == 200
-    assert response.json() == []
+    assert response.json()['results'] == []
 
 
 def test_fixture_restaura_los_modulos(tenant, auth_client):
