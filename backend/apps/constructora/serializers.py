@@ -363,18 +363,18 @@ class SaleSerializer(serializers.ModelSerializer):
 class PaymentAllocationSerializer(serializers.ModelSerializer):
     item_kind = serializers.CharField(source='item.kind', read_only=True)
     item_order = serializers.IntegerField(source='item.order', read_only=True)
-    amount = MoneyAmountField(max_digits=14, decimal_places=2)
+    amount = MoneyAmountField(max_digits=14, decimal_places=2, read_only=True)
 
     class Meta:
         model = PaymentAllocation
-        fields = ['item', 'item_kind', 'item_order', 'amount']
+        fields = ['position', 'item', 'item_kind', 'item_order', 'amount']
         read_only_fields = fields
 
 
 class SalePaymentSerializer(serializers.ModelSerializer):
-    amount = MoneyAmountField(max_digits=14, decimal_places=2)
+    amount = MoneyAmountField(max_digits=14, decimal_places=2, read_only=True)
     currency = serializers.CharField(source='amount_currency', read_only=True)
-    converted_amount = MoneyAmountField(max_digits=14, decimal_places=2)
+    converted_amount = MoneyAmountField(max_digits=14, decimal_places=2, read_only=True)
     converted_currency = serializers.CharField(source='converted_amount_currency', read_only=True)
     allocations = PaymentAllocationSerializer(many=True, read_only=True)
 

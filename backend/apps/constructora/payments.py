@@ -23,6 +23,7 @@ from .sales import _lock_sale, _money, _tenant, next_number, refresh_sale_status
 RATE_OVERRIDE = 'constructora.rate.override'
 RATE_PLACES = Decimal('0.0001')
 ZERO = Decimal('0')
+CASH_CURRENCY = 'DOP'
 
 PAYABLE = (Sale.Status.SEPARADA, Sale.Status.ACTIVA, Sale.Status.INICIAL_SALDADO)
 
@@ -59,6 +60,7 @@ def allocate(payment, items) -> list[PaymentAllocation]:
     remaining = payment.converted_amount.amount
     user = payment.created_by
     allocations = []
+    position = 0
     for item in items:
         if remaining <= 0:
             break
@@ -72,8 +74,10 @@ def allocate(payment, items) -> list[PaymentAllocation]:
         item.status = _item_status(item)
         item.updated_by = user
         item.save(update_fields=['paid_amount', 'paid_amount_currency', 'status', 'updated_by', 'updated_at'])
+        position += 1
         allocations.append(PaymentAllocation.objects.create(
-            payment=payment, item=item, amount=Money(part, currency), created_by=user, updated_by=user,
+            payment=payment, item=item, position=position, amount=Money(part, currency),
+            created_by=user, updated_by=user,
         ))
         remaining -= part
     if remaining > 0:
@@ -123,6 +127,13 @@ def _validate_input(amount, date, method, destination):
         raise PaymentError('metodo_invalido', 'Método de pago no válido.')
     if destination not in SalePayment.Destination.values:
         raise PaymentError('destino_invalido', 'El destino del pago debe ser caja o banco.')
+    if destination == SalePayment.Destination.CAJA and currency != CASH_CURRENCY:
+        # El cuadre del turno suma montos sin mirar la moneda: la caja sólo recibe pesos.
+        raise PaymentError(
+            'efectivo_moneda',
+            'Por ahora la caja sólo recibe efectivo en RD$. '
+            'Registra los US$ como depósito a una cuenta de banco en US$.',
+        )
 
 
 def _resolve_rate(*, currency, project_currency, date, rate, user):

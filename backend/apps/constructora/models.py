@@ -336,12 +336,15 @@ class PaymentAllocation(UUIDModel, AuditModel):
 
     payment = models.ForeignKey(SalePayment, on_delete=models.PROTECT, related_name='allocations')
     item = models.ForeignKey(PlanItem, on_delete=models.PROTECT, related_name='allocations')
+    position = models.PositiveIntegerField(help_text='Orden de aplicación dentro del pago (desde 1)')
     amount = MoneyField(max_digits=14, decimal_places=2, default_currency='USD')
 
     class Meta:
         db_table = 'constructora_payment_allocations'
-        ordering = ['payment', 'created_at']
+        # `payment_id` (no `payment`) para no arrastrar el orden de SalePayment.
+        ordering = ['payment_id', 'position']
         constraints = [
+            models.UniqueConstraint(fields=['payment', 'position'], name='constructora_asignacion_posicion_unica'),
             models.CheckConstraint(check=Q(amount__gt=0), name='constructora_asignacion_monto_positivo'),
         ]
 

@@ -1,4 +1,9 @@
-"""Pagos de ventas: conversión, reparto en el plan, caja o banco, confirmación del depósito."""
+"""Pagos de ventas: conversión, reparto en el plan, caja o banco, confirmación del depósito.
+
+La caja sólo recibe efectivo en RD$ (su cuadre suma montos sin mirar la moneda): los pagos en
+US$ de estos tests van a una cuenta de banco en US$, y los de caja son en RD$, a un proyecto
+en RD$ (`venta_rd`) o convertidos con la tasa de venta a un proyecto en US$ (`venta`).
+"""
 import threading
 from datetime import date, timedelta
 from decimal import Decimal as D
@@ -61,7 +66,14 @@ def _nueva_venta(user, currency='USD'):
 
 @pytest.fixture
 def venta(constructora_on, tenant_schema, admin_user):
+    """Venta del caso canónico en un proyecto en US$."""
     return _nueva_venta(admin_user)
+
+
+@pytest.fixture
+def venta_rd(constructora_on, tenant_schema, admin_user):
+    """El mismo plan en un proyecto en RD$: el efectivo en pesos se aplica sin conversión."""
+    return _nueva_venta(admin_user, currency='DOP')
 
 
 @pytest.fixture
@@ -95,11 +107,25 @@ def cajero_client(tenant_schema, user_factory):
 
 
 def _pagar(client, venta, **datos):
+    """Por defecto, efectivo en RD$ a la caja."""
     cuerpo = {
-        'amount': '1000.00', 'currency': 'USD', 'method': 'cash', 'destination': 'caja',
+        'amount': '1000.00', 'currency': 'DOP', 'method': 'cash', 'destination': 'caja',
         'date': _hoy().isoformat(), **datos,
     }
     return client.post(f'{BASE}/sales/{venta.pk}/payments/', cuerpo, format='json')
+
+
+def _banco(cuenta, **extra):
+    """Transferencia en US$ a la cuenta dada."""
+    return {
+        'currency': 'USD', 'method': 'transfer', 'destination': 'banco',
+        'bank_account': str(cuenta.pk), **extra,
+    }
+
+
+def _usd_en_pesos(usd):
+    """Pesos que, a la tasa de venta 61.1019, convierten exacto a `usd` dólares."""
+    return f"{(D(usd) * D('61.1019')).quantize(D('0.01'))}"
 
 
 def _item(venta, order):
@@ -123,18 +149,18 @@ def _cuotas(venta):
 # ---------------------------------------------------------------------------
 
 
-def test_pago_de_la_separacion_en_efectivo_activa_la_venta(auth_client, venta, turno):
-    r = _pagar(auth_client, venta)
+def test_pago_de_la_separacion_en_efectivo_activa_la_venta(auth_client, venta, turno, tasa_bcrd):
+    r = _pagar(auth_client, venta, amount=_usd_en_pesos('1000'))  # 61,101.90 RD$
     assert r.status_code == 201, r.json()
     data = r.json()
     assert data['number'] == f'PV-{_hoy().year}-000001'
     assert data['status'] == 'completado'
-    assert (data['amount'], data['currency']) == ('1000.00', 'USD')
+    assert (data['amount'], data['currency']) == ('61101.90', 'DOP')
     assert (data['converted_amount'], data['converted_currency']) == ('1000.00', 'USD')
-    assert (data['rate'], data['rate_source'], data['rate_edited']) == ('1.0000', 'none', False)
+    assert (data['rate'], data['rate_source'], data['rate_edited']) == ('61.1019', 'bcrd', False)
     sep = _item(venta, 1)
     assert data['allocations'] == [
-        {'item': str(sep.pk), 'item_kind': 'separacion', 'item_order': 1, 'amount': '1000.00'},
+        {'position': 1, 'item': str(sep.pk), 'item_kind': 'separacion', 'item_order': 1, 'amount': '1000.00'},
     ]
 
     assert (sep.paid_amount, sep.status) == (Money(D('1000'), 'USD'), 'pagado')
@@ -145,7 +171,7 @@ def test_pago_de_la_separacion_en_efectivo_activa_la_venta(auth_client, venta, t
     mov = CashMovement.objects.get()
     assert pago.cash_movement == mov and pago.bank_movement is None
     assert (mov.session, mov.movement_type, mov.category) == (turno, 'inflow', 'sale_payment')
-    assert mov.amount == Money(D('1000.00'), 'USD')
+    assert mov.amount == Money(D('61101.90'), 'DOP')  # en la moneda recibida
     assert mov.reference == pago.number
     assert mov.customer_name == venta.customer.get_full_name()
     assert mov.recorded_by == auth_client.user
@@ -155,11 +181,33 @@ def test_pago_de_la_separacion_en_efectivo_activa_la_venta(auth_client, venta, t
     assert log.changes['status'] == {'old': 'separada', 'new': 'activa'}
 
 
-def test_deposito_no_activa_hasta_confirmar(auth_client, venta, cuenta_usd, turno):
-    r = _pagar(
-        auth_client, venta, method='transfer', destination='banco',
-        bank_account=str(cuenta_usd.pk), reference='TRF-001',
-    )
+def test_efectivo_en_pesos_a_proyecto_en_pesos_no_convierte(auth_client, venta_rd, turno):
+    r = _pagar(auth_client, venta_rd)
+    assert r.status_code == 201, r.json()
+    assert (r.json()['rate'], r.json()['rate_source'], r.json()['converted_amount']) == ('1.0000', 'none', '1000.00')
+    assert CashMovement.objects.get().amount == Money(D('1000.00'), 'DOP')
+    assert _estado(venta_rd) == 'activa'
+
+
+def test_efectivo_en_dolares_da_400_y_no_crea_nada(auth_client, venta, venta_rd, turno, tasa_bcrd):
+    for destino in (venta, venta_rd):  # a un proyecto en US$ y a uno en RD$
+        r = _pagar(auth_client, destino, currency='USD')
+        assert r.status_code == 400
+        assert r.json()['code'] == 'efectivo_moneda'
+        assert r.json()['detail'] == (
+            'Por ahora la caja sólo recibe efectivo en RD$. '
+            'Registra los US$ como depósito a una cuenta de banco en US$.'
+        )
+    assert not SalePayment.objects.exists()
+    assert not PaymentAllocation.objects.exists()
+    assert not CashMovement.objects.exists()
+    assert not SaleSequence.objects.filter(kind='pago').exists()
+    assert _item(venta, 1).paid_amount == Money(D('0'), 'USD')
+    assert _estado(venta) == 'separada'
+
+
+def test_deposito_no_activa_hasta_confirmar(auth_client, venta, cuenta_usd, turno, tasa_bcrd):
+    r = _pagar(auth_client, venta, **_banco(cuenta_usd, reference='TRF-001'))
     assert r.status_code == 201, r.json()
     pago = SalePayment.objects.get(pk=r.json()['id'])
     assert _item(venta, 1).status == 'pagado'
@@ -189,13 +237,13 @@ def test_deposito_no_activa_hasta_confirmar(auth_client, venta, cuenta_usd, turn
     # Confirmar dos veces, o confirmar un pago de caja, no procede.
     r = auth_client.post(url, format='json')
     assert r.status_code == 400 and r.json()['code'] == 'ya_confirmado'
-    en_caja = _pagar(auth_client, venta, amount='100.00').json()['id']
+    en_caja = _pagar(auth_client, venta, amount=_usd_en_pesos('100')).json()['id']
     r = auth_client.post(f'{BASE}/payments/{en_caja}/confirm-deposit/', format='json')
     assert r.status_code == 400 and r.json()['code'] == 'no_es_deposito'
 
 
 def test_deposito_anulado_no_se_confirma(auth_client, venta, cuenta_usd):
-    r = _pagar(auth_client, venta, method='deposit', destination='banco', bank_account=str(cuenta_usd.pk))
+    r = _pagar(auth_client, venta, **_banco(cuenta_usd, method='deposit'))
     pago = SalePayment.objects.get(pk=r.json()['id'])
     SalePayment.objects.filter(pk=pago.pk).update(status='anulado')  # la anulación llega en la Task 9
     r = auth_client.post(f'{BASE}/payments/{pago.pk}/confirm-deposit/', format='json')
@@ -203,10 +251,10 @@ def test_deposito_anulado_no_se_confirma(auth_client, venta, cuenta_usd):
     assert BankMovement.objects.get().confirmed is False
 
 
-def test_separacion_pagada_con_caja_y_deposito_espera_la_confirmacion(auth_client, venta, turno, cuenta_usd):
-    _pagar(auth_client, venta, amount='400.00')
-    r = _pagar(auth_client, venta, amount='600.00', method='transfer', destination='banco',
-               bank_account=str(cuenta_usd.pk))
+def test_separacion_pagada_con_caja_y_deposito_espera_la_confirmacion(auth_client, venta, turno, cuenta_usd,
+                                                                      tasa_bcrd):
+    _pagar(auth_client, venta, amount=_usd_en_pesos('400'))
+    r = _pagar(auth_client, venta, **_banco(cuenta_usd, amount='600.00'))
     assert _item(venta, 1).status == 'pagado'
     assert _estado(venta) == 'separada'
     auth_client.post(f"{BASE}/payments/{r.json()['id']}/confirm-deposit/", format='json')
@@ -219,7 +267,8 @@ def test_separacion_pagada_con_caja_y_deposito_espera_la_confirmacion(auth_clien
 
 
 def test_pago_en_pesos_a_proyecto_en_dolares(auth_client, venta, turno, tasa_bcrd):
-    assert _pagar(auth_client, venta, amount='3000.00').status_code == 201  # separación y firma
+    # Separación y firma: 3,000.00 US$ pagados en pesos.
+    assert _pagar(auth_client, venta, amount=_usd_en_pesos('3000')).status_code == 201
     r = _pagar(auth_client, venta, amount='31000.00', currency='DOP')
     assert r.status_code == 201, r.json()
     data = r.json()
@@ -236,88 +285,92 @@ def test_pago_en_pesos_a_proyecto_en_dolares(auth_client, venta, turno, tasa_bcr
     assert mov.amount == Money(D('31000.00'), 'DOP')
 
 
-def test_pago_en_dolares_a_proyecto_en_pesos_usa_la_compra(auth_client, constructora_on, admin_user, turno,
-                                                         tasa_bcrd):
-    venta = _nueva_venta(admin_user, currency='DOP')
-    r = _pagar(auth_client, venta, amount='10.00', currency='USD')
+def test_pago_en_dolares_a_proyecto_en_pesos_usa_la_compra(auth_client, venta_rd, tasa_bcrd):
+    cuenta = BankAccount.objects.create(bank_name='BHD', name='US$', number_last4='5555', currency='USD')
+    r = _pagar(auth_client, venta_rd, **_banco(cuenta, amount='10.00'))
     assert r.status_code == 201, r.json()
     assert (r.json()['converted_amount'], r.json()['rate']) == ('606.46', '60.6460')
-    assert _item(venta, 1).paid_amount == Money(D('606.46'), 'DOP')
+    assert _item(venta_rd, 1).paid_amount == Money(D('606.46'), 'DOP')
+    assert BankMovement.objects.get().amount == Money(D('10.00'), 'USD')
 
 
-def test_pago_parcial_y_luego_completa(auth_client, venta, turno):
-    r = _pagar(auth_client, venta, amount='400.00')
+def test_pago_parcial_y_luego_completa(auth_client, venta_rd, turno):
+    r = _pagar(auth_client, venta_rd, amount='400.00')
     assert r.status_code == 201, r.json()
-    sep = _item(venta, 1)
-    assert (sep.paid_amount, sep.status) == (Money(D('400'), 'USD'), 'parcial')
-    assert _estado(venta) == 'separada'
+    sep = _item(venta_rd, 1)
+    assert (sep.paid_amount, sep.status) == (Money(D('400'), 'DOP'), 'parcial')
+    assert _estado(venta_rd) == 'separada'
 
-    r = _pagar(auth_client, venta, amount='600.00')
+    r = _pagar(auth_client, venta_rd, amount='600.00')
     assert r.status_code == 201, r.json()
     assert [a['amount'] for a in r.json()['allocations']] == ['600.00']
     sep.refresh_from_db()
-    assert (sep.paid_amount, sep.status) == (Money(D('1000'), 'USD'), 'pagado')
-    assert _item(venta, 2).status == 'pendiente'
-    assert _estado(venta) == 'activa'
+    assert (sep.paid_amount, sep.status) == (Money(D('1000'), 'DOP'), 'pagado')
+    assert _item(venta_rd, 2).status == 'pendiente'
+    assert _estado(venta_rd) == 'activa'
     assert r.json()['number'] == f'PV-{_hoy().year}-000002'
 
 
-def test_sobrepago_pasa_al_siguiente(auth_client, venta, turno):
-    _pagar(auth_client, venta, amount='3000.00')
-    r = _pagar(auth_client, venta, amount='1100.00')
+def test_sobrepago_pasa_al_siguiente(auth_client, venta, cuenta_usd):
+    _pagar(auth_client, venta, **_banco(cuenta_usd, amount='3000.00'))
+    r = _pagar(auth_client, venta, **_banco(cuenta_usd, amount='1100.00'))
     assert r.status_code == 201, r.json()
     c1, c2, c3 = _cuotas(venta)[:3]
-    assert [a['item'] for a in r.json()['allocations']] == [str(c1.pk), str(c2.pk), str(c3.pk)]
-    assert [a['amount'] for a in r.json()['allocations']] == ['511.84', '511.84', '76.32']
+    assert [(a['position'], a['item'], a['amount']) for a in r.json()['allocations']] == [
+        (1, str(c1.pk), '511.84'), (2, str(c2.pk), '511.84'), (3, str(c3.pk), '76.32'),
+    ]
+    c1, c2, c3 = _cuotas(venta)[:3]
     assert [(c.paid_amount.amount, c.status) for c in (c1, c2, c3)] == [
         (D('511.84'), 'pagado'), (D('511.84'), 'pagado'), (D('76.32'), 'parcial'),
     ]
     assert {c.amount.amount for c in (c1, c2, c3)} == {D('511.84')}  # montos del plan intactos
     assert sum(i.amount.amount for i in PlanItem.objects.filter(sale=venta).exclude(kind='entrega')) == D('33473.50')
     assert Sale.objects.get(pk=venta.pk).paid_total == D('4100.00')
+    pago = SalePayment.objects.get(pk=r.json()['id'])
+    assert [a.position for a in pago.allocations.all()] == [1, 2, 3]
 
 
-def test_adelantar_un_adicional_por_seleccion(auth_client, venta, turno):
-    adicional = _item(venta, 3)
+def test_adelantar_un_adicional_por_seleccion(auth_client, venta_rd, turno):
+    adicional = _item(venta_rd, 3)
     assert adicional.kind == 'adicional'
-    r = _pagar(auth_client, venta, amount='1000.00', item_ids=[str(adicional.pk)])
+    r = _pagar(auth_client, venta_rd, amount='1000.00', item_ids=[str(adicional.pk)])
     assert r.status_code == 201, r.json()
     adicional.refresh_from_db()
-    assert (adicional.paid_amount, adicional.status) == (Money(D('1000'), 'USD'), 'parcial')
-    assert _item(venta, 1).status == 'pendiente'  # la separación sigue pendiente
-    assert _estado(venta) == 'separada'
+    assert (adicional.paid_amount, adicional.status) == (Money(D('1000'), 'DOP'), 'parcial')
+    assert _item(venta_rd, 1).status == 'pendiente'  # la separación sigue pendiente
+    assert _estado(venta_rd) == 'separada'
 
     # Lo que sobra del elegido va al resto en orden de fecha: separación y firma.
-    r = _pagar(auth_client, venta, amount='6000.00', item_ids=[str(adicional.pk)])
+    r = _pagar(auth_client, venta_rd, amount='6000.00', item_ids=[str(adicional.pk)])
     assert r.status_code == 201, r.json()
-    assert [(a['item_order'], a['amount']) for a in r.json()['allocations']] == [
-        (3, '4000.00'), (1, '1000.00'), (2, '1000.00'),
+    assert [(a['position'], a['item_order'], a['amount']) for a in r.json()['allocations']] == [
+        (1, 3, '4000.00'), (2, 1, '1000.00'), (3, 2, '1000.00'),
     ]
-    assert _item(venta, 3).status == 'pagado'
-    assert _item(venta, 2).status == 'parcial'
-    assert _estado(venta) == 'activa'
+    assert _item(venta_rd, 3).status == 'pagado'
+    assert _item(venta_rd, 2).status == 'parcial'
+    assert _estado(venta_rd) == 'activa'
 
 
-def test_item_ids_que_no_son_cobrables_de_la_venta_dan_400(auth_client, venta, turno, admin_user):
-    otra = _nueva_venta(admin_user)
-    _pagar(auth_client, venta, amount='1000.00')  # separación pagada
-    for item in (_item(venta, 45), _item(otra, 2), _item(venta, 1)):  # entrega, ajeno, ya pagado
-        r = _pagar(auth_client, venta, amount='10.00', item_ids=[str(item.pk)])
+def test_item_ids_que_no_son_cobrables_de_la_venta_dan_400(auth_client, venta_rd, turno, admin_user):
+    otra = _nueva_venta(admin_user, currency='DOP')
+    _pagar(auth_client, venta_rd, amount='1000.00')  # separación pagada
+    for item in (_item(venta_rd, 45), _item(otra, 2), _item(venta_rd, 1)):  # entrega, ajeno, ya pagado
+        r = _pagar(auth_client, venta_rd, amount='10.00', item_ids=[str(item.pk)])
         assert r.status_code == 400, item.kind
         assert r.json()['code'] == 'items_invalidos'
     assert SalePayment.objects.count() == 1
 
 
-def test_item_de_entrega_nunca_recibe_dinero(auth_client, venta, turno):
-    entrega = _item(venta, 45)
+def test_item_de_entrega_nunca_recibe_dinero(auth_client, venta_rd, turno):
+    entrega = _item(venta_rd, 45)
     assert entrega.kind == 'entrega'
-    r = _pagar(auth_client, venta, amount='100.00', item_ids=[str(entrega.pk)])
+    r = _pagar(auth_client, venta_rd, amount='100.00', item_ids=[str(entrega.pk)])
     assert r.status_code == 400 and r.json()['code'] == 'items_invalidos'
 
-    r = _pagar(auth_client, venta, amount='33473.50')
+    r = _pagar(auth_client, venta_rd, amount='33473.50')
     assert r.status_code == 201, r.json()
     entrega.refresh_from_db()
-    assert (entrega.paid_amount, entrega.status) == (Money(D('0'), 'USD'), 'pendiente')
+    assert (entrega.paid_amount, entrega.status) == (Money(D('0'), 'DOP'), 'pendiente')
     assert not PaymentAllocation.objects.filter(item=entrega).exists()
     assert len(r.json()['allocations']) == 44
 
@@ -327,38 +380,40 @@ def test_item_de_entrega_nunca_recibe_dinero(auth_client, venta, turno):
 # ---------------------------------------------------------------------------
 
 
-def test_pago_mayor_que_lo_pendiente_da_400(auth_client, venta, turno, tasa_bcrd):
-    r = _pagar(auth_client, venta, amount='33473.51')
+def test_pago_mayor_que_lo_pendiente_da_400(auth_client, venta, turno, tasa_bcrd, cuenta_usd):
+    r = _pagar(auth_client, venta, **_banco(cuenta_usd, amount='33473.51'))
     assert r.status_code == 400
     assert r.json()['code'] == 'excede'
-    assert '33,473.50' in r.json()['detail'] and 'USD' in r.json()['detail']
+    assert 'USD 33,473.50' in r.json()['detail']
 
     # En otra moneda, el máximo también se dice en la moneda del proyecto.
-    _pagar(auth_client, venta, amount='33000.00')
+    _pagar(auth_client, venta, **_banco(cuenta_usd, amount='33000.00'))
     r = _pagar(auth_client, venta, amount='31000.00', currency='DOP')  # 507.35 > 473.50
     assert r.status_code == 400 and r.json()['code'] == 'excede'
     assert 'USD 473.50' in r.json()['detail']
 
     assert SalePayment.objects.count() == 1
-    assert CashMovement.objects.count() == 1
+    assert BankMovement.objects.count() == 1
+    assert not CashMovement.objects.exists()
     assert SaleSequence.objects.get(kind='pago').last == 1  # el número no se consume
 
 
-def test_efectivo_sin_turno_da_400_y_no_crea_pago(auth_client, venta):
-    r = _pagar(auth_client, venta)
+def test_efectivo_sin_turno_da_400_y_no_crea_pago(auth_client, venta_rd):
+    r = _pagar(auth_client, venta_rd)
     assert r.status_code == 400
     assert r.json()['code'] == 'sin_turno'
     assert 'turno' in r.json()['detail'].lower()
     assert not SalePayment.objects.exists()
     assert not PaymentAllocation.objects.exists()
     assert not CashMovement.objects.exists()
-    assert _item(venta, 1).paid_amount == Money(D('0'), 'USD')
+    assert _item(venta_rd, 1).paid_amount == Money(D('0'), 'DOP')
     assert not SaleSequence.objects.filter(kind='pago').exists()
 
 
-def test_caja_exige_metodo_efectivo(auth_client, venta, turno):
-    r = _pagar(auth_client, venta, method='transfer')
+def test_caja_exige_metodo_efectivo(auth_client, venta_rd, turno):
+    r = _pagar(auth_client, venta_rd, method='transfer')
     assert r.status_code == 400
+    assert r.json()['code'] == 'metodo_invalido'
     assert not SalePayment.objects.exists()
 
 
@@ -408,10 +463,10 @@ def test_tasa_editada_con_permiso_queda_en_auditoria(auth_client, venta, turno, 
     assert log.extra_data['rate_edited'] is True
 
 
-def test_saldar_todo_pasa_a_inicial_saldado(auth_client, venta, turno):
-    r = _pagar(auth_client, venta, amount='33473.50')
+def test_saldar_todo_pasa_a_inicial_saldado(auth_client, venta_rd, turno):
+    r = _pagar(auth_client, venta_rd, amount='33473.50')
     assert r.status_code == 201, r.json()
-    venta = Sale.objects.get(pk=venta.pk)
+    venta = Sale.objects.get(pk=venta_rd.pk)
     assert venta.status == 'inicial_saldado'
     assert venta.pending_total == D('0') and venta.paid_total == D('33473.50')
     assert _estado_unidad(venta) == 'vendida'
@@ -421,28 +476,31 @@ def test_saldar_todo_pasa_a_inicial_saldado(auth_client, venta, turno):
     assert r.status_code == 400 and r.json()['code'] == 'venta_cerrada'
 
 
-def test_pago_a_venta_cancelada_da_400(auth_client, venta, turno, admin_user):
-    cancel_sale(venta, reason='El cliente desistió', user=admin_user)
-    r = _pagar(auth_client, venta)
+def test_pago_a_venta_cancelada_da_400(auth_client, venta_rd, turno, admin_user):
+    cancel_sale(venta_rd, reason='El cliente desistió', user=admin_user)
+    r = _pagar(auth_client, venta_rd)
     assert r.status_code == 400
     assert r.json()['code'] == 'venta_cerrada'
     assert not SalePayment.objects.exists()
 
 
 def test_banco_exige_cuenta_activa(auth_client, venta, cuenta_usd):
-    banco = {'method': 'transfer', 'destination': 'banco'}
-    r = _pagar(auth_client, venta, **banco)
-    assert r.status_code == 400  # sin cuenta
+    sin_cuenta = _banco(cuenta_usd)
+    del sin_cuenta['bank_account']
+    r = _pagar(auth_client, venta, **sin_cuenta)
+    assert r.status_code == 400 and r.json()['code'] == 'cuenta_invalida'
 
     cuenta_usd.is_active = False
     cuenta_usd.save()
-    r = _pagar(auth_client, venta, bank_account=str(cuenta_usd.pk), **banco)
+    r = _pagar(auth_client, venta, **_banco(cuenta_usd))
     assert r.status_code == 400
+    assert r.json()['code'] == 'cuenta_invalida'
     assert 'activa' in r.json()['detail']
 
     en_pesos = BankAccount.objects.create(bank_name='BHD', name='Pesos', number_last4='9876', currency='DOP')
-    r = _pagar(auth_client, venta, bank_account=str(en_pesos.pk), **banco)
+    r = _pagar(auth_client, venta, **_banco(en_pesos))
     assert r.status_code == 400
+    assert r.json()['code'] == 'cuenta_invalida'
     assert 'moneda' in r.json()['detail']
 
     assert not SalePayment.objects.exists()
@@ -451,22 +509,24 @@ def test_banco_exige_cuenta_activa(auth_client, venta, cuenta_usd):
 
 @pytest.mark.parametrize('cambios', [
     {'amount': '0'}, {'amount': '0.00'}, {'amount': '-5.00'}, {'amount': '10.001'},
-    {'currency': 'EUR'}, {'date': (date.today() + timedelta(days=2)).isoformat()},
-    {'method': 'bitcoin'}, {'destination': 'otro'},
+    {'currency': 'EUR'}, {'date': 'futura'}, {'method': 'bitcoin'}, {'destination': 'otro'},
 ])
-def test_monto_cero_o_negativo_da_400(auth_client, venta, turno, cambios):
-    r = _pagar(auth_client, venta, **cambios)
+def test_monto_cero_o_negativo_da_400(auth_client, venta_rd, turno, cambios):
+    if cambios.get('date') == 'futura':
+        cambios = {'date': (timezone.localdate() + timedelta(days=1)).isoformat()}
+    r = _pagar(auth_client, venta_rd, **cambios)
     assert r.status_code == 400, cambios
     assert not SalePayment.objects.exists()
 
 
-def test_register_payment_rechaza_monto_no_positivo(venta, admin_user, turno):
+def test_register_payment_rechaza_monto_no_positivo(venta_rd, admin_user, turno):
     for monto in (D('0'), D('-1')):
-        with pytest.raises(PaymentError):
+        with pytest.raises(PaymentError) as error:
             register_payment(
-                sale=venta, amount=Money(monto, 'USD'), date=_hoy(), method='cash', destination='caja',
+                sale=venta_rd, amount=Money(monto, 'DOP'), date=_hoy(), method='cash', destination='caja',
                 bank_account=None, reference='', rate=None, item_ids=None, user=admin_user,
             )
+        assert error.value.code == 'monto_invalido'
     assert not SalePayment.objects.exists()
 
 
@@ -475,14 +535,14 @@ def test_register_payment_rechaza_monto_no_positivo(venta, admin_user, turno):
 # ---------------------------------------------------------------------------
 
 
-def test_listado_y_detalle_con_pagos_sin_n_mas_1(auth_client, venta, turno):
-    _pagar(auth_client, venta, amount='1500.00')
-    r = auth_client.get(f'{BASE}/sales/{venta.pk}/payments/')
+def test_listado_y_detalle_con_pagos_sin_n_mas_1(auth_client, venta_rd, turno):
+    _pagar(auth_client, venta_rd, amount='1500.00')
+    r = auth_client.get(f'{BASE}/sales/{venta_rd.pk}/payments/')
     assert r.status_code == 200
     assert [p['amount'] for p in r.json()] == ['1500.00']
-    assert [a['amount'] for a in r.json()[0]['allocations']] == ['1000.00', '500.00']
+    assert [(a['position'], a['amount']) for a in r.json()[0]['allocations']] == [(1, '1000.00'), (2, '500.00')]
 
-    url = f'{BASE}/sales/{venta.pk}/'
+    url = f'{BASE}/sales/{venta_rd.pk}/'
     with CaptureQueriesContext(connection) as uno:
         r = auth_client.get(url)
     assert [p['number'] for p in r.json()['payments']] == [f'PV-{_hoy().year}-000001']
@@ -491,7 +551,7 @@ def test_listado_y_detalle_con_pagos_sin_n_mas_1(auth_client, venta, turno):
                   'status', 'allocations'):
         assert campo in pago
     for _ in range(3):
-        _pagar(auth_client, venta, amount='511.84')
+        _pagar(auth_client, venta_rd, amount='511.84')
     with CaptureQueriesContext(connection) as cuatro:
         r = auth_client.get(url)
     assert len(r.json()['payments']) == 4
@@ -500,7 +560,7 @@ def test_listado_y_detalle_con_pagos_sin_n_mas_1(auth_client, venta, turno):
 
 def test_permisos_de_pagos(cajero_client, venta, turno, cuenta_usd):
     assert cajero_client.get(f'{BASE}/sales/{venta.pk}/payments/').status_code == 200
-    r = _pagar(cajero_client, venta, method='transfer', destination='banco', bank_account=str(cuenta_usd.pk))
+    r = _pagar(cajero_client, venta, **_banco(cuenta_usd))
     assert r.status_code == 201, r.json()
     r = cajero_client.post(f"{BASE}/payments/{r.json()['id']}/confirm-deposit/", format='json')
     assert r.status_code == 403  # confirmar depósitos es del gerente
@@ -512,14 +572,14 @@ def test_modulo_apagado_pagos_da_404(auth_client, tenant_schema, admin_user):
     assert auth_client.get(f'{BASE}/sales/{venta.pk}/payments/').status_code == 404
 
 
-def test_refresh_sin_usuario_no_toca_updated_by(venta, admin_user, turno):
+def test_refresh_sin_usuario_no_toca_updated_by(venta_rd, admin_user, turno):
     register_payment(
-        sale=venta, amount=Money(D('1000'), 'USD'), date=_hoy(), method='cash', destination='caja',
+        sale=venta_rd, amount=Money(D('1000'), 'DOP'), date=_hoy(), method='cash', destination='caja',
         bank_account=None, reference='', rate=None, item_ids=None, user=admin_user,
     )
-    Sale.objects.filter(pk=venta.pk).update(status='separada')
-    refresh_sale_status(venta)
-    venta = Sale.objects.get(pk=venta.pk)
+    Sale.objects.filter(pk=venta_rd.pk).update(status='separada')
+    refresh_sale_status(venta_rd)
+    venta = Sale.objects.get(pk=venta_rd.pk)
     assert venta.status == 'activa'
     assert venta.updated_by == admin_user
 
