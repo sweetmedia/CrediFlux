@@ -3,8 +3,9 @@ from decimal import Decimal
 
 from django.db import transaction
 from django.utils import timezone
-from django.db.models import DecimalField, F, Q, Sum, Value
+from django.db.models import DecimalField, F, Prefetch, Q, Sum, Value
 from django.db.models.functions import Coalesce
+from djmoney.money import Money
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
@@ -16,7 +17,19 @@ from apps.audit.models import AuditLog
 from apps.core.permissions import ModuleEnabled
 from apps.users.authz import ViewPermissionRequired
 
-from .models import Building, ExchangeRate, PlanItem, Project, Sale, Unit, UnitType
+from .models import (
+    Building,
+    ExchangeRate,
+    PaymentAllocation,
+    PlanItem,
+    Project,
+    Sale,
+    SalePayment,
+    Unit,
+    UnitType,
+)
+from .payments import PaymentError, register_payment
+from .payments import confirm_deposit as confirm_payment_deposit
 from .rates import PAIR, rate_for
 from .sales import SaleError, _tenant, cancel_sale, create_sale, initial_for, mark_delivered
 from .serializers import (
@@ -28,6 +41,8 @@ from .serializers import (
     SaleCancelSerializer,
     SaleCreateSerializer,
     SaleDetailSerializer,
+    SalePaymentCreateSerializer,
+    SalePaymentSerializer,
     SaleSerializer,
     UnitSerializer,
     UnitTypeSerializer,
@@ -37,6 +52,8 @@ PERMISSION_CLASSES = [IsAuthenticated, ModuleEnabled.de('constructora'), ViewPer
 SALES_VIEW = 'constructora.sales.view'
 SALES_CREATE = 'constructora.sales.create'
 SALES_CANCEL = 'constructora.sales.cancel'
+PAYMENTS_CREATE = 'constructora.payments.create'
+PAYMENTS_CONFIRM_DEPOSIT = 'constructora.payments.confirm_deposit'
 SETTINGS = 'constructora.settings'
 
 VIEW = 'constructora.projects.view'
@@ -128,6 +145,21 @@ def _sale_error(exc):
     return ValidationError({'detail': str(exc)})
 
 
+def _payment_error(exc):
+    code = status.HTTP_403_FORBIDDEN if exc.code == 'tasa_sin_permiso' else status.HTTP_400_BAD_REQUEST
+    return Response({'detail': str(exc), 'code': exc.code}, status=code)
+
+
+def _payments_prefetch():
+    """Pagos con sus asignaciones e ítems en dos consultas, sin importar cuántos haya."""
+    return Prefetch(
+        'payments',
+        queryset=SalePayment.objects.prefetch_related(
+            Prefetch('allocations', queryset=PaymentAllocation.objects.select_related('item')),
+        ),
+    )
+
+
 class PlanPreviewView(APIView):
     """Calcula el plan de una venta sin guardar nada (asistente «Nueva venta»)."""
 
@@ -165,6 +197,7 @@ class SaleViewSet(
         'create': SALES_CREATE,
         'cancel': SALES_CANCEL,
         'deliver': SALES_CREATE,
+        'payments': {'GET': SALES_VIEW, 'POST': PAYMENTS_CREATE},
     }
     filterset_fields = ['status', 'unit', 'unit__building__project', 'customer', 'seller']
 
@@ -180,7 +213,7 @@ class SaleViewSet(
                 amount_total=Coalesce(Sum('items__amount', filter=cobrable), cero),
             ).annotate(pending_total_annotated=F('amount_total') - F('paid_total_annotated'))
         else:
-            qs = qs.prefetch_related('items')
+            qs = qs.prefetch_related('items', _payments_prefetch())
         return qs
 
     def get_serializer_class(self):
@@ -212,8 +245,37 @@ class SaleViewSet(
     def _detail(self, sale):
         sale = Sale.objects.select_related(
             'customer', 'seller', 'unit__building__project'
-        ).prefetch_related('items').get(pk=sale.pk)
+        ).prefetch_related('items', _payments_prefetch()).get(pk=sale.pk)
         return SaleDetailSerializer(sale, context=self.get_serializer_context()).data
+
+    @action(detail=True, methods=['get', 'post'], pagination_class=None)
+    def payments(self, request, pk=None):
+        """GET: pagos de la venta con su reparto. POST: registra un pago (caja o banco)."""
+        sale = self.get_object()
+        if request.method == 'GET':
+            return Response(SalePaymentSerializer(sale.payments.all(), many=True).data)
+        serializer = SalePaymentCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            payment = register_payment(
+                sale=sale,
+                amount=Money(data['amount'], data['currency']),
+                date=data.get('date') or timezone.localdate(),
+                method=data['method'],
+                destination=data['destination'],
+                bank_account=data.get('bank_account'),
+                reference=data.get('reference', ''),
+                rate=data.get('rate'),
+                item_ids=data.get('item_ids'),
+                user=request.user,
+            )
+        except PaymentError as exc:
+            return _payment_error(exc)
+        payment = SalePayment.objects.prefetch_related(
+            Prefetch('allocations', queryset=PaymentAllocation.objects.select_related('item')),
+        ).get(pk=payment.pk)
+        return Response(SalePaymentSerializer(payment).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['post'])
     def cancel(self, request, pk=None):
@@ -234,6 +296,27 @@ class SaleViewSet(
         except SaleError as exc:
             raise _sale_error(exc) from exc
         return Response(self._detail(sale))
+
+
+class SalePaymentViewSet(viewsets.GenericViewSet):
+    """Acciones sobre un pago de venta. El listado vive en `sales/{id}/payments/`."""
+
+    permission_classes = PERMISSION_CLASSES
+    permission_codes = {'confirm_deposit': PAYMENTS_CONFIRM_DEPOSIT}
+    queryset = SalePayment.objects.select_related('sale')
+    serializer_class = SalePaymentSerializer
+
+    @action(detail=True, methods=['post'], url_path='confirm-deposit')
+    def confirm_deposit(self, request, pk=None):
+        payment = self.get_object()
+        try:
+            confirm_payment_deposit(payment, request.user)
+        except PaymentError as exc:
+            return _payment_error(exc)
+        payment = SalePayment.objects.prefetch_related(
+            Prefetch('allocations', queryset=PaymentAllocation.objects.select_related('item')),
+        ).get(pk=payment.pk)
+        return Response(SalePaymentSerializer(payment).data)
 
 
 class ExchangeRateTodayView(APIView):

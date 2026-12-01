@@ -12,7 +12,7 @@ from djmoney.money import Money
 
 from apps.audit.models import AuditLog
 
-from .models import PlanItem, Sale, SaleSequence, Unit
+from .models import PlanItem, Sale, SalePayment, SaleSequence, Unit
 from .plan import PlanError, PlanLine, validate_plan
 
 CENT = Decimal('0.01')
@@ -107,8 +107,11 @@ def _sync_unit(sale, user):
     new_status = UNIT_STATUS_FOR_SALE[sale.status]
     if unit.status != new_status:
         unit.status = new_status
-        unit.updated_by = user
-        unit.save(update_fields=['status', 'updated_by', 'updated_at'])
+        fields = ['status', 'updated_at']
+        if user is not None:
+            unit.updated_by = user
+            fields.append('updated_by')
+        unit.save(update_fields=fields)
     return new_status
 
 
@@ -207,12 +210,19 @@ def separation_item(sale):
 
 
 def separation_confirmed(item) -> bool:
-    """P3: ¿el pago que saldó la separación es de caja o tiene el depósito confirmado?
+    """P3: ¿el dinero que saldó la separación está asegurado?
 
-    Gancho para la Task 8 (pagos): sin `SalePayment` no hay pago que lo confirme, así que una
-    venta sin pagos se queda `separada`.
+    Hace falta al menos un pago vigente aplicado al ítem, y todos los vigentes deben ser de caja
+    o tener el depósito confirmado.
     """
-    return False
+    payments = list(
+        SalePayment.objects.filter(allocations__item=item, status=SalePayment.Status.COMPLETADO)
+        .order_by().values_list('destination', 'deposit_confirmed')
+        .distinct()
+    )
+    return bool(payments) and all(
+        destination == SalePayment.Destination.CAJA or confirmed for destination, confirmed in payments
+    )
 
 
 def _target_status(sale) -> str:
@@ -243,8 +253,11 @@ def refresh_sale_status(sale, *, user=None) -> None:
             return
         old_status = locked.status
         locked.status = new_status
-        locked.updated_by = user
-        locked.save(update_fields=['status', 'updated_by', 'updated_at'])
+        fields = ['status', 'updated_at']
+        if user is not None:
+            locked.updated_by = user
+            fields.append('updated_by')
+        locked.save(update_fields=fields)
         unit_status = _sync_unit(locked, user)
         _audit(locked, user, 'update', old_status, unit_status=unit_status)
     sale.status = locked.status

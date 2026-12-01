@@ -256,6 +256,99 @@ class PlanItem(UUIDModel, AuditModel):
         return self.amount - self.paid_amount
 
 
+class SalePayment(UUIDModel, AuditModel):
+    """Pago de una venta en la moneda recibida, convertido a la del proyecto y repartido en el plan.
+
+    El dinero entra a la caja (`cash_movement`) o a una cuenta de banco (`bank_movement`, sin
+    confirmar hasta `confirm_deposit`).
+    """
+
+    class RateSource(models.TextChoices):
+        BCRD = 'bcrd', 'Banco Central'
+        MANUAL = 'manual', 'Manual'
+        NONE = 'none', 'Sin conversión'
+
+    class Method(models.TextChoices):
+        CASH = 'cash', 'Efectivo'
+        TRANSFER = 'transfer', 'Transferencia'
+        DEPOSIT = 'deposit', 'Depósito'
+        CHECK = 'check', 'Cheque'
+        CARD = 'card', 'Tarjeta'
+
+    class Destination(models.TextChoices):
+        CAJA = 'caja', 'Caja'
+        BANCO = 'banco', 'Banco'
+
+    class Status(models.TextChoices):
+        COMPLETADO = 'completado', 'Completado'
+        ANULADO = 'anulado', 'Anulado'
+
+    number = models.CharField(max_length=20, unique=True)
+    sale = models.ForeignKey(Sale, on_delete=models.PROTECT, related_name='payments')
+    date = models.DateField()
+    amount = MoneyField(max_digits=14, decimal_places=2, default_currency='USD')
+    rate = models.DecimalField(max_digits=12, decimal_places=4)
+    rate_source = models.CharField(max_length=10, choices=RateSource.choices)
+    rate_edited = models.BooleanField(default=False)
+    rate_original = models.DecimalField(max_digits=12, decimal_places=4, null=True, blank=True)
+    converted_amount = MoneyField(max_digits=14, decimal_places=2, default_currency='USD')
+    method = models.CharField(max_length=10, choices=Method.choices)
+    reference = models.CharField(max_length=100, blank=True)
+    destination = models.CharField(max_length=10, choices=Destination.choices)
+    bank_account = models.ForeignKey(
+        'cashbox.BankAccount', on_delete=models.PROTECT, null=True, blank=True, related_name='+',
+    )
+    cash_movement = models.ForeignKey(
+        'cashbox.CashMovement', on_delete=models.PROTECT, null=True, blank=True, related_name='+',
+    )
+    bank_movement = models.ForeignKey(
+        'cashbox.BankMovement', on_delete=models.PROTECT, null=True, blank=True, related_name='+',
+    )
+    deposit_confirmed = models.BooleanField(default=False)
+    deposit_confirmed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    deposit_confirmed_at = models.DateTimeField(null=True, blank=True)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.COMPLETADO)
+    voided_at = models.DateTimeField(null=True, blank=True)
+    voided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    void_reason = models.TextField(blank=True)
+    authorized_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+
+    class Meta:
+        db_table = 'constructora_sale_payments'
+        ordering = ['date', 'number']
+        constraints = [
+            models.CheckConstraint(check=Q(amount__gt=0), name='constructora_pago_monto_positivo'),
+            models.CheckConstraint(check=Q(rate__gt=0), name='constructora_pago_tasa_positiva'),
+        ]
+
+    def __str__(self):
+        return self.number
+
+
+class PaymentAllocation(UUIDModel, AuditModel):
+    """Parte de un pago aplicada a un ítem del plan, en la moneda de la venta."""
+
+    payment = models.ForeignKey(SalePayment, on_delete=models.PROTECT, related_name='allocations')
+    item = models.ForeignKey(PlanItem, on_delete=models.PROTECT, related_name='allocations')
+    amount = MoneyField(max_digits=14, decimal_places=2, default_currency='USD')
+
+    class Meta:
+        db_table = 'constructora_payment_allocations'
+        ordering = ['payment', 'created_at']
+        constraints = [
+            models.CheckConstraint(check=Q(amount__gt=0), name='constructora_asignacion_monto_positivo'),
+        ]
+
+    def __str__(self):
+        return f'{self.payment} → {self.item}: {self.amount}'
+
+
 class ExchangeRate(UUIDModel, AuditModel):
     """Tasa manual del tenant para un día; gana sobre la de referencia."""
 

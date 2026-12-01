@@ -10,7 +10,19 @@ from rest_framework import serializers
 from apps.core.media import SignedFilesModelSerializer, signed_media_url
 from apps.loans.models import Customer
 
-from .models import Building, ExchangeRate, PlanItem, Project, Sale, Unit, UnitType
+from apps.cashbox.models import BankAccount
+
+from .models import (
+    Building,
+    ExchangeRate,
+    PaymentAllocation,
+    PlanItem,
+    Project,
+    Sale,
+    SalePayment,
+    Unit,
+    UnitType,
+)
 from .plan import PlanError, PlanLine, _add_months, build_plan, validate_plan
 from .sales import initial_for
 
@@ -348,11 +360,71 @@ class SaleSerializer(serializers.ModelSerializer):
         return self._total(obj, 'pending_total')
 
 
+class PaymentAllocationSerializer(serializers.ModelSerializer):
+    item_kind = serializers.CharField(source='item.kind', read_only=True)
+    item_order = serializers.IntegerField(source='item.order', read_only=True)
+    amount = MoneyAmountField(max_digits=14, decimal_places=2)
+
+    class Meta:
+        model = PaymentAllocation
+        fields = ['item', 'item_kind', 'item_order', 'amount']
+        read_only_fields = fields
+
+
+class SalePaymentSerializer(serializers.ModelSerializer):
+    amount = MoneyAmountField(max_digits=14, decimal_places=2)
+    currency = serializers.CharField(source='amount_currency', read_only=True)
+    converted_amount = MoneyAmountField(max_digits=14, decimal_places=2)
+    converted_currency = serializers.CharField(source='converted_amount_currency', read_only=True)
+    allocations = PaymentAllocationSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = SalePayment
+        fields = [
+            'id', 'number', 'sale', 'date', 'amount', 'currency', 'rate', 'rate_source', 'rate_edited',
+            'rate_original', 'converted_amount', 'converted_currency', 'method', 'reference',
+            'destination', 'bank_account', 'deposit_confirmed', 'deposit_confirmed_by',
+            'deposit_confirmed_at', 'status', 'voided_at', 'void_reason', 'allocations',
+            'created_by', 'created_at',
+        ]
+        read_only_fields = fields
+
+
+class SalePaymentCreateSerializer(serializers.Serializer):
+    amount = serializers.DecimalField(max_digits=14, decimal_places=2)
+    currency = serializers.ChoiceField(choices=['USD', 'DOP'])
+    date = serializers.DateField(required=False)
+    method = serializers.ChoiceField(choices=SalePayment.Method.choices)
+    destination = serializers.ChoiceField(choices=SalePayment.Destination.choices)
+    bank_account = serializers.PrimaryKeyRelatedField(
+        queryset=BankAccount.objects.all(), required=False, allow_null=True,
+    )
+    reference = serializers.CharField(max_length=100, required=False, allow_blank=True, default='')
+    rate = serializers.DecimalField(max_digits=12, decimal_places=4, required=False, allow_null=True)
+    item_ids = serializers.ListField(child=serializers.UUIDField(), required=False, allow_empty=True)
+
+    def validate_amount(self, value):
+        if value <= 0:
+            raise serializers.ValidationError('El monto debe ser mayor que cero.')
+        return value
+
+    def validate_rate(self, value):
+        if value is not None and value <= 0:
+            raise serializers.ValidationError('La tasa debe ser mayor que 0.')
+        return value
+
+    def validate_date(self, value):
+        if value > timezone.localdate():
+            raise serializers.ValidationError('La fecha del pago no puede ser futura.')
+        return value
+
+
 class SaleDetailSerializer(SaleSerializer):
     items = PlanItemSerializer(many=True, read_only=True)
+    payments = SalePaymentSerializer(many=True, read_only=True)
 
     class Meta(SaleSerializer.Meta):
-        fields = SaleSerializer.Meta.fields + ['items']
+        fields = SaleSerializer.Meta.fields + ['items', 'payments']
         read_only_fields = fields
 
 
