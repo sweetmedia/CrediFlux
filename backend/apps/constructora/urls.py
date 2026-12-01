@@ -1,6 +1,9 @@
 """URLs del módulo Constructora."""
 from django.urls import include, path
-from rest_framework.routers import DefaultRouter
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.routers import APIRootView, DefaultRouter
+
+from apps.core.permissions import ModuleEnabled
 
 from .views import (
     ExchangeRateTodayView,
@@ -14,7 +17,17 @@ from .views import (
     UnitViewSet,
 )
 
-router = DefaultRouter()
+class ConstructoraRootView(APIRootView):
+    """Raíz de la API: también 404 con el módulo apagado."""
+
+    permission_classes = [IsAuthenticated, ModuleEnabled.de('constructora')]
+
+
+class ConstructoraRouter(DefaultRouter):
+    APIRootView = ConstructoraRootView
+
+
+router = ConstructoraRouter()
 router.register(r'projects', ProjectViewSet, basename='project')
 router.register(r'buildings', BuildingViewSet, basename='building')
 router.register(r'unit-types', UnitTypeViewSet, basename='unit-type')

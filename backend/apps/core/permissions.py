@@ -45,6 +45,8 @@ class ModuleEnabled:
     @staticmethod
     def de(code):
         class _ModuleEnabled(permissions.BasePermission):
+            module_code = code
+
             def has_permission(self, request, view):
                 tenant = getattr(request, 'tenant', None)
                 if tenant is None or not tenant.has_module(code):

@@ -80,8 +80,8 @@ def _rutas_de_constructora():
     rutas = {}
     for patron in _patrones(constructora_urls.urlpatterns):
         params = {k: str(uuid.UUID(int=0)) for k in patron.pattern.regex.groupindex if k != 'format'}
-        if 'format' in patron.pattern.regex.groupindex and patron.name in rutas:
-            continue
+        if 'format' in patron.pattern.regex.groupindex:
+            continue  # variante `.json` de una ruta que ya está con su nombre
         url = reverse(f'constructora:{patron.name}', kwargs=params)
         for metodo in _metodos(patron.callback):
             rutas[(patron.name, metodo)] = url
@@ -103,26 +103,39 @@ def test_el_barrido_ve_todas_las_rutas():
     assert len(RUTAS) >= 30
 
 
-# HALLAZGO conocido: la raíz de la API (`api-root` del DefaultRouter) no pasa por
-# `ModuleEnabled`, así que responde 200 con el módulo apagado. xfail estricto: al cerrar la
-# compuerta el test pasa y el xfail obliga a quitarlo.
-CONOCIDOS = {
-    'api-root': 'la raíz del router no lleva ModuleEnabled (200 con el módulo apagado)',
-}
-
-
-def _caso(nombre, metodo, url):
-    marcas = []
-    if nombre in CONOCIDOS:
-        marcas.append(pytest.mark.xfail(strict=True, reason=CONOCIDOS[nombre]))
-    return pytest.param(metodo, url, id=f'{metodo} {nombre}', marks=marcas)
-
-
-@pytest.mark.parametrize('metodo,url', [_caso(n, m, u) for n, m, u in RUTAS])
+@pytest.mark.parametrize('metodo,url', [pytest.param(m, u, id=f'{m} {n}') for n, m, u in RUTAS])
 def test_modulo_apagado_toda_ruta_da_404(auth_client, tenant_modules, metodo, url):
     tenant_modules(['loans'])
     respuesta = getattr(auth_client, metodo)(url, {}, format='json')
     assert respuesta.status_code == 404, f'{metodo.upper()} {url}: {respuesta.status_code}'
+
+
+def _vista(callback):
+    return getattr(callback, 'cls', None) or callback.view_class
+
+
+def _patrones_de_constructora():
+    return list(_patrones(constructora_urls.urlpatterns))
+
+
+@pytest.mark.parametrize(
+    'patron', _patrones_de_constructora(),
+    ids=[f'{p.name} {p.pattern}' for p in _patrones_de_constructora()],
+)
+def test_toda_vista_lleva_la_compuerta_del_modulo(patron):
+    """Chequeo estático (no depende del código de estado: un uuid inexistente da 404 aun con el
+    módulo encendido): cada vista declara `ModuleEnabled` de 'constructora'."""
+    codigos = {getattr(c, 'module_code', None) for c in _vista(patron.callback).permission_classes}
+    assert 'constructora' in codigos, f'{patron.name}: sin ModuleEnabled.de("constructora")'
+
+
+def test_control_con_el_modulo_encendido_las_colecciones_no_dan_404(auth_client, constructora_on):
+    """Control del barrido: con el módulo encendido las rutas de colección responden (no 404)."""
+    nombres = {'exchange-rates', 'exchange-rate-today', 'api-root'}
+    colecciones = [u for n, m, u in RUTAS if m == 'get' and (n.endswith('-list') or n in nombres)]
+    assert len(colecciones) >= 7
+    for url in colecciones:
+        assert auth_client.get(url).status_code == 200, url
 
 
 # ---------------------------------------------------------------------------
