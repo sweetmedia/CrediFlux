@@ -382,7 +382,7 @@ class TenantAdmin(PlatformAdminOnlyMixin, ModelAdmin):
 
     fieldsets = (
         ('Tenant Information', {
-            'fields': ('name', 'schema_name', 'is_active', 'require_2fa')
+            'fields': ('name', 'schema_name', 'is_active', 'require_2fa', 'modules')
         }),
         ('Business Information', {
             'fields': ('business_name', 'tax_id', 'email', 'phone')

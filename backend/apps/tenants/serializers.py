@@ -471,7 +471,7 @@ class TenantSerializer(serializers.ModelSerializer):
             'id', 'name', 'schema_name', 'business_name', 'tax_id',
             'email', 'phone', 'address', 'city', 'state', 'country',
             'postal_code', 'is_active', 'max_users', 'subscription_plan',
-            'logo', 'primary_color', 'created_on', 'updated_on',
+            'logo', 'primary_color', 'created_on', 'updated_on', 'modules',
 
             # Loan Configuration
             'default_interest_rate', 'min_interest_rate', 'max_interest_rate',
@@ -529,7 +529,7 @@ class TenantSerializer(serializers.ModelSerializer):
             'smtp_host', 'smtp_port', 'smtp_username', 'has_smtp_password', 'smtp_use_tls', 'smtp_use_ssl',
             'imap_host', 'imap_port', 'imap_username', 'has_imap_password', 'imap_use_ssl',
         ]
-        read_only_fields = ['id', 'schema_name', 'created_on', 'updated_on']
+        read_only_fields = ['id', 'schema_name', 'created_on', 'updated_on', 'modules']
 
     def get_has_ai_api_key(self, obj):
         return bool(obj.ai_api_key)

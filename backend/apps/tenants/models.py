@@ -64,6 +64,10 @@ def is_tenant_being_deleted(tenant_id):
     return bool(pks) and tenant_id in pks
 
 
+def default_modules():
+    return ['loans']
+
+
 class TenantQuerySet(models.QuerySet):
     def delete(self):
         """Borrado masivo (admin, comandos) dentro del ámbito de borrado de tenants."""
@@ -90,6 +94,8 @@ class Tenant(TenantMixin):
     Tenant model representing a company/organization using the platform.
     Each tenant has its own isolated database schema.
     """
+    MODULE_CODES = ('loans', 'constructora')
+
     name = models.CharField(max_length=100, unique=True)
     created_on = models.DateTimeField(auto_now_add=True)
     updated_on = models.DateTimeField(auto_now=True)
@@ -113,6 +119,12 @@ class Tenant(TenantMixin):
         default=True,
         help_text='Dueño y administradores deben activar la 2FA. Sólo el admin de la plataforma '
                   'lo apaga (p. ej. la financiera demo); sin 2FA nadie puede autorizar un reverso.',
+    )
+    modules = models.JSONField(
+        default=default_modules,
+        blank=True,
+        help_text='Módulos activos de la financiera (loans, constructora). Sólo los cambia el '
+                  'admin de la plataforma.',
     )
     provisioning_pending = models.BooleanField(
         default=False,
@@ -820,6 +832,20 @@ class Tenant(TenantMixin):
 
     def __str__(self):
         return self.name
+
+    def has_module(self, code: str) -> bool:
+        return code in (self.modules or [])
+
+    def clean(self):
+        super().clean()
+        modules = self.modules
+        if not isinstance(modules, list) or not all(isinstance(m, str) for m in modules):
+            raise ValidationError({'modules': 'Los módulos deben ser una lista de códigos.'})
+        desconocidos = sorted(set(modules) - set(self.MODULE_CODES))
+        if desconocidos:
+            raise ValidationError(
+                {'modules': f'Módulos desconocidos: {", ".join(desconocidos)}.'}
+            )
 
     def delete(self, *args, **kwargs):
         with tenant_deletion([self.pk]):
