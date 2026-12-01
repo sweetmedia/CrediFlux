@@ -25,7 +25,7 @@ from .models import (
     UnitType,
 )
 from .plan import PlanError, PlanLine, _add_months, build_plan, validate_delivery, validate_plan
-from .sales import initial_for
+from .sales import MIN_DATE, MIN_DATE_MESSAGE, initial_for
 
 
 class MoneyAmountField(serializers.DecimalField):
@@ -203,6 +203,17 @@ class UnitSerializer(SignedFilesModelSerializer):
             raise serializers.ValidationError(
                 {'unit_type': 'El tipo de unidad pertenece a otro proyecto.'}
             )
+        if instance is not None and instance.sales.exists():
+            # La venta se pactó sobre esta unidad: no se mueve de edificio ni cambia de tipo.
+            for campo, actual, texto in (
+                ('building', instance.building_id, 'de edificio'),
+                ('unit_type', instance.unit_type_id, 'de tipo'),
+            ):
+                nuevo = attrs.get(campo)
+                if nuevo is not None and nuevo.pk != actual:
+                    raise serializers.ValidationError(
+                        {campo: f'La unidad tiene ventas registradas; no se puede cambiar {texto}.'}
+                    )
         if instance is None and attrs.get('list_price') is None:
             precio = building.project.price_for_floor(floor)
             if precio is None:
@@ -258,6 +269,11 @@ class PlanParamsSerializer(serializers.Serializer):
     def validate_initial_pct(self, value):
         if not Decimal('0') < value <= Decimal('100'):
             raise serializers.ValidationError('El porcentaje de inicial debe ser mayor que 0 y no pasar de 100.')
+        return value
+
+    def validate_reservation_date(self, value):
+        if value < MIN_DATE:
+            raise serializers.ValidationError(MIN_DATE_MESSAGE)
         return value
 
     def validate(self, attrs):
@@ -415,6 +431,8 @@ class SalePaymentCreateSerializer(serializers.Serializer):
     def validate_date(self, value):
         if value > timezone.localdate():
             raise serializers.ValidationError('La fecha del pago no puede ser futura.')
+        if value < MIN_DATE:
+            raise serializers.ValidationError(MIN_DATE_MESSAGE)
         return value
 
 

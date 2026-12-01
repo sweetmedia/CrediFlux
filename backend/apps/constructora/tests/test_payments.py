@@ -39,6 +39,8 @@ from tests.factories import (
 
 BASE = '/api/constructora'
 HOST = 'tenant.test.localhost'
+TASA_COMPRA = '60.6460'  # la precargada (`tasa_bcrd`): enviarla tal cual no es una edición
+TASA_VENTA = '61.1019'
 
 
 def _hoy():
@@ -150,7 +152,7 @@ def _cuotas(venta):
 
 
 def test_pago_de_la_separacion_en_efectivo_activa_la_venta(auth_client, venta, turno, tasa_bcrd):
-    r = _pagar(auth_client, venta, amount=_usd_en_pesos('1000'))  # 61,101.90 RD$
+    r = _pagar(auth_client, venta, amount=_usd_en_pesos('1000'), rate=TASA_VENTA)  # 61,101.90 RD$
     assert r.status_code == 201, r.json()
     data = r.json()
     assert data['number'] == f'PV-{_hoy().year}-000001'
@@ -237,7 +239,7 @@ def test_deposito_no_activa_hasta_confirmar(auth_client, venta, cuenta_usd, turn
     # Confirmar dos veces, o confirmar un pago de caja, no procede.
     r = auth_client.post(url, format='json')
     assert r.status_code == 400 and r.json()['code'] == 'ya_confirmado'
-    en_caja = _pagar(auth_client, venta, amount=_usd_en_pesos('100')).json()['id']
+    en_caja = _pagar(auth_client, venta, amount=_usd_en_pesos('100'), rate=TASA_VENTA).json()['id']
     r = auth_client.post(f'{BASE}/payments/{en_caja}/confirm-deposit/', format='json')
     assert r.status_code == 400 and r.json()['code'] == 'no_es_deposito'
 
@@ -253,7 +255,7 @@ def test_deposito_anulado_no_se_confirma(auth_client, venta, cuenta_usd):
 
 def test_separacion_pagada_con_caja_y_deposito_espera_la_confirmacion(auth_client, venta, turno, cuenta_usd,
                                                                       tasa_bcrd):
-    _pagar(auth_client, venta, amount=_usd_en_pesos('400'))
+    _pagar(auth_client, venta, amount=_usd_en_pesos('400'), rate=TASA_VENTA)
     r = _pagar(auth_client, venta, **_banco(cuenta_usd, amount='600.00'))
     assert _item(venta, 1).status == 'pagado'
     assert _estado(venta) == 'separada'
@@ -268,8 +270,8 @@ def test_separacion_pagada_con_caja_y_deposito_espera_la_confirmacion(auth_clien
 
 def test_pago_en_pesos_a_proyecto_en_dolares(auth_client, venta, turno, tasa_bcrd):
     # Separación y firma: 3,000.00 US$ pagados en pesos.
-    assert _pagar(auth_client, venta, amount=_usd_en_pesos('3000')).status_code == 201
-    r = _pagar(auth_client, venta, amount='31000.00', currency='DOP')
+    assert _pagar(auth_client, venta, amount=_usd_en_pesos('3000'), rate=TASA_VENTA).status_code == 201
+    r = _pagar(auth_client, venta, amount='31000.00', currency='DOP', rate=TASA_VENTA)
     assert r.status_code == 201, r.json()
     data = r.json()
     assert (data['amount'], data['currency']) == ('31000.00', 'DOP')
@@ -287,7 +289,7 @@ def test_pago_en_pesos_a_proyecto_en_dolares(auth_client, venta, turno, tasa_bcr
 
 def test_pago_en_dolares_a_proyecto_en_pesos_usa_la_compra(auth_client, venta_rd, tasa_bcrd):
     cuenta = BankAccount.objects.create(bank_name='BHD', name='US$', number_last4='5555', currency='USD')
-    r = _pagar(auth_client, venta_rd, **_banco(cuenta, amount='10.00'))
+    r = _pagar(auth_client, venta_rd, **_banco(cuenta, amount='10.00', rate=TASA_COMPRA))
     assert r.status_code == 201, r.json()
     assert (r.json()['converted_amount'], r.json()['rate']) == ('606.46', '60.6460')
     assert _item(venta_rd, 1).paid_amount == Money(D('606.46'), 'DOP')
@@ -388,7 +390,7 @@ def test_pago_mayor_que_lo_pendiente_da_400(auth_client, venta, turno, tasa_bcrd
 
     # En otra moneda, el máximo también se dice en la moneda del proyecto.
     _pagar(auth_client, venta, **_banco(cuenta_usd, amount='33000.00'))
-    r = _pagar(auth_client, venta, amount='31000.00', currency='DOP')  # 507.35 > 473.50
+    r = _pagar(auth_client, venta, amount='31000.00', currency='DOP', rate=TASA_VENTA)  # 507.35 > 473.50
     assert r.status_code == 400 and r.json()['code'] == 'excede'
     assert 'USD 473.50' in r.json()['detail']
 
@@ -433,6 +435,74 @@ def test_otra_moneda_sin_tasa_da_400(auth_client, cajero_client, venta, turno):
         '62.0000', 'manual', True, None,
     )
     assert data['converted_amount'] == '500.00'
+
+
+def test_otra_moneda_sin_tasa_en_el_cuerpo_da_400_aunque_haya_precargada(auth_client, venta, venta_rd, turno,
+                                                                       tasa_bcrd):
+    """El servidor nunca elige la tasa: en otra moneda el cuerpo debe traerla."""
+    cuenta = BankAccount.objects.create(bank_name='BHD', name='US$', number_last4='5555', currency='USD')
+    for r in (
+        _pagar(auth_client, venta, amount='31000.00', currency='DOP'),       # pesos a proyecto en US$
+        _pagar(auth_client, venta_rd, **_banco(cuenta, amount='10.00')),     # dólares a proyecto en RD$
+        _pagar(auth_client, venta, amount='31000.00', currency='DOP', rate=None),
+    ):
+        assert r.status_code == 400
+        assert r.json()['code'] == 'sin_tasa'
+        assert 'tasa' in r.json()['detail']
+    assert not SalePayment.objects.exists()
+    assert not PaymentAllocation.objects.exists()
+    assert not CashMovement.objects.exists()
+    assert not BankMovement.objects.exists()
+    assert not SaleSequence.objects.filter(kind='pago').exists()
+    assert not AuditLog.objects.filter(model_name='SalePayment').exists()
+    assert _item(venta, 1).paid_amount == Money(D('0'), 'USD')
+    assert _estado(venta) == 'separada'
+
+    # La misma moneda del proyecto no necesita tasa.
+    r = _pagar(auth_client, venta_rd)
+    assert r.status_code == 201, r.json()
+
+
+def test_fecha_del_pago_anterior_al_2000_da_400(auth_client, venta_rd, turno):
+    r = _pagar(auth_client, venta_rd, date='1999-12-31')
+    assert r.status_code == 400
+    assert 'date' in r.json()
+    assert not SalePayment.objects.exists()
+    assert not SaleSequence.objects.filter(kind='pago').exists()
+    # El servicio también la rechaza (no deja contadores PV-1900-…).
+    with pytest.raises(PaymentError) as error:
+        register_payment(
+            sale=venta_rd, amount=Money(D('1000'), 'DOP'), date=date(1900, 1, 1), method='cash',
+            destination='caja', bank_account=None, reference='', rate=None, item_ids=None,
+            user=auth_client.user,
+        )
+    assert error.value.code == 'fecha_invalida'
+    assert not SaleSequence.objects.filter(kind='pago').exists()
+    assert _pagar(auth_client, venta_rd, date='2000-01-01').status_code == 201
+
+
+def test_no_se_entrega_con_depositos_sin_confirmar(auth_client, venta_rd, turno):
+    """Saldado con un depósito sin confirmar: llega a inicial_saldado pero no se entrega."""
+    cuenta = BankAccount.objects.create(bank_name='BHD', name='Pesos', number_last4='9876', currency='DOP')
+    assert _pagar(auth_client, venta_rd).status_code == 201  # separación en caja: asegurada
+    r = _pagar(auth_client, venta_rd, amount='32473.50', currency='DOP', method='transfer', destination='banco',
+               bank_account=str(cuenta.pk))
+    assert r.status_code == 201, r.json()
+    deposito = r.json()['id']
+    assert _estado(venta_rd) == 'inicial_saldado'
+
+    url = f'{BASE}/sales/{venta_rd.pk}/deliver/'
+    r = auth_client.post(url, format='json')
+    assert r.status_code == 400
+    assert 'depósito' in r.json()['detail'] and 'confirm' in r.json()['detail']
+    assert _estado(venta_rd) == 'inicial_saldado'
+    assert not AuditLog.objects.filter(model_name='Sale', changes__status__new='entregada').exists()
+
+    r = auth_client.post(f'{BASE}/payments/{deposito}/confirm-deposit/', format='json')
+    assert r.status_code == 200, r.json()
+    r = auth_client.post(url, format='json')
+    assert r.status_code == 200, r.json()
+    assert r.json()['status'] == 'entregada'
 
 
 def test_tasa_editada_sin_permiso_da_403(cajero_client, venta, turno, tasa_bcrd):

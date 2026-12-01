@@ -1,7 +1,7 @@
 """Vistas del módulo Constructora: inventario y ventas."""
 from decimal import Decimal
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.db.models import DecimalField, F, Prefetch, Q, Sum, Value
 from django.db.models.functions import Coalesce
@@ -14,6 +14,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.audit.models import AuditLog
+from apps.cashbox.services import find_open_session
 from apps.core.permissions import ModuleEnabled
 from apps.users.authz import ViewPermissionRequired
 from apps.users.totp_authorization import authorize_with_totp
@@ -146,6 +147,18 @@ class UnitViewSet(InventoryViewSet):
             if unit.status != Unit.Status.DISPONIBLE:
                 raise ValidationError({'detail': 'Sólo se puede eliminar una unidad disponible.'})
             unit.delete()
+
+
+NOT_AN_OBJECT = 'El cuerpo de la petición debe ser un objeto JSON.'
+
+
+def _body_is_object(request):
+    """`request.data` de un JSON que no es objeto (`[]`, `3`) no tiene `.get`: 400, no 500."""
+    return hasattr(request.data, 'get')
+
+
+def _not_an_object():
+    return Response({'detail': NOT_AN_OBJECT}, status=status.HTTP_400_BAD_REQUEST)
 
 
 def _sale_error(exc):
@@ -319,6 +332,8 @@ class SaleViewSet(
     def plan(self, request, pk=None):
         """Reacomoda el plan (exige `reason`; con avisos sin `confirm_warnings` da 409)."""
         sale = self.get_object()
+        if not _body_is_object(request):
+            return _not_an_object()
         reason = str(request.data.get('reason') or '').strip()
         if not reason:
             return Response({'reason': ['Indica el motivo del reacomodo.']}, status=status.HTTP_400_BAD_REQUEST)
@@ -413,10 +428,13 @@ class SalePaymentViewSet(viewsets.GenericViewSet):
         """Anula el pago. Exige `payments.void`, `reason` y la autorización de un dueño o
         administrador con 2FA (`authorizer_id` + `code`, su TOTP), aunque quien anula sea admin.
 
-        Orden: permiso → el pago existe → motivo → no está anulado ni la venta entregada → TOTP → anulación. Un TOTP
-        fallido no cambia nada del pago.
+        Orden: permiso → el pago existe → motivo → no está anulado ni la venta entregada → turno abierto
+        si fue efectivo → TOTP → anulación. Un TOTP fallido no cambia nada del pago; lo que se rechaza
+        antes del TOTP ni cuenta intento ni gasta el código.
         """
         payment = self.get_object()
+        if not _body_is_object(request):
+            return _not_an_object()
         reason = str(request.data.get('reason') or '').strip()
         if not reason:
             return Response({'reason': ['Indica el motivo de la anulación.']}, status=status.HTTP_400_BAD_REQUEST)
@@ -424,6 +442,14 @@ class SalePaymentViewSet(viewsets.GenericViewSet):
             return _payment_error(PaymentError('ya_anulado', 'El pago ya está anulado.'))
         if payment.sale.status == Sale.Status.ENTREGADA:
             return _payment_error(PaymentError('venta_entregada', VENTA_ENTREGADA))
+        if payment.destination == SalePayment.Destination.CAJA:
+            # `void_payment` lo vuelve a exigir con candado; aquí sólo se evita gastar el TOTP.
+            with transaction.atomic():
+                session = find_open_session(request.user)
+            if session is None:
+                return _payment_error(
+                    PaymentError('sin_turno', 'No hay un turno de caja abierto para devolver el efectivo.')
+                )
 
         authorizer, error = authorize_with_totp(
             request,
@@ -463,6 +489,10 @@ class ExchangeRateTodayView(APIView):
         return Response({'rate': data})
 
 
+def _locked_manual_rate(day):
+    return ExchangeRate.objects.select_for_update().filter(date=day, pair=PAIR).first()
+
+
 class ExchangeRateView(APIView):
     """GET: tasas manuales del tenant. POST: pone la manual del día (una por fecha; repetir actualiza)."""
 
@@ -479,14 +509,21 @@ class ExchangeRateView(APIView):
         data = serializer.validated_data
         day = data.get('date') or timezone.localdate()
         with transaction.atomic():
-            existing = ExchangeRate.objects.select_for_update().filter(date=day, pair=PAIR).first()
-            old = None if existing is None else {'buy': str(existing.buy), 'sell': str(existing.sell)}
+            existing = _locked_manual_rate(day)
             if existing is None:
-                rate = ExchangeRate.objects.create(
-                    date=day, pair=PAIR, buy=data['buy'], sell=data['sell'],
-                    set_by=request.user, created_by=request.user, updated_by=request.user,
-                )
-            else:
+                try:
+                    with transaction.atomic():
+                        rate = ExchangeRate.objects.create(
+                            date=day, pair=PAIR, buy=data['buy'], sell=data['sell'],
+                            set_by=request.user, created_by=request.user, updated_by=request.user,
+                        )
+                except IntegrityError:
+                    # Otro POST creó la tasa del día entre la lectura y el INSERT: se actualiza esa.
+                    existing = _locked_manual_rate(day)
+                    if existing is None:
+                        raise
+            old = None if existing is None else {'buy': str(existing.buy), 'sell': str(existing.sell)}
+            if existing is not None:
                 rate = existing
                 rate.buy, rate.sell = data['buy'], data['sell']
                 rate.set_by = rate.updated_by = request.user

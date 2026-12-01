@@ -18,7 +18,16 @@ from apps.users.authz import has_perm
 
 from .models import PaymentAllocation, PlanItem, Sale, SalePayment, SaleSequence
 from .rates import CURRENCIES, convert, rate_for
-from .sales import _lock_sale, _money, _tenant, check_plan_total, next_number, refresh_sale_status
+from .sales import (
+    MIN_DATE,
+    MIN_DATE_MESSAGE,
+    _lock_sale,
+    _money,
+    _tenant,
+    check_plan_total,
+    next_number,
+    refresh_sale_status,
+)
 
 RATE_OVERRIDE = 'constructora.rate.override'
 RATE_PLACES = Decimal('0.0001')
@@ -125,6 +134,8 @@ def _validate_input(amount, date, method, destination):
         raise PaymentError('monto_invalido', 'El monto debe tener como máximo 2 decimales.')
     if not isinstance(date, date_cls) or date > timezone.localdate():
         raise PaymentError('fecha_invalida', 'La fecha del pago no puede ser futura.')
+    if date < MIN_DATE:
+        raise PaymentError('fecha_invalida', MIN_DATE_MESSAGE)
     if method not in SalePayment.Method.values:
         raise PaymentError('metodo_invalido', 'Método de pago no válido.')
     if destination not in SalePayment.Destination.values:
@@ -142,21 +153,24 @@ def _resolve_rate(*, currency, project_currency, date, rate, user):
     """Devuelve `(tasa, fuente, editada, original)`.
 
     DOP a un proyecto en USD divide por la venta; USD a un proyecto en DOP multiplica por la
-    compra. Una tasa del cuerpo distinta de la precargada (o sin precargada) exige permiso.
+    compra. En otra moneda la tasa viene siempre en el cuerpo: el servidor nunca la elige solo.
+    Igual a la precargada no es una edición; distinta (o sin precargada) exige permiso.
     """
     if currency == project_currency:
         return Decimal('1'), SalePayment.RateSource.NONE, False, None
-    if rate is not None:
-        rate = Decimal(rate)
-        if rate <= 0 or rate.quantize(RATE_PLACES) != rate:
-            raise PaymentError('tasa_invalida', 'La tasa debe ser mayor que 0 y tener como máximo 4 decimales.')
+    if rate is None:
+        raise PaymentError(
+            'sin_tasa',
+            f'El pago es en {currency} y el proyecto en {project_currency}: indique la tasa de cambio del pago.',
+        )
+    rate = Decimal(rate)
+    if rate <= 0 or rate.quantize(RATE_PLACES) != rate:
+        raise PaymentError('tasa_invalida', 'La tasa debe ser mayor que 0 y tener como máximo 4 decimales.')
     prefilled = rate_for(date)
     side = None
     if prefilled is not None:
         side = prefilled.sell if currency == 'DOP' else prefilled.buy
-    if side is None and rate is None:
-        raise PaymentError('sin_tasa', f'No hay tasa de cambio para el {date:%d/%m/%Y}; indique la tasa del pago.')
-    if rate is None or rate == side:
+    if rate == side:
         return side, prefilled.source, False, None
     if not has_perm(user, RATE_OVERRIDE):
         raise PaymentError('tasa_sin_permiso', 'No tiene permiso para cambiar la tasa del pago.')

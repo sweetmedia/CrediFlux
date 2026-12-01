@@ -13,7 +13,7 @@ from rest_framework.test import APIClient
 
 from apps.audit.models import AuditLog
 from apps.cashbox.models import BankAccount
-from apps.constructora.models import PaymentAllocation, PlanItem, PlanRevision, Sale, Unit
+from apps.constructora.models import PaymentAllocation, PlanItem, PlanRevision, Sale, SalePayment, Unit
 from apps.constructora.payments import confirm_deposit, register_payment, void_payment
 from apps.constructora.plan import PlanError, PlanLine, build_plan
 from apps.constructora.replan import (
@@ -409,6 +409,13 @@ def test_exige_motivo_y_permiso(gerente_client, cajero_client, canonico):
     assert not PlanRevision.objects.exists()
 
 
+def test_cuerpo_que_no_es_un_objeto_da_400(gerente_client, canonico):
+    for url in ('plan/', 'plan/preview/'):
+        r = gerente_client.post(f'{BASE}/sales/{canonico.pk}/{url}', [], format='json')
+        assert r.status_code == 400, url
+    assert not PlanRevision.objects.exists()
+
+
 def test_motivo_obligatorio_en_el_servicio(canonico, admin_user):
     with pytest.raises(ReplanError) as exc:
         apply_replan(canonico, tramos=[Tramo(35, None)], reason=' ', confirm_warnings=False, user=admin_user)
@@ -450,15 +457,84 @@ def test_sin_pendiente_no_se_reacomoda(canonico, admin_user):
     assert exc.value.code == 'venta_cerrada'
 
 
-def test_reacomodo_recalcula_el_estado(venta, cuenta, admin_user):
-    """Una separación parcial que el reacomodo cierra por lo pagado activa la venta."""
+@pytest.fixture
+def separacion_parcial(venta, cuenta, admin_user):
+    """600 de los 1,000 de la separación, confirmados: la venta sigue separada; pendiente 32,873.50."""
     pago = _pagar(venta, cuenta, admin_user, '600.00')
     confirm_deposit(pago, admin_user)
     assert Sale.objects.get(pk=venta.pk).status == 'separada'
-    pendiente = _pendiente(venta)
-    apply_replan(venta, lines=[PlanLine('cuota', 1, date(2027, 1, 30), pendiente)], reason='Todo en una cuota',
-                 confirm_warnings=False, user=admin_user)
-    assert _item(venta, 1).status == 'pagado'
+    assert _pendiente(venta) == D('32873.50')
+    return venta
+
+
+@pytest.mark.parametrize('lineas', [
+    # Sin la separación: el reacomodo la cerraría por lo pagado y activaría la venta.
+    [{'kind': 'cuota', 'due_date': '2027-01-30', 'amount': '32873.50'}],
+    # Con otro monto (encogida o agrandada).
+    [{'kind': 'separacion', 'due_date': '2026-12-15', 'amount': '100.00'},
+     {'kind': 'cuota', 'due_date': '2027-01-30', 'amount': '32773.50'}],
+    [{'kind': 'separacion', 'due_date': '2026-12-15', 'amount': '1000.00'},
+     {'kind': 'cuota', 'due_date': '2027-01-30', 'amount': '31873.50'}],
+    # Dos líneas de separación.
+    [{'kind': 'separacion', 'due_date': '2026-12-15', 'amount': '200.00'},
+     {'kind': 'separacion', 'due_date': '2026-12-20', 'amount': '200.00'},
+     {'kind': 'cuota', 'due_date': '2027-01-30', 'amount': '32473.50'}],
+])
+def test_reacomodo_por_lineas_no_toca_la_separacion_pendiente(gerente_client, separacion_parcial, lineas):
+    venta = separacion_parcial
+    antes = list(_cobrables(venta).values_list('pk', 'amount', 'paid_amount', 'status', 'due_date'))
+    r = _reacomodar(gerente_client, venta, lines=lineas)
+    assert r.status_code == 400
+    assert r.json()['code'] == 'separacion_pendiente'
+    assert 'separación' in r.json()['detail'] and '400.00' in r.json()['detail']
+    assert list(_cobrables(venta).values_list('pk', 'amount', 'paid_amount', 'status', 'due_date')) == antes
+    assert not PlanRevision.objects.exists()
+    assert Sale.objects.get(pk=venta.pk).status == 'separada'
+    # La vista previa dice lo mismo.
+    r = gerente_client.post(f'{BASE}/sales/{venta.pk}/plan/preview/', {'lines': lineas}, format='json')
+    assert r.status_code == 400 and r.json()['code'] == 'separacion_pendiente'
+
+
+def test_reacomodo_conserva_la_separacion_parcial_por_lo_pendiente(gerente_client, separacion_parcial):
+    venta = separacion_parcial
+    sep = _item(venta, 1)
+    r = _reacomodar(gerente_client, venta, lines=[
+        {'kind': 'separacion', 'due_date': '2026-12-15', 'amount': '400.00'},
+        {'kind': 'cuota', 'due_date': '2027-01-30', 'amount': '32473.50'},
+    ])
+    assert r.status_code == 201, r.json()
+    sep.refresh_from_db()
+    # Es el mismo ítem, con lo pagado y lo pendiente intactos; sólo toma la fecha de la línea.
+    assert (sep.kind, sep.order, sep.amount.amount, sep.paid_amount.amount, sep.status) == (
+        'separacion', 1, D('1000.00'), D('600.00'), 'parcial',
+    )
+    assert sep.due_date == date(2026, 12, 15)
+    assert PlanItem.objects.filter(sale=venta, kind='separacion').count() == 1
+    pendientes = [i for i in _cobrables(venta).order_by('order') if i.pending.amount > 0]
+    assert [(i.kind, i.pending.amount) for i in pendientes] == [
+        ('separacion', D('400.00')), ('cuota', D('32473.50')),
+    ]
+    assert Sale.objects.get(pk=venta.pk).status == 'separada'
+    assert Unit.objects.get(pk=venta.unit_id).status == 'bloqueada'
+    assert _suma_plan(venta) == INICIAL
+
+
+def test_reacomodo_por_tramos_no_toca_la_separacion(separacion_parcial, admin_user):
+    venta = separacion_parcial
+    sep = _item(venta, 1)
+    apply_replan(venta, tramos=[Tramo(40, None)], reason='Cuotas iguales', confirm_warnings=False, user=admin_user)
+    sep.refresh_from_db()
+    assert (sep.amount.amount, sep.paid_amount.amount, sep.status) == (D('1000.00'), D('600.00'), 'parcial')
+    assert Sale.objects.get(pk=venta.pk).status == 'separada'
+
+
+def test_reacomodo_recalcula_el_estado(venta, cuenta, admin_user):
+    """El reacomodo deja el estado recalculado: separación y firma pagadas y confirmadas → activa."""
+    pago = _pagar(venta, cuenta, admin_user, '3000.00')  # depósito sin confirmar: sigue separada
+    assert Sale.objects.get(pk=venta.pk).status == 'separada'
+    SalePayment.objects.filter(pk=pago.pk).update(deposit_confirmed=True)  # confirmado sin recalcular
+    assert Sale.objects.get(pk=venta.pk).status == 'separada'
+    apply_replan(venta, tramos=[Tramo(40, None)], reason='Cuotas iguales', confirm_warnings=False, user=admin_user)
     assert Sale.objects.get(pk=venta.pk).status == 'activa'
     assert Unit.objects.get(pk=venta.unit_id).status == 'vendida'
     assert _suma_plan(venta) == INICIAL

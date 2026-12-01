@@ -132,6 +132,22 @@ def test_numeros_consecutivos_por_anio(constructora_on, tenant_schema, admin_use
         next_number('otro', 2026)
 
 
+def test_fecha_de_separacion_anterior_al_2000_da_400(auth_client, constructora_on, unidad, cliente, admin_user):
+    r = _crear(auth_client, unidad, cliente, reservation_date='1999-12-31', signing_date='2026-08-01')
+    assert r.status_code == 400
+    assert 'reservation_date' in r.json()
+    r = auth_client.post(f'{BASE}/plan-preview/', {
+        'unit': str(unidad.pk), 'reservation_date': '1900-01-01',
+    }, format='json')
+    assert r.status_code == 400 and 'reservation_date' in r.json()
+    # El servicio también la rechaza: no quedan contadores VT-1900-….
+    with pytest.raises(SaleError):
+        _venta(unidad, cliente, admin_user, reservation_date=date(1900, 1, 1))
+    assert not Sale.objects.exists()
+    assert not SaleSequence.objects.exists()
+    assert _estado_unidad(unidad) == 'disponible'
+
+
 def test_plan_editado_que_no_suma_el_inicial_da_400(auth_client, constructora_on, unidad, cliente):
     lineas = [
         {'kind': line.kind, 'order': line.order, 'due_date': line.due_date.isoformat(),
@@ -274,7 +290,7 @@ def datos_concurrencia(transactional_db, tenant):
 @pytest.mark.django_db(transaction=True)
 def test_dos_ventas_simultaneas_sobre_la_misma_unidad(datos_concurrencia, tenant):
     unidad, clientes, usuario = datos_concurrencia
-    barrera = threading.Barrier(2)
+    barrera = threading.Barrier(2, timeout=10)  # un hilo caído no cuelga al otro
     resultados = []
 
     def vender(cliente):
@@ -295,7 +311,7 @@ def test_dos_ventas_simultaneas_sobre_la_misma_unidad(datos_concurrencia, tenant
         finally:
             conn.close()
 
-    hilos = [threading.Thread(target=vender, args=(c,)) for c in clientes]
+    hilos = [threading.Thread(target=vender, args=(c,), daemon=True) for c in clientes]
     for h in hilos:
         h.start()
     for h in hilos:
@@ -553,6 +569,32 @@ def test_entregar_solo_desde_inicial_saldado(auth_client, constructora_on, unida
 # ---------------------------------------------------------------------------
 # Unidad con venta
 # ---------------------------------------------------------------------------
+
+
+def test_unidad_con_venta_no_cambia_de_edificio_ni_de_tipo(auth_client, constructora_on, unidad, cliente):
+    from tests.factories import UnitTypeFactory
+
+    proyecto = unidad.building.project
+    otro_edificio = BuildingFactory(project=proyecto)
+    otro_tipo = UnitTypeFactory(project=proyecto)
+    url = f'{BASE}/units/{unidad.pk}/'
+    # Sin ventas sí se puede (control).
+    r = auth_client.patch(url, {'unit_type': str(otro_tipo.pk)}, format='json')
+    assert r.status_code == 200, r.json()
+    tipo = otro_tipo
+
+    assert _crear(auth_client, unidad, cliente).status_code == 201
+    r = auth_client.patch(url, {'building': str(otro_edificio.pk)}, format='json')
+    assert r.status_code == 400 and 'building' in r.json()
+    r = auth_client.patch(url, {'unit_type': str(UnitTypeFactory(project=proyecto).pk)}, format='json')
+    assert r.status_code == 400 and 'unit_type' in r.json()
+    unidad.refresh_from_db()
+    assert unidad.building_id != otro_edificio.pk and unidad.unit_type_id == tipo.pk
+    # Reenviar los mismos valores y cambiar otros campos sigue valiendo.
+    r = auth_client.patch(url, {
+        'building': str(unidad.building_id), 'unit_type': str(tipo.pk), 'area_m2': '90.00',
+    }, format='json')
+    assert r.status_code == 200, r.json()
 
 
 def test_no_se_borra_unidad_con_venta(auth_client, constructora_on, unidad, cliente):

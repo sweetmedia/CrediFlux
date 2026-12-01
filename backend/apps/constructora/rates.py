@@ -19,6 +19,9 @@ SOURCE_BCRD = 'bcrd'
 FALLBACK_DAYS = 4
 CURRENCIES = {'USD', 'DOP'}
 CENT = Decimal('0.01')
+RATE_PLACES = Decimal('0.0001')
+# `ReferenceRate.buy/sell` son DecimalField(max_digits=12, decimal_places=4): menos de 10^8.
+RATE_LIMIT = Decimal('100000000')
 
 
 @dataclass
@@ -71,6 +74,15 @@ def _unwrap(payload):
     return payload if isinstance(payload, dict) else None
 
 
+def _rate_value(raw):
+    """La tasa como Decimal a 4 decimales, o `None` si no es finita, no es positiva o no cabe."""
+    value = Decimal(str(raw))
+    if not value.is_finite():
+        return None
+    value = value.quantize(RATE_PLACES, rounding=ROUND_HALF_UP)
+    return value if Decimal('0') < value < RATE_LIMIT else None
+
+
 def fetch_divisa():
     """Pide la tasa USD del Banco Central a divisa.do. `None` ante cualquier error o sin API key."""
     api_key = settings.DIVISA_API_KEY
@@ -88,9 +100,10 @@ def fetch_divisa():
         data = _unwrap(response.json())
         if data is None:
             return None
-        buy = Decimal(str(data['buy']))
-        sell = Decimal(str(data['sell']))
-        if buy <= 0 or sell <= 0:
+        buy = _rate_value(data['buy'])
+        sell = _rate_value(data['sell'])
+        if buy is None or sell is None:
+            logger.warning('divisa.do: tasa no válida (no finita, no positiva o fuera de rango)')
             return None
         effective = date_cls.fromisoformat(str(data['effectiveDate'])[:10])
     except (requests.RequestException, ValueError, KeyError, TypeError, InvalidOperation) as exc:

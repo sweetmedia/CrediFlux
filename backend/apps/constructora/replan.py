@@ -6,7 +6,9 @@ Dos modos, excluyentes:
   pendientes («3 de 300 y el resto en partes iguales»). Separación, firma y adicionales
   quedan como están.
 - ``lines``: lista explícita de las líneas pendientes nuevas (adicional o cuota; separación o
-  firma sólo si siguen pendientes) que reemplaza todo lo pendiente.
+  firma sólo si siguen pendientes) que reemplaza todo lo pendiente. La separación pendiente o
+  parcial es la excepción: su pago es el que activa la venta, así que las líneas deben traer
+  exactamente una separación por lo que le falta, y ese ítem se conserva (sólo toma la fecha).
 
 En los ítems alcanzados, lo pagado se conserva: un ítem parcial se encoge a lo pagado y queda
 `pagado`; uno sin pagar se borra, salvo que tenga asignaciones (de pagos anulados), y entonces
@@ -111,6 +113,28 @@ class _Replan:
     lines: list[PlanLine]        # líneas nuevas, con su `order` definitivo
     pending: Decimal
     warnings: list[str]
+    separation: PlanItem | None = None     # separación pendiente que se conserva (modo `lines`)
+    separation_due: date | None = None     # su fecha nueva
+
+
+def _keep_separation(lines: list[PlanLine], scope: list[PlanItem]):
+    """Separación pendiente o parcial: exige una sola línea de separación por lo que le falta.
+
+    Devuelve `(ítem, línea)` o `(None, None)` si la separación ya está pagada (o no hay). Cerrarla
+    por lo pagado o borrarla activaría la venta sin que la separación esté saldada.
+    """
+    item = next((i for i in scope if i.kind == PlanItem.Kind.SEPARACION), None)
+    if item is None:
+        return None, None
+    found = [line for line in lines if line.kind == PlanItem.Kind.SEPARACION]
+    pending = item.pending.amount
+    if len(found) != 1 or found[0].amount != pending:
+        raise ReplanError(
+            'separacion_pendiente',
+            f'A la separación le faltan {pending:,.2f}: las líneas deben incluir una sola separación '
+            f'por {pending:,.2f}. Sin la separación saldada la venta no se activa.',
+        )
+    return item, found[0]
 
 
 def _explicit_lines(lines: list[PlanLine], scope: list[PlanItem], pending: Decimal) -> list[PlanLine]:
@@ -143,6 +167,7 @@ def _plan(sale, *, tramos, lines) -> _Replan:
             'venta_cerrada', f'La venta {sale.number} no admite reacomodo ({sale.get_status_display()}).',
         )
 
+    separation = separation_due = None
     if tramos is not None:
         scope = sorted(
             (i for i in chargeable if i.kind == PlanItem.Kind.CUOTA and i.pending.amount > 0),
@@ -161,6 +186,12 @@ def _plan(sale, *, tramos, lines) -> _Replan:
     else:
         scope = [i for i in chargeable if i.pending.amount > 0]
         new = _explicit_lines(lines, scope, pending)
+        separation, separation_line = _keep_separation(new, scope)
+        if separation is not None:
+            separation_due = separation_line.due_date
+            # Se conserva el ítem (con lo pagado y sus asignaciones); no entra al reemplazo.
+            scope = [i for i in scope if i.pk != separation.pk]
+            new = [line for line in new if line is not separation_line]
 
     with_history = set(
         PaymentAllocation.objects.filter(item__in=scope).values_list('item_id', flat=True).distinct()
@@ -184,13 +215,14 @@ def _plan(sale, *, tramos, lines) -> _Replan:
 
     project = sale.unit.building.project
     warnings = []
-    if project.delivery_date is not None and max(line.due_date for line in new) > project.delivery_date:
+    last_due = max((line.due_date for line in new), default=None)
+    if project.delivery_date is not None and last_due is not None and last_due > project.delivery_date:
         warnings.append(WARN_AFTER_DELIVERY)
     if project.min_installment is not None and any(
         line.kind == PlanItem.Kind.CUOTA and line.amount < project.min_installment for line in new
     ):
         warnings.append(WARN_BELOW_MINIMUM)
-    return _Replan(chargeable, scope, reusable, new, pending, warnings)
+    return _Replan(chargeable, scope, reusable, new, pending, warnings, separation, separation_due)
 
 
 def preview_replan(sale, *, tramos=None, lines=None) -> dict:
@@ -237,6 +269,11 @@ def apply_replan(sale, *, tramos=None, lines=None, reason: str, confirm_warnings
             elif item.pk not in reusable_ids:
                 deleted.append(str(item.pk))
                 item.delete()
+
+        if plan.separation is not None and plan.separation.due_date != plan.separation_due:
+            plan.separation.due_date = plan.separation_due
+            plan.separation.updated_by = user
+            plan.separation.save(update_fields=['due_date', 'updated_by', 'updated_at'])
 
         reused = list(plan.reusable)
         for line in plan.lines:

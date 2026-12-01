@@ -222,3 +222,68 @@ def test_tasa_manual_cero_o_negativa_da_400(auth_client, constructora_on, buy, s
     r = auth_client.post(f'{BASE}/exchange-rates/', {'buy': buy, 'sell': sell}, format='json')
     assert r.status_code == 400
     assert ExchangeRate.objects.count() == 0
+
+
+@pytest.mark.parametrize('cambio', [
+    {'buy': 'Infinity'}, {'sell': '-Infinity'}, {'buy': 'NaN'}, {'sell': 'sNaN'},
+    {'buy': float('inf')}, {'buy': '123456789012'}, {'sell': '100000000'},
+])
+def test_tasa_no_finita_o_fuera_de_rango_se_descarta(monkeypatch, public_schema, con_key, caplog, cambio):
+    previa = ReferenceRate.objects.create(date=date(2026, 11, 26), buy=D('60.0000'), sell=D('60.5000'))
+    _responde(monkeypatch, FakeResponse({**OK, **cambio}))
+    assert fetch_divisa() is None
+    with caplog.at_level('WARNING'):
+        assert fetch_reference_rate() is None  # no lanza
+    assert list(ReferenceRate.objects.all()) == [previa]
+    assert 'clave-de-prueba' not in caplog.text
+
+
+def test_tasa_en_el_limite_se_guarda(monkeypatch, public_schema, con_key):
+    _responde(monkeypatch, FakeResponse({**OK, 'buy': '99999999.9999', 'sell': '61.10194'}))
+    assert fetch_reference_rate() == '2026-11-27'
+    fila = ReferenceRate.objects.get()
+    assert (fila.buy, fila.sell) == (D('99999999.9999'), D('61.1019'))
+
+
+def test_fallo_al_guardar_la_tasa_se_registra_y_no_lanza(monkeypatch, public_schema, con_key, caplog):
+    from django.db import DatabaseError
+
+    _responde(monkeypatch, FakeResponse(OK))
+
+    def revienta(*args, **kwargs):
+        raise DatabaseError('fallo con clave-de-prueba en el mensaje')
+
+    monkeypatch.setattr(ReferenceRate.objects, 'update_or_create', revienta)
+    with caplog.at_level('WARNING'):
+        assert fetch_reference_rate() is None
+    assert 'DatabaseError' in caplog.text
+    assert 'clave-de-prueba' not in caplog.text
+
+
+def test_primera_tasa_manual_del_dia_concurrente_no_da_500(auth_client, constructora_on, monkeypatch):
+    """Otro POST creó la fila del día entre la lectura con candado y el INSERT: se actualiza esa fila.
+
+    Se simula sin hilos: la primera lectura no ve la fila (aún sin confirmar en la otra transacción)
+    y el INSERT choca con la restricción única.
+    """
+    from apps.constructora import views
+
+    dia = date(2026, 11, 30)
+    ExchangeRate.objects.create(date=dia, buy=D('60.5000'), sell=D('61.0000'))
+    real = views._locked_manual_rate
+    lecturas = []
+
+    def primera_no_la_ve(day):
+        lecturas.append(day)
+        return None if len(lecturas) == 1 else real(day)
+
+    monkeypatch.setattr(views, '_locked_manual_rate', primera_no_la_ve)
+    r = auth_client.post(f'{BASE}/exchange-rates/', {'date': dia.isoformat(), 'buy': '60.9000', 'sell': '61.4000'},
+                         format='json')
+    assert r.status_code == 200, r.json()
+    assert len(lecturas) == 2
+    fila = ExchangeRate.objects.get()
+    assert (fila.buy, fila.sell) == (D('60.9000'), D('61.4000'))
+    log = AuditLog.objects.get(model_name='ExchangeRate', object_id=str(fila.pk))
+    assert log.action == 'update'
+    assert log.changes['buy'] == {'old': '60.5000', 'new': '60.9000'}

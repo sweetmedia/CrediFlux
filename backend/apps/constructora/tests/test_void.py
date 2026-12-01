@@ -363,7 +363,7 @@ def test_un_deposito_anulado_no_asegura_la_separacion(gerente_client, auth_clien
     _anular_ok(gerente_client, deposito, autorizador, reloj)
 
     # La separación se paga ahora en efectivo (61,101.90 RD$ = 1,000 US$) y la venta se activa.
-    _pagar(auth_client, venta, amount='61101.90')
+    _pagar(auth_client, venta, amount='61101.90', rate='61.1019')  # la precargada, explícita
     assert _item(venta, 1).status == 'pagado'
     assert (_estado(venta), _estado_unidad(venta)) == ('activa', 'vendida')
     # El ítem tiene dos pagos aplicados; sólo el vigente cuenta.
@@ -415,6 +415,32 @@ def test_anular_efectivo_sin_turno_da_400_y_no_cambia_nada(gerente_client, auth_
     assert _estado(venta_rd) == 'activa'
     assert not AuditLog.objects.filter(action='payment_void').exists()
     assert PaymentAllocation.objects.count() == 1
+
+
+def test_anular_efectivo_sin_turno_no_cuenta_intento_ni_gasta_el_codigo(gerente_client, auth_client, venta_rd,
+                                                                       turno, autorizador, reloj):
+    pago = _pagar(auth_client, venta_rd)
+    CashSession.objects.filter(pk=turno.pk).update(status='closed')
+    codigo = _codigo(autorizador, reloj)
+    for code in (codigo, _malo(autorizador, reloj)):
+        r = _anular(gerente_client, pago, reason='Error', authorizer_id=autorizador.pk, code=code)
+        assert r.status_code == 400
+        assert r.json()['code'] == 'sin_turno'
+    assert _fallos(autorizador) is None  # el código malo no contó como intento
+    assert not AuditLog.objects.filter(action__startswith='payment_void').exists()
+
+    # Con turno abierto, el mismo código sirve: no se gastó.
+    CashSession.objects.filter(pk=turno.pk).update(status='open')
+    r = _anular(gerente_client, pago, reason='Error', authorizer_id=autorizador.pk, code=codigo)
+    assert r.status_code == 200, r.json()
+
+
+def test_anular_con_cuerpo_que_no_es_un_objeto_da_400(gerente_client, auth_client, venta_rd, turno):
+    pago = _pagar(auth_client, venta_rd)
+    r = gerente_client.post(f'{BASE}/payments/{pago.pk}/void/', [], format='json')
+    assert r.status_code == 400
+    pago.refresh_from_db()
+    assert pago.status == 'completado'
 
 
 def test_anular_un_pago_de_venta_entregada_da_400_y_no_cambia_nada(gerente_client, auth_client, venta_rd, turno,

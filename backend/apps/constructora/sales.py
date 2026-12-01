@@ -17,6 +17,9 @@ from .models import PlanItem, Sale, SalePayment, SaleSequence, Unit
 from .plan import PlanError, PlanLine, validate_delivery, validate_plan
 
 CENT = Decimal('0.01')
+# Ninguna fecha de venta o pago va antes de esto (evita contadores sueltos como `PV-1900-…`).
+MIN_DATE = date(2000, 1, 1)
+MIN_DATE_MESSAGE = 'La fecha no puede ser anterior al 01/01/2000.'
 
 NUMBER_FORMATS = {
     SaleSequence.Kind.VENTA: 'VT-{year}-{n:04d}',
@@ -167,6 +170,8 @@ def create_sale(
         raise SaleError('El precio pactado debe tener como máximo 2 decimales.')
     if not Decimal('0') < initial_pct <= Decimal('100'):
         raise SaleError('El porcentaje de inicial debe ser mayor que 0 y no pasar de 100.')
+    if reservation_date < MIN_DATE:
+        raise SaleError(MIN_DATE_MESSAGE)
     initial = initial_for(agreed_price, initial_pct)
     try:
         validate_plan(lines, initial)
@@ -315,11 +320,20 @@ def cancel_sale(sale, *, reason: str, user) -> Decimal:
 
 
 def mark_delivered(sale, user) -> None:
-    """Marca la venta `entregada`; sólo desde `inicial_saldado`."""
+    """Marca la venta `entregada`; sólo desde `inicial_saldado` y sin depósitos por confirmar."""
     with transaction.atomic():
         locked = _lock_sale(sale)
         if locked.status != Sale.Status.INICIAL_SALDADO:
             raise SaleError('Sólo se entrega una venta con el inicial saldado.')
+        unconfirmed = SalePayment.objects.filter(
+            sale_id=locked.pk, status=SalePayment.Status.COMPLETADO,
+            destination=SalePayment.Destination.BANCO, deposit_confirmed=False,
+        ).count()
+        if unconfirmed:
+            raise SaleError(
+                f'La venta tiene {unconfirmed} depósito(s) sin confirmar; '
+                'confírmelos antes de entregar la unidad.'
+            )
         old_status = locked.status
         locked.status = Sale.Status.ENTREGADA
         locked.updated_by = user
