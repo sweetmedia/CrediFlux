@@ -30,6 +30,8 @@ def test_caso_canonico():
     assert len(cuotas) == 40
     assert cuotas[:39] == [D("511.84")] * 39 and cuotas[39] == D("511.74")
     assert sum(line.amount for line in lines if line.kind != "entrega") == D("33473.50")
+    fechas = [line.due_date for line in lines if line.kind == "cuota"]
+    assert fechas[0] == date(2025, 9, 30) and fechas[-1] == date(2028, 12, 30)
     assert next(line for line in lines if line.kind == "entrega").amount == D("100420.50")
 
 
@@ -112,6 +114,8 @@ def test_sin_fecha_de_entrega_omite_entrega():
 
 @pytest.mark.parametrize("over", [
     {"price": D("0")}, {"price": D("-5")}, {"initial_pct": D("0")}, {"initial_pct": D("-1")},
+    {"initial_pct": D("150")}, {"price": D("100.001")}, {"reservation": D("10.005")},
+    {"signing": D("1.234")}, {"extras": [(date(2026, 6, 15), D("5.001"))]},
     {"reservation": D("-1")}, {"signing": D("-1")}, {"extras": [(date(2026, 6, 15), D("-1"))]},
 ])
 def test_entradas_invalidas_fallan(over):
@@ -131,8 +135,36 @@ def test_validate_rechaza_suma_distinta():
 def test_validate_rechaza_monto_no_positivo():
     lines = _plan()
     lines[0] = PlanLine("separacion", 1, lines[0].due_date, D("0"))
-    with pytest.raises(PlanError):
+    # El inicial coincide con la suma (32473.50): sólo el monto en cero puede fallar.
+    with pytest.raises(PlanError, match="mayores que cero"):
         validate_plan(lines, D("32473.50"))
+
+
+def test_validate_rechaza_monto_con_fracciones_de_centavo():
+    lines = _plan()
+    lines[0] = PlanLine("separacion", 1, lines[0].due_date, D("1000.001"))
+    with pytest.raises(PlanError, match="centavo"):
+        validate_plan(lines, D("33473.501"))
+
+
+def test_validate_rechaza_order_repetido():
+    lines = _plan()
+    lines[1] = PlanLine(lines[1].kind, 1, lines[1].due_date, lines[1].amount)
+    with pytest.raises(PlanError, match="repetidas"):
+        validate_plan(lines, D("33473.50"))
+
+
+@pytest.mark.parametrize("price,pct,n", [("0.04", "25", 3), ("0.16", "25", 7)])
+def test_inicial_que_no_alcanza_para_las_cuotas_falla(price, pct, n):
+    with pytest.raises(PlanError, match=f"no alcanza para {n} cuotas"):
+        _plan(price=D(price), initial_pct=D(pct), reservation=D("0"), signing=D("0"),
+              extras=[], installments=n)
+
+
+def test_inicial_100_por_ciento_omite_entrega():
+    lines = _plan(initial_pct=D("100"), reservation=D("0"), signing=D("0"), extras=[])
+    assert all(line.kind != "entrega" for line in lines)
+    assert sum(line.amount for line in lines) == D("133894.00")
 
 
 def test_validate_rechaza_cuotas_fuera_de_orden():

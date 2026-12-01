@@ -64,8 +64,12 @@ def build_plan(
         raise PlanError("El precio debe ser mayor que cero.")
     if initial_pct <= 0:
         raise PlanError("El porcentaje de inicial debe ser mayor que cero.")
+    if initial_pct > 100:
+        raise PlanError("El porcentaje de inicial no puede superar 100.")
     if reservation < 0 or signing < 0 or any(amount < 0 for _, amount in extras):
         raise PlanError("Los montos del plan no pueden ser negativos.")
+    if any(_money(a) != a for a in (price, reservation, signing, *(a for _, a in extras))):
+        raise PlanError("Los montos deben tener como máximo 2 decimales.")
     if installments < 0:
         raise PlanError("El número de cuotas no puede ser negativo.")
 
@@ -85,10 +89,10 @@ def build_plan(
         *(("adicional", due, amount) for due, amount in extras),
     ]
     if installments:
-        items += [
-            ("cuota", _add_months(first_due, i), amount)
-            for i, amount in enumerate(split_evenly(remainder, installments))
-        ]
+        parts = split_evenly(remainder, installments)
+        if any(part <= 0 for part in parts):
+            raise PlanError(f"El inicial no alcanza para {installments} cuotas.")
+        items += [("cuota", _add_months(first_due, i), amount) for i, amount in enumerate(parts)]
     balance = price - initial
     if delivery_date is not None and balance > 0:
         items.append(("entrega", delivery_date, balance))
@@ -110,12 +114,16 @@ def validate_plan(lines: list[PlanLine], initial: Decimal) -> None:
             raise PlanError(f"Tipo de línea desconocido: {line.kind}.")
         if line.amount <= 0:
             raise PlanError("Todos los montos del plan deben ser mayores que cero.")
-    collectable = sum((l.amount for l in lines if l.kind != "entrega"), Decimal("0"))
+        if _money(line.amount) != line.amount:
+            raise PlanError("Los montos del plan deben ser exactos al centavo.")
+    if len({line.order for line in lines}) != len(lines):
+        raise PlanError("Hay posiciones (order) repetidas en el plan.")
+    collectable = sum((line.amount for line in lines if line.kind != "entrega"), Decimal("0"))
     if collectable != initial:
         raise PlanError(
             f"La suma del plan ({collectable}) no coincide con el inicial ({initial})."
         )
-    cuotas = sorted((l for l in lines if l.kind == "cuota"), key=lambda l: l.order)
+    cuotas = sorted((line for line in lines if line.kind == "cuota"), key=lambda line: line.order)
     for prev, nxt in zip(cuotas, cuotas[1:]):
         if nxt.due_date <= prev.due_date:
             raise PlanError("Las fechas de las cuotas deben ir en orden creciente.")
