@@ -9,7 +9,7 @@ pytestmark = pytest.mark.django_db
 URL = '/api/tenants/settings/'
 IDENTIDAD = {
     'id', 'name', 'business_name', 'logo', 'primary_color', 'default_currency',
-    'currency_symbol', 'timezone', 'is_active', 'subscription_plan',
+    'currency_symbol', 'timezone', 'is_active', 'subscription_plan', 'modules',
 }
 # Campos que un rol sin settings.view no debe recibir (muestra de la configuración completa).
 CONFIGURACION = {

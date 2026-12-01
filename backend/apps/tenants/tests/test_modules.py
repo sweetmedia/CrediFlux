@@ -5,6 +5,7 @@ from django.http import Http404
 from rest_framework.test import APIRequestFactory
 
 from apps.core.permissions import ModuleEnabled
+from tests.authz_helpers import cambiar_rol
 
 pytestmark = pytest.mark.django_db
 
@@ -37,6 +38,22 @@ def test_serializer_expone_modules_solo_lectura(tenant, auth_client):
     assert r.status_code == 200, r.content
     tenant.refresh_from_db()
     assert tenant.modules == ['loans']
+
+
+def test_modules_rechaza_valor_que_no_es_lista(tenant, monkeypatch):
+    monkeypatch.setattr(tenant, 'modules', 'loans')
+    with pytest.raises(ValidationError) as exc:
+        tenant.full_clean()
+    assert 'modules' in exc.value.message_dict
+
+
+def test_miembro_sin_settings_view_recibe_modules(api_client, user_factory, tenant_schema):
+    cambiar_rol(tenant_schema, 'viewer', quitar=['settings.view'])
+    api_client.force_authenticate(user=user_factory(role='viewer'))
+    r = api_client.get('/api/tenants/settings/')
+    assert r.status_code == 200, r.content
+    assert r.json()['modules'] == ['loans']
+    assert 'smtp_host' not in r.json()
 
 
 def _request(tenant):

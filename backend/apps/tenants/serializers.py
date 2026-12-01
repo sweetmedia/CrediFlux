@@ -557,6 +557,7 @@ class TenantBrandingSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'name', 'business_name', 'logo', 'primary_color',
             'default_currency', 'currency_symbol', 'timezone', 'is_active', 'subscription_plan',
+            'modules',
         ]
         read_only_fields = fields
 
