@@ -43,6 +43,30 @@ class Project(UUIDModel, AuditModel):
     min_installment = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
     notify_buyer = models.BooleanField(default=True)
 
+    # Configuración (sólo con `constructora.settings`): publicación, avisos y comisión del vendedor.
+    class NotifyChannel(models.TextChoices):
+        EMAIL = 'email', 'Correo'
+        WHATSAPP = 'whatsapp', 'WhatsApp'
+        AMBOS = 'ambos', 'Correo y WhatsApp'
+
+    class CommissionType(models.TextChoices):
+        PORCENTAJE = 'porcentaje', 'Porcentaje del precio'
+        FIJO = 'fijo', 'Monto fijo'
+
+    class CommissionEarnedOn(models.TextChoices):
+        AL_FIRMAR = 'al_firmar', 'Al firmar'
+        AL_SALDAR_INICIAL = 'al_saldar_inicial', 'Al saldar la inicial'
+        MANUAL = 'manual', 'Manual'
+
+    publish_price = models.BooleanField(default=True)
+    notify_channel = models.CharField(max_length=10, choices=NotifyChannel.choices, default=NotifyChannel.AMBOS)
+    commission_enabled = models.BooleanField(default=False)
+    commission_type = models.CharField(max_length=10, choices=CommissionType.choices, blank=True, default='')
+    commission_value = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True)
+    commission_earned_on = models.CharField(
+        max_length=20, choices=CommissionEarnedOn.choices, blank=True, default='',
+    )
+
     class Meta:
         db_table = 'constructora_projects'
         ordering = ['name']
@@ -393,3 +417,26 @@ class ExchangeRate(UUIDModel, AuditModel):
 
     def __str__(self):
         return f'{self.pair} {self.date} {self.buy}/{self.sell}'
+
+
+class ConstructoraSettings(UUIDModel, AuditModel):
+    """Configuración del módulo en el tenant: una sola fila por schema (ver `settings_api.get_settings`).
+
+    La clave pública va en claro: es pública por diseño (la lleva el JavaScript de la web del cliente).
+    """
+
+    singleton = models.PositiveSmallIntegerField(default=1, unique=True, editable=False)
+    public_key = models.CharField(max_length=64, blank=True, default='')
+    public_key_rotated_at = models.DateTimeField(null=True, blank=True)
+    allowed_origins = models.JSONField(default=list, blank=True)
+    inquiry_emails = models.JSONField(default=list, blank=True)
+    inquiry_phones = models.JSONField(default=list, blank=True)
+
+    class Meta:
+        db_table = 'constructora_settings'
+        constraints = [
+            models.CheckConstraint(check=Q(singleton=1), name='constructora_settings_fila_unica'),
+        ]
+
+    def __str__(self):
+        return 'Configuración de la constructora'

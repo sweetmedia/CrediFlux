@@ -100,6 +100,10 @@ MODULES = [
         ('constructora.payments.void', 'Anular pagos de ventas'),
         ('constructora.rate.override', 'Cambiar la tasa de un pago'),
         ('constructora.settings', 'Configurar la constructora'),
+        ('constructora.leads.view', 'Ver prospectos'),
+        ('constructora.leads.manage', 'Gestionar prospectos'),
+        ('constructora.commissions.view', 'Ver comisiones'),
+        ('constructora.commissions.manage', 'Gestionar y pagar comisiones'),
     ]),
 ]
 
@@ -195,6 +199,10 @@ _ROLES_POR_CODIGO = {
     'constructora.payments.void': _GERENTE,
     'constructora.rate.override': _GERENTE,
     'constructora.settings': _SOLO_ADMIN,
+    'constructora.leads.view': _GERENTE,
+    'constructora.leads.manage': _GERENTE,
+    'constructora.commissions.view': _GERENTE,
+    'constructora.commissions.manage': _SOLO_ADMIN,
 }
 assert set(_ROLES_POR_CODIGO) == ALL_CODES, set(_ROLES_POR_CODIGO) ^ ALL_CODES
 

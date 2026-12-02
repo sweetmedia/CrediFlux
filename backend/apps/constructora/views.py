@@ -8,7 +8,7 @@ from django.db.models.functions import Coalesce
 from djmoney.money import Money
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -16,7 +16,7 @@ from rest_framework.views import APIView
 from apps.audit.models import AuditLog
 from apps.cashbox.services import find_open_session
 from apps.core.permissions import ModuleEnabled
-from apps.users.authz import ViewPermissionRequired
+from apps.users.authz import MENSAJE_DENEGADO, ViewPermissionRequired, has_perm
 from apps.users.totp_authorization import authorize_with_totp
 
 from .models import (
@@ -37,6 +37,8 @@ from .rates import PAIR, rate_for
 from .replan import ReplanError, ReplanWarnings, Tramo, apply_replan, preview_replan
 from .sales import SaleError, _tenant, cancel_sale, create_sale, initial_for, mark_delivered
 from .serializers import (
+    PROJECT_SETTINGS_FIELDS,
+    ConstructoraSettingsSerializer,
     ExchangeRateSerializer,
     BuildingSerializer,
     PlanParamsSerializer,
@@ -53,6 +55,7 @@ from .serializers import (
     UnitSerializer,
     UnitTypeSerializer,
 )
+from .settings_api import get_settings, locked_settings, rotate_public_key
 
 PERMISSION_CLASSES = [IsAuthenticated, ModuleEnabled.de('constructora'), ViewPermissionRequired]
 SALES_VIEW = 'constructora.sales.view'
@@ -94,6 +97,22 @@ class ProjectViewSet(InventoryViewSet):
     queryset = Project.objects.all()
     serializer_class = ProjectSerializer
     permission_codes = {**CRUD_CODES, 'units': VIEW}
+
+    def _check_settings_fields(self, request):
+        """Publicación, avisos y comisión sólo los cambia quien tiene `constructora.settings`.
+        Basta con mandar el campo (aunque traiga el valor que ya tiene) para exigirlo."""
+        if not _body_is_object(request):
+            return
+        if any(campo in request.data for campo in PROJECT_SETTINGS_FIELDS) and not has_perm(request.user, SETTINGS):
+            raise PermissionDenied({'detail': MENSAJE_DENEGADO, 'required_permission': SETTINGS})
+
+    def create(self, request, *args, **kwargs):
+        self._check_settings_fields(request)
+        return super().create(request, *args, **kwargs)
+
+    def update(self, request, *args, **kwargs):
+        self._check_settings_fields(request)
+        return super().update(request, *args, **kwargs)
 
     def perform_destroy(self, instance):
         if Unit.objects.filter(building__project=instance).exists():
@@ -545,3 +564,51 @@ class ExchangeRateView(APIView):
             ExchangeRateSerializer(rate).data,
             status=status.HTTP_201_CREATED if existing is None else status.HTTP_200_OK,
         )
+
+
+class ConstructoraSettingsView(APIView):
+    """GET: configuración del módulo (clave pública completa). PATCH: orígenes y destinatarios de avisos."""
+
+    permission_classes = PERMISSION_CLASSES
+    permission_codes = {'GET': SETTINGS, 'PATCH': SETTINGS}
+
+    def get(self, request):
+        return Response(ConstructoraSettingsSerializer(get_settings()).data)
+
+    def patch(self, request):
+        if not _body_is_object(request):
+            return _not_an_object()
+        serializer = ConstructoraSettingsSerializer(data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        with transaction.atomic():
+            settings = locked_settings()
+            changes = {}
+            for field, value in data.items():
+                old = getattr(settings, field)
+                if old != value:
+                    changes[field] = {'old': old, 'new': value}
+                    setattr(settings, field, value)
+            if changes:
+                settings.updated_by = request.user
+                settings.save(update_fields=[*changes, 'updated_by', 'updated_at'])
+                AuditLog.log(
+                    tenant=_tenant(),
+                    user=request.user,
+                    action='config_change',
+                    model_name='ConstructoraSettings',
+                    object_id=settings.pk,
+                    object_repr=str(settings),
+                    changes=changes,
+                )
+        return Response(ConstructoraSettingsSerializer(settings).data)
+
+
+class RotatePublicKeyView(APIView):
+    """Genera una clave pública nueva; la anterior deja de valer al instante."""
+
+    permission_classes = PERMISSION_CLASSES
+    permission_codes = {'POST': SETTINGS}
+
+    def post(self, request):
+        return Response({'public_key': rotate_public_key(request.user)})

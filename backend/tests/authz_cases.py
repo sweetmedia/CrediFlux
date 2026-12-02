@@ -242,6 +242,8 @@ CASES = [
     ('cstr_tasa_hoy', 'GET', '/api/constructora/exchange-rates/today/', {}),
     ('cstr_tasas_leer', 'GET', '/api/constructora/exchange-rates/', {}),
     ('cstr_tasa_manual_crear', 'POST', '/api/constructora/exchange-rates/', {}),
+    ('cstr_ajustes_leer', 'GET', '/api/constructora/settings/', {}),
+    ('cstr_ajustes_rotar_clave', 'POST', '/api/constructora/settings/rotate-key/', {}),
 ]
 
 CASE_NAMES = [case[0] for case in CASES]
@@ -447,6 +449,8 @@ EXPECTED = {
     'cstr_tasa_hoy': _matrix(CSTR_VER, {200}),
     'cstr_tasas_leer': _matrix(CSTR_VER, {200}),
     'cstr_tasa_manual_crear': _matrix(CSTR_AJUSTES, {400}),
+    'cstr_ajustes_leer': _matrix(CSTR_AJUSTES, {200}),
+    'cstr_ajustes_rotar_clave': _matrix(CSTR_AJUSTES, {200}),  # genera una clave: está bien
 }
 
 # Casos de alcance: ¿la respuesta incluye el objeto de otro usuario?
@@ -659,6 +663,8 @@ CODE = {
     'cstr_tasa_hoy': 'constructora.sales.view',
     'cstr_tasas_leer': 'constructora.sales.view',
     'cstr_tasa_manual_crear': 'constructora.settings',
+    'cstr_ajustes_leer': 'constructora.settings',
+    'cstr_ajustes_rotar_clave': 'constructora.settings',
 }
 
 # Respuesta que significa «denegado» cuando no es 403 (restricción por queryset).

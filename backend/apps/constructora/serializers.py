@@ -1,4 +1,5 @@
 """Serializers del inventario y las ventas de la constructora."""
+import re
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
@@ -14,6 +15,7 @@ from apps.cashbox.models import BankAccount
 
 from .models import (
     Building,
+    ConstructoraSettings,
     ExchangeRate,
     PaymentAllocation,
     PlanItem,
@@ -26,6 +28,7 @@ from .models import (
 )
 from .plan import PlanError, PlanLine, _add_months, build_plan, validate_delivery, validate_plan
 from .sales import MIN_DATE, MIN_DATE_MESSAGE, initial_for
+from .settings_api import normalize_origins
 from .validators import validate_upload
 
 
@@ -54,8 +57,18 @@ def _proyecto_inmutable(serializer, attrs):
         raise serializers.ValidationError({"project": "No se puede cambiar el proyecto."})
 
 
+# Campos del proyecto que sólo cambia quien tiene `constructora.settings` (ver ProjectViewSet).
+PROJECT_SETTINGS_FIELDS = (
+    'publish_price', 'notify_channel', 'commission_enabled', 'commission_type', 'commission_value',
+    'commission_earned_on',
+)
+
+
 class ProjectSerializer(SignedFilesModelSerializer):
     code = serializers.CharField(max_length=10)
+    # Con `default`, un multipart sin el campo no lo vuelve False (semántica de checkbox HTML de DRF).
+    publish_price = serializers.BooleanField(default=True)
+    commission_enabled = serializers.BooleanField(default=False)
 
     class Meta:
         model = Project
@@ -63,9 +76,34 @@ class ProjectSerializer(SignedFilesModelSerializer):
             'id', 'name', 'code', 'location', 'photo', 'currency', 'status', 'delivery_date',
             'default_initial_pct', 'default_reservation', 'default_signing', 'default_installments',
             'base_price', 'price_per_floor', 'min_installment', 'notify_buyer',
+            *PROJECT_SETTINGS_FIELDS,
             'created_at', 'updated_at',
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def validate(self, attrs):
+        # Con PATCH lo que no viene se toma de lo guardado: la regla mira el resultado final.
+        def final(campo):
+            if campo in attrs:
+                return attrs[campo]
+            return getattr(self.instance, campo) if self.instance is not None else Project._meta.get_field(campo).get_default()
+
+        tipo, valor = final('commission_type'), final('commission_value')
+        errores = {}
+        if valor is not None and valor <= 0:
+            errores['commission_value'] = 'El valor de la comisión debe ser mayor que 0.'
+        elif valor is not None and tipo == Project.CommissionType.PORCENTAJE and valor > Decimal('100'):
+            errores['commission_value'] = 'El porcentaje de comisión no puede pasar de 100.'
+        if final('commission_enabled'):
+            if not tipo:
+                errores['commission_type'] = 'Indica el tipo de comisión.'
+            if valor is None:
+                errores.setdefault('commission_value', 'Indica el valor de la comisión.')
+            if not final('commission_earned_on'):
+                errores['commission_earned_on'] = 'Indica cuándo se gana la comisión.'
+        if errores:
+            raise serializers.ValidationError(errores)
+        return attrs
 
     def validate_photo(self, value):
         validate_upload(value, kind='foto')
@@ -523,3 +561,54 @@ class ExchangeRateSerializer(serializers.ModelSerializer):
         fields = ['id', 'date', 'pair', 'buy', 'sell', 'set_by']
         read_only_fields = ['id', 'pair', 'set_by']
         validators = []  # la vista hace upsert por (date, pair); el UniqueTogether lo rechazaría
+
+
+# ---------------------------------------------------------------------------
+# Configuración del módulo
+# ---------------------------------------------------------------------------
+
+MAX_RECIPIENTS = 10
+_PHONE_CHARS = re.compile(r'^[0-9+()\-. ]{7,30}$')
+
+
+class ConstructoraSettingsSerializer(serializers.ModelSerializer):
+    """GET devuelve la clave completa (es pública); PATCH sólo cambia orígenes y destinatarios."""
+
+    allowed_origins = serializers.ListField(child=serializers.CharField(trim_whitespace=True), required=False)
+    inquiry_emails = serializers.ListField(
+        child=serializers.EmailField(), max_length=MAX_RECIPIENTS, required=False,
+        error_messages={'max_length': f'Como máximo {MAX_RECIPIENTS} correos.'},
+    )
+    inquiry_phones = serializers.ListField(
+        child=serializers.CharField(), max_length=MAX_RECIPIENTS, required=False,
+        error_messages={'max_length': f'Como máximo {MAX_RECIPIENTS} teléfonos.'},
+    )
+
+    class Meta:
+        model = ConstructoraSettings
+        fields = ['public_key', 'public_key_rotated_at', 'allowed_origins', 'inquiry_emails', 'inquiry_phones']
+        read_only_fields = ['public_key', 'public_key_rotated_at']
+
+    def validate_allowed_origins(self, value):
+        try:
+            return normalize_origins(value)
+        except ValueError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+
+    def validate_inquiry_emails(self, value):
+        result = []
+        for email in value:
+            email = email.strip().lower()
+            if email not in result:
+                result.append(email)
+        return result
+
+    def validate_inquiry_phones(self, value):
+        result = []
+        for phone in value:
+            phone = phone.strip()
+            if not _PHONE_CHARS.match(phone) or sum(ch.isdigit() for ch in phone) < 7:
+                raise serializers.ValidationError(f'Teléfono inválido: {phone!r} (al menos 7 dígitos).')
+            if phone not in result:
+                result.append(phone)
+        return result

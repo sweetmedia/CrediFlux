@@ -11,10 +11,10 @@ from apps.constructora import urls as constructora_urls
 from apps.users.permissions_catalog import ALL_CODES, DEFAULT_ROLE_PERMISSIONS, MODULES
 
 
-def test_catalogo_incluye_los_11_codigos_de_constructora():
+def test_catalogo_incluye_los_15_codigos_de_constructora():
     items = dict((clave, codigos) for clave, _, codigos in MODULES)['constructora']
     codigos = [c for c, _ in items]
-    assert len(codigos) == len(set(codigos)) == 11
+    assert len(codigos) == len(set(codigos)) == 15
     assert set(codigos) <= ALL_CODES
     assert all(c.startswith('constructora.') for c in codigos)
 
@@ -99,6 +99,7 @@ def test_el_barrido_ve_todas_las_rutas():
         'unit-list', 'sale-list', 'sale-detail', 'sale-cancel', 'sale-deliver', 'sale-payments',
         'sale-plan', 'sale-plan-preview', 'sale-plan-revisions', 'sale-payment-confirm-deposit',
         'sale-payment-void', 'plan-preview', 'exchange-rate-today', 'exchange-rates',
+        'settings', 'settings-rotate-key',
     } <= nombres
     assert len(RUTAS) >= 30
 
@@ -131,7 +132,7 @@ def test_toda_vista_lleva_la_compuerta_del_modulo(patron):
 
 def test_control_con_el_modulo_encendido_las_colecciones_no_dan_404(auth_client, constructora_on):
     """Control del barrido: con el módulo encendido las rutas de colección responden (no 404)."""
-    nombres = {'exchange-rates', 'exchange-rate-today', 'api-root'}
+    nombres = {'exchange-rates', 'exchange-rate-today', 'api-root', 'settings'}
     colecciones = [u for n, m, u in RUTAS if m == 'get' and (n.endswith('-list') or n in nombres)]
     assert len(colecciones) >= 7
     for url in colecciones:

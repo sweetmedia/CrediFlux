@@ -32,6 +32,9 @@ CODIGOS_CONSTRUCTORA = {
     'constructora.sales.create', 'constructora.sales.edit_plan', 'constructora.sales.cancel',
     'constructora.payments.create', 'constructora.payments.confirm_deposit',
     'constructora.payments.void', 'constructora.rate.override', 'constructora.settings',
+    # Plan 2: prospectos y comisiones.
+    'constructora.leads.view', 'constructora.leads.manage',
+    'constructora.commissions.view', 'constructora.commissions.manage',
 }
 
 
@@ -51,12 +54,12 @@ def _financiera(schema_name):
 # ---------------------------------------------------------------------------
 
 
-def test_catalogo_tiene_61_codigos_unicos():
+def test_catalogo_tiene_65_codigos_unicos():
     from apps.users.permissions_catalog import ALL_CODES, MODULES
 
     codigos = [codigo for _, _, items in MODULES for codigo, _ in items]
-    assert len(codigos) == 61
-    assert len(set(codigos)) == 61
+    assert len(codigos) == 65
+    assert len(set(codigos)) == 65
     assert set(codigos) == ALL_CODES == CODIGOS_PROTOTIPO | CODIGOS_EXTRA | CODIGOS_CONSTRUCTORA
     assert len(CODIGOS_PROTOTIPO) == 47
     assert [clave for clave, _, _ in MODULES] == [

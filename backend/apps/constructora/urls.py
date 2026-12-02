@@ -6,11 +6,13 @@ from rest_framework.routers import APIRootView, DefaultRouter
 from apps.core.permissions import ModuleEnabled
 
 from .views import (
+    ConstructoraSettingsView,
     ExchangeRateTodayView,
     ExchangeRateView,
     BuildingViewSet,
     PlanPreviewView,
     ProjectViewSet,
+    RotatePublicKeyView,
     SalePaymentViewSet,
     SaleViewSet,
     UnitTypeViewSet,
@@ -41,5 +43,7 @@ urlpatterns = [
     path('exchange-rates/today/', ExchangeRateTodayView.as_view(), name='exchange-rate-today'),
     path('exchange-rates/', ExchangeRateView.as_view(), name='exchange-rates'),
     path('plan-preview/', PlanPreviewView.as_view(), name='plan-preview'),
+    path('settings/', ConstructoraSettingsView.as_view(), name='settings'),
+    path('settings/rotate-key/', RotatePublicKeyView.as_view(), name='settings-rotate-key'),
     path('', include(router.urls)),
 ]
