@@ -858,7 +858,7 @@ class CommissionViewSet(
         data = []
         for (seller_id, currency), group in groups.items():
             data.append({
-                'seller': str(seller_id),
+                'seller': seller_id,
                 'seller_name': names.get(seller_id, ''),
                 'currency': currency,
                 **{estado: {'count': v['count'], 'amount': f"{v['amount']:.2f}"} for estado, v in group.items()},

@@ -10,6 +10,7 @@ from rest_framework import serializers
 
 from apps.core.media import SignedFilesModelSerializer, signed_media_url
 from apps.loans.models import Customer
+from apps.users.authz import has_perm
 
 from apps.cashbox.models import BankAccount
 
@@ -533,6 +534,10 @@ class SaleDetailSerializer(SaleSerializer):
         read_only_fields = fields
 
     def get_commission(self, obj):
+        # Quien ve la venta no ve por eso la comisión: hace falta `commissions.view`.
+        request = self.context.get('request')
+        if request is None or not has_perm(request.user, 'constructora.commissions.view'):
+            return None
         try:
             commission = obj.commission
         except Commission.DoesNotExist:

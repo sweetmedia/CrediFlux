@@ -205,6 +205,48 @@ def test_al_firmar_se_gana_cuando_la_firma_esta_pagada_y_la_venta_activa(admin):
     assert log.changes == {'status': {'old': 'pendiente', 'new': 'ganada'}}
 
 
+def test_cajero_ve_la_venta_sin_la_comision_y_el_gerente_con_ella(admin, user_factory):
+    venta = _venta(admin)
+    cajero = _cliente(user_factory(role='cashier'))
+    r = cajero.get(f'{BASE}/sales/{venta.pk}/')
+    assert r.status_code == 200 and r.json()['commission'] is None
+    gerente = _cliente(user_factory(role='manager'))
+    r = gerente.get(f'{BASE}/sales/{venta.pk}/')
+    assert r.status_code == 200 and r.json()['commission']['amount'] == '2677.88'
+
+
+def test_al_firmar_con_firma_pagada_por_deposito_sin_confirmar_sigue_pendiente(admin):
+    venta = _venta(admin)
+    _pagar(venta, admin, '1000.00')
+    pago_firma = _pagar(venta, admin, '2000.00', confirmar=False)
+    assert Sale.objects.get(pk=venta.pk).status == 'activa'
+    assert PlanItem.objects.get(sale=venta, kind='firma').status == 'pagado'
+    assert _comision(venta).status == 'pendiente'
+    confirm_deposit(pago_firma, admin)
+    assert _comision(venta).status == 'ganada'
+
+
+def test_deposito_sin_confirmar_de_una_cuota_no_devuelve_la_ganada(admin):
+    venta = _venta(admin)
+    _ganada(venta, admin)
+    _pagar(venta, admin, '5000.00', confirmar=False)  # cuotas y adicionales, no la firma
+    assert _comision(venta).status == 'ganada'
+
+
+def test_regla_incompleta_no_tumba_la_venta(admin, caplog):
+    proyecto = _proyecto()
+    Project.objects.filter(pk=proyecto.pk).update(commission_type='', commission_value=None)
+    unidad = UnitFactory(building=BuildingFactory(project=proyecto), list_price=PRECIO)
+    with caplog.at_level('WARNING', logger='apps.constructora.commissions'):
+        venta = create_sale(
+            customer=CustomerFactory(), unit=unidad, seller=admin, agreed_price=PRECIO,
+            initial_pct=D('25'), lines=_lineas(), reservation_date=date(2026, 6, 1), user=admin,
+        )
+    assert Sale.objects.filter(pk=venta.pk).exists()
+    assert not Commission.objects.filter(sale=venta).exists()
+    assert 'regla incompleta' in caplog.text
+
+
 def test_al_firmar_sin_item_firma_basta_la_venta_activa(admin):
     venta = _venta(admin)
     # El plan sin firma: se reparte su monto en la separación (el total sigue siendo el inicial).
@@ -308,6 +350,23 @@ def test_anular_el_pago_no_toca_la_pagada_y_deja_auditoria(admin):
     advertencia = logs.last()
     assert advertencia.changes == {}
     assert 'dejó de cumplirse' in advertencia.extra_data['warning']
+
+
+def test_la_advertencia_de_la_pagada_sale_una_vez_por_evento(admin):
+    venta = _venta(admin)
+    cuenta = _cuenta()
+    _pagar(venta, admin, '1000.00', cuenta=cuenta)
+    pago_firma = _pagar(venta, admin, '2000.00', cuenta=cuenta)
+    c = _comision(venta)
+    pay_commission(c, destination='banco', bank_account=cuenta, reference='', date=_hoy(), user=admin)
+    void_payment(pago_firma, reason='Cheque devuelto', authorizer=admin, user=admin)
+    otro = _pagar(venta, admin, '500.00', cuenta=cuenta)  # sigue sin cumplirse
+    void_payment(otro, reason='Error', authorizer=admin, user=admin)
+    refresh_sale_status(venta, user=admin)
+    advertencias = AuditLog.objects.filter(
+        model_name='Commission', object_id=str(c.pk), extra_data__has_key='warning',
+    )
+    assert advertencias.count() == 1
 
 
 def test_cancelar_la_venta_cancela_la_pendiente(admin):
@@ -587,7 +646,7 @@ def test_resumen_separa_por_moneda(admin, auth_client, user_factory):
     assert len(filas) == 2
     por_moneda = {f['currency']: f for f in filas}
     assert por_moneda['USD'] == {
-        'seller': str(vendedor.pk), 'seller_name': 'Carlos Tejada', 'currency': 'USD',
+        'seller': vendedor.pk, 'seller_name': 'Carlos Tejada', 'currency': 'USD',
         'pendiente': {'count': 1, 'amount': '2677.88'},
         'ganada': {'count': 1, 'amount': '2677.88'},
         'pagada': {'count': 0, 'amount': '0.00'},

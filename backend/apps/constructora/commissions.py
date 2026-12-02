@@ -7,6 +7,7 @@ moneda del proyecto con una salida de caja (sólo RD$) o de banco (cuenta de la 
 Orden de bloqueo (el del módulo): venta → comisión → turno de caja o cuenta de banco. Toda
 transición y cambio de monto deja `AuditLog` en la misma transacción.
 """
+import logging
 from datetime import date as date_cls
 from decimal import Decimal
 
@@ -23,6 +24,9 @@ from .sales import MIN_DATE, MIN_DATE_MESSAGE, _lock_sale, _money, _tenant
 
 CASH_CURRENCY = 'DOP'
 CANCEL_BY_SALE = 'Venta cancelada'
+WARNING_KEY = 'warning'
+
+logger = logging.getLogger(__name__)
 
 # Estados de la venta en que la regla puede cumplirse.
 _SIGNED = (Sale.Status.ACTIVA, Sale.Status.INICIAL_SALDADO, Sale.Status.ENTREGADA)
@@ -88,6 +92,17 @@ def create_for_sale(sale, user) -> Commission | None:
     project = sale.unit.building.project
     if not project.commission_enabled:
         return None
+    if (
+        project.commission_type not in Project.CommissionType.values
+        or project.commission_value is None or project.commission_value <= 0
+        or project.commission_earned_on not in Project.CommissionEarnedOn.values
+    ):
+        # Regla incompleta (p. ej. editada desde el admin de Django): no tumba la venta.
+        logger.warning(
+            'Proyecto %s con comisión encendida pero regla incompleta; la venta %s queda sin comisión.',
+            project.code, sale.number,
+        )
+        return None
     currency = sale.currency
     price = sale.agreed_price.amount
     amount = commission_amount(kind=project.commission_type, value=project.commission_value, price=price)
@@ -117,16 +132,23 @@ def create_for_sale(sale, user) -> Commission | None:
 def condition_met(commission) -> bool:
     """¿Se cumple la regla? (Q11)
 
-    `al_firmar`: venta activa o más adelante y todos los ítems `firma` pagados (sin ítem `firma`,
-    basta con la venta activa). `al_saldar_inicial`: venta con el inicial saldado o entregada y sin
+    `al_firmar`: venta activa o más adelante, todos los ítems `firma` pagados y ningún pago vigente
+    aplicado a la firma con el depósito sin confirmar (sin ítem `firma`, basta con la venta activa). `al_saldar_inicial`: venta con el inicial saldado o entregada y sin
     pagos al banco vigentes por confirmar. `manual`: nunca sola.
     """
     sale = commission.sale
     if commission.earned_on == Project.CommissionEarnedOn.AL_FIRMAR:
         if sale.status not in _SIGNED:
             return False
-        return not PlanItem.objects.filter(sale_id=sale.pk, kind=PlanItem.Kind.FIRMA).exclude(
+        if PlanItem.objects.filter(sale_id=sale.pk, kind=PlanItem.Kind.FIRMA).exclude(
             status=PlanItem.Status.PAGADO,
+        ).exists():
+            return False
+        # Dinero firme: ningún pago vigente aplicado a la firma puede ser un depósito sin confirmar.
+        return not SalePayment.objects.filter(
+            sale_id=sale.pk, status=SalePayment.Status.COMPLETADO,
+            destination=SalePayment.Destination.BANCO, deposit_confirmed=False,
+            allocations__item__kind=PlanItem.Kind.FIRMA,
         ).exists()
     if commission.earned_on == Project.CommissionEarnedOn.AL_SALDAR_INICIAL:
         if sale.status not in _INITIAL_PAID:
@@ -167,13 +189,23 @@ def _sync_locked(commission, user) -> None:
                 rule=commission.earned_on, reason='La condición de la regla dejó de cumplirse.',
             )
     elif status_ == Commission.Status.PAGADA:
-        if not manual and not condition_met(commission):
-            # Ya salió el dinero: no se toca, queda la advertencia para revisarla.
+        if not manual and not condition_met(commission) and not _warned(commission):
+            # Ya salió el dinero: no se toca, queda la advertencia para revisarla (una vez por
+            # evento: no se repite mientras la condición siga sin cumplirse).
             _audit(
                 commission, user, {}, rule=commission.earned_on,
-                warning='La comisión está pagada y la condición de la regla dejó de cumplirse.',
+                **{WARNING_KEY: 'La comisión está pagada y la condición de la regla dejó de cumplirse.'},
                 sale_status=commission.sale.status,
             )
+
+
+def _warned(commission) -> bool:
+    """¿La última entrada de auditoría de la comisión ya es la advertencia de condición perdida?"""
+    last = (
+        AuditLog.objects.filter(model_name='Commission', object_id=str(commission.pk))
+        .order_by('-timestamp').values_list('extra_data', flat=True).first()
+    )
+    return bool(last) and WARNING_KEY in last
 
 
 def sync_commission(sale, user=None) -> None:
