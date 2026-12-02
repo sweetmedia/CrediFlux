@@ -1,15 +1,55 @@
 """Tareas de la constructora."""
 import logging
+from datetime import timedelta
 
 from celery import shared_task
+from constance import config
+from django.core.cache import cache
+from django.core.mail import send_mail
 from django.db import transaction
+from django.utils import timezone
 from django_tenants.utils import schema_context
 
 from apps.core.models import ReferenceRate
 
-from .rates import PAIR, SOURCE_BCRD, fetch_divisa
+from .rates import FALLBACK_DAYS, PAIR, SOURCE_BCRD, fetch_divisa
 
 logger = logging.getLogger(__name__)
+
+
+def _alert_stale_rate():
+    """Avisa por correo al `ADMIN_EMAIL` (una vez al día) si no hay tasa o la última tiene más de 4 días.
+
+    Nunca lanza ni incluye la API key o cabeceras en el correo.
+    """
+    try:
+        today = timezone.localdate()
+        with schema_context('public'):
+            latest = (
+                ReferenceRate.objects.filter(pair=PAIR, source=SOURCE_BCRD).order_by('-date')
+                .values_list('date', flat=True).first()
+            )
+        if latest is not None and (today - latest) <= timedelta(days=FALLBACK_DAYS):
+            return
+        recipient = (config.ADMIN_EMAIL or '').strip()
+        if not recipient:
+            return
+        if not cache.add(f'constructora:rate_alert:{today.isoformat()}', 1, timeout=60 * 60 * 36):
+            return
+        last = latest.isoformat() if latest else 'ninguna'
+        send_mail(
+            subject='CrediFlux: no se pudo actualizar la tasa de cambio',
+            message=(
+                'La consulta de la tasa USD/DOP falló y la tasa de referencia está desactualizada.\n'
+                f'Última tasa guardada: {last}.\n'
+                'Mientras tanto las ventas en otra moneda piden la tasa manual del día.'
+            ),
+            from_email=None,
+            recipient_list=[recipient],
+            fail_silently=True,
+        )
+    except Exception as exc:  # noqa: BLE001 — el aviso nunca hace fallar la tarea
+        logger.warning('Tasa de referencia: no se pudo enviar el aviso (%s).', type(exc).__name__)
 
 
 @shared_task
@@ -18,6 +58,7 @@ def fetch_reference_rate():
     data = fetch_divisa()
     if not data:
         logger.warning('Tasa de referencia: sin datos de divisa.do; se conserva la última guardada.')
+        _alert_stale_rate()
         return None
     try:
         with schema_context('public'), transaction.atomic():
@@ -28,5 +69,6 @@ def fetch_reference_rate():
     except Exception as exc:  # noqa: BLE001 — la tarea nunca lanza
         # Sólo el tipo: el mensaje no debe llegar al log.
         logger.warning('Tasa de referencia: no se pudo guardar (%s); se conserva la última.', type(exc).__name__)
+        _alert_stale_rate()
         return None
     return str(data['date'])

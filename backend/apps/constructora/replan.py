@@ -228,7 +228,14 @@ def _plan(sale, *, tramos, lines) -> _Replan:
 def preview_replan(sale, *, tramos=None, lines=None) -> dict:
     """Las líneas nuevas y los avisos, sin guardar nada."""
     plan = _plan(sale, tramos=tramos, lines=lines)
-    return {'lines': plan.lines, 'warnings': plan.warnings, 'pending_total': plan.pending}
+    shown = list(plan.lines)
+    if plan.separation is not None:
+        # La separación conservada también es parte de lo pendiente: sin ella las líneas no suman.
+        shown.insert(0, PlanLine(
+            PlanItem.Kind.SEPARACION, plan.separation.order, plan.separation_due,
+            plan.separation.pending.amount,
+        ))
+    return {'lines': shown, 'warnings': plan.warnings, 'pending_total': plan.pending}
 
 
 def _snapshot(item) -> dict:
@@ -286,6 +293,16 @@ def apply_replan(sale, *, tramos=None, lines=None, reason: str, confirm_warnings
             item.status = PlanItem.Status.PENDIENTE
             item.updated_by = user
             item.save()
+
+        # La entrega es el último ítem del plan: las líneas nuevas se numeran después de todo lo
+        # que queda, así que se vuelve a poner al final.
+        entrega = locked.items.filter(kind=PlanItem.Kind.ENTREGA).first()
+        if entrega is not None:
+            last = locked.items.exclude(pk=entrega.pk).aggregate(m=Max('order'))['m'] or 0
+            if entrega.order <= last:
+                entrega.order = last + 1
+                entrega.updated_by = user
+                entrega.save(update_fields=['order', 'updated_by', 'updated_at'])
 
         check_plan_total(locked)
         revision = PlanRevision.objects.create(

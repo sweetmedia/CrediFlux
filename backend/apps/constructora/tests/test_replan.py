@@ -220,9 +220,10 @@ def test_reacomodo_no_toca_items_pagados(canonico, admin_user):
         for i in _cobrables(canonico).filter(pk__in=pagados)
     }
     assert despues == pagados
-    # Las cuotas nuevas van después de todo lo que queda (incluida la entrega, que no se toca).
+    # La entrega conserva su monto y pasa a ser el último ítem (las cuotas nuevas se numeran antes).
     entrega = PlanItem.objects.get(sale=canonico, kind='entrega')
-    assert (entrega.order, entrega.amount.amount) == (45, D('100420.50'))
+    assert entrega.amount.amount == D('100420.50')
+    assert entrega.order == PlanItem.objects.filter(sale=canonico).order_by('-order').first().order
     nuevas = _cuotas_pendientes(canonico)
     assert [c.order for c in nuevas] == list(range(46, 81))
     assert len({i.order for i in PlanItem.objects.filter(sale=canonico)}) == PlanItem.objects.filter(sale=canonico).count()

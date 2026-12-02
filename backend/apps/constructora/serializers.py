@@ -26,6 +26,7 @@ from .models import (
 )
 from .plan import PlanError, PlanLine, _add_months, build_plan, validate_delivery, validate_plan
 from .sales import MIN_DATE, MIN_DATE_MESSAGE, initial_for
+from .validators import validate_upload
 
 
 class MoneyAmountField(serializers.DecimalField):
@@ -65,6 +66,10 @@ class ProjectSerializer(SignedFilesModelSerializer):
             'created_at', 'updated_at',
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def validate_photo(self, value):
+        validate_upload(value, kind='foto')
+        return value
 
     def validate_code(self, value):
         value = value.strip().upper()
@@ -142,6 +147,14 @@ class UnitTypeSerializer(SignedFilesModelSerializer):
     def validate_area_m2(self, value):
         return _positivo(value)
 
+    def validate_floor_plan(self, value):
+        validate_upload(value, kind='plano')
+        return value
+
+    def validate_thumbnail(self, value):
+        validate_upload(value, kind='foto')
+        return value
+
     def validate(self, attrs):
         _proyecto_inmutable(self, attrs)
         return attrs
@@ -171,6 +184,14 @@ class UnitSerializer(SignedFilesModelSerializer):
 
     def validate_list_price(self, value):
         return _positivo(value)
+
+    def validate_photo(self, value):
+        validate_upload(value, kind='foto')
+        return value
+
+    def validate_floor_plan(self, value):
+        validate_upload(value, kind='plano')
+        return value
 
     def get_effective_floor_plan(self, obj):
         plano = obj.effective_floor_plan
