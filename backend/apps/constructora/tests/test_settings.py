@@ -244,7 +244,7 @@ def test_admin_configura_la_comision(auth_client, constructora_on, proyecto):
 @pytest.mark.parametrize('campo,valor', [
     ('commission_enabled', True), ('commission_enabled', False), ('publish_price', True),
     ('notify_channel', 'ambos'), ('commission_type', 'fijo'), ('commission_value', '100.00'),
-    ('commission_earned_on', 'manual'),
+    ('commission_earned_on', 'manual'), ('notify_buyer', False), ('notify_buyer', True),
 ])
 def test_gerente_no_cambia_la_comision_del_proyecto(campo, valor, gerente_client, constructora_on, proyecto):
     # Un valor igual al actual también cuenta como mandarlo.
@@ -338,7 +338,7 @@ def _put_normal(proyecto, **extra):
     return {
         'name': 'Renombrado', 'code': proyecto.code, 'currency': proyecto.currency, 'location': 'Santiago',
         'status': 'en_venta', 'default_initial_pct': '30', 'default_reservation': '1000.00',
-        'default_signing': '2000.00', 'default_installments': 36, 'notify_buyer': True, **extra,
+        'default_signing': '2000.00', 'default_installments': 36, **extra,
     }
 
 
@@ -398,3 +398,53 @@ def test_tope_de_entrada_de_origenes(auth_client, constructora_on):
     assert r.status_code == 400 and 'allowed_origins' in r.data
     r = auth_client.patch(SETTINGS_URL, {'allowed_origins': ['https://a.com'] * 100}, format='json')
     assert r.status_code == 200 and r.data['allowed_origins'] == ['https://a.com']
+
+
+# ---------------------------------------------------------------------------
+# Ola final A1: `notify_buyer` del proyecto es configuración
+# ---------------------------------------------------------------------------
+
+
+def test_alta_multipart_sin_notify_buyer_lo_deja_encendido(auth_client, constructora_on):
+    r = auth_client.post(f'{BASE}/projects/', {'name': 'Torre', 'code': 'NB1', 'currency': 'USD'}, format='multipart')
+    assert r.status_code == 201, r.data
+    assert r.data['notify_buyer'] is True
+    assert Project.objects.get(code='NB1').notify_buyer is True
+
+
+@pytest.mark.parametrize('cliente', ['auth_client', 'gerente_client'])
+def test_put_multipart_no_apaga_el_aviso(cliente, request, constructora_on, proyecto_configurado):
+    client = request.getfixturevalue(cliente)
+    r = client.put(
+        f'{BASE}/projects/{proyecto_configurado.pk}/', _put_normal(proyecto_configurado), format='multipart',
+    )
+    assert r.status_code == 200, r.data
+    proyecto_configurado.refresh_from_db()
+    assert proyecto_configurado.notify_buyer is True
+    assert not AuditLog.objects.filter(model_name='Project').exists()
+
+
+def test_gerente_no_apaga_el_aviso_del_proyecto(gerente_client, constructora_on, proyecto):
+    r = gerente_client.patch(f'{BASE}/projects/{proyecto.pk}/', {'notify_buyer': False}, format='json')
+    assert r.status_code == 403
+    assert r.data['required_permission'] == 'constructora.settings'
+    proyecto.refresh_from_db()
+    assert proyecto.notify_buyer is True
+
+
+def test_gerente_no_crea_proyecto_con_el_aviso_apagado(gerente_client, constructora_on):
+    r = gerente_client.post(
+        f'{BASE}/projects/', {'name': 'X', 'code': 'NB2', 'currency': 'USD', 'notify_buyer': False}, format='json',
+    )
+    assert r.status_code == 403
+    assert not Project.objects.filter(code='NB2').exists()
+
+
+def test_admin_apaga_el_aviso_y_queda_auditado(auth_client, constructora_on, proyecto):
+    r = auth_client.patch(f'{BASE}/projects/{proyecto.pk}/', {'notify_buyer': False}, format='json')
+    assert r.status_code == 200, r.data
+    proyecto.refresh_from_db()
+    assert proyecto.notify_buyer is False
+    log = AuditLog.objects.get(model_name='Project')
+    assert log.action == 'config_change'
+    assert log.changes == {'notify_buyer': {'old': True, 'new': False}}

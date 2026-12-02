@@ -64,7 +64,7 @@ def _proyecto_inmutable(serializer, attrs):
 # Campos del proyecto que sólo cambia quien tiene `constructora.settings` (ver ProjectViewSet).
 PROJECT_SETTINGS_FIELDS = (
     'publish_price', 'notify_channel', 'commission_enabled', 'commission_type', 'commission_value',
-    'commission_earned_on',
+    'commission_earned_on', 'notify_buyer',
 )
 
 
@@ -73,13 +73,14 @@ class ProjectSerializer(SignedFilesModelSerializer):
     # Con `default`, un multipart sin el campo no lo vuelve False (semántica de checkbox HTML de DRF).
     publish_price = serializers.BooleanField(default=True)
     commission_enabled = serializers.BooleanField(default=False)
+    notify_buyer = serializers.BooleanField(default=True)
 
     class Meta:
         model = Project
         fields = [
             'id', 'name', 'code', 'location', 'photo', 'currency', 'status', 'delivery_date',
             'default_initial_pct', 'default_reservation', 'default_signing', 'default_installments',
-            'base_price', 'price_per_floor', 'min_installment', 'notify_buyer',
+            'base_price', 'price_per_floor', 'min_installment',
             *PROJECT_SETTINGS_FIELDS,
             'created_at', 'updated_at',
         ]
@@ -88,8 +89,9 @@ class ProjectSerializer(SignedFilesModelSerializer):
     def validate(self, attrs):
         if self.instance is not None:
             # En un update (PUT o PATCH) la configuración que no viene en el cuerpo no se toca: sin
-            # esto, un PUT aplicaría los `default` (publish_price=True, commission_enabled=False) o el
-            # False de un checkbox HTML ausente, y un gerente la cambiaría sin pasar por el 403.
+            # esto, un PUT aplicaría los `default` (publish_price=True, commission_enabled=False,
+            # notify_buyer=True) o el False de un checkbox HTML ausente, y un gerente la cambiaría
+            # sin pasar por el 403.
             for campo in PROJECT_SETTINGS_FIELDS:
                 if campo not in self.initial_data:
                     attrs.pop(campo, None)
