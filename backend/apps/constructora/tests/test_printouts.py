@@ -580,7 +580,7 @@ def test_impresos_de_venta_cancelada_llevan_la_marca(canonica, admin_user):
     for render in (render_balance, render_statement):
         textos = _parrafos(render, canonica, today=HOY, user=admin_user)
         assert any('VENTA CANCELADA' in t for t in textos), render.__name__
-    # Una venta viva no la lleva.
+        assert any('Motivo: Desistió' in t for t in textos), render.__name__
 
 
 def test_venta_viva_no_lleva_marca_de_cancelada(canonica, admin_user):
