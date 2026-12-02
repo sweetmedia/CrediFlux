@@ -37,7 +37,7 @@ Multi-tenant loan management SaaS. Django REST backend + Vite/React SPA frontend
 - `apps.billing` — billing/subscriptions
 - `apps.cashbox` — cash register / payments
 - `apps.ai` — AI integrations via `djangosdk`
-- `apps.constructora` — módulo opcional por tenant (`modules`): proyectos, unidades, ventas con plan de pagos y tasas de cambio
+- `apps.constructora` — módulo opcional por tenant (`modules`): proyectos, unidades, ventas con plan de pagos y tasas de cambio; API pública `/api/public/v1/` (disponibilidad y solicitudes, clave `X-CrediFlux-Key` y CORS por orígenes del tenant, 404 con el módulo apagado), prospectos, comisiones del vendedor, impresos PDF (balance, estado, recibo) y avisos al comprador por correo/WhatsApp
 
 `SHARED_APPS` vs `TENANT_APPS` split is in `backend/config/settings/base.py`. Tenant apps are duplicated in shared so they exist in the public schema for single-tenant dev.
 
@@ -87,6 +87,6 @@ Carpetas de páginas (cada `page.tsx` es una ruta): `(auth)`, `dashboard`, `loan
 - Multi-tenancy is **schema-based** (`django-tenants`). Be aware whether code runs in public vs tenant schema. New models in tenant apps must also work when the app is loaded in `SHARED_APPS`.
 - `apps.users` is in `SHARED_APPS` only — required because allauth needs the user model in the public schema.
 - Two `urls.py` files — pick `urls_public.py` for routes that should be reachable on the public schema (signup, tenant creation), `urls.py` for tenant routes.
-- Reference docs in repo root: `API_AUTHENTICATION.md`, `API_TENANT_LOGIN.md`, `API_TENANT_REGISTRATION.md`, `PAYMENT_DISTRIBUTION.md`, `CONSTANCE_CONFIG.md`, `MODELO_CONTRATO_INTIMACION.md` (all in `backend/`); `FRONTEND_INTEGRATION.md`, `CONTEXTO.md`, `SESSION_CONTEXT.md` at root.
+- Reference docs in repo root: `API_AUTHENTICATION.md`, `API_TENANT_LOGIN.md`, `API_TENANT_REGISTRATION.md`, `PAYMENT_DISTRIBUTION.md`, `CONSTANCE_CONFIG.md`, `MODELO_CONTRATO_INTIMACION.md` (all in `backend/`); `docs/constructora/api-publica.md` (guía de la API pública de Constructora); `FRONTEND_INTEGRATION.md`, `CONTEXTO.md`, `SESSION_CONTEXT.md` at root.
 - CSRF cookie domain was recently fixed for localhost dev (commit 36fc33a) — check `backend/config/settings/development.py` before tweaking cookie/CORS settings.
 - Spanish-language product (variable names, docs, and UI strings frequently in Spanish).

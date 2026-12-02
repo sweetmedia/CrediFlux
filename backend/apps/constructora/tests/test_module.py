@@ -1,12 +1,16 @@
 """Módulo Constructora: catálogo de permisos y compuerta por módulo del tenant."""
+import re
 import uuid
 from datetime import date
 from decimal import Decimal as D
 
 import pytest
+from django.core.cache import cache
+from django.utils import timezone
 from django.urls import URLPattern, URLResolver, reverse
 from djmoney.money import Money
 
+from apps.constructora import public_urls
 from apps.constructora import urls as constructora_urls
 from apps.users.permissions_catalog import ALL_CODES, DEFAULT_ROLE_PERMISSIONS, MODULES
 
@@ -187,3 +191,222 @@ def test_solo_constructora_responde_y_los_prestamos_siguen_como_hoy(auth_client,
     # de `loans`, este test debe cambiar a 404.
     assert auth_client.get('/api/loans/').status_code == 200
     assert auth_client.get('/api/loans/customers/').status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# Matriz de autorización: toda ruta de apps.constructora.urls tiene su caso en CASES
+# ---------------------------------------------------------------------------
+
+
+def _claves_de_los_casos():
+    """(nombre de la ruta, método) que cubre cada caso de `tests/authz_cases.py::CASES`."""
+    from django.urls import resolve
+
+    from tests.authz_cases import CASES
+
+    claves = set()
+    for _, metodo, ruta, _ in CASES:
+        if not ruta.startswith('/api/constructora/'):
+            continue
+        ruta = re.sub(r'\{[a-z_]+\}', str(uuid.UUID(int=0)), ruta)
+        claves.add((resolve(ruta).url_name, metodo.lower()))
+    return claves
+
+
+# La raíz de la API (`api-root`) sólo lista rutas y no lleva permiso propio más allá de la compuerta.
+SIN_CASO_DE_MATRIZ = {('api-root', 'get')}
+
+
+def test_toda_ruta_de_constructora_tiene_caso_en_la_matriz():
+    """Una ruta nueva (o un método nuevo) sin caso en `CASES` no pasa: su permiso quedaría sin probar."""
+    cubiertas = _claves_de_los_casos()
+    # PUT comparte vista, permiso y serializer con PATCH (`partial_update`): el caso de PATCH lo cubre.
+    faltan = sorted(
+        f'{metodo.upper()} {nombre}' for nombre, metodo, _ in RUTAS
+        if (nombre, metodo) not in cubiertas | SIN_CASO_DE_MATRIZ
+        and not (metodo == 'put' and (nombre, 'patch') in cubiertas)
+    )
+    assert not faltan, f'Rutas de constructora sin caso en tests/authz_cases.py: {faltan}'
+
+
+# ---------------------------------------------------------------------------
+# API pública: misma compuerta del módulo (404 con el módulo apagado, con y sin clave)
+# ---------------------------------------------------------------------------
+
+PUBLIC_PREFIX = '/api/public/v1/'
+
+
+def _rutas_publicas():
+    """(nombre, método, ruta) de cada patrón de `public_urls`, con el código de proyecto en un valor
+    cualquiera."""
+    rutas = []
+    for patron in _patrones(public_urls.urlpatterns):
+        params = {k: 'GAB3' for k in patron.pattern.regex.groupindex}
+        sufijo = str(patron.pattern)
+        for k, v in params.items():
+            sufijo = sufijo.replace(f'<str:{k}>', v)
+        url = PUBLIC_PREFIX + sufijo
+        for metodo in _metodos(patron.callback):
+            rutas.append((patron.name, metodo, url))
+    return sorted(rutas)
+
+
+RUTAS_PUBLICAS = _rutas_publicas()
+
+
+def test_el_barrido_publico_ve_todas_las_rutas():
+    assert {(n, m) for n, m, _ in RUTAS_PUBLICAS} >= {
+        ('constructora-public-projects', 'get'),
+        ('constructora-public-units', 'get'),
+        ('constructora-public-inquiries', 'post'),
+    }
+
+
+@pytest.fixture
+def clave_publica(constructora_on, tenant_schema, admin_user):
+    from apps.constructora.settings_api import rotate_public_key
+
+    return rotate_public_key(admin_user)
+
+
+@pytest.fixture(autouse=False)
+def _cache_publico_limpio():
+    # `PublicBaseView` evalúa el tope por IP antes de los permisos y el cache (locmem) es compartido.
+    cache.clear()
+    yield
+    cache.clear()
+
+
+@pytest.mark.parametrize('con_clave', [True, False], ids=['con clave', 'sin clave'])
+@pytest.mark.parametrize('metodo,url', [pytest.param(m, u, id=f'{m} {n}') for n, m, u in RUTAS_PUBLICAS])
+def test_modulo_apagado_toda_ruta_publica_da_404(
+    api_client, tenant_modules, clave_publica, _cache_publico_limpio, metodo, url, con_clave,
+):
+    """Con el módulo apagado nadie distingue la API pública de una ruta inexistente: ni con la clave
+    vigente (que sería un oráculo) ni sin ella (no es 401)."""
+    tenant_modules(['loans'])
+    cabeceras = {'HTTP_X_CREDIFLUX_KEY': clave_publica} if con_clave else {}
+    respuesta = getattr(api_client, metodo)(url, {} if metodo != 'get' else None, format='json', **cabeceras)
+    assert respuesta.status_code == 404, f'{metodo.upper()} {url}: {respuesta.status_code}'
+
+
+@pytest.mark.parametrize('patron', list(_patrones(public_urls.urlpatterns)), ids=lambda p: p.name)
+def test_toda_vista_publica_pone_el_modulo_antes_de_la_clave(patron):
+    """Chequeo estático: `ModuleEnabled` de 'constructora' va ANTES de `HasPublicKey` (si no, una
+    clave mala daría 401 con el módulo apagado), y la vista no usa autenticación."""
+    from apps.constructora.public import HasPublicKey
+
+    vista = _vista(patron.callback)
+    clases = list(vista.permission_classes)
+    posiciones_modulo = [i for i, c in enumerate(clases) if getattr(c, 'module_code', None) == 'constructora']
+    posiciones_clave = [i for i, c in enumerate(clases) if c is HasPublicKey]
+    assert posiciones_modulo and posiciones_clave, f'{patron.name}: falta ModuleEnabled o HasPublicKey'
+    assert posiciones_modulo[0] < posiciones_clave[0], f'{patron.name}: HasPublicKey antes que ModuleEnabled'
+    assert list(vista.authentication_classes) == [], f'{patron.name}: la vista pública no autentica usuarios'
+
+
+# ---------------------------------------------------------------------------
+# Cierre: Swagger y el flujo completo de la web a la venta
+# ---------------------------------------------------------------------------
+
+
+def test_swagger_incluye_la_api_publica(api_client):
+    r = api_client.get('/swagger.json')
+    assert r.status_code == 200, r.content[:300]
+    assert '/public/v1/projects/' in r.content.decode()
+
+
+def test_control_con_el_modulo_encendido_la_api_publica_responde(api_client, clave_publica, _cache_publico_limpio):
+    r = api_client.get(f'{PUBLIC_PREFIX}projects/', HTTP_X_CREDIFLUX_KEY=clave_publica)
+    assert r.status_code == 200
+    assert api_client.get(f'{PUBLIC_PREFIX}projects/').status_code == 401
+
+
+def test_flujo_completo_web_a_venta(
+    api_client, auth_client, admin_user, tenant_schema, constructora_on, _cache_publico_limpio,
+    django_capture_on_commit_callbacks, mailoutbox,
+):
+    """Solicitud pública → prospecto → venta con lead → pagos a caja → comisión ganada (al_firmar) →
+    balance.pdf → aviso enviado → la unidad sale `no_disponible` en la API pública, sin datos del comprador."""
+    from apps.cashbox.models import CashRegister, CashSession
+    from apps.constructora.models import Commission, Lead, Project, Sale, SaleNotification
+    from apps.constructora.settings_api import get_settings, rotate_public_key
+    from tests.factories import BuildingFactory, CustomerFactory, ProjectFactory, UnitFactory
+
+    origen = 'https://martinsa.com.do'
+    clave = rotate_public_key(admin_user)
+    ajustes = get_settings()
+    ajustes.allowed_origins = [origen]
+    ajustes.save(update_fields=['allowed_origins'])
+    key = {'HTTP_X_CREDIFLUX_KEY': clave}
+
+    proyecto = ProjectFactory(
+        code='GAB3', name='Residencial Gabriel III', currency='DOP', status=Project.Status.EN_VENTA,
+        commission_enabled=True, commission_type='porcentaje', commission_value=D('2'),
+        commission_earned_on='al_firmar', notify_channel='email',
+    )
+    unidad = UnitFactory(
+        building=BuildingFactory(project=proyecto, name='Edificio 3'), number='302', floor=3,
+        list_price=D('133894.00'),
+    )
+    cliente = CustomerFactory(first_name='Laura', last_name='Peña', email='laura@correo.do', phone='+18095550142')
+    caja = CashRegister.objects.create(name='Caja principal', code='CAJA-01')
+    CashSession.objects.create(register=caja, cashier=admin_user, opening_balance=Money(D('0'), 'DOP'))
+
+    # 1. Antes de la venta la unidad se ve disponible en la web.
+    r = api_client.get(f'{PUBLIC_PREFIX}projects/GAB3/units/', **key)
+    assert r.status_code == 200
+    assert [u['status'] for u in r.json()['units'] if u['number'] == '302'] == ['disponible']
+
+    # 2. La web envía una solicitud: queda un prospecto nuevo.
+    with django_capture_on_commit_callbacks(execute=True):
+        r = api_client.post(
+            f'{PUBLIC_PREFIX}projects/GAB3/inquiries/',
+            {'name': 'Miguel Rosario', 'phone': '829-555-0142', 'email': 'miguel@correo.do', 'unit': str(unidad.id)},
+            format='json', HTTP_ORIGIN=origen, **key,
+        )
+    assert r.status_code == 201, r.content
+    prospecto = Lead.objects.get()
+    assert (prospecto.status, prospecto.source) == ('nuevo', 'web')
+
+    # 3. La oficina vende la unidad al cliente y convierte el prospecto en la misma operación.
+    r = auth_client.post('/api/constructora/sales/', {
+        'customer': str(cliente.pk), 'unit': str(unidad.pk), 'lead': str(prospecto.pk),
+        'agreed_price': '133894.00', 'initial_pct': '25', 'reservation': '1000.00', 'signing': '2000.00',
+        'installments': 40, 'first_due': '2026-09-30', 'reservation_date': '2026-06-01',
+        'signing_date': '2026-08-01',
+    }, format='json')
+    assert r.status_code == 201, r.content
+    venta = Sale.objects.get()
+    prospecto.refresh_from_db()
+    assert (prospecto.status, prospecto.sale_id) == ('convertido', venta.pk)
+    assert Commission.objects.get(sale=venta).status == 'pendiente'
+
+    # 4. Separación y firma pagadas en efectivo (RD$) con turno abierto.
+    for monto in ('1000.00', '2000.00'):
+        with django_capture_on_commit_callbacks(execute=True):
+            r = auth_client.post(f'/api/constructora/sales/{venta.pk}/payments/', {
+                'amount': monto, 'currency': 'DOP', 'method': 'cash', 'destination': 'caja',
+                'date': timezone.localdate().isoformat(),
+            }, format='json')
+        assert r.status_code == 201, r.content
+
+    # 5. La comisión pasó sola a ganada (regla al_firmar).
+    assert Commission.objects.get(sale=venta).status == 'ganada'
+
+    # 6. Balance en PDF.
+    r = auth_client.get(f'/api/constructora/sales/{venta.pk}/balance.pdf')
+    assert r.status_code == 200 and r.content.startswith(b'%PDF')
+
+    # 7. El comprador recibió el aviso por correo y quedó registrado.
+    assert SaleNotification.objects.filter(sale=venta, channel='email', status='enviado').exists()
+    avisos = [m for m in mailoutbox if m.subject.startswith('Recibimos su pago')]
+    assert avisos and avisos[0].to == ['laura@correo.do']
+
+    # 8. La web ve la unidad no disponible y nada del comprador ni del prospecto.
+    r = api_client.get(f'{PUBLIC_PREFIX}projects/GAB3/units/', **key)
+    assert r.status_code == 200
+    assert [u['status'] for u in r.json()['units'] if u['number'] == '302'] == ['no_disponible']
+    publico = r.content.decode() + api_client.get(f'{PUBLIC_PREFIX}projects/', **key).content.decode()
+    for privado in ('Laura', 'Peña', 'laura@correo.do', 'Miguel', 'miguel@correo.do', '8095550142'):
+        assert privado not in publico
