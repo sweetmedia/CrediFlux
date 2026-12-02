@@ -243,6 +243,26 @@ def test_error_de_meta_queda_como_mensaje_fallido(wa_tenant):
     assert 'Recipient not in allowed list' in fallido.error_message
 
 
+@responses.activate
+def test_error_de_meta_no_deja_datos_personales_en_el_log(wa_tenant, caplog):
+    from apps.communications.models import WhatsAppMessage
+    from apps.communications.whatsapp_template_service import send_template
+
+    _approve_all()
+    responses.post(MESSAGES_URL, status=400, json={'error': {
+        'message': 'Recipient 18095550000 (Juan Pérez) not in allowed list', 'code': 131030}})
+
+    with caplog.at_level('ERROR', logger='apps.communications.whatsapp_template_service'):
+        assert send_template(wa_tenant, 'recibo_pago', '8095550000', list(CATALOG['recibo_pago'].example)) is None
+
+    # La plantilla, el schema y el tipo de error sí; el teléfono y el texto de Meta no.
+    assert 'crediflux_recibo_pago' in caplog.text and wa_tenant.schema_name in caplog.text
+    assert 'MetaAPIError' in caplog.text and '131030' in caplog.text
+    assert '8095550000' not in caplog.text and 'Juan' not in caplog.text and 'allowed list' not in caplog.text
+    # El mensaje fallido sí guarda el error completo.
+    assert 'allowed list' in WhatsAppMessage.objects.get().error_message
+
+
 # ---------------------------------------------------------------------------
 # Webhook de estado y tarea de sincronización
 # ---------------------------------------------------------------------------

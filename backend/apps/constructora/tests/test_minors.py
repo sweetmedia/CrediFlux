@@ -205,3 +205,31 @@ def test_si_el_correo_falla_la_tarea_no_lanza(sin_divisa, public_schema, monkeyp
 
     monkeypatch.setattr(tasks, 'send_mail', boom)
     assert fetch_reference_rate() is None
+
+
+def test_correo_de_tasa_caido_se_reintenta_en_la_siguiente_corrida(sin_divisa, public_schema, monkeypatch,
+                                                                    settings, caplog):
+    # Ola final B2: sin `fail_silently`; si el envío falla se suelta la marca del día y queda un warning.
+    settings.DIVISA_API_KEY = 'secreto-123'
+    llamadas = []
+
+    def caido(*args, **kwargs):
+        llamadas.append(kwargs)
+        raise ConnectionRefusedError('smtp caído: secreto-123 usuario@x')
+
+    monkeypatch.setattr(tasks, 'send_mail', caido)
+    with caplog.at_level('WARNING', logger='apps.constructora.tasks'):
+        assert fetch_reference_rate() is None
+    assert len(llamadas) == 1 and llamadas[0]['fail_silently'] is False
+    assert cache.get(f'constructora:rate_alert:{timezone.localdate().isoformat()}') is None
+    assert 'ConnectionRefusedError' in caplog.text
+    assert 'secreto-123' not in caplog.text and 'smtp caído' not in caplog.text
+
+    # La siguiente corrida, con el correo de vuelta, avisa.
+    monkeypatch.undo()
+    monkeypatch.setattr(tasks, 'fetch_divisa', lambda: None)
+    assert fetch_reference_rate() is None
+    assert len(mail.outbox) == 1
+    # Y no repite ese día.
+    fetch_reference_rate()
+    assert len(mail.outbox) == 1

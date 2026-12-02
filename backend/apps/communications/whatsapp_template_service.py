@@ -163,7 +163,12 @@ def send_template(tenant, key, to_phone, values, *, customer=None, button_value:
             tenant.whatsapp_phone_id, tenant.whatsapp_token, to, spec.name, TEMPLATE_LANGUAGE, components,
         )
     except meta_whatsapp.MetaAPIError as exc:
-        logger.error('Meta rechazó %s para %s: %s', spec.name, to, exc)
+        # Sin el teléfono ni el texto de Meta (puede repetir el número o el nombre): el detalle
+        # queda en `WhatsAppMessage.error_message`.
+        logger.error(
+            'Meta rechazó %s en %s (%s, código %s).',
+            spec.name, tenant.schema_name, type(exc).__name__, getattr(exc, 'code', None),
+        )
         WhatsAppMessage.objects.create(
             wa_message_id=f'failed_{uuid.uuid4().hex[:16]}',
             direction='outbound', status='failed', message_type='template',

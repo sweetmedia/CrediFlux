@@ -585,3 +585,74 @@ def test_lista_de_avisos_de_la_venta(auth_client, venta, admin_user, turno, tasa
     # El cajero (sales.view) también la ve.
     cajero = _cliente(user_factory(role='cashier'))
     assert cajero.get(f'{BASE}/sales/{venta.pk}/notifications/').status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# Ola final: B1 (nombre del tenant) y B3 (send-balance cerrado y con espera)
+# ---------------------------------------------------------------------------
+
+
+def test_sin_business_name_el_aviso_firma_con_el_nombre(venta, admin_user, cuenta_usd, wa_tenant, meta_envios,
+                                                       django_capture_on_commit_callbacks, mailoutbox):
+    Tenant.objects.filter(pk=wa_tenant.pk).update(business_name='')
+    pago = _pago_banco(venta, admin_user, cuenta_usd)
+    with django_capture_on_commit_callbacks(execute=True):
+        confirm_deposit(pago, admin_user)
+    nombre = wa_tenant.name
+    assert nombre == 'Financiera de Prueba'
+    cuerpo = mailoutbox[0].body
+    assert cuerpo.rstrip().endswith(nombre)  # firma
+    assert f'{nombre} confirma que recibió su pago' in cuerpo
+    assert meta_envios[0]['values'][1] == nombre  # {{2}} de la plantilla
+    Tenant.objects.filter(pk=wa_tenant.pk).update(business_name='Financiera de Prueba SRL')
+
+
+@pytest.mark.parametrize('estado', ['cancelada', 'borrador'])
+def test_send_balance_de_venta_cerrada_da_400(auth_client, venta, mailoutbox, estado):
+    Sale.objects.filter(pk=venta.pk).update(status=estado)
+    r = auth_client.post(f'{BASE}/sales/{venta.pk}/send-balance/', {}, format='json')
+    assert r.status_code == 400
+    assert r.json()['code'] == 'venta_cerrada' and r.json()['detail']
+    assert len(mailoutbox) == 0 and not SaleNotification.objects.exists()
+
+
+def test_send_balance_repetido_da_429(auth_client, venta, mailoutbox):
+    from django.core.cache import cache
+
+    _canal(venta, 'email')
+    url = f'{BASE}/sales/{venta.pk}/send-balance/'
+    assert auth_client.post(url, {}, format='json').status_code == 200
+    r = auth_client.post(url, {'channels': ['email']}, format='json')
+    assert r.status_code == 429
+    assert r.json()['code'] == 'muy_pronto' and r.json()['detail']
+    assert len(mailoutbox) == 1 and SaleNotification.objects.count() == 1
+    # La espera es por canal: WhatsApp sigue pudiendo enviarse (y no gasta la del correo).
+    r = auth_client.post(url, {'channels': ['whatsapp']}, format='json')
+    assert r.status_code == 200
+    # La clave es por schema, venta y canal.
+    clave = notifications.balance_cooldown_key(venta.pk, 'email')
+    assert connection.schema_name in clave and str(venta.pk) in clave and clave.endswith(':email')
+    assert cache.get(clave) is not None
+    assert notifications.BALANCE_COOLDOWN == 120
+
+
+def test_send_balance_rechazado_por_espera_no_gasta_los_otros_canales(auth_client, venta, wa_tenant, meta_envios,
+                                                                     mailoutbox):
+    url = f'{BASE}/sales/{venta.pk}/send-balance/'
+    assert auth_client.post(url, {'channels': ['email']}, format='json').status_code == 200
+    # Pide los dos: el correo está en espera → 429 y WhatsApp no queda marcado.
+    assert auth_client.post(url, {'channels': ['email', 'whatsapp']}, format='json').status_code == 429
+    assert meta_envios == []
+    assert auth_client.post(url, {'channels': ['whatsapp']}, format='json').status_code == 200
+    assert len(meta_envios) == 1
+
+
+def test_send_balance_pasada_la_espera_vuelve_a_enviar(auth_client, venta, mailoutbox):
+    from django.core.cache import cache
+
+    _canal(venta, 'email')
+    url = f'{BASE}/sales/{venta.pk}/send-balance/'
+    assert auth_client.post(url, {}, format='json').status_code == 200
+    cache.delete(notifications.balance_cooldown_key(venta.pk, 'email'))
+    assert auth_client.post(url, {}, format='json').status_code == 200
+    assert len(mailoutbox) == 2

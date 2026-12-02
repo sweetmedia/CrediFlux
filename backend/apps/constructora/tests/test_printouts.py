@@ -37,7 +37,7 @@ from apps.constructora.printouts import (
     statement_data,
 )
 from apps.constructora.replan import apply_replan
-from apps.constructora.sales import create_sale
+from apps.constructora.sales import cancel_sale, create_sale, mark_delivered
 from apps.core.models import ReferenceRate
 from tests.factories import BuildingFactory, CustomerFactory, ProjectFactory, UnitFactory
 
@@ -303,7 +303,7 @@ def test_recibo_con_tasa_bcrd_y_con_tasa_editada(canonica, admin_user, cuentas):
     ReferenceRate.objects.create(date=date(2026, 4, 2), buy=D('62.0000'), sell=D('62.5000'))
     bcrd = _pagar(canonica, admin_user, cuentas, '3125.00', date(2026, 4, 2), currency='DOP', rate='62.5000')
     assert (bcrd.rate_source, bcrd.rate_edited) == ('bcrd', False)
-    assert receipt_data(bcrd)['rate_line'] == 'Tasa BCRD del 02/04/2026: 62.5000'
+    assert receipt_data(bcrd)['rate_line'] == 'Tasa BCRD vigente al 02/04/2026: 62.5000'
 
     # Con la de referencia precargada pero cambiada a mano también es «Tasa aplicada».
     cambiada = _pagar(canonica, admin_user, cuentas, '3130.00', date(2026, 4, 2), currency='DOP', rate='62.6000')
@@ -515,3 +515,125 @@ def test_sin_n_mas_1_por_pago(auth_client, canonica, admin_user, cuentas):
     for dia in (1, 2, 3):
         _pagar(canonica, admin_user, cuentas, '100.00', date(2026, 4, dia))
     assert [consultas(url) for url in urls] == antes
+
+
+# ---------------------------------------------------------------------------
+# Ola final: B1 (nombre del tenant), B7 (ventas cerradas), B8 (textos de la tasa), B9 (errores JSON)
+# ---------------------------------------------------------------------------
+
+
+def _parrafos(render, *args, **kwargs):
+    with mock.patch.object(printouts, 'Paragraph', wraps=printouts.Paragraph) as paragraph:
+        pdf = render(*args, **kwargs)
+    assert pdf.startswith(b'%PDF')
+    return [c.args[0] for c in paragraph.call_args_list]
+
+
+def test_business_name_cae_al_nombre_del_tenant(tenant):
+    from apps.constructora.printouts import business_name
+
+    assert business_name(tenant) == 'Financiera de Prueba SRL'
+    original = tenant.business_name
+    try:
+        for vacio in ('', '   ', None):
+            tenant.business_name = vacio
+            assert business_name(tenant) == 'Financiera de Prueba'
+    finally:
+        tenant.business_name = original
+    assert business_name(None) == ''
+
+
+def test_membrete_sin_business_name_lleva_el_nombre(canonica, admin_user, tenant):
+    original = tenant.business_name
+    tenant.business_name = ''
+    try:
+        textos = _parrafos(render_balance, canonica, today=HOY, user=admin_user, tenant=tenant)
+    finally:
+        tenant.business_name = original
+    assert 'Financiera de Prueba' in textos
+
+
+def test_nota_del_pie_habla_de_la_tasa_aplicada(canonica, admin_user):
+    textos = _parrafos(render_balance, canonica, today=HOY, user=admin_user)
+    nota = next(t for t in textos if 'Sin interés ni mora' in t)
+    assert 'pagos en RD$ convertidos a la tasa aplicada en cada pago' in nota
+    assert 'tasa del día del pago' not in nota
+
+
+def test_venta_cancelada_no_tiene_atrasos(canonica, admin_user):
+    assert balance_data(canonica, today=HOY)['summary']['overdue_count'] == 1
+    cancel_sale(canonica, reason='Desistió', user=admin_user)
+    canonica.refresh_from_db()
+    d = balance_data(canonica, today=HOY)
+    assert d['cancelled'] is True and d['delivered'] is False
+    assert not [r for r in d['rows'] if r['status'] == 'Atrasado']
+    assert d['summary']['overdue_count'] == 0 and d['summary']['overdue_amount'] == D('0')
+    assert d['summary']['next'] is None
+    e = statement_data(canonica, today=HOY)
+    assert e['cancelled'] is True
+    assert not [u for u in e['upcoming'] if u['overdue']]
+
+
+def test_impresos_de_venta_cancelada_llevan_la_marca(canonica, admin_user):
+    cancel_sale(canonica, reason='Desistió', user=admin_user)
+    canonica.refresh_from_db()
+    for render in (render_balance, render_statement):
+        textos = _parrafos(render, canonica, today=HOY, user=admin_user)
+        assert any('VENTA CANCELADA' in t for t in textos), render.__name__
+    # Una venta viva no la lleva.
+
+
+def test_venta_viva_no_lleva_marca_de_cancelada(canonica, admin_user):
+    for render in (render_balance, render_statement):
+        textos = _parrafos(render, canonica, today=HOY, user=admin_user)
+        assert not any('CANCELADA' in t for t in textos)
+    assert balance_data(canonica, today=HOY)['cancelled'] is False
+
+
+@pytest.fixture
+def entregada(canonica, admin_user, cuentas):
+    _pagar(canonica, admin_user, cuentas, '25414.30', date(2026, 4, 5))
+    canonica.refresh_from_db()
+    assert canonica.status == 'inicial_saldado'
+    mark_delivered(canonica, admin_user)
+    canonica.refresh_from_db()
+    assert canonica.status == 'entregada'
+    return canonica
+
+
+def test_venta_entregada_no_suma_la_entrega_como_deuda(entregada):
+    s = statement_data(entregada, today=HOY)
+    assert s['delivered'] is True and s['cancelled'] is False
+    assert s['summary']['pending'] == D('0.00')
+    assert s['summary']['total_balance'] == D('0.00')  # sin los 100,420.50 de la entrega
+    assert balance_data(entregada, today=HOY)['delivered'] is True
+
+
+def test_estado_de_venta_entregada(entregada, admin_user):
+    textos = _parrafos(render_statement, entregada, today=HOY, user=admin_user)
+    assert 'UNIDAD ENTREGADA' in textos and 'SALDO TOTAL' not in textos
+    assert any('US$ 100,420.50 · entregada' in t for t in textos)
+    assert not any('Saldo total =' in t for t in textos)
+    textos = _parrafos(render_balance, entregada, today=HOY, user=admin_user)
+    assert any('US$ 100,420.50 · entregada' in t for t in textos)
+
+
+def test_estado_de_venta_viva_explica_el_saldo_total(canonica, admin_user):
+    textos = _parrafos(render_statement, canonica, today=HOY, user=admin_user)
+    assert 'SALDO TOTAL' in textos
+    assert any('Saldo total = lo que falta del inicial' in t for t in textos)
+    assert not any('· entregada' in t for t in textos)
+
+
+def test_errores_de_pdf_con_accept_pdf_salen_como_json(auth_client, canonica, user_factory):
+    otro = uuid.uuid4()
+    r = auth_client.get(f'{BASE}/sales/{otro}/balance.pdf', HTTP_ACCEPT='application/pdf')
+    assert r.status_code == 404
+    assert r['Content-Type'].startswith('application/json')
+    assert 'detail' in r.json()
+    viewer = _cliente(user_factory(role='viewer'))
+    r = viewer.get(f'{BASE}/sales/{canonica.id}/statement.pdf', HTTP_ACCEPT='application/pdf')
+    assert r.status_code == 403 and r['Content-Type'].startswith('application/json')
+    assert r.json()['required_permission'] == 'constructora.sales.view'
+    r = viewer.get(f'{BASE}/payments/{otro}/receipt.pdf', HTTP_ACCEPT='application/pdf')
+    assert r.status_code == 403 and r['Content-Type'].startswith('application/json')

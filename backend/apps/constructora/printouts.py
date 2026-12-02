@@ -98,6 +98,13 @@ def fmt_long_date(value: date) -> str:
     return f'{value.day} de {MONTHS[value.month - 1]} de {value.year}'
 
 
+def business_name(tenant) -> str:
+    """Nombre comercial del tenant para impresos y avisos; si está vacío, su `name`."""
+    if tenant is None:
+        return ''
+    return (getattr(tenant, 'business_name', '') or '').strip() or (getattr(tenant, 'name', '') or '').strip()
+
+
 def _pct(value) -> str:
     text = f'{Decimal(value):.2f}'.rstrip('0').rstrip('.')
     return text or '0'
@@ -179,8 +186,19 @@ def _status(item, today) -> str:
     return ''
 
 
+def _closed_flags(sale) -> dict:
+    return {
+        'cancelled': sale.status == Sale.Status.CANCELADA,
+        'delivered': sale.status == Sale.Status.ENTREGADA,
+    }
+
+
 def balance_data(sale, *, today: date) -> dict:
-    """Plan del inicial fila por fila, con los recibos aplicados y lo que falta después de cada fila."""
+    """Plan del inicial fila por fila, con los recibos aplicados y lo que falta después de cada fila.
+
+    En una venta cancelada nada está atrasado ni hay próximo vencimiento.
+    """
+    flags = _closed_flags(sale)
     items = ordered_items(sale)
     labels = _labels(items)
     receipts = {}
@@ -209,13 +227,15 @@ def balance_data(sale, *, today: date) -> dict:
             remaining -= item.amount.amount
             item_pending = _pending(item)
             status = _status(item, today)
+            if flags['cancelled'] and status == ATRASADO:
+                status = PARCIAL if item.paid_amount.amount > 0 else ''
             row.update(remaining=remaining, status=status)
             paid += item.paid_amount.amount
             pending += item_pending
             if status == ATRASADO:
                 overdue_count += 1
                 overdue_amount += item_pending
-            elif item_pending > 0 and next_due is None:
+            elif item_pending > 0 and next_due is None and not flags['cancelled']:
                 next_due = {'label': row['label'], 'due_date': item.due_date, 'amount': item_pending}
         rows.append(row)
 
@@ -231,6 +251,7 @@ def balance_data(sale, *, today: date) -> dict:
             'next': next_due,
         },
         'rows': rows,
+        **flags,
     }
 
 
@@ -239,7 +260,12 @@ def _method(payment) -> str:
 
 
 def statement_data(sale, *, today: date) -> dict:
-    """Pagos no anulados con lo aplicado y el saldo de la venta tras cada uno; próximos vencimientos."""
+    """Pagos no anulados con lo aplicado y el saldo de la venta tras cada uno; próximos vencimientos.
+
+    Cancelada: sin vencimientos atrasados. Entregada: el saldo a la entrega no se suma como deuda
+    (`total_balance` = lo que falta del inicial).
+    """
+    flags = _closed_flags(sale)
     items = ordered_items(sale)
     labels = _labels(items)
     price = sale.agreed_price.amount
@@ -270,7 +296,7 @@ def statement_data(sale, *, today: date) -> dict:
     upcoming = [
         {
             'label': labels[i.pk], 'due_date': i.due_date, 'amount': _pending(i),
-            'overdue': i.due_date < today,
+            'overdue': i.due_date < today and not flags['cancelled'],
         }
         for i in chargeable if _pending(i) > 0
     ][:3]
@@ -283,8 +309,9 @@ def statement_data(sale, *, today: date) -> dict:
             'paid': paid,
             'payments_count': len(rows),
             'pending': pending,
-            'total_balance': pending + sale.delivery_balance.amount,
+            'total_balance': pending if flags['delivered'] else pending + sale.delivery_balance.amount,
         },
+        **flags,
     }
 
 
@@ -292,7 +319,8 @@ def _rate_line(payment, sale_currency: str):
     if str(payment.amount.currency) == sale_currency:
         return None
     if payment.rate_source == SalePayment.RateSource.BCRD and not payment.rate_edited:
-        return f'Tasa BCRD del {payment.date:%d/%m/%Y}: {fmt_rate(payment.rate)}'
+        # La tasa usada es la última publicada en o antes de la fecha del pago.
+        return f'Tasa BCRD vigente al {payment.date:%d/%m/%Y}: {fmt_rate(payment.rate)}'
     return f'Tasa aplicada: {fmt_rate(payment.rate)}'
 
 
@@ -423,7 +451,7 @@ def _monogram(name: str):
 
 
 def _letterhead(tenant, doc_type: str, number: str, when: str):
-    name = getattr(tenant, 'business_name', '') or ''
+    name = business_name(tenant)
     lines = []
     if getattr(tenant, 'tax_id', None):
         lines.append(f'RNC {_e(tenant.tax_id)}')
@@ -501,7 +529,9 @@ def _parties(sale):
     delivery = next((i for i in sale.items.all() if i.kind == PlanItem.Kind.ENTREGA), None)
     delivery_text = fmt_money(sale.delivery_balance.amount, cur)
     when = delivery.due_date if delivery else project.delivery_date
-    if when:
+    if sale.status == Sale.Status.ENTREGADA:
+        delivery_text += ' · entregada'
+    elif when:
         delivery_text += f' · {MONTHS_SHORT[when.month - 1]} {when.year}'
     half = (CONTENT_W - 24) / 2
     unit = [
@@ -577,7 +607,30 @@ def _cell(markup: str, *, right=False, style='cell') -> Paragraph:
 def _note(sale) -> str:
     own = symbol(sale.currency)
     other = symbol('DOP' if sale.currency == 'USD' else 'USD')
-    return f'Sin interés ni mora. Montos en {own}; pagos en {other} convertidos a la tasa del día del pago.'
+    return f'Sin interés ni mora. Montos en {own}; pagos en {other} convertidos a la tasa aplicada en cada pago.'
+
+
+def _void_banner(title: str, lines: list) -> Table:
+    """Recuadro rojo con el título grande (ANULADO, VENTA CANCELADA) y sus notas."""
+    box = Table([[[P(_e(title), 'void'), *lines]]], colWidths=[CONTENT_W])
+    box.setStyle(TableStyle([
+        ('BOX', (0, 0), (-1, -1), 1.5, VOID),
+        ('TOPPADDING', (0, 0), (-1, -1), 8), ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+    ]))
+    return box
+
+
+def _cancelled_banner(sale) -> list:
+    """Marca de venta cancelada para el balance y el estado (vacía si la venta no lo está)."""
+    if sale.status != Sale.Status.CANCELADA:
+        return []
+    lines = []
+    if sale.cancel_reason:
+        lines.append(P(f'Motivo: {_e(sale.cancel_reason)}', 'voidnote'))
+    if sale.cancelled_at:
+        when = timezone.localtime(sale.cancelled_at)
+        lines.append(P(f'Cancelada el {fmt_date(when.date())}. Sus vencimientos ya no se cobran.', 'voidnote'))
+    return [_void_banner('VENTA CANCELADA', lines), Spacer(1, 14)]
 
 
 def _user_name(user) -> str:
@@ -666,10 +719,12 @@ def render_balance(sale, *, today: date, user, tenant=None) -> bytes:
         late_note = f"{late[0]['label'].split(' /')[0].lower()} · {d.day:02d} {MONTHS_SHORT[d.month - 1]}"
     else:
         late_note = f'{len(late)} vencimientos'
+    if data['cancelled']:
+        late_note = 'venta cancelada'
     nxt = s['next']
     story = [
         _letterhead(tenant, 'Balance de cuotas', sale.number, f'Al {fmt_long_date(today)}'),
-        Spacer(1, 14), _parties(sale), Spacer(1, 14),
+        Spacer(1, 14), *_cancelled_banner(sale), _parties(sale), Spacer(1, 14),
         _boxes([
             ('Pagado del inicial', fmt_money(s['paid'], cur), f"{s['paid_pct']} %"),
             ('Falta del inicial', fmt_money(s['pending'], cur), ''),
@@ -708,7 +763,10 @@ def render_balance(sale, *, today: date, user, tenant=None) -> bytes:
     ))
     story += [Spacer(1, 10), P(_e(
         'La entrega no forma parte del inicial: se paga al recibir la unidad. ' + _note(sale)), 'note')]
-    return _build(story, title=f'Balance de cuotas {sale.number}', user=user)
+    return _build(
+        story, title=f'Balance de cuotas {sale.number}', user=user,
+        watermark='CANCELADA' if data['cancelled'] else None,
+    )
 
 
 def render_statement(sale, *, today: date, user, tenant=None) -> bytes:
@@ -717,14 +775,18 @@ def render_statement(sale, *, today: date, user, tenant=None) -> bytes:
     data = statement_data(sale, today=today)
     s, cur = data['summary'], sale.currency
     count = s['payments_count']
+    if data['delivered']:
+        last_box = ('Unidad entregada', fmt_money(s['total_balance'], cur), 'pendiente del inicial')
+    else:
+        last_box = ('Saldo total', fmt_money(s['total_balance'], cur), 'incluye la entrega')
     story = [
         _letterhead(tenant, 'Estado del cliente', sale.number, f'Al {fmt_long_date(today)}'),
-        Spacer(1, 14), _parties(sale), Spacer(1, 14),
+        Spacer(1, 14), *_cancelled_banner(sale), _parties(sale), Spacer(1, 14),
         _boxes([
             ('Precio de venta', fmt_money(s['price'], cur), ''),
             ('Pagado a la fecha', fmt_money(s['paid'], cur), f"{count} pago{'' if count == 1 else 's'}"),
             ('Falta del inicial', fmt_money(s['pending'], cur), ''),
-            ('Saldo total', fmt_money(s['total_balance'], cur), 'incluye la entrega'),
+            last_box,
         ]),
         Spacer(1, 14), P('INGRESOS RECIBIDOS', 'eb'), Spacer(1, 3),
     ]
@@ -762,10 +824,17 @@ def render_statement(sale, *, today: date, user, tenant=None) -> bytes:
         )]
     else:
         block = [P('PRÓXIMOS VENCIMIENTOS', 'eb'), Spacer(1, 3), P('Sin vencimientos pendientes.', 'muted')]
-    story += [Spacer(1, 14), KeepTogether(block), Spacer(1, 10), P(_e(
-        f"Saldo total = lo que falta del inicial ({fmt_money(s['pending'], cur)}) más el saldo a la "
-        f"entrega ({fmt_money(sale.delivery_balance.amount, cur)}). " + _note(sale)), 'note')]
-    return _build(story, title=f'Estado del cliente {sale.number}', user=user)
+    note = _note(sale)
+    if not data['delivered']:
+        note = (
+            f"Saldo total = lo que falta del inicial ({fmt_money(s['pending'], cur)}) más el saldo a la "
+            f"entrega ({fmt_money(sale.delivery_balance.amount, cur)}). " + note
+        )
+    story += [Spacer(1, 14), KeepTogether(block), Spacer(1, 10), P(_e(note), 'note')]
+    return _build(
+        story, title=f'Estado del cliente {sale.number}', user=user,
+        watermark='CANCELADA' if data['cancelled'] else None,
+    )
 
 
 def render_receipt(payment, *, user, tenant=None) -> bytes:
@@ -777,17 +846,12 @@ def render_receipt(payment, *, user, tenant=None) -> bytes:
     customer = sale.customer
     story = [_letterhead(tenant, 'Recibo de pago', payment.number, fmt_long_date(payment.date)), Spacer(1, 14)]
     if data['voided']:
-        lines = [P('ANULADO', 'void'), P(f"Motivo: {_e(data['void_reason'])}", 'voidnote')]
+        lines = [P(f"Motivo: {_e(data['void_reason'])}", 'voidnote')]
         if payment.voided_at:
             when = timezone.localtime(payment.voided_at)
             by = f' por {_e(_user_name(payment.voided_by))}' if payment.voided_by_id else ''
             lines.append(P(f'Anulado el {fmt_date(when.date())}{by}. Este pago no cuenta en la venta.', 'voidnote'))
-        box = Table([[lines]], colWidths=[CONTENT_W])
-        box.setStyle(TableStyle([
-            ('BOX', (0, 0), (-1, -1), 1.5, VOID),
-            ('TOPPADDING', (0, 0), (-1, -1), 8), ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
-        ]))
-        story += [box, Spacer(1, 14)]
+        story += [_void_banner('ANULADO', lines), Spacer(1, 14)]
 
     id_label = ID_TYPES.get(customer.id_type, 'Documento')
     half = (CONTENT_W - 24) / 2

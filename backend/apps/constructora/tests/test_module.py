@@ -246,6 +246,8 @@ def _rutas_publicas():
         for k, v in params.items():
             sufijo = sufijo.replace(f'<str:{k}>', v)
         url = PUBLIC_PREFIX + sufijo
+        # Ningún parámetro quedó sin sustituir (un convertidor que no sea `str` dejaría `<int:…>`).
+        assert '<' not in url and '>' not in url, f'{patron.name}: ruta mal generada {url}'
         for metodo in _metodos(patron.callback):
             rutas.append((patron.name, metodo, url))
     return sorted(rutas)
@@ -284,6 +286,13 @@ def test_modulo_apagado_toda_ruta_publica_da_404(
 ):
     """Con el módulo apagado nadie distingue la API pública de una ruta inexistente: ni con la clave
     vigente (que sería un oráculo) ni sin ella (no es 401)."""
+    if con_clave:
+        # El proyecto del código que usa el barrido existe y está en venta: con el módulo encendido
+        # la ruta respondería, así que el 404 lo da el módulo apagado y no un código inexistente.
+        from apps.constructora.models import Project
+        from tests.factories import ProjectFactory
+
+        ProjectFactory(code='GAB3', status=Project.Status.EN_VENTA)
     tenant_modules(['loans'])
     cabeceras = {'HTTP_X_CREDIFLUX_KEY': clave_publica} if con_clave else {}
     respuesta = getattr(api_client, metodo)(url, {} if metodo != 'get' else None, format='json', **cabeceras)
@@ -408,5 +417,8 @@ def test_flujo_completo_web_a_venta(
     assert r.status_code == 200
     assert [u['status'] for u in r.json()['units'] if u['number'] == '302'] == ['no_disponible']
     publico = r.content.decode() + api_client.get(f'{PUBLIC_PREFIX}projects/', **key).content.decode()
-    for privado in ('Laura', 'Peña', 'laura@correo.do', 'Miguel', 'miguel@correo.do', '8095550142'):
+    privados = ('Laura', 'Peña', 'laura@correo.do', 'Miguel', 'miguel@correo.do', '8095550142', '8295550142',
+                prospecto.phone, str(cliente.phone))
+    assert prospecto.phone == '829-555-0142'  # tal como se guarda
+    for privado in privados:
         assert privado not in publico

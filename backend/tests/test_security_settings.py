@@ -67,3 +67,24 @@ def test_no_hay_contrasena_admin_fija_en_el_backend():
         if needle in path.read_text(encoding='utf-8', errors='ignore'):
             offenders.append(str(path.relative_to(backend_dir)))
     assert offenders == []
+
+
+def test_email_timeout_por_defecto_y_por_entorno(reload_base, monkeypatch):
+    # Un SMTP colgado no bloquea para siempre al worker ni al request de send-balance.
+    monkeypatch.delenv('EMAIL_TIMEOUT', raising=False)
+    assert reload_base().EMAIL_TIMEOUT == 20
+    monkeypatch.setenv('EMAIL_TIMEOUT', '7')
+    assert reload_base().EMAIL_TIMEOUT == 7
+
+
+def test_topes_de_la_api_publica_de_constructora(reload_base, monkeypatch):
+    for var in ('DRF_THROTTLE_PUBLIC_INQUIRY_TENANT', 'CONSTRUCTORA_LEAD_NOTICES_PER_DAY'):
+        monkeypatch.delenv(var, raising=False)
+    base = reload_base()
+    assert base.REST_FRAMEWORK['DEFAULT_THROTTLE_RATES']['public_inquiry_tenant'] == '1000/day'
+    assert base.CONSTRUCTORA_LEAD_NOTICES_PER_DAY == 200
+    monkeypatch.setenv('DRF_THROTTLE_PUBLIC_INQUIRY_TENANT', '50/day')
+    monkeypatch.setenv('CONSTRUCTORA_LEAD_NOTICES_PER_DAY', '30')
+    base = reload_base()
+    assert base.REST_FRAMEWORK['DEFAULT_THROTTLE_RATES']['public_inquiry_tenant'] == '50/day'
+    assert base.CONSTRUCTORA_LEAD_NOTICES_PER_DAY == 30

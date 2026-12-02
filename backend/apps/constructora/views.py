@@ -42,7 +42,13 @@ from .models import (
     Unit,
     UnitType,
 )
-from .notifications import send_balance
+from .notifications import (
+    BALANCE_CLOSED,
+    BALANCE_COOLDOWN,
+    balance_channels,
+    claim_balance_cooldown,
+    send_balance,
+)
 from .payments import VENTA_ENTREGADA, PaymentError, register_payment, void_payment
 from .payments import confirm_deposit as confirm_payment_deposit
 from .plan import PlanLine
@@ -475,13 +481,25 @@ class SaleViewSet(
             return _not_an_object()
         serializer = SendBalanceSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        try:
-            records = send_balance(
-                sale, channels=serializer.validated_data.get('channels'), user=request.user,
-                tenant=getattr(request, 'tenant', None),
+        if sale.status in BALANCE_CLOSED:
+            return Response(
+                {'detail': f'La venta {sale.number} está {sale.get_status_display().lower()}: no se envía el balance.',
+                 'code': 'venta_cerrada'},
+                status=status.HTTP_400_BAD_REQUEST,
             )
+        try:
+            channels = balance_channels(sale, serializer.validated_data.get('channels'))
         except ValueError as exc:
             return Response({'channels': [str(exc)]}, status=status.HTTP_400_BAD_REQUEST)
+        if not claim_balance_cooldown(sale, channels):
+            response = Response(
+                {'detail': 'El balance de esta venta se acaba de enviar por ese canal; espere un par de minutos.',
+                 'code': 'muy_pronto'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+            response['Retry-After'] = str(BALANCE_COOLDOWN)
+            return response
+        records = send_balance(sale, channels=channels, user=request.user, tenant=getattr(request, 'tenant', None))
         return Response(SaleNotificationSerializer(records, many=True).data)
 
     @action(detail=True, methods=['post'], url_path='notify-buyer')
@@ -944,7 +962,7 @@ class CommissionViewSet(
 
 
 class PdfRenderer(BaseRenderer):
-    """Deja pasar `Accept: application/pdf`; los errores (403/404) salen como JSON."""
+    """Deja pasar `Accept: application/pdf`; los errores (403/404) salen como JSON (ver `_PdfView`)."""
 
     media_type = 'application/pdf'
     format = 'pdf'
@@ -963,6 +981,14 @@ class _PdfView(APIView):
     permission_classes = PERMISSION_CLASSES
     permission_codes = {'GET': SALES_VIEW}
     renderer_classes = [JSONRenderer, PdfRenderer]
+
+    def finalize_response(self, request, response, *args, **kwargs):
+        # Un error (401/403/404) pedido con `Accept: application/pdf` es JSON: que lo diga su
+        # Content-Type. El PDF sale como HttpResponse y no pasa por aquí.
+        if isinstance(response, Response) and isinstance(getattr(request, 'accepted_renderer', None), PdfRenderer):
+            request.accepted_renderer = JSONRenderer()
+            request.accepted_media_type = JSONRenderer.media_type
+        return super().finalize_response(request, response, *args, **kwargs)
 
     @staticmethod
     def _pdf(request, content: bytes, filename: str) -> HttpResponse:

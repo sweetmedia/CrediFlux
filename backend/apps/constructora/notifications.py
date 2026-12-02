@@ -14,13 +14,14 @@ el error). Nada de esto lanza: un aviso nunca tumba ni revierte el pago. El log 
 import logging
 
 from django.conf import settings
+from django.core.cache import cache
 from django.core.mail import EmailMessage
 from django.db import connection, transaction
 from django.utils import timezone
 
 from .leads import _clean_for_whatsapp
-from .models import Project, SaleNotification, SalePayment
-from .printouts import balance_data, fmt_long_date, fmt_money, render_balance, sale_queryset
+from .models import Project, Sale, SaleNotification, SalePayment
+from .printouts import balance_data, business_name, fmt_long_date, fmt_money, render_balance, sale_queryset
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +29,10 @@ EMAIL = SaleNotification.Channel.EMAIL
 WHATSAPP = SaleNotification.Channel.WHATSAPP
 CHANNELS = (EMAIL, WHATSAPP)
 DETAIL_MAX = 500
+# Segundos mínimos entre dos envíos manuales del balance de la misma venta por el mismo canal.
+BALANCE_COOLDOWN = 120
+# Estados en los que no se envía el balance a mano.
+BALANCE_CLOSED = (Sale.Status.BORRADOR, Sale.Status.CANCELADA)
 
 _PROJECT_CHANNELS = {
     Project.NotifyChannel.EMAIL: [EMAIL],
@@ -82,7 +87,7 @@ def _tenant():
 
 
 def _business(tenant) -> str:
-    return (getattr(tenant, 'business_name', '') or '').strip()
+    return business_name(tenant)
 
 
 def _first_name(customer) -> str:
@@ -266,6 +271,27 @@ def notify_payment(payment) -> list[SaleNotification]:
     except Exception as exc:  # noqa: BLE001 — el aviso nunca hace fallar a quien lo llama
         logger.warning('Pago %s: no se pudo avisar al comprador (%s).', payment_id, type(exc).__name__)
         return []
+
+
+def balance_channels(sale, channels) -> list[str]:
+    """Canales del envío a mano: los pedidos o, si no hay, los del proyecto. `ValueError` si uno no existe."""
+    return validate_channels(channels) or _project_channels(sale.unit.building.project)
+
+
+def balance_cooldown_key(sale_id, channel) -> str:
+    return f'constructora:send_balance:{connection.schema_name}:{sale_id}:{channel}'
+
+
+def claim_balance_cooldown(sale, channels) -> bool:
+    """Marca la espera de cada canal; si alguno está en espera no marca ninguno y devuelve False."""
+    claimed = []
+    for channel in channels:
+        key = balance_cooldown_key(sale.pk, channel)
+        if not cache.add(key, 1, timeout=BALANCE_COOLDOWN):
+            cache.delete_many(claimed)
+            return False
+        claimed.append(key)
+    return True
 
 
 def send_balance(sale, *, channels, user, tenant=None) -> list[SaleNotification]:

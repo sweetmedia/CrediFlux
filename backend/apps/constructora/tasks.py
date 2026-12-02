@@ -34,20 +34,27 @@ def _alert_stale_rate():
         recipient = (config.ADMIN_EMAIL or '').strip()
         if not recipient:
             return
-        if not cache.add(f'constructora:rate_alert:{today.isoformat()}', 1, timeout=60 * 60 * 36):
+        key = f'constructora:rate_alert:{today.isoformat()}'
+        if not cache.add(key, 1, timeout=60 * 60 * 36):
             return
         last = latest.isoformat() if latest else 'ninguna'
-        send_mail(
-            subject='CrediFlux: no se pudo actualizar la tasa de cambio',
-            message=(
-                'La consulta de la tasa USD/DOP falló y la tasa de referencia está desactualizada.\n'
-                f'Última tasa guardada: {last}.\n'
-                'Mientras tanto las ventas en otra moneda piden la tasa manual del día.'
-            ),
-            from_email=None,
-            recipient_list=[recipient],
-            fail_silently=True,
-        )
+        try:
+            send_mail(
+                subject='CrediFlux: no se pudo actualizar la tasa de cambio',
+                message=(
+                    'La consulta de la tasa USD/DOP falló y la tasa de referencia está desactualizada.\n'
+                    f'Última tasa guardada: {last}.\n'
+                    'Mientras tanto las ventas en otra moneda piden la tasa manual del día.'
+                ),
+                from_email=None,
+                recipient_list=[recipient],
+                fail_silently=False,
+            )
+        except Exception as exc:  # noqa: BLE001 — se reintenta en la siguiente corrida
+            # Sin la marca del día, la próxima corrida vuelve a intentarlo. Sólo el tipo: el mensaje
+            # del SMTP puede traer credenciales o direcciones.
+            cache.delete(key)
+            logger.warning('Tasa de referencia: no se pudo enviar el aviso (%s); se reintentará.', type(exc).__name__)
     except Exception as exc:  # noqa: BLE001 — el aviso nunca hace fallar la tarea
         logger.warning('Tasa de referencia: no se pudo enviar el aviso (%s).', type(exc).__name__)
 

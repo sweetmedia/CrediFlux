@@ -387,13 +387,13 @@ def test_pago_mayor_que_lo_pendiente_da_400(auth_client, venta, turno, tasa_bcrd
     r = _pagar(auth_client, venta, **_banco(cuenta_usd, amount='33473.51'))
     assert r.status_code == 400
     assert r.json()['code'] == 'excede'
-    assert 'USD 33,473.50' in r.json()['detail']
+    assert 'US$ 33,473.50' in r.json()['detail']
 
     # En otra moneda, el máximo también se dice en la moneda del proyecto.
     _pagar(auth_client, venta, **_banco(cuenta_usd, amount='33000.00'))
     r = _pagar(auth_client, venta, amount='31000.00', currency='DOP', rate=TASA_VENTA)  # 507.35 > 473.50
     assert r.status_code == 400 and r.json()['code'] == 'excede'
-    assert 'USD 473.50' in r.json()['detail']
+    assert 'US$ 473.50' in r.json()['detail']
 
     assert SalePayment.objects.count() == 1
     assert BankMovement.objects.count() == 1
@@ -424,6 +424,7 @@ def test_otra_moneda_sin_tasa_da_400(auth_client, cajero_client, venta, turno):
     r = _pagar(auth_client, venta, amount='31000.00', currency='DOP')
     assert r.status_code == 400
     assert r.json()['code'] == 'sin_tasa'
+    assert r.json()['detail'].startswith('El pago es en RD$ y el proyecto en US$:')
     assert not SalePayment.objects.exists()
 
     # Sin tasa precargada, la del cuerpo sólo vale con permiso de cambiar la tasa.
@@ -572,7 +573,7 @@ def test_banco_exige_cuenta_activa(auth_client, venta, cuenta_usd):
     r = _pagar(auth_client, venta, **_banco(en_pesos))
     assert r.status_code == 400
     assert r.json()['code'] == 'cuenta_invalida'
-    assert 'moneda' in r.json()['detail']
+    assert 'La cuenta de banco es en RD$ y el pago en US$' in r.json()['detail']
 
     assert not SalePayment.objects.exists()
     assert not BankMovement.objects.exists()
@@ -733,3 +734,14 @@ def test_dos_pagos_simultaneos_no_sobreasignan(datos_concurrencia, tenant):
     total = sum(a.amount.amount for a in PaymentAllocation.objects.all())
     assert total == D('20000.00')
     assert BankMovement.objects.count() == 1
+
+
+def test_errores_de_moneda_usan_el_simbolo(venta_rd, admin_user, turno):
+    # Ola final B10: nunca «USD»/«DOP» sueltos en un mensaje; el `code` no cambia.
+    with pytest.raises(PaymentError) as error:
+        register_payment(
+            sale=venta_rd, amount=Money(D('10'), 'EUR'), date=_hoy(), method='cash', destination='caja',
+            bank_account=None, reference='', rate=None, item_ids=None, user=admin_user,
+        )
+    assert error.value.code == 'moneda_invalida'
+    assert str(error.value) == 'La moneda del pago debe ser US$ o RD$.'

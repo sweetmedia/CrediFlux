@@ -18,6 +18,7 @@ from apps.users.authz import has_perm
 
 from .models import PaymentAllocation, PlanItem, Sale, SalePayment, SaleSequence
 from .notifications import queue_payment_notice
+from .printouts import fmt_money, symbol
 from .rates import CURRENCIES, convert, rate_for
 from .sales import (
     MIN_DATE,
@@ -127,7 +128,7 @@ def _ordered_items(sale, item_ids):
 def _validate_input(amount, date, method, destination):
     currency = str(amount.currency)
     if currency not in CURRENCIES:
-        raise PaymentError('moneda_invalida', 'La moneda del pago debe ser USD o DOP.')
+        raise PaymentError('moneda_invalida', 'La moneda del pago debe ser US$ o RD$.')
     value = amount.amount
     if value <= 0:
         raise PaymentError('monto_invalido', 'El monto debe ser mayor que cero.')
@@ -162,7 +163,8 @@ def _resolve_rate(*, currency, project_currency, date, rate, user):
     if rate is None:
         raise PaymentError(
             'sin_tasa',
-            f'El pago es en {currency} y el proyecto en {project_currency}: indique la tasa de cambio del pago.',
+            f'El pago es en {symbol(currency)} y el proyecto en {symbol(project_currency)}: '
+            'indique la tasa de cambio del pago.',
         )
     rate = Decimal(rate)
     if rate <= 0 or rate.quantize(RATE_PLACES) != rate:
@@ -220,7 +222,7 @@ def register_payment(
             raise PaymentError(
                 'excede',
                 f'El pago excede lo pendiente de la venta. '
-                f'El máximo que se puede recibir es {project_currency} {pending:,.2f}.',
+                f'El máximo que se puede recibir es {fmt_money(pending, project_currency)}.',
             )
         items = _ordered_items(locked, item_ids)
 
@@ -241,7 +243,8 @@ def register_payment(
             if account.currency != currency:
                 raise PaymentError(
                     'cuenta_invalida',
-                    f'La cuenta de banco es en {account.currency} y el pago en {currency}: la moneda debe coincidir.',
+                    f'La cuenta de banco es en {symbol(account.currency) or account.currency} y el pago en '
+                    f'{symbol(currency)}: la moneda debe coincidir.',
                 )
 
         number = next_number(SaleSequence.Kind.PAGO, date.year)
