@@ -1,0 +1,60 @@
+# Constructora — checklist de despliegue (interno)
+
+Uso interno del equipo de CrediFlux. No se entrega al cliente (para el cliente está
+`api-publica.md`). Repasar antes de activar el módulo en un tenant y, sobre todo, antes de
+entregar una clave pública.
+
+## 1. `DRF_NUM_PROXIES` igual a los proxies reales
+
+Los topes por IP de la API pública (`public_api_ip`, `public_inquiry_ip`) toman la IP del cliente de
+`X-Forwarded-For` contando `DRF_NUM_PROXIES` saltos desde el final. Verificarlo **en el entorno
+real** (no en local), con una petición de prueba y el log de acceso:
+
+- Con un proxy **de más**, la IP que se toma es la del propio proxy: todos los visitantes comparten
+  una IP y el tope por IP los bloquea a todos juntos.
+- Con un proxy **de menos**, la IP sale de lo que manda el cliente: cualquiera evade el tope
+  poniendo otro valor en `X-Forwarded-For`.
+
+Si cambia la cadena de proxies (CDN, balanceador, Sevalla), volver a verificarlo.
+
+## 2. Tareas periódicas
+
+```bash
+python manage.py setup_periodic_tasks
+```
+
+Crea o actualiza en Celery Beat, entre otras, la tarea de la tasa de cambio
+(`apps.constructora.tasks.fetch_reference_rate`, 08:15, 12:15 y 17:15). Sin ella las ventas en otra
+moneda se quedan sin tasa de referencia y piden la tasa manual del día.
+
+## 3. `DIVISA_API_KEY` en el entorno
+
+La clave de divisa.do va **sólo** en las variables de entorno del backend y del worker de Celery.
+Nunca en el repo, en `.env` versionados, en fixtures, en logs ni en correos. No se escribe aquí ni
+en ningún ticket; quien despliega la toma del gestor de secretos.
+
+## 4. Plantillas de WhatsApp del módulo
+
+Con el módulo activo y las credenciales de WhatsApp del tenant completas, sincronizar las plantillas
+(`prospecto_nuevo`, `venta_pago_recibido`, `venta_balance`):
+
+```bash
+python manage.py sync_whatsapp_templates --tenant <schema>
+```
+
+Meta tiene que aprobarlas antes de que salgan los avisos; mientras estén pendientes, los envíos por
+WhatsApp quedan omitidos (no fallan) y el correo sigue saliendo.
+
+## 5. El tope por clave lo puede agotar un tercero
+
+La clave pública (`X-CrediFlux-Key`) va dentro de la web del cliente: **cualquiera puede leerla**.
+El tope por clave (`DRF_THROTTLE_PUBLIC_API_KEY`, 600/min) suma todo el tráfico del tenant, así que
+alguien que reparta peticiones entre muchas IP puede agotarlo y dejar la web del cliente sin
+disponibilidad durante ese minuto. Si pasa:
+
+- poner un WAF o reglas de rate limiting en el proxy/CDN delante de `/api/public/v1/`, o
+- subir el tope por clave para ese despliegue.
+
+Lo mismo vale para el techo de solicitudes por tenant (`DRF_THROTTLE_PUBLIC_INQUIRY_TENANT`,
+1000/día) y el tope de avisos al equipo (`CONSTRUCTORA_LEAD_NOTICES_PER_DAY`, 200/día): limitan el
+daño, no lo evitan.
