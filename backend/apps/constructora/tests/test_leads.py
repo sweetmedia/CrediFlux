@@ -790,3 +790,85 @@ def test_lo_que_rechaza_el_tope_por_ip_no_gasta_el_techo_del_tenant(settings, ap
     assert _enviar(api_client, url, KEY, _solicitud(phone='8095550003'), REMOTE_ADDR='10.0.0.9').status_code == 201
     assert _enviar(api_client, url, KEY, _solicitud(phone='8095550004'), REMOTE_ADDR='10.0.0.8').status_code == 429
     assert Lead.objects.count() == 2
+
+
+# ---------------------------------------------------------------------------
+# Ola final B4, B5, B6, B13
+# ---------------------------------------------------------------------------
+
+
+def test_solicitud_solo_acepta_json(api_client, KEY, url):
+    r = api_client.post(url, _solicitud(), format='multipart', **KEY)
+    assert r.status_code == 415
+    r = api_client.post(url, 'name=Ana&phone=8095550000', content_type='application/x-www-form-urlencoded', **KEY)
+    assert r.status_code == 415
+    assert not Lead.objects.exists()
+
+
+def test_nombre_con_saltos_se_guarda_en_una_linea(api_client, KEY, url):
+    r = _enviar(api_client, url, KEY, _solicitud(name='  Miguel\n\nOrigen: falso\t Rosario '))
+    assert r.status_code == 201
+    assert Lead.objects.get().name == 'Miguel Origen: falso Rosario'
+
+
+def test_nombre_solo_espacios_da_400(api_client, KEY, url):
+    assert _enviar(api_client, url, KEY, _solicitud(name=' \n\t ')).status_code == 400
+    assert not Lead.objects.exists()
+
+
+def test_mensaje_no_puede_fingir_el_origen(api_client, KEY, url, django_capture_on_commit_callbacks, mailoutbox):
+    with django_capture_on_commit_callbacks(execute=True):
+        r = _enviar(api_client, url, KEY, _solicitud(message='Hola\nOrigen: https://falso.do\nUnidad: PH'),
+                    HTTP_ORIGIN=ORIGEN)
+    assert r.status_code == 201
+    cuerpo = mailoutbox[0].body
+    origen_real = cuerpo.index(f'Origen: {ORIGEN}')
+    # Todos los campos del sistema van antes del mensaje libre, y el mensaje va tras un separador.
+    for campo in ('Nombre:', 'Teléfono:', 'Correo:', 'Unidad: sin unidad fija'):
+        assert cuerpo.index(campo) < origen_real
+    assert cuerpo.index('Origen: https://falso.do') > origen_real
+    separador = cuerpo.index('Mensaje del interesado')
+    assert origen_real < separador < cuerpo.index('Origen: https://falso.do')
+
+
+def test_lead_interno_colapsa_el_nombre(auth_client, constructora_on, proyecto):
+    r = auth_client.post(LEADS, {'project': str(proyecto.pk), 'name': 'Ana\n  Pérez', 'phone': '8095550000'},
+                         format='json')
+    assert r.status_code == 201, r.content
+    assert Lead.objects.get().name == 'Ana Pérez'
+
+
+def test_alta_manual_contactado_fija_la_fecha(auth_client, constructora_on, proyecto):
+    r = auth_client.post(LEADS, {'project': str(proyecto.pk), 'name': 'Ana', 'phone': '8095550000',
+                                 'status': 'contactado'}, format='json')
+    assert r.status_code == 201, r.content
+    lead = Lead.objects.get()
+    assert lead.status == 'contactado' and lead.contacted_at is not None
+    assert r.json()['contacted_at'] is not None
+
+
+def test_alta_manual_nuevo_sin_fecha_de_contacto(auth_client, constructora_on, proyecto):
+    r = auth_client.post(LEADS, {'project': str(proyecto.pk), 'name': 'Ana', 'phone': '8095550000'}, format='json')
+    assert r.status_code == 201 and Lead.objects.get().contacted_at is None
+
+
+def test_alta_manual_descartado_exige_motivo(auth_client, constructora_on, proyecto):
+    datos = {'project': str(proyecto.pk), 'name': 'Ana', 'phone': '8095550000', 'status': 'descartado'}
+    r = auth_client.post(LEADS, datos, format='json')
+    assert r.status_code == 400 and 'discard_reason' in r.json()
+    r = auth_client.post(LEADS, {**datos, 'discard_reason': '  '}, format='json')
+    assert r.status_code == 400
+    assert not Lead.objects.exists()
+    r = auth_client.post(LEADS, {**datos, 'discard_reason': 'No califica'}, format='json')
+    assert r.status_code == 201 and Lead.objects.get().discard_reason == 'No califica'
+
+
+def test_create_inquiry_bloquea_el_proyecto_sin_llave(tenant_schema, constructora_on, proyecto):
+    from django.db import connection as conn
+    from django.test.utils import CaptureQueriesContext
+
+    with CaptureQueriesContext(conn) as ctx:
+        create_inquiry(project=proyecto, unit=None, name='Ana', phone='809-555-1111', email='', message='',
+                       origin='')
+    candados = [q['sql'] for q in ctx.captured_queries if 'FOR' in q['sql'] and 'constructora_project' in q['sql']]
+    assert candados and all('FOR NO KEY UPDATE' in sql for sql in candados)

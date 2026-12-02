@@ -752,9 +752,12 @@ class LeadViewSet(
 
     def perform_create(self, serializer):
         with transaction.atomic():
+            extra = {}
+            if serializer.validated_data.get('status') == Lead.Status.CONTACTADO:
+                extra['contacted_at'] = timezone.now()
             lead = serializer.save(
                 source=serializer.validated_data.get('source', Lead.Source.OFICINA),
-                created_by=self.request.user, updated_by=self.request.user,
+                created_by=self.request.user, updated_by=self.request.user, **extra,
             )
             AuditLog.log(
                 tenant=_tenant(), user=self.request.user, action='create', model_name='Lead',

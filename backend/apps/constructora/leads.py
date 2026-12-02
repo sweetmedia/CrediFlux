@@ -93,7 +93,8 @@ def create_inquiry(*, project, unit, name, phone, email, message, origin):
     del proyecto ordena dos solicitudes iguales simultáneas: la segunda ve la primera.
     """
     with transaction.atomic():
-        Project.objects.select_for_update().filter(pk=project.pk).first()
+        # Sin llave: ordena las solicitudes sin trabar los INSERT/UPDATE con FK al proyecto.
+        Project.objects.select_for_update(no_key=True).filter(pk=project.pk).first()
         if _is_repeat(project, unit, phone, email):
             return None
         lead = Lead.objects.create(
@@ -117,6 +118,8 @@ def _clean_for_whatsapp(value) -> str:
 
 
 def _email_body(lead) -> str:
+    # El mensaje libre va al final, tras todos los campos del sistema y un separador: un texto con
+    # saltos («\nOrigen: …») no puede hacerse pasar por un campo.
     return '\n'.join([
         f'Llegó una solicitud de información para {lead.project.name}.',
         '',
@@ -124,10 +127,12 @@ def _email_body(lead) -> str:
         f'Teléfono: {lead.phone or "-"}',
         f'Correo: {lead.email or "-"}',
         f'Unidad: {unit_label(lead.unit)}',
-        f'Mensaje: {lead.message or "-"}',
         f'Origen: {lead.origin or "-"}',
         '',
         'Revísela en la lista de prospectos.',
+        '',
+        '———— Mensaje del interesado (texto libre) ————',
+        lead.message or '-',
     ])
 
 

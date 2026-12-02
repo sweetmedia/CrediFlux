@@ -12,6 +12,7 @@ from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from rest_framework import serializers, status
 from rest_framework.exceptions import AuthenticationFailed, NotAuthenticated
+from rest_framework.parsers import JSONParser
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
 from rest_framework.settings import api_settings
@@ -291,6 +292,7 @@ class PublicInquiryView(PublicBaseView):
     se llenó el campo trampa `website` (no crea nada) o si repite otra reciente (Q6, Q7).
     """
 
+    parser_classes = [JSONParser]  # multipart/form → 415
     throttle_classes = [PublicKeyThrottle, PublicInquiryThrottle]
     # El techo por tenant se mira al final y sólo si los demás topes dejaron pasar: lo que ya
     # rechazó el tope por IP no gasta el techo de todos.

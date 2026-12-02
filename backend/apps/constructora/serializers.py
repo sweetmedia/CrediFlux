@@ -757,6 +757,17 @@ _LEAD_PHONE = re.compile(r'^[0-9+()\- ]+$')
 PHONE_OR_EMAIL = 'Indique un teléfono o un correo.'
 
 
+_SPACES = re.compile(r'\s+')
+
+
+def clean_lead_name(value):
+    """Nombre en una sola línea: espacios, tabuladores y saltos colapsados en un espacio."""
+    value = _SPACES.sub(' ', value or '').strip()
+    if not value:
+        raise serializers.ValidationError('Indique el nombre.')
+    return value
+
+
 def validate_lead_phone(value):
     """Sólo dígitos, `+`, espacios, guiones y paréntesis, con al menos 7 dígitos (vacío vale)."""
     value = (value or '').strip()
@@ -778,6 +789,9 @@ class PublicInquirySerializer(serializers.Serializer):
         max_length=LEAD_MESSAGE_MAX, required=False, allow_blank=True, default='',
         trim_whitespace=True,
     )
+
+    def validate_name(self, value):
+        return clean_lead_name(value)
 
     def validate_phone(self, value):
         return validate_lead_phone(value)
@@ -836,10 +850,7 @@ class LeadSerializer(serializers.ModelSerializer):
         return obj.assigned_to.get_full_name() if obj.assigned_to_id else None
 
     def validate_name(self, value):
-        value = value.strip()
-        if not value:
-            raise serializers.ValidationError('Indique el nombre.')
-        return value
+        return clean_lead_name(value)
 
     def validate_phone(self, value):
         return validate_lead_phone(value)
