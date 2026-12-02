@@ -2,7 +2,7 @@ from django.contrib import admin
 
 from apps.core.admin_mixins import TenantHistoryMixin, TenantUserFKMixin
 
-from .models import Building, Lead, Project, Unit, UnitType
+from .models import Building, Commission, Lead, Project, Unit, UnitType
 
 
 @admin.register(Project)
@@ -38,3 +38,22 @@ class LeadAdmin(TenantHistoryMixin, TenantUserFKMixin, admin.ModelAdmin):
     search_fields = ['name', 'phone', 'email']
     list_select_related = ['project', 'unit__building', 'assigned_to']
     readonly_fields = ['origin', 'sale', 'contacted_at']
+
+
+@admin.register(Commission)
+class CommissionAdmin(TenantHistoryMixin, TenantUserFKMixin, admin.ModelAdmin):
+    """Sólo lectura: los cambios pasan por la API (auditoría, candados y salida de caja o banco)."""
+
+    list_display = ['sale', 'seller', 'kind', 'value', 'amount', 'earned_on', 'status', 'paid_at']
+    list_filter = ['status', 'earned_on', 'paid_destination']
+    list_select_related = ['sale', 'seller']
+    search_fields = ['sale__number']
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

@@ -3,7 +3,10 @@ from decimal import Decimal
 
 from django.db import IntegrityError, transaction
 from django.utils import timezone
-from django.db.models import DecimalField, F, Prefetch, Q, Sum, Value
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db.models import Count, DecimalField, F, Prefetch, Q, Sum, Value
+from django.utils.dateparse import parse_date
 from django.db.models.functions import Coalesce
 from djmoney.money import Money
 from rest_framework import mixins, status, viewsets
@@ -19,8 +22,10 @@ from apps.core.permissions import ModuleEnabled
 from apps.users.authz import MENSAJE_DENEGADO, ViewPermissionRequired, has_perm
 from apps.users.totp_authorization import authorize_with_totp
 
+from .commissions import CommissionError, cancel_commission, mark_earned, pay_commission, set_amount
 from .models import (
     Building,
+    Commission,
     ExchangeRate,
     Lead,
     PaymentAllocation,
@@ -42,6 +47,10 @@ from .serializers import (
     ConstructoraSettingsSerializer,
     ExchangeRateSerializer,
     BuildingSerializer,
+    CommissionAmountSerializer,
+    CommissionPaySerializer,
+    CommissionReasonSerializer,
+    CommissionSerializer,
     LeadSerializer,
     PlanParamsSerializer,
     PlanPreviewLineSerializer,
@@ -70,6 +79,8 @@ PAYMENTS_VOID = 'constructora.payments.void'
 SETTINGS = 'constructora.settings'
 LEADS_VIEW = 'constructora.leads.view'
 LEADS_MANAGE = 'constructora.leads.manage'
+COMMISSIONS_VIEW = 'constructora.commissions.view'
+COMMISSIONS_MANAGE = 'constructora.commissions.manage'
 
 VIEW = 'constructora.projects.view'
 MANAGE = 'constructora.projects.manage'
@@ -286,7 +297,7 @@ class SaleViewSet(
                 amount_total=Coalesce(Sum('items__amount', filter=cobrable), cero),
             ).annotate(pending_total_annotated=F('amount_total') - F('paid_total_annotated'))
         else:
-            qs = qs.prefetch_related('items', _payments_prefetch())
+            qs = qs.select_related('commission').prefetch_related('items', _payments_prefetch())
         return qs
 
     def get_serializer_class(self):
@@ -318,7 +329,7 @@ class SaleViewSet(
 
     def _detail(self, sale):
         sale = Sale.objects.select_related(
-            'customer', 'seller', 'unit__building__project'
+            'customer', 'seller', 'unit__building__project', 'commission'
         ).prefetch_related('items', _payments_prefetch()).get(pk=sale.pk)
         return SaleDetailSerializer(sale, context=self.get_serializer_context()).data
 
@@ -703,3 +714,154 @@ class LeadViewSet(
                     changes={'status': {'old': old_status, 'new': lead.status}},
                     extra_data={'discard_reason': lead.discard_reason} if lead.status == Lead.Status.DESCARTADO else {},
                 )
+
+
+def _commission_error(exc):
+    return Response({'detail': str(exc), 'code': exc.code}, status=status.HTTP_400_BAD_REQUEST)
+
+
+def _date_param(request, name):
+    raw = request.query_params.get(name)
+    if not raw:
+        return None
+    value = parse_date(raw)
+    if value is None:
+        raise ValidationError({name: 'Fecha inválida; use AAAA-MM-DD.'})
+    return value
+
+
+def _filtrar_comisiones(request, qs):
+    """Filtros `project`, `from` y `to` (sobre la fecha de separación de la venta)."""
+    project = request.query_params.get('project')
+    if project:
+        try:
+            qs = qs.filter(sale__unit__building__project_id=project)
+        except DjangoValidationError as exc:
+            raise ValidationError({'project': 'Proyecto inválido.'}) from exc
+    desde, hasta = _date_param(request, 'from'), _date_param(request, 'to')
+    if desde:
+        qs = qs.filter(sale__reservation_date__gte=desde)
+    if hasta:
+        qs = qs.filter(sale__reservation_date__lte=hasta)
+    return qs
+
+
+class CommissionViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Comisiones de vendedores: ver (gerente y admin), cambiar el monto, marcar ganada, pagar y
+    cancelar (sólo `commissions.manage`). Sin alta ni borrado: nacen con la venta."""
+
+    permission_classes = PERMISSION_CLASSES
+    permission_codes = {
+        'list': COMMISSIONS_VIEW,
+        'retrieve': COMMISSIONS_VIEW,
+        'summary': COMMISSIONS_VIEW,
+        'partial_update': COMMISSIONS_MANAGE,
+        'earn': COMMISSIONS_MANAGE,
+        'pay': COMMISSIONS_MANAGE,
+        'cancel': COMMISSIONS_MANAGE,
+    }
+    http_method_names = ['get', 'post', 'patch', 'head', 'options']
+    serializer_class = CommissionSerializer
+    filterset_fields = ['status', 'seller']
+
+    def get_queryset(self):
+        qs = Commission.objects.select_related(
+            'sale__customer', 'sale__unit__building__project', 'seller',
+        ).order_by('-sale__reservation_date', '-sale__number')
+        if self.action == 'list':
+            qs = _filtrar_comisiones(self.request, qs)
+        return qs
+
+    def _respond(self, commission):
+        return Response(CommissionSerializer(self.get_queryset().get(pk=commission.pk)).data)
+
+    def partial_update(self, request, *args, **kwargs):
+        """Cambia el monto (`amount` y `reason`)."""
+        commission = self.get_object()
+        serializer = CommissionAmountSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            set_amount(commission, data['amount'], reason=data['reason'], user=request.user)
+        except CommissionError as exc:
+            return _commission_error(exc)
+        return self._respond(commission)
+
+    @action(detail=True, methods=['post'])
+    def earn(self, request, pk=None):
+        commission = self.get_object()
+        try:
+            mark_earned(commission, request.user)
+        except CommissionError as exc:
+            return _commission_error(exc)
+        return self._respond(commission)
+
+    @action(detail=True, methods=['post'])
+    def pay(self, request, pk=None):
+        commission = self.get_object()
+        serializer = CommissionPaySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            pay_commission(
+                commission,
+                destination=data['destination'],
+                bank_account=data.get('bank_account'),
+                reference=data.get('reference', ''),
+                date=data.get('date') or timezone.localdate(),
+                user=request.user,
+            )
+        except CommissionError as exc:
+            return _commission_error(exc)
+        return self._respond(commission)
+
+    @action(detail=True, methods=['post'])
+    def cancel(self, request, pk=None):
+        commission = self.get_object()
+        serializer = CommissionReasonSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            cancel_commission(commission, reason=serializer.validated_data['reason'], user=request.user)
+        except CommissionError as exc:
+            return _commission_error(exc)
+        return self._respond(commission)
+
+    @action(detail=False, methods=['get'], pagination_class=None)
+    def summary(self, request):
+        """Totales por vendedor y moneda (nunca suma US$ con RD$); las canceladas no cuentan."""
+        qs = _filtrar_comisiones(request, Commission.objects.exclude(status=Commission.Status.CANCELADA))
+        seller = request.query_params.get('seller')
+        if seller:
+            if not seller.isdigit():
+                raise ValidationError({'seller': 'Vendedor inválido.'})
+            qs = qs.filter(seller_id=int(seller))
+        rows = (
+            qs.order_by().values('seller_id', 'amount_currency', 'status')
+            .annotate(count=Count('pk'), total=Sum('amount'))
+        )
+        groups = {}
+        for row in rows:
+            key = (row['seller_id'], row['amount_currency'])
+            group = groups.setdefault(key, {
+                estado: {'count': 0, 'amount': Decimal('0')}
+                for estado in (Commission.Status.PENDIENTE, Commission.Status.GANADA, Commission.Status.PAGADA)
+            })
+            group[row['status']] = {'count': row['count'], 'amount': row['total']}
+        names = {
+            user.pk: user.get_full_name()
+            for user in get_user_model().objects.filter(pk__in={seller for seller, _ in groups})
+        }
+        data = []
+        for (seller_id, currency), group in groups.items():
+            data.append({
+                'seller': str(seller_id),
+                'seller_name': names.get(seller_id, ''),
+                'currency': currency,
+                **{estado: {'count': v['count'], 'amount': f"{v['amount']:.2f}"} for estado, v in group.items()},
+            })
+        data.sort(key=lambda row: (row['seller_name'], row['currency']))
+        return Response(data)

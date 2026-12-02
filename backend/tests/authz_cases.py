@@ -248,6 +248,13 @@ CASES = [
     ('cstr_prospecto_leer', 'GET', '/api/constructora/leads/', {}),
     ('cstr_prospecto_crear', 'POST', '/api/constructora/leads/', {}),
     ('cstr_prospecto_editar', 'PATCH', f'/api/constructora/leads/{UUID_INEXISTENTE}/', {}),
+    # Comisiones: lectura y resumen = commissions.view; monto, ganar, pagar y cancelar = commissions.manage
+    ('cstr_comision_leer', 'GET', '/api/constructora/commissions/', {}),
+    ('cstr_comision_resumen', 'GET', '/api/constructora/commissions/summary/', {}),
+    ('cstr_comision_editar', 'PATCH', f'/api/constructora/commissions/{UUID_INEXISTENTE}/', {}),
+    ('cstr_comision_ganar', 'POST', f'/api/constructora/commissions/{UUID_INEXISTENTE}/earn/', {}),
+    ('cstr_comision_pagar', 'POST', f'/api/constructora/commissions/{UUID_INEXISTENTE}/pay/', {}),
+    ('cstr_comision_cancelar', 'POST', f'/api/constructora/commissions/{UUID_INEXISTENTE}/cancel/', {}),
 ]
 
 CASE_NAMES = [case[0] for case in CASES]
@@ -281,6 +288,7 @@ EVERYONE = set(PERSONAS)
 CSTR_VER = {'admin', 'manager', 'cashier'} | OWNERS          # projects.view, sales.view, payments.create
 CSTR_GERENTE = {'admin', 'manager'} | OWNERS                 # projects.manage, sales.create/cancel/edit_plan, ...
 CSTR_AJUSTES = OWNER_ADMIN                                   # constructora.settings
+CSTR_COMISIONES_GESTION = OWNER_ADMIN                        # constructora.commissions.manage
 
 EXPECTED = {
     'prestamo_aprobar': _matrix(APPROVERS, {400}),
@@ -458,6 +466,12 @@ EXPECTED = {
     'cstr_prospecto_leer': _matrix(CSTR_GERENTE, {200}),
     'cstr_prospecto_crear': _matrix(CSTR_GERENTE, {400}),
     'cstr_prospecto_editar': _matrix(CSTR_GERENTE, {404}),
+    'cstr_comision_leer': _matrix(CSTR_GERENTE, {200}),
+    'cstr_comision_resumen': _matrix(CSTR_GERENTE, {200}),
+    'cstr_comision_editar': _matrix(CSTR_COMISIONES_GESTION, {404}),
+    'cstr_comision_ganar': _matrix(CSTR_COMISIONES_GESTION, {404}),
+    'cstr_comision_pagar': _matrix(CSTR_COMISIONES_GESTION, {404}),
+    'cstr_comision_cancelar': _matrix(CSTR_COMISIONES_GESTION, {404}),
 }
 
 # Casos de alcance: ¿la respuesta incluye el objeto de otro usuario?
@@ -675,6 +689,12 @@ CODE = {
     'cstr_prospecto_leer': 'constructora.leads.view',
     'cstr_prospecto_crear': 'constructora.leads.manage',
     'cstr_prospecto_editar': 'constructora.leads.manage',
+    'cstr_comision_leer': 'constructora.commissions.view',
+    'cstr_comision_resumen': 'constructora.commissions.view',
+    'cstr_comision_editar': 'constructora.commissions.manage',
+    'cstr_comision_ganar': 'constructora.commissions.manage',
+    'cstr_comision_pagar': 'constructora.commissions.manage',
+    'cstr_comision_cancelar': 'constructora.commissions.manage',
 }
 
 # Respuesta que significa «denegado» cuando no es 403 (restricción por queryset).

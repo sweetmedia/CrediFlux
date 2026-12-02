@@ -225,6 +225,9 @@ def create_sale(
             customer=str(customer.pk), seller=str(seller.pk),
             agreed_price=str(sale.agreed_price.amount), initial_amount=str(initial), currency=currency,
         )
+        from .commissions import create_for_sale
+
+        create_for_sale(sale, user)
         if lead is not None:
             from .leads import LeadError, convert_lead
 
@@ -279,30 +282,34 @@ def _target_status(sale) -> str:
 def refresh_sale_status(sale, *, user=None) -> None:
     """Recalcula el estado según el plan (P3): `separada` hasta que la separación esté pagada y
     confirmada, `activa` después, `inicial_saldado` sin pendiente. También retrocede (anulación
-    de pagos). `borrador`, `entregada` y `cancelada` no se tocan. La unidad sigue a la venta.
+    de pagos). `borrador`, `entregada` y `cancelada` no se tocan. La unidad sigue a la venta y la
+    comisión del vendedor, a su regla (`commissions.sync_commission`).
     """
+    from .commissions import sync_commission
+
     with transaction.atomic():
         locked = _lock_sale(sale)
-        if locked.status not in _RECALCULABLE:
-            return
-        new_status = _target_status(locked)
-        if new_status == locked.status:
-            return
-        old_status = locked.status
-        locked.status = new_status
-        fields = ['status', 'updated_at']
-        if user is not None:
-            locked.updated_by = user
-            fields.append('updated_by')
-        locked.save(update_fields=fields)
-        unit_status = _sync_unit(locked, user)
-        _audit(locked, user, 'update', old_status, unit_status=unit_status)
+        if locked.status in _RECALCULABLE:
+            new_status = _target_status(locked)
+            if new_status != locked.status:
+                old_status = locked.status
+                locked.status = new_status
+                fields = ['status', 'updated_at']
+                if user is not None:
+                    locked.updated_by = user
+                    fields.append('updated_by')
+                locked.save(update_fields=fields)
+                unit_status = _sync_unit(locked, user)
+                _audit(locked, user, 'update', old_status, unit_status=unit_status)
+        # La comisión sigue al plan aunque el estado no cambie (p. ej. la firma pagada en `activa`).
+        sync_commission(locked, user=user)
     sale.status = locked.status
 
 
 def cancel_sale(sale, *, reason: str, user) -> Decimal:
     """Cancela la venta con motivo y libera la unidad. Los pagos no se anulan (P8): devuelve lo
-    cobrado del inicial para registrar la devolución aparte."""
+    cobrado del inicial para registrar la devolución aparte. La comisión `pendiente` se cancela;
+    `ganada` y `pagada` quedan como están."""
     reason = (reason or '').strip()
     if not reason:
         raise SaleError('Indique el motivo de la cancelación.')
@@ -325,6 +332,9 @@ def cancel_sale(sale, *, reason: str, user) -> Decimal:
             locked, user, 'update', old_status, unit_status=unit_status,
             reason=reason, collected=str(_money(collected)),
         )
+        from .commissions import cancel_for_sale
+
+        cancel_for_sale(locked, user)
     sale.refresh_from_db()
     return _money(collected)
 

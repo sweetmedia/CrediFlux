@@ -15,6 +15,7 @@ from apps.cashbox.models import BankAccount
 
 from .models import (
     Building,
+    Commission,
     ConstructoraSettings,
     ExchangeRate,
     Lead,
@@ -507,13 +508,92 @@ class SalePaymentCreateSerializer(serializers.Serializer):
         return value
 
 
+class CommissionSummarySerializer(serializers.ModelSerializer):
+    """Resumen de la comisión dentro del detalle de la venta."""
+
+    amount = MoneyAmountField(max_digits=14, decimal_places=2, read_only=True)
+    currency = serializers.CharField(source='amount_currency', read_only=True)
+
+    class Meta:
+        model = Commission
+        fields = [
+            'id', 'seller', 'kind', 'value', 'amount', 'currency', 'amount_edited', 'earned_on',
+            'status', 'earned_at', 'paid_at',
+        ]
+        read_only_fields = fields
+
+
 class SaleDetailSerializer(SaleSerializer):
     items = PlanItemSerializer(many=True, read_only=True)
     payments = SalePaymentSerializer(many=True, read_only=True)
+    commission = serializers.SerializerMethodField()
 
     class Meta(SaleSerializer.Meta):
-        fields = SaleSerializer.Meta.fields + ['items', 'payments']
+        fields = SaleSerializer.Meta.fields + ['items', 'payments', 'commission']
         read_only_fields = fields
+
+    def get_commission(self, obj):
+        try:
+            commission = obj.commission
+        except Commission.DoesNotExist:
+            return None
+        return CommissionSummarySerializer(commission).data
+
+
+class CommissionSerializer(serializers.ModelSerializer):
+    """Fila de `commissions/`: venta, comprador, unidad, vendedor y la regla copiada."""
+
+    sale_number = serializers.CharField(source='sale.number', read_only=True)
+    customer_name = serializers.CharField(source='sale.customer.get_full_name', read_only=True)
+    unit_label = serializers.SerializerMethodField()
+    project = serializers.UUIDField(source='sale.unit.building.project_id', read_only=True)
+    project_name = serializers.CharField(source='sale.unit.building.project.name', read_only=True)
+    seller_name = serializers.CharField(source='seller.get_full_name', read_only=True)
+    base = MoneyAmountField(max_digits=14, decimal_places=2, read_only=True)
+    amount = MoneyAmountField(max_digits=14, decimal_places=2, read_only=True)
+    currency = serializers.CharField(source='amount_currency', read_only=True)
+
+    class Meta:
+        model = Commission
+        fields = [
+            'id', 'sale', 'sale_number', 'customer_name', 'unit_label', 'project', 'project_name',
+            'seller', 'seller_name', 'kind', 'value', 'base', 'amount', 'currency', 'amount_edited',
+            'earned_on', 'status', 'earned_at', 'paid_at', 'paid_reference', 'paid_destination',
+            'bank_account', 'cancel_reason', 'created_at', 'updated_at',
+        ]
+        read_only_fields = fields
+
+    def get_unit_label(self, obj):
+        from .leads import unit_label
+
+        return unit_label(obj.sale.unit)
+
+
+class CommissionAmountSerializer(serializers.Serializer):
+    amount = serializers.DecimalField(max_digits=14, decimal_places=2)
+    reason = serializers.CharField(required=False, allow_blank=True, default='')
+
+
+class CommissionReasonSerializer(serializers.Serializer):
+    reason = serializers.CharField(required=False, allow_blank=True, default='')
+
+
+class CommissionPaySerializer(serializers.Serializer):
+    destination = serializers.ChoiceField(choices=Commission.Destination.choices)
+    bank_account = serializers.PrimaryKeyRelatedField(
+        queryset=BankAccount.objects.all(), required=False, allow_null=True,
+    )
+    reference = serializers.CharField(max_length=100, required=False, allow_blank=True, default='')
+    date = serializers.DateField(required=False, allow_null=True)
+
+    def validate_date(self, value):
+        if value is None:
+            return value
+        if value > timezone.localdate():
+            raise serializers.ValidationError('La fecha del pago no puede ser futura.')
+        if value < MIN_DATE:
+            raise serializers.ValidationError(MIN_DATE_MESSAGE)
+        return value
 
 
 class TramoSerializer(serializers.Serializer):

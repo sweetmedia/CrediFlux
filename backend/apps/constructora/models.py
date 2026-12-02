@@ -488,3 +488,59 @@ class Lead(UUIDModel, AuditModel):
 
     def __str__(self):
         return f'{self.name} ({self.project.code})'
+
+
+class Commission(UUIDModel, AuditModel):
+    """Comisión del vendedor por una venta. Copia la regla del proyecto al crear la venta: cambiar
+    la regla después no la toca. Pasa sola de `pendiente` a `ganada` (`commissions.sync_commission`)
+    y se paga con una salida de caja o de banco en la moneda del proyecto.
+    """
+
+    class Status(models.TextChoices):
+        PENDIENTE = 'pendiente', 'Pendiente'
+        GANADA = 'ganada', 'Ganada'
+        PAGADA = 'pagada', 'Pagada'
+        CANCELADA = 'cancelada', 'Cancelada'
+
+    class Destination(models.TextChoices):
+        CAJA = 'caja', 'Caja'
+        BANCO = 'banco', 'Banco'
+
+    sale = models.OneToOneField(Sale, on_delete=models.PROTECT, related_name='commission')
+    seller = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='constructora_commissions',
+    )
+    kind = models.CharField(max_length=10, choices=Project.CommissionType.choices)
+    value = models.DecimalField(max_digits=14, decimal_places=2)
+    base = MoneyField(max_digits=14, decimal_places=2, default_currency='USD', help_text='Precio pactado')
+    amount = MoneyField(max_digits=14, decimal_places=2, default_currency='USD')
+    amount_edited = models.BooleanField(default=False)
+    earned_on = models.CharField(max_length=20, choices=Project.CommissionEarnedOn.choices)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDIENTE)
+    earned_at = models.DateTimeField(null=True, blank=True)
+    paid_at = models.DateField(null=True, blank=True)
+    paid_reference = models.CharField(max_length=100, blank=True)
+    paid_destination = models.CharField(max_length=10, choices=Destination.choices, blank=True)
+    bank_account = models.ForeignKey(
+        'cashbox.BankAccount', on_delete=models.PROTECT, null=True, blank=True, related_name='+',
+    )
+    cash_movement = models.ForeignKey(
+        'cashbox.CashMovement', on_delete=models.PROTECT, null=True, blank=True, related_name='+',
+    )
+    bank_movement = models.ForeignKey(
+        'cashbox.BankMovement', on_delete=models.PROTECT, null=True, blank=True, related_name='+',
+    )
+    paid_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    cancel_reason = models.TextField(blank=True)
+
+    class Meta:
+        db_table = 'constructora_commissions'
+        ordering = ['-created_at']
+        constraints = [
+            models.CheckConstraint(check=Q(amount__gt=0), name='constructora_comision_monto_positivo'),
+        ]
+
+    def __str__(self):
+        return f'Comisión de {self.sale}'

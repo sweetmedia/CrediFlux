@@ -161,6 +161,7 @@ class CashMovement(UUIDModel, TimeStampedModel):
             ('withdrawal', 'Retiro de efectivo'),
             ('refund', 'Devolución'),
             ('salary', 'Pago de nómina'),
+            ('seller_commission', 'Comisión de vendedor'),
             ('other_expense', 'Otro gasto'),
         ],
     )
@@ -284,6 +285,7 @@ class BankMovement(UUIDModel, AuditModel):
         choices=[
             ('sale_payment', 'Pago de venta'),
             ('refund', 'Devolución'),
+            ('seller_commission', 'Comisión de vendedor'),
             ('other', 'Otro'),
         ],
     )

@@ -4,8 +4,11 @@ Las fábricas NO activan schemas: úsalas desde un test que ya tenga el
 schema correcto (fixture `tenant_schema` o `public_schema`).
 """
 
+from decimal import Decimal
+
 import factory
 from django.contrib.auth import get_user_model
+from djmoney.money import Money
 
 
 class UserFactory(factory.django.DjangoModelFactory):
@@ -73,6 +76,30 @@ class LeadFactory(factory.django.DjangoModelFactory):
     name = factory.Sequence(lambda n: f"Prospecto {n}")
     phone = factory.Sequence(lambda n: f"809-555-{n % 10000:04d}")
     source = "web"
+
+
+class CommissionFactory(factory.django.DjangoModelFactory):
+    """Comisión suelta para una venta ya creada: `CommissionFactory(sale=venta)`.
+
+    Lo normal es que nazca con la venta (proyecto con `commission_enabled`); ésta sirve para
+    preparar estados a mano en tests.
+    """
+
+    class Meta:
+        model = "constructora.Commission"
+
+    seller = factory.SelfAttribute("sale.seller")
+    kind = "porcentaje"
+    value = "2.00"
+    base = factory.SelfAttribute("sale.agreed_price")
+    amount = factory.LazyAttribute(
+        lambda o: Money(
+            (o.sale.agreed_price.amount * Decimal(o.value) / 100).quantize(Decimal("0.01")),
+            o.sale.currency,
+        )
+    )
+    earned_on = "al_firmar"
+    status = "pendiente"
 
 
 class CustomerFactory(factory.django.DjangoModelFactory):
