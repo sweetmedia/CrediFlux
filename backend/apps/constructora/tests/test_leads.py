@@ -715,3 +715,78 @@ def test_convert_lead_servicio(tenant_schema, constructora_on, proyecto, unit, a
     assert lead.sale_id == venta.pk
     with pytest.raises(LeadError):
         convert_lead(lead, venta, admin_user)
+
+
+# ---------------------------------------------------------------------------
+# Ola final A2: topes por tenant de las solicitudes públicas
+# ---------------------------------------------------------------------------
+
+TOPE_ASUNTO = 'Se alcanzó el tope de avisos de hoy — prospectos'
+
+
+def test_tope_diario_de_avisos(settings, api_client, KEY, url, django_capture_on_commit_callbacks, mailoutbox):
+    settings.CONSTRUCTORA_LEAD_NOTICES_PER_DAY = 2
+    for i in range(5):
+        with django_capture_on_commit_callbacks(execute=True):
+            r = _enviar(api_client, url, KEY, _solicitud(phone=f'809555010{i}'), REMOTE_ADDR=f'10.0.0.{i + 1}')
+        assert r.status_code == 201 and r.data == RECIBIDA
+    # Todas crean prospecto; sólo las dos primeras avisan, y el correo de tope sale una sola vez.
+    assert Lead.objects.count() == 5
+    avisos = [m for m in mailoutbox if m.subject.startswith('Nueva solicitud')]
+    topes = [m for m in mailoutbox if m.subject == TOPE_ASUNTO]
+    assert len(avisos) == 2 and len(topes) == 1
+    tope = topes[0]
+    assert tope.to == ['admin@financiera.test']  # mismos destinatarios que el aviso
+    assert 'sin aviso' in tope.body and 'lista de prospectos' in tope.body
+    # Sin datos de ningún prospecto en el correo de tope.
+    assert 'Miguel' not in tope.body and '8095550102' not in tope.body
+
+
+def test_tope_de_avisos_es_por_tenant_y_dia(settings, tenant_schema, constructora_on, proyecto, mailoutbox):
+    from apps.constructora.leads import lead_notices_key
+
+    settings.CONSTRUCTORA_LEAD_NOTICES_PER_DAY = 1
+    clave = lead_notices_key()
+    assert tenant_schema.schema_name in clave and timezone.localdate().isoformat() in clave
+    with schema_context('public'):
+        assert lead_notices_key() != clave
+    assert notify_new_lead(LeadFactory(project=proyecto)) == {'emails': 1, 'whatsapp': 0}
+    assert notify_new_lead(LeadFactory(project=proyecto)) == {'emails': 0, 'whatsapp': 0}
+    assert notify_new_lead(LeadFactory(project=proyecto)) == {'emails': 0, 'whatsapp': 0}
+    assert [m.subject for m in mailoutbox].count(TOPE_ASUNTO) == 1
+    # Al día siguiente (otra clave) vuelve a avisar.
+    cache.delete(clave)
+    assert notify_new_lead(LeadFactory(project=proyecto)) == {'emails': 1, 'whatsapp': 0}
+
+
+def test_techo_de_solicitudes_por_tenant(settings, api_client, KEY, url):
+    _con_tasas(settings, public_inquiry_tenant='2/day')
+    assert _enviar(api_client, url, KEY, _solicitud(phone='8095550001'), REMOTE_ADDR='10.0.0.1').status_code == 201
+    assert _enviar(api_client, url, KEY, _solicitud(phone='8095550002'), REMOTE_ADDR='10.0.0.2').status_code == 201
+    r = _enviar(api_client, url, KEY, _solicitud(phone='8095550003'), REMOTE_ADDR='10.0.0.3')
+    assert r.status_code == 429
+    assert Lead.objects.count() == 2
+    # Sólo el POST de solicitudes: la disponibilidad sigue respondiendo.
+    assert api_client.get(f'{PUBLIC}/', REMOTE_ADDR='10.0.0.4', **KEY).status_code == 200
+
+
+def test_techo_por_tenant_usa_el_schema(tenant_schema, rf):
+    from apps.constructora.public import PublicInquiryTenantThrottle
+
+    throttle = PublicInquiryTenantThrottle()
+    assert throttle.scope == 'public_inquiry_tenant'
+    clave = throttle.get_cache_key(rf.post('/', REMOTE_ADDR='10.1.2.3'), None)
+    assert clave == throttle.get_cache_key(rf.post('/', REMOTE_ADDR='10.9.9.9'), None)
+    assert tenant_schema.schema_name in clave
+    with schema_context('public'):
+        assert throttle.get_cache_key(rf.post('/'), None) != clave
+
+
+def test_lo_que_rechaza_el_tope_por_ip_no_gasta_el_techo_del_tenant(settings, api_client, KEY, url):
+    _con_tasas(settings, public_inquiry_ip='1/hour', public_inquiry_tenant='2/day')
+    assert _enviar(api_client, url, KEY, _solicitud(phone='8095550001')).status_code == 201
+    for _ in range(3):
+        assert _enviar(api_client, url, KEY, _solicitud(phone='8095550002')).status_code == 429
+    assert _enviar(api_client, url, KEY, _solicitud(phone='8095550003'), REMOTE_ADDR='10.0.0.9').status_code == 201
+    assert _enviar(api_client, url, KEY, _solicitud(phone='8095550004'), REMOTE_ADDR='10.0.0.8').status_code == 429
+    assert Lead.objects.count() == 2

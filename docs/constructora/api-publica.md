@@ -132,6 +132,7 @@ input: algunos robots los saltan.
 | 401 | Falta la clave, es incorrecta o se rotó | `{"detail": "Clave pública inválida."}` — revise la clave |
 | 404 | Proyecto inexistente o no está en venta, o el módulo no está activo | — |
 | 405 | Método no permitido (p. ej. `POST projects/`) | — |
+| 415 | La solicitud no se mandó como JSON | Envíe `Content-Type: application/json` |
 | 429 | Se pasó un límite | Espere los segundos de la cabecera `Retry-After` |
 
 ## 5. Límites
@@ -139,6 +140,11 @@ input: algunos robots los saltan.
 - **600 peticiones por minuto por clave**, sumando todos los visitantes de la web.
 - **60 peticiones por minuto por IP** (también cuentan las que fallan por clave mala).
 - **5 solicitudes por hora por IP** en `inquiries/`.
+- **1000 solicitudes por día por constructora** en `inquiries/`, sumando todas las IP. Pasado ese
+  techo se responde 429 hasta el día siguiente.
+- **200 avisos al equipo por día.** Las solicitudes que lleguen después se registran igual (el
+  visitante recibe el mismo 201), pero el equipo no recibe un aviso por cada una: le llega un solo
+  correo diciendo que se alcanzó el tope y que revise la lista de prospectos.
 
 Para no gastar el límite, pida la lista de unidades al cargar la página o al abrir el proyecto, no
 en un ciclo.

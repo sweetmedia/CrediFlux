@@ -294,11 +294,17 @@ REST_FRAMEWORK['DEFAULT_THROTTLE_RATES'] = {
     'cedula_lookup_tenant_day': config('DRF_THROTTLE_CEDULA_LOOKUP_TENANT_DAY', default='2000/day'),
     'verify_email_send': config('DRF_THROTTLE_VERIFY_EMAIL_SEND', default='5/hour'),
     'password_reset_request': config('DRF_THROTTLE_PASSWORD_RESET_REQUEST', default='5/hour'),
-    # API pública de Constructora (`/api/public/v1/`): por clave (tenant), por IP y solicitudes por IP.
+    # API pública de Constructora (`/api/public/v1/`): por clave (tenant), por IP, solicitudes por IP
+    # y techo de solicitudes por tenant y día (aunque cambie la IP).
     'public_api_key': config('DRF_THROTTLE_PUBLIC_API_KEY', default='600/minute'),
     'public_api_ip': config('DRF_THROTTLE_PUBLIC_API_IP', default='60/minute'),
     'public_inquiry_ip': config('DRF_THROTTLE_PUBLIC_INQUIRY_IP', default='5/hour'),
+    'public_inquiry_tenant': config('DRF_THROTTLE_PUBLIC_INQUIRY_TENANT', default='1000/day'),
 }
+
+# Constructora: avisos al equipo por prospectos nuevos, por tenant y día. Pasado el tope el
+# prospecto se crea igual pero no se avisa (y sale un único correo de «tope alcanzado» ese día).
+CONSTRUCTORA_LEAD_NOTICES_PER_DAY = config('CONSTRUCTORA_LEAD_NOTICES_PER_DAY', default=200, cast=int)
 
 # Segundos entre dos correos de verificación al mismo usuario (enfriamiento silencioso:
 # la respuesta de verify-email/send no cambia).
@@ -635,6 +641,8 @@ EMAIL_PORT = config('EMAIL_PORT', default=587, cast=int)
 EMAIL_USE_TLS = config('EMAIL_USE_TLS', default=True, cast=bool)
 EMAIL_HOST_USER = config('EMAIL_HOST_USER', default='')
 EMAIL_HOST_PASSWORD = config('EMAIL_HOST_PASSWORD', default='')
+# Segundos de espera del SMTP: un servidor colgado no bloquea para siempre al worker ni al request.
+EMAIL_TIMEOUT = config('EMAIL_TIMEOUT', default=20, cast=int)
 
 # Logging
 LOGGING = {

@@ -109,6 +109,16 @@ class PublicInquiryThrottle(PublicIPThrottle):
     default_rate = '5/hour'
 
 
+class PublicInquiryTenantThrottle(_RateFromSettings):
+    """Techo de solicitudes por tenant y día: todas las IP cuentan juntas (identidad = schema)."""
+
+    scope = 'public_inquiry_tenant'
+    default_rate = '1000/day'
+
+    def get_cache_key(self, request, view):
+        return self.cache_format % {'scope': self.scope, 'ident': connection.schema_name}
+
+
 def cors_allows_public_api(sender, request, **kwargs) -> bool:
     """Receptor de `corsheaders.signals.check_request_enabled`.
 
@@ -153,8 +163,11 @@ class PublicBaseView(APIView):
                 )
 
     def _check_ip_throttles(self, request):
+        self._check_throttle_group(request, self.ip_throttle_classes)
+
+    def _check_throttle_group(self, request, classes):
         waits = []
-        for throttle in (cls() for cls in self.ip_throttle_classes):
+        for throttle in (cls() for cls in classes):
             if not throttle.allow_request(request, self):
                 waits.append(throttle.wait())
         if waits:
@@ -279,6 +292,13 @@ class PublicInquiryView(PublicBaseView):
     """
 
     throttle_classes = [PublicKeyThrottle, PublicInquiryThrottle]
+    # El techo por tenant se mira al final y sólo si los demás topes dejaron pasar: lo que ya
+    # rechazó el tope por IP no gasta el techo de todos.
+    tenant_throttle_classes = [PublicInquiryTenantThrottle]
+
+    def check_throttles(self, request):
+        super().check_throttles(request)
+        self._check_throttle_group(request, self.tenant_throttle_classes)
 
     def post(self, request, code):
         project = get_object_or_404(Project.objects.filter(status=Project.Status.EN_VENTA), code=code.strip().upper())

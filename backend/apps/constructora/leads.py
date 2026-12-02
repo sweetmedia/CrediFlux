@@ -8,6 +8,7 @@ import re
 from datetime import timedelta
 
 from django.conf import settings
+from django.core.cache import cache
 from django.core.mail import EmailMessage
 from django.db import connection, transaction
 from django.utils import timezone
@@ -167,10 +168,57 @@ def _send_whatsapp(lead, tenant, phones) -> int:
     return sent
 
 
+# Tope diario de avisos por tenant (CONSTRUCTORA_LEAD_NOTICES_PER_DAY): el contador vive en cache
+# por schema y fecha; dura algo más de un día para cubrir el cambio de fecha.
+NOTICES_TTL = 60 * 60 * 36
+CAP_SUBJECT = 'Se alcanzó el tope de avisos de hoy — prospectos'
+
+
+def lead_notices_key() -> str:
+    return f'constructora:lead_notices:{connection.schema_name}:{timezone.localdate().isoformat()}'
+
+
+def _take_notice_slot() -> bool:
+    """Cuenta un aviso del día y dice si todavía cabe en el tope. Si el cache falla, deja avisar."""
+    key = lead_notices_key()
+    try:
+        cache.add(key, 0, timeout=NOTICES_TTL)
+        try:
+            count = cache.incr(key)
+        except ValueError:  # la clave expiró entre add e incr
+            cache.add(key, 1, timeout=NOTICES_TTL)
+            count = 1
+    except Exception as exc:  # noqa: BLE001 — sin cache se avisa como siempre
+        logger.warning('Tope de avisos de prospectos: cache no disponible (%s).', type(exc).__name__)
+        return True
+    return count <= settings.CONSTRUCTORA_LEAD_NOTICES_PER_DAY
+
+
+def _send_cap_notice(lead, recipients) -> None:
+    """Un único correo por día y tenant avisando que hay solicitudes nuevas sin aviso."""
+    if not recipients or not cache.add(f'{lead_notices_key()}:cap', 1, timeout=NOTICES_TTL):
+        return
+    body = '\n'.join([
+        f'Hoy se alcanzó el tope de {settings.CONSTRUCTORA_LEAD_NOTICES_PER_DAY} avisos de solicitudes de '
+        'información.',
+        '',
+        'Siguen llegando solicitudes nuevas, pero desde ahora y hasta mañana se guardan sin aviso.',
+        'Revise la lista de prospectos para atenderlas.',
+    ])
+    for recipient in recipients:
+        try:
+            EmailMessage(
+                subject=CAP_SUBJECT, body=body, from_email=settings.DEFAULT_FROM_EMAIL, to=[recipient],
+            ).send()
+        except Exception as exc:  # noqa: BLE001 — un correo caído no detiene los demás
+            logger.warning('Prospecto %s: no se pudo enviar el correo de tope (%s).', lead.pk, type(exc).__name__)
+
+
 def notify_new_lead(lead) -> dict:
     """Avisa al equipo: correo a `inquiry_emails` (o al correo del tenant si la lista está vacía) y
     la plantilla `prospecto_nuevo` a cada teléfono de `inquiry_phones`. Nunca lanza.
 
+    Pasado el tope diario del tenant no avisa: al cruzarlo manda un único correo de «tope alcanzado».
     Devuelve `{"emails": n, "whatsapp": n}` con los envíos hechos.
     """
     counts = {'emails': 0, 'whatsapp': 0}
@@ -180,6 +228,10 @@ def notify_new_lead(lead) -> dict:
         recipients = list(config.inquiry_emails or [])
         if not recipients and tenant is not None and tenant.email:
             recipients = [tenant.email]
+        if not _take_notice_slot():
+            logger.warning('Prospecto %s: tope diario de avisos alcanzado; se guarda sin aviso.', lead.pk)
+            _send_cap_notice(lead, recipients)
+            return counts
         counts['emails'] = _send_emails(lead, recipients)
         if config.inquiry_phones and tenant is not None:
             counts['whatsapp'] = _send_whatsapp(lead, tenant, config.inquiry_phones)
