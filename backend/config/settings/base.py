@@ -6,6 +6,7 @@ from pathlib import Path
 import dj_database_url
 from decouple import config, Csv
 from datetime import timedelta
+from corsheaders.defaults import default_headers
 from django.templatetags.static import static
 # Navigation is loaded dynamically via lambda in UNFOLD config (see SIDEBAR section)
 
@@ -293,6 +294,10 @@ REST_FRAMEWORK['DEFAULT_THROTTLE_RATES'] = {
     'cedula_lookup_tenant_day': config('DRF_THROTTLE_CEDULA_LOOKUP_TENANT_DAY', default='2000/day'),
     'verify_email_send': config('DRF_THROTTLE_VERIFY_EMAIL_SEND', default='5/hour'),
     'password_reset_request': config('DRF_THROTTLE_PASSWORD_RESET_REQUEST', default='5/hour'),
+    # API pública de Constructora (`/api/public/v1/`): por clave (tenant), por IP y solicitudes por IP.
+    'public_api_key': config('DRF_THROTTLE_PUBLIC_API_KEY', default='600/minute'),
+    'public_api_ip': config('DRF_THROTTLE_PUBLIC_API_IP', default='60/minute'),
+    'public_inquiry_ip': config('DRF_THROTTLE_PUBLIC_INQUIRY_IP', default='5/hour'),
 }
 
 # Segundos entre dos correos de verificación al mismo usuario (enfriamiento silencioso:
@@ -333,6 +338,8 @@ REST_AUTH = {
 # CORS Settings
 CORS_ALLOWED_ORIGINS = config('CORS_ALLOWED_ORIGINS', default='http://localhost:3000', cast=Csv())
 CORS_ALLOW_CREDENTIALS = True
+# La web de la constructora manda la clave pública en `X-CrediFlux-Key` (preflight incluido).
+CORS_ALLOW_HEADERS = (*default_headers, 'x-crediflux-key')
 
 # Session Configuration for Multi-Tenant
 # Share session cookies across all localhost subdomains
