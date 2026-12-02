@@ -94,3 +94,29 @@ def notify_new_lead(lead_id, tenant_schema):
     except Exception as exc:  # noqa: BLE001 — la tarea nunca lanza; sin datos del prospecto en el log
         logger.warning('Prospecto %s: no se pudo avisar al equipo (%s).', lead_id, type(exc).__name__)
         return {'emails': 0, 'whatsapp': 0}
+
+
+@shared_task(name='constructora.notify_buyer_payment')
+def notify_buyer_payment(payment_id, tenant_schema):
+    """Aviso al comprador de un pago recibido, dentro del schema del tenant. Nunca lanza.
+
+    Devuelve `[{"channel": …, "status": …}]` por canal intentado (vacío si no se avisó).
+    """
+    from apps.tenants.models import Tenant
+
+    from . import notifications
+
+    try:
+        with schema_context('public'):
+            tenant = Tenant.objects.get(schema_name=tenant_schema)
+        with tenant_context(tenant):
+            from .models import SalePayment
+
+            payment = SalePayment.objects.filter(pk=payment_id).first()
+            if payment is None:
+                return []
+            records = notifications.notify_payment(payment)
+            return [{'channel': r.channel, 'status': r.status} for r in records]
+    except Exception as exc:  # noqa: BLE001 — la tarea nunca lanza; sin datos del comprador en el log
+        logger.warning('Pago %s: no se pudo avisar al comprador (%s).', payment_id, type(exc).__name__)
+        return []

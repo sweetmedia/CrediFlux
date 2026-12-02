@@ -215,6 +215,8 @@ class Sale(UUIDModel, AuditModel):
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
         related_name='constructora_sales_cancelled',
     )
+    # Aviso automático al comprador al recibir un pago (además del interruptor del proyecto).
+    notify_buyer = models.BooleanField(default=True)
 
     class Meta:
         db_table = 'constructora_sales'
@@ -544,3 +546,44 @@ class Commission(UUIDModel, AuditModel):
 
     def __str__(self):
         return f'Comisión de {self.sale}'
+
+
+class SaleNotification(UUIDModel, AuditModel):
+    """Aviso al comprador de una venta por un canal: confirmación de un pago o envío del balance.
+
+    Un registro por canal intentado. `omitido` y `fallido` llevan el motivo en `detail` (nunca
+    credenciales). `to` es el correo o el teléfono usado.
+    """
+
+    class Kind(models.TextChoices):
+        PAGO = 'pago', 'Pago recibido'
+        BALANCE = 'balance', 'Balance de cuotas'
+
+    class Channel(models.TextChoices):
+        EMAIL = 'email', 'Correo'
+        WHATSAPP = 'whatsapp', 'WhatsApp'
+
+    class Status(models.TextChoices):
+        ENVIADO = 'enviado', 'Enviado'
+        FALLIDO = 'fallido', 'Fallido'
+        OMITIDO = 'omitido', 'Omitido'
+
+    sale = models.ForeignKey(Sale, on_delete=models.PROTECT, related_name='notifications')
+    payment = models.ForeignKey(
+        SalePayment, on_delete=models.PROTECT, null=True, blank=True, related_name='notifications',
+    )
+    kind = models.CharField(max_length=10, choices=Kind.choices)
+    channel = models.CharField(max_length=10, choices=Channel.choices)
+    status = models.CharField(max_length=10, choices=Status.choices)
+    to = models.CharField(max_length=255, blank=True)
+    detail = models.TextField(blank=True)
+
+    class Meta:
+        db_table = 'constructora_sale_notifications'
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['sale', 'created_at'], name='constructora_notif_sale'),
+        ]
+
+    def __str__(self):
+        return f'{self.get_kind_display()} · {self.get_channel_display()} · {self.sale}'

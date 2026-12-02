@@ -17,6 +17,7 @@ from apps.cashbox.services import find_open_session
 from apps.users.authz import has_perm
 
 from .models import PaymentAllocation, PlanItem, Sale, SalePayment, SaleSequence
+from .notifications import queue_payment_notice
 from .rates import CURRENCIES, convert, rate_for
 from .sales import (
     MIN_DATE,
@@ -291,6 +292,9 @@ def register_payment(
                 ],
             },
         )
+        if destination == SalePayment.Destination.CAJA:
+            # Q15: el efectivo avisa al registrarse; el depósito, al confirmarse.
+            queue_payment_notice(payment)
     sale.status = locked.status
     return payment
 
@@ -332,6 +336,7 @@ def confirm_deposit(payment, user) -> None:
             extra_data={'sale': sale.number, 'bank_movement': str(locked.bank_movement_id)},
         )
         refresh_sale_status(sale, user=user)
+        queue_payment_notice(locked)
     payment.refresh_from_db()
 
 

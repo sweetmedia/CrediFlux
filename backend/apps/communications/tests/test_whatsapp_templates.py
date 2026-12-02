@@ -63,11 +63,15 @@ def test_catalogo_cumple_las_reglas_de_meta_y_de_la_marca(spec):
     assert len(spec.body) <= 1024
 
 
-def test_los_cinco_avisos_del_diseno_y_el_de_constructora():
+def test_los_cinco_avisos_del_diseno_y_los_de_constructora():
+    assert len(CATALOG) == 8
     assert set(CATALOG) == {'recordatorio_cuota', 'cuota_vencida', 'recibo_pago', 'firma_contrato',
-                            'prestamo_aprobado', 'prospecto_nuevo'}
-    assert {k for k, s in CATALOG.items() if s.module} == {'prospecto_nuevo'}
-    assert CATALOG['prospecto_nuevo'].module == 'constructora'
+                            'prestamo_aprobado', 'prospecto_nuevo', 'venta_pago_recibido', 'venta_balance'}
+    assert {k for k, s in CATALOG.items() if s.module} == {
+        'prospecto_nuevo', 'venta_pago_recibido', 'venta_balance'}
+    assert {s.module for s in CATALOG.values() if s.module} == {'constructora'}
+    # Las dos del comprador van en «usted» (la regla del catálogo las cubre: no son avisos al equipo).
+    assert not {'venta_pago_recibido', 'venta_balance'} & AVISOS_AL_EQUIPO
 
 
 def test_firma_contrato_lleva_boton_url_con_sufijo_variable():

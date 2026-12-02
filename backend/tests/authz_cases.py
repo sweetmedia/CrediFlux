@@ -242,6 +242,12 @@ CASES = [
     ('cstr_impreso_balance', 'GET', '/api/constructora/sales/{venta_activa}/balance.pdf', {}),
     ('cstr_impreso_estado', 'GET', '/api/constructora/sales/{venta_activa}/statement.pdf', {}),
     ('cstr_impreso_recibo', 'GET', '/api/constructora/payments/{pago_venta}/receipt.pdf', {}),
+    # Avisos al comprador: lista = sales.view; enviar el balance = payments.create (canal
+    # desconocido → 400, no envía); interruptor de la venta = sales.create (sin `enabled` → 400).
+    ('cstr_venta_avisos_leer', 'GET', '/api/constructora/sales/{venta_activa}/notifications/', {}),
+    ('cstr_venta_enviar_balance', 'POST', '/api/constructora/sales/{venta_activa}/send-balance/',
+     {'channels': ['fax']}),
+    ('cstr_venta_aviso_interruptor', 'POST', '/api/constructora/sales/{venta_activa}/notify-buyer/', {}),
     # Tasas de cambio
     ('cstr_tasa_hoy', 'GET', '/api/constructora/exchange-rates/today/', {}),
     ('cstr_tasas_leer', 'GET', '/api/constructora/exchange-rates/', {}),
@@ -465,6 +471,9 @@ EXPECTED = {
     'cstr_impreso_balance': _matrix(CSTR_VER, {200}),
     'cstr_impreso_estado': _matrix(CSTR_VER, {200}),
     'cstr_impreso_recibo': _matrix(CSTR_VER, {200}),
+    'cstr_venta_avisos_leer': _matrix(CSTR_VER, {200}),
+    'cstr_venta_enviar_balance': _matrix(CSTR_VER, {400}),
+    'cstr_venta_aviso_interruptor': _matrix(CSTR_GERENTE, {400}),
     'cstr_tasa_hoy': _matrix(CSTR_VER, {200}),
     'cstr_tasas_leer': _matrix(CSTR_VER, {200}),
     'cstr_tasa_manual_crear': _matrix(CSTR_AJUSTES, {400}),
@@ -691,6 +700,9 @@ CODE = {
     'cstr_impreso_balance': 'constructora.sales.view',
     'cstr_impreso_estado': 'constructora.sales.view',
     'cstr_impreso_recibo': 'constructora.sales.view',
+    'cstr_venta_avisos_leer': 'constructora.sales.view',
+    'cstr_venta_enviar_balance': 'constructora.payments.create',
+    'cstr_venta_aviso_interruptor': 'constructora.sales.create',
     'cstr_tasa_hoy': 'constructora.sales.view',
     'cstr_tasas_leer': 'constructora.sales.view',
     'cstr_tasa_manual_crear': 'constructora.settings',

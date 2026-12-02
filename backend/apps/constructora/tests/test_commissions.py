@@ -28,6 +28,7 @@ from apps.constructora.models import (
     PlanItem,
     Project,
     Sale,
+    SaleNotification,
     SalePayment,
     SaleSequence,
     Unit,
@@ -695,6 +696,8 @@ def comision_ganada(transactional_db, tenant):
     finally:
         try:
             connection.set_tenant(tenant)
+            # Avisos al comprador que el on_commit real (transactional_db) dejó al confirmar pagos.
+            SaleNotification.objects.all().delete()
             Commission.objects.all().delete()
             PaymentAllocation.objects.all().delete()
             SalePayment.objects.all().delete()

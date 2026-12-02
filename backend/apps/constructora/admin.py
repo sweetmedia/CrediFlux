@@ -2,7 +2,7 @@ from django.contrib import admin
 
 from apps.core.admin_mixins import TenantHistoryMixin, TenantUserFKMixin
 
-from .models import Building, Commission, Lead, Project, Unit, UnitType
+from .models import Building, Commission, Lead, Project, SaleNotification, Unit, UnitType
 
 
 @admin.register(Project)
@@ -48,6 +48,25 @@ class CommissionAdmin(TenantHistoryMixin, TenantUserFKMixin, admin.ModelAdmin):
     list_filter = ['status', 'earned_on', 'paid_destination']
     list_select_related = ['sale', 'seller']
     search_fields = ['sale__number']
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(SaleNotification)
+class SaleNotificationAdmin(TenantHistoryMixin, TenantUserFKMixin, admin.ModelAdmin):
+    """Sólo lectura: los avisos los crea el sistema al registrar pagos o enviar el balance."""
+
+    list_display = ['sale', 'payment', 'kind', 'channel', 'status', 'to', 'created_at']
+    list_filter = ['kind', 'channel', 'status']
+    list_select_related = ['sale', 'payment']
+    search_fields = ['sale__number', 'payment__number']
 
     def has_add_permission(self, request):
         return False

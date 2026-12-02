@@ -25,6 +25,7 @@ from .models import (
     PlanRevision,
     Project,
     Sale,
+    SaleNotification,
     SalePayment,
     Unit,
     UnitType,
@@ -530,7 +531,7 @@ class SaleDetailSerializer(SaleSerializer):
     commission = serializers.SerializerMethodField()
 
     class Meta(SaleSerializer.Meta):
-        fields = SaleSerializer.Meta.fields + ['items', 'payments', 'commission']
+        fields = SaleSerializer.Meta.fields + ['notify_buyer', 'items', 'payments', 'commission']
         read_only_fields = fields
 
     def get_commission(self, obj):
@@ -543,6 +544,36 @@ class SaleDetailSerializer(SaleSerializer):
         except Commission.DoesNotExist:
             return None
         return CommissionSummarySerializer(commission).data
+
+
+class SaleNotificationSerializer(serializers.ModelSerializer):
+    """Aviso al comprador (lista de `sales/{id}/notifications/` y respuesta de `send-balance/`)."""
+
+    payment_number = serializers.CharField(source='payment.number', read_only=True, default=None)
+
+    class Meta:
+        model = SaleNotification
+        fields = [
+            'id', 'sale', 'payment', 'payment_number', 'kind', 'channel', 'status', 'to', 'detail',
+            'created_by', 'created_at',
+        ]
+        read_only_fields = fields
+
+
+class SendBalanceSerializer(serializers.Serializer):
+    """`channels` vacío o ausente = los canales del proyecto."""
+
+    channels = serializers.ListField(
+        child=serializers.ChoiceField(
+            choices=SaleNotification.Channel.choices,
+            error_messages={'invalid_choice': 'Canal desconocido: {input}. Use email o whatsapp.'},
+        ),
+        required=False, allow_empty=True,
+    )
+
+
+class NotifyBuyerSerializer(serializers.Serializer):
+    enabled = serializers.BooleanField()
 
 
 class CommissionSerializer(serializers.ModelSerializer):

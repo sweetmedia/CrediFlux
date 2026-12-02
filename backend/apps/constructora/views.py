@@ -37,10 +37,12 @@ from .models import (
     PlanItem,
     Project,
     Sale,
+    SaleNotification,
     SalePayment,
     Unit,
     UnitType,
 )
+from .notifications import send_balance
 from .payments import VENTA_ENTREGADA, PaymentError, register_payment, void_payment
 from .payments import confirm_deposit as confirm_payment_deposit
 from .plan import PlanLine
@@ -57,6 +59,7 @@ from .serializers import (
     CommissionReasonSerializer,
     CommissionSerializer,
     LeadSerializer,
+    NotifyBuyerSerializer,
     PlanParamsSerializer,
     PlanPreviewLineSerializer,
     PlanRevisionSerializer,
@@ -65,9 +68,11 @@ from .serializers import (
     SaleCancelSerializer,
     SaleCreateSerializer,
     SaleDetailSerializer,
+    SaleNotificationSerializer,
     SalePaymentCreateSerializer,
     SalePaymentSerializer,
     SaleSerializer,
+    SendBalanceSerializer,
     UnitSerializer,
     UnitTypeSerializer,
 )
@@ -287,6 +292,9 @@ class SaleViewSet(
         'plan_preview': SALES_EDIT_PLAN,
         'plan': SALES_EDIT_PLAN,
         'plan_revisions': SALES_VIEW,
+        'notifications': SALES_VIEW,
+        'send_balance': PAYMENTS_CREATE,
+        'notify_buyer': SALES_CREATE,
     }
     filterset_fields = ['status', 'unit', 'unit__building__project', 'customer', 'seller']
 
@@ -446,6 +454,61 @@ class SaleViewSet(
             mark_delivered(sale, request.user)
         except SaleError as exc:
             raise _sale_error(exc) from exc
+        return Response(self._detail(sale))
+
+
+    @action(detail=True, methods=['get'], pagination_class=None)
+    def notifications(self, request, pk=None):
+        """Avisos al comprador de la venta, los más recientes primero."""
+        sale = self.get_object()
+        records = (
+            SaleNotification.objects.filter(sale=sale).select_related('payment').order_by('-created_at')
+        )
+        return Response(SaleNotificationSerializer(records, many=True).data)
+
+    @action(detail=True, methods=['post'], url_path='send-balance')
+    def send_balance(self, request, pk=None):
+        """Envía el balance de cuotas al comprador (`channels` vacío = los del proyecto), aunque el
+        aviso automático esté apagado. Responde los avisos creados, también los omitidos o fallidos."""
+        sale = self.get_object()
+        if not _body_is_object(request):
+            return _not_an_object()
+        serializer = SendBalanceSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            records = send_balance(
+                sale, channels=serializer.validated_data.get('channels'), user=request.user,
+                tenant=getattr(request, 'tenant', None),
+            )
+        except ValueError as exc:
+            return Response({'channels': [str(exc)]}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(SaleNotificationSerializer(records, many=True).data)
+
+    @action(detail=True, methods=['post'], url_path='notify-buyer')
+    def notify_buyer(self, request, pk=None):
+        """Enciende o apaga el aviso automático de pagos de esta venta (`enabled`); queda auditado."""
+        sale = self.get_object()
+        if not _body_is_object(request):
+            return _not_an_object()
+        serializer = NotifyBuyerSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        enabled = serializer.validated_data['enabled']
+        with transaction.atomic():
+            locked = Sale.objects.select_for_update(of=('self',)).get(pk=sale.pk)
+            if locked.notify_buyer != enabled:
+                old = locked.notify_buyer
+                locked.notify_buyer = enabled
+                locked.updated_by = request.user
+                locked.save(update_fields=['notify_buyer', 'updated_by', 'updated_at'])
+                AuditLog.log(
+                    tenant=_tenant() or getattr(request, 'tenant', None),
+                    user=request.user,
+                    action='update',
+                    model_name='Sale',
+                    object_id=locked.pk,
+                    object_repr=str(locked),
+                    changes={'notify_buyer': {'old': old, 'new': enabled}},
+                )
         return Response(self._detail(sale))
 
 

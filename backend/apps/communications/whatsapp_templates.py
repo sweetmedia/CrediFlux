@@ -105,6 +105,27 @@ CATALOG = {
             example=('Residencial Gabriel III', 'Miguel Rosario', 'Edificio 2 · 502', '829-555-0142'),
             module='constructora',
         ),
+        # Avisos al comprador de una unidad (constructora): pago recibido y balance del inicial.
+        TemplateSpec(
+            key='venta_pago_recibido',
+            body=(
+                'Hola {{1}}, {{2}} confirma que recibió su pago de {{3}} el {{4}} para la unidad {{5}}. '
+                'Número de recibo: {{6}}. Le falta {{7}} del inicial. Gracias por su pago.'
+            ),
+            example=('Laura', 'Constructora Ejemplo', 'US$ 511.84', '30 de abril de 2026',
+                     'Gabriel III · Ed. 3 · 302', 'PV-2026-000007', 'US$ 24,902.46'),
+            module='constructora',
+        ),
+        TemplateSpec(
+            key='venta_balance',
+            body=(
+                'Hola {{1}}, {{2}} le informa el balance de su unidad {{3}}: ha pagado {{4}} del inicial '
+                'y le falta {{5}}. Puede pedirnos el detalle por este medio.'
+            ),
+            example=('Laura', 'Constructora Ejemplo', 'Gabriel III · Ed. 3 · 302', 'US$ 8,059.20',
+                     'US$ 25,414.30'),
+            module='constructora',
+        ),
     )
 }
 

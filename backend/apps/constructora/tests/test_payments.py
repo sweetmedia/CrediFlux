@@ -21,6 +21,7 @@ from apps.constructora.models import (
     PaymentAllocation,
     PlanItem,
     Sale,
+    SaleNotification,
     SalePayment,
     SaleSequence,
     Unit,
@@ -676,6 +677,8 @@ def datos_concurrencia(transactional_db, tenant):
     finally:
         try:
             connection.set_tenant(tenant)
+            # Avisos al comprador que el on_commit real (transactional_db) dejó al confirmar pagos.
+            SaleNotification.objects.all().delete()
             PaymentAllocation.objects.all().delete()
             SalePayment.objects.all().delete()
             BankMovement.objects.all().delete()
