@@ -1,0 +1,844 @@
+"""Impresos PDF de una venta: balance de cuotas, estado del cliente y recibo de pago.
+
+Dos capas:
+
+- Datos puros (`balance_data`, `statement_data`, `receipt_data`): leen la venta, sus ítems y sus
+  pagos (usan `.all()`, así que aprovechan el `prefetch_related` de `sale_queryset` /
+  `payment_queryset`) y devuelven montos `Decimal` y textos ya formateados. Los pagos anulados
+  no cuentan en el balance ni en el estado.
+- Render (`render_balance`, `render_statement`, `render_receipt`): carta con reportlab/platypus,
+  membrete del tenant, pie «Generado el … por …» y «Página n de N».
+
+Todo texto que venga de la BD pasa por `escape` antes de llegar a `Paragraph` (el marcado del
+usuario no se interpreta y reportlab no carga recursos desde él). Todo monto lleva el símbolo de
+su moneda (`US$`, `RD$`), nunca el código ISO.
+"""
+import logging
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
+from io import BytesIO
+from xml.sax.saxutils import escape
+
+from django.db.models import Prefetch
+from django.utils import timezone
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_CENTER, TA_RIGHT
+from reportlab.lib.pagesizes import letter
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.units import inch
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfgen import canvas as rl_canvas
+from reportlab.platypus import (
+    Image,
+    KeepTogether,
+    Paragraph,
+    SimpleDocTemplate,
+    Spacer,
+    Table,
+    TableStyle,
+)
+
+from .models import PlanItem, Sale, SalePayment
+
+logger = logging.getLogger(__name__)
+
+CENT = Decimal('0.01')
+ZERO = Decimal('0')
+SYMBOLS = {'USD': 'US$', 'DOP': 'RD$'}
+MONTHS = ('enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre',
+          'octubre', 'noviembre', 'diciembre')
+MONTHS_SHORT = ('ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic')
+LABELS = {
+    PlanItem.Kind.SEPARACION: 'Separación',
+    PlanItem.Kind.FIRMA: 'Firma',
+    PlanItem.Kind.ADICIONAL: 'Pago adicional',
+    PlanItem.Kind.ENTREGA: 'Entrega',
+}
+ID_TYPES = {
+    'cedula': 'Cédula', 'rnc': 'RNC', 'nss': 'NSS', 'ncf': 'NCF', 'passport': 'Pasaporte',
+    'driver_license': 'Licencia',
+}
+PAGADO, PARCIAL, ATRASADO = 'Pagado', 'Parcial', 'Atrasado'
+
+
+# ---------------------------------------------------------------------------
+# Formato
+# ---------------------------------------------------------------------------
+
+
+def _q(amount) -> Decimal:
+    return Decimal(amount).quantize(CENT, rounding=ROUND_HALF_UP)
+
+
+def symbol(currency: str) -> str:
+    return SYMBOLS.get(str(currency), '')
+
+
+def fmt_amount(amount) -> str:
+    """`1,000.00` (sin símbolo: para columnas cuyo encabezado ya lo lleva)."""
+    return f'{_q(amount):,.2f}'
+
+
+def fmt_money(amount: Decimal, currency: str) -> str:
+    """`US$ 1,000.00` / `RD$ 1,000.00`."""
+    return f'{symbol(currency)} {fmt_amount(amount)}'.strip()
+
+
+def fmt_rate(rate) -> str:
+    return f'{Decimal(rate):.4f}'
+
+
+def fmt_date(value: date) -> str:
+    """`12 sep 2025`."""
+    return f'{value.day:02d} {MONTHS_SHORT[value.month - 1]} {value.year}'
+
+
+def fmt_long_date(value: date) -> str:
+    """`10 de abril de 2026`."""
+    return f'{value.day} de {MONTHS[value.month - 1]} de {value.year}'
+
+
+def _pct(value) -> str:
+    text = f'{Decimal(value):.2f}'.rstrip('0').rstrip('.')
+    return text or '0'
+
+
+# ---------------------------------------------------------------------------
+# Datos
+# ---------------------------------------------------------------------------
+
+
+def sale_queryset():
+    """Venta con todo lo que leen los impresos, en un número fijo de consultas."""
+    return Sale.objects.select_related(
+        'customer', 'unit__building__project', 'unit__unit_type',
+    ).prefetch_related(
+        'items',
+        Prefetch('payments', queryset=SalePayment.objects.select_related('bank_account')),
+        'payments__allocations',
+    )
+
+
+def payment_queryset():
+    """Pago con su venta, su reparto y los demás pagos de la venta (para lo pendiente)."""
+    return SalePayment.objects.select_related(
+        'sale__customer', 'sale__unit__building__project', 'sale__unit__unit_type',
+        'bank_account', 'voided_by', 'created_by',
+    ).prefetch_related('allocations', 'sale__items', 'sale__payments')
+
+
+def item_label(item, total_cuotas: int, n: int) -> str:
+    """`Separación`, `Firma`, `Pago adicional`, `Cuota 3 / 40`, `Entrega`."""
+    if item.kind == PlanItem.Kind.CUOTA:
+        return f'Cuota {n} / {total_cuotas}'
+    return LABELS.get(item.kind, str(item.kind))
+
+
+def ordered_items(sale) -> list:
+    """Ítems cobrables por `(due_date, order)` y la `entrega` al final."""
+    items = list(sale.items.all())
+    chargeable = sorted((i for i in items if i.kind != PlanItem.Kind.ENTREGA), key=lambda i: (i.due_date, i.order))
+    delivery = sorted((i for i in items if i.kind == PlanItem.Kind.ENTREGA), key=lambda i: i.order)
+    return chargeable + delivery
+
+
+def _labels(items) -> dict:
+    """Etiqueta de cada ítem; las cuotas se numeran por su posición en `items`."""
+    total = sum(1 for i in items if i.kind == PlanItem.Kind.CUOTA)
+    labels, n = {}, 0
+    for item in items:
+        if item.kind == PlanItem.Kind.CUOTA:
+            n += 1
+        labels[item.pk] = item_label(item, total, n)
+    return labels
+
+
+def _live_payments(sale) -> list:
+    """Pagos no anulados, por fecha y número."""
+    return sorted(
+        (p for p in sale.payments.all() if p.status != SalePayment.Status.ANULADO),
+        key=lambda p: (p.date, p.number),
+    )
+
+
+def _allocations(payment) -> list:
+    return sorted(payment.allocations.all(), key=lambda a: a.position)
+
+
+def _pending(item) -> Decimal:
+    return item.amount.amount - item.paid_amount.amount
+
+
+def _status(item, today) -> str:
+    if _pending(item) <= 0:
+        return PAGADO
+    if item.due_date < today:
+        return ATRASADO
+    if item.paid_amount.amount > 0:
+        return PARCIAL
+    return ''
+
+
+def balance_data(sale, *, today: date) -> dict:
+    """Plan del inicial fila por fila, con los recibos aplicados y lo que falta después de cada fila."""
+    items = ordered_items(sale)
+    labels = _labels(items)
+    receipts = {}
+    for payment in _live_payments(sale):
+        for allocation in _allocations(payment):
+            numbers = receipts.setdefault(allocation.item_id, [])
+            if payment.number not in numbers:
+                numbers.append(payment.number)
+
+    remaining = sale.initial_amount.amount
+    rows = []
+    paid = pending = overdue_amount = ZERO
+    overdue_count = 0
+    next_due = None
+    for item in items:
+        row = {
+            'kind': item.kind,
+            'due_date': item.due_date,
+            'label': labels[item.pk],
+            'amount': item.amount.amount,
+            'receipts': receipts.get(item.pk, []),
+        }
+        if item.kind == PlanItem.Kind.ENTREGA:
+            row.update(remaining=None, status=None)
+        else:
+            remaining -= item.amount.amount
+            item_pending = _pending(item)
+            status = _status(item, today)
+            row.update(remaining=remaining, status=status)
+            paid += item.paid_amount.amount
+            pending += item_pending
+            if status == ATRASADO:
+                overdue_count += 1
+                overdue_amount += item_pending
+            elif item_pending > 0 and next_due is None:
+                next_due = {'label': row['label'], 'due_date': item.due_date, 'amount': item_pending}
+        rows.append(row)
+
+    initial = sale.initial_amount.amount
+    paid_pct = (paid * 100 / initial).quantize(Decimal('0.1'), rounding=ROUND_HALF_UP) if initial else ZERO
+    return {
+        'summary': {
+            'paid': paid,
+            'paid_pct': paid_pct,
+            'pending': pending,
+            'overdue_amount': overdue_amount,
+            'overdue_count': overdue_count,
+            'next': next_due,
+        },
+        'rows': rows,
+    }
+
+
+def _method(payment) -> str:
+    return payment.get_method_display()
+
+
+def statement_data(sale, *, today: date) -> dict:
+    """Pagos no anulados con lo aplicado y el saldo de la venta tras cada uno; próximos vencimientos."""
+    items = ordered_items(sale)
+    labels = _labels(items)
+    price = sale.agreed_price.amount
+    applied_total = ZERO
+    rows = []
+    for payment in _live_payments(sale):
+        applied = payment.converted_amount.amount
+        applied_total += applied
+        method = _method(payment)
+        if payment.bank_account_id:
+            method = f'{method} · {payment.bank_account.bank_name}'
+        same_currency = str(payment.amount.currency) == sale.currency
+        rows.append({
+            'date': payment.date,
+            'number': payment.number,
+            'concept': ' + '.join(labels.get(a.item_id, '') for a in _allocations(payment)),
+            'method': method,
+            'received': fmt_money(payment.amount.amount, str(payment.amount.currency)),
+            'rate': '—' if same_currency else fmt_rate(payment.rate),
+            'applied': applied,
+            'balance': price - applied_total,
+            'unconfirmed': payment.destination == SalePayment.Destination.BANCO and not payment.deposit_confirmed,
+        })
+
+    chargeable = [i for i in items if i.kind != PlanItem.Kind.ENTREGA]
+    paid = sum((i.paid_amount.amount for i in chargeable), ZERO)
+    pending = sum((_pending(i) for i in chargeable), ZERO)
+    upcoming = [
+        {
+            'label': labels[i.pk], 'due_date': i.due_date, 'amount': _pending(i),
+            'overdue': i.due_date < today,
+        }
+        for i in chargeable if _pending(i) > 0
+    ][:3]
+    return {
+        'rows': rows,
+        'totals': {'applied': applied_total, 'balance': price - applied_total},
+        'upcoming': upcoming,
+        'summary': {
+            'price': price,
+            'paid': paid,
+            'payments_count': len(rows),
+            'pending': pending,
+            'total_balance': pending + sale.delivery_balance.amount,
+        },
+    }
+
+
+def _rate_line(payment, sale_currency: str):
+    if str(payment.amount.currency) == sale_currency:
+        return None
+    if payment.rate_source == SalePayment.RateSource.BCRD and not payment.rate_edited:
+        return f'Tasa BCRD del {payment.date:%d/%m/%Y}: {fmt_rate(payment.rate)}'
+    return f'Tasa aplicada: {fmt_rate(payment.rate)}'
+
+
+def _destination(payment) -> str:
+    if payment.destination == SalePayment.Destination.CAJA:
+        return 'Caja'
+    account = payment.bank_account
+    if account is None:
+        return 'Banco'
+    text = f'{account.bank_name} · {account.name}'
+    return f'{text} (…{account.number_last4})' if account.number_last4 else text
+
+
+def receipt_data(payment) -> dict:
+    """Recibo de un pago (también anulado: `voided` y `void_reason`)."""
+    sale = payment.sale
+    labels = _labels(ordered_items(sale))
+    voided = payment.status == SalePayment.Status.ANULADO
+    pending_after = None
+    if not voided:
+        key = (payment.date, payment.number)
+        applied_until = sum(
+            (p.converted_amount.amount for p in _live_payments(sale) if (p.date, p.number) <= key), ZERO,
+        )
+        pending_after = sale.initial_amount.amount - applied_until
+    return {
+        'received': fmt_money(payment.amount.amount, str(payment.amount.currency)),
+        'method': _method(payment),
+        'destination': _destination(payment),
+        'reference': payment.reference,
+        'rate_line': _rate_line(payment, sale.currency),
+        'applied': payment.converted_amount.amount,
+        'allocations': [
+            {'label': labels.get(a.item_id, ''), 'amount': a.amount.amount} for a in _allocations(payment)
+        ],
+        'pending_after': pending_after,
+        'voided': voided,
+        'void_reason': payment.void_reason,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Render: estilos y piezas comunes
+# ---------------------------------------------------------------------------
+
+INK = colors.HexColor('#163300')
+INK_2 = colors.HexColor('#4a5a3d')
+INK_3 = colors.HexColor('#5c6d4d')
+RULE = colors.HexColor('#dce0d9')
+RULE_2 = colors.HexColor('#eef0ec')
+LATE_BG = colors.HexColor('#fff4eb')
+LATE = colors.HexColor('#a64600')
+PAID = colors.HexColor('#2d5a10')
+VOID = colors.HexColor('#b42318')
+
+PAGE_W, PAGE_H = letter
+MARGIN_X = 0.7 * inch
+CONTENT_W = PAGE_W - 2 * MARGIN_X
+
+_BASE = ParagraphStyle('cf-base', fontName='Helvetica', fontSize=9, leading=12, textColor=INK)
+S = {
+    'base': _BASE,
+    'muted': ParagraphStyle('cf-muted', parent=_BASE, fontSize=8, leading=11, textColor=INK_2),
+    'note': ParagraphStyle('cf-note', parent=_BASE, fontSize=7.5, leading=10, textColor=INK_3),
+    'eb': ParagraphStyle('cf-eb', parent=_BASE, fontName='Helvetica-Bold', fontSize=6.5, leading=9,
+                         textColor=INK_3),
+    'brand': ParagraphStyle('cf-brand', parent=_BASE, fontName='Helvetica-Bold', fontSize=11.5, leading=14),
+    'sub': ParagraphStyle('cf-sub', parent=_BASE, fontSize=7.5, leading=10, textColor=INK_3),
+    'doc': ParagraphStyle('cf-doc', parent=_BASE, fontName='Helvetica-Bold', fontSize=14, leading=17,
+                          alignment=TA_RIGHT),
+    'docnum': ParagraphStyle('cf-docnum', parent=_BASE, fontName='Courier', fontSize=9, leading=12,
+                             alignment=TA_RIGHT),
+    'docdate': ParagraphStyle('cf-docdate', parent=_BASE, fontSize=8, leading=11, textColor=INK_3,
+                              alignment=TA_RIGHT),
+    'name': ParagraphStyle('cf-name', parent=_BASE, fontName='Helvetica-Bold', fontSize=11, leading=14),
+    'amt': ParagraphStyle('cf-amt', parent=_BASE, fontName='Helvetica-Bold', fontSize=11, leading=14),
+    'big': ParagraphStyle('cf-big', parent=_BASE, fontName='Helvetica-Bold', fontSize=20, leading=24),
+    'cell': ParagraphStyle('cf-cell', parent=_BASE, fontSize=8, leading=10),
+    'mono': ParagraphStyle('cf-mono', parent=_BASE, fontSize=11, leading=11, textColor=colors.white,
+                           fontName='Helvetica-Bold', alignment=TA_CENTER),
+    'void': ParagraphStyle('cf-void', parent=_BASE, fontName='Helvetica-Bold', fontSize=26, leading=30,
+                           textColor=VOID, alignment=TA_CENTER),
+    'voidnote': ParagraphStyle('cf-voidnote', parent=_BASE, textColor=VOID, alignment=TA_CENTER),
+}
+
+
+def _e(value) -> str:
+    """Texto de la BD listo para `Paragraph`: escapado y sin `None`."""
+    return escape('' if value is None else str(value))
+
+
+def P(markup: str, style: str = 'base') -> Paragraph:
+    return Paragraph(markup, S[style])
+
+
+def _tenant_from_connection():
+    from .sales import _tenant
+
+    return _tenant()
+
+
+def _logo(tenant, size=40):
+    """Logo del tenant como `Image`, o None si no hay, falta el archivo o no es una imagen."""
+    field = getattr(tenant, 'logo', None)
+    if not field:
+        return None
+    try:
+        # Por el storage (no `field.open`, que reabre el archivo que tuviera abierto antes).
+        with field.storage.open(field.name, 'rb') as handle:
+            data = handle.read()
+        width, height = ImageReader(BytesIO(data)).getSize()
+        scale = min(size / width, size / height)
+        return Image(BytesIO(data), width=width * scale, height=height * scale)
+    except Exception as exc:  # noqa: BLE001 — sin logo, pero el impreso sale
+        logger.warning('No se pudo leer el logo del tenant para el impreso: %s', type(exc).__name__)
+        return None
+
+
+def _monogram(name: str):
+    initial = (name or '·').strip()[:1].upper() or '·'
+    box = Table([[P(_e(initial), 'mono')]], colWidths=[34], rowHeights=[34])
+    box.setStyle(TableStyle([
+        ('BACKGROUND', (0, 0), (-1, -1), INK),
+        ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0), ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+    ]))
+    return box
+
+
+def _letterhead(tenant, doc_type: str, number: str, when: str):
+    name = getattr(tenant, 'business_name', '') or ''
+    lines = []
+    if getattr(tenant, 'tax_id', None):
+        lines.append(f'RNC {_e(tenant.tax_id)}')
+    address = ', '.join(_e(x) for x in (getattr(tenant, 'address', None), getattr(tenant, 'city', None)) if x)
+    if address:
+        lines.append(address)
+    contact = ' · '.join(_e(x) for x in (getattr(tenant, 'phone', None), getattr(tenant, 'email', None)) if x)
+    if contact:
+        lines.append(contact)
+    brand = [P(_e(name), 'brand')]
+    if lines:
+        brand.append(P('<br/>'.join(lines), 'sub'))
+    mark = _logo(tenant) or _monogram(name)
+    left = Table([[mark, brand]], colWidths=[48, CONTENT_W * 0.62 - 48])
+    left.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0), ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+        ('TOPPADDING', (0, 0), (-1, -1), 0), ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+    ]))
+    right = [P(_e(doc_type.upper()), 'doc'), P(_e(number), 'docnum'), P(_e(when), 'docdate')]
+    head = Table([[left, right]], colWidths=[CONTENT_W * 0.62, CONTENT_W * 0.38])
+    head.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0), ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+        ('TOPPADDING', (0, 0), (-1, -1), 0), ('BOTTOMPADDING', (0, 0), (-1, -1), 10),
+        ('LINEBELOW', (0, 0), (-1, 0), 2, INK),
+    ]))
+    return head
+
+
+def _kv(rows, widths):
+    """Tabla clave → valor (los valores ya son `Paragraph`)."""
+    table = Table([[P(_e(k), 'muted'), v] for k, v in rows], colWidths=widths)
+    table.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0), ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+        ('TOPPADDING', (0, 0), (-1, -1), 1), ('BOTTOMPADDING', (0, 0), (-1, -1), 1),
+    ]))
+    return table
+
+
+def _phone(value) -> str:
+    if not value:
+        return ''
+    try:
+        return value.as_national
+    except Exception:  # noqa: BLE001 — número no parseable: tal cual
+        return str(value)
+
+
+def _unit_text(unit) -> str:
+    parts = [unit.building.name, f'No. {unit.number}']
+    if unit.unit_type_id and unit.unit_type.bedrooms:
+        parts.append(f'{unit.unit_type.bedrooms} hab')
+    if unit.area_m2:
+        parts.append(f'{unit.area_m2:,.2f} m²')
+    return ' · '.join(_e(p) for p in parts)
+
+
+def _parties(sale):
+    """Bloque comprador | unidad (precio, inicial y entrega)."""
+    customer = sale.customer
+    cur = sale.currency
+    id_label = ID_TYPES.get(customer.id_type, 'Documento')
+    address = ', '.join(x for x in (customer.address_line1, customer.address_line2, customer.city) if x)
+    contact = ' · '.join(x for x in (_phone(customer.phone), customer.email) if x)
+    buyer = [
+        P('COMPRADOR', 'eb'),
+        P(_e(customer.get_full_name()), 'name'),
+        P('<br/>'.join(x for x in (
+            f'{id_label} {_e(customer.id_number)}', _e(address), _e(contact),
+        ) if x), 'muted'),
+    ]
+    project = sale.unit.building.project
+    delivery = next((i for i in sale.items.all() if i.kind == PlanItem.Kind.ENTREGA), None)
+    delivery_text = fmt_money(sale.delivery_balance.amount, cur)
+    when = delivery.due_date if delivery else project.delivery_date
+    if when:
+        delivery_text += f' · {MONTHS_SHORT[when.month - 1]} {when.year}'
+    half = (CONTENT_W - 24) / 2
+    unit = [
+        P('UNIDAD', 'eb'),
+        _kv([
+            ('Proyecto', P(_e(project.name))),
+            ('Unidad', P(_unit_text(sale.unit))),
+            ('Precio', P(fmt_money(sale.agreed_price.amount, cur))),
+            (f'Inicial {_pct(sale.initial_pct)} %', P(fmt_money(sale.initial_amount.amount, cur))),
+            ('A la entrega', P(delivery_text)),
+        ], [70, half - 70]),
+    ]
+    table = Table([[buyer, '', unit]], colWidths=[half, 24, half])
+    table.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0), ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+        ('TOPPADDING', (0, 0), (-1, -1), 0), ('BOTTOMPADDING', (0, 0), (-1, -1), 0),
+    ]))
+    return table
+
+
+def _boxes(boxes):
+    """Fila de recuadros (título, monto, nota)."""
+    gap = 8
+    width = (CONTENT_W - gap * (len(boxes) - 1)) / len(boxes)
+    cells, widths, style = [], [], [
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('TOPPADDING', (0, 0), (-1, -1), 7), ('BOTTOMPADDING', (0, 0), (-1, -1), 7),
+        ('LEFTPADDING', (0, 0), (-1, -1), 8), ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+    ]
+    for n, (title, amount, note) in enumerate(boxes):
+        if n:
+            cells.append('')
+            widths.append(gap)
+        col = len(cells)
+        cells.append([P(_e(title.upper()), 'eb'), P(_e(amount), 'amt'), P(_e(note or ' '), 'note')])
+        widths.append(width)
+        style.append(('BOX', (col, 0), (col, 0), 0.75, RULE))
+    table = Table([cells], colWidths=widths)
+    table.setStyle(TableStyle(style))
+    return table
+
+
+def _grid(header, rows, widths, *, right_cols=(), extra_style=(), repeat=True):
+    """Tabla de datos con encabezado repetido en cada página."""
+    head = [P(f'<b>{_e(h).upper()}</b>', 'eb') for h in header]
+    for col in right_cols:
+        head[col] = Paragraph(f'<b>{_e(header[col]).upper()}</b>', ParagraphStyle(
+            f'cf-eb-r{col}', parent=S['eb'], alignment=TA_RIGHT))
+    table = Table([head, *rows], colWidths=widths, repeatRows=1 if repeat else 0, hAlign='LEFT')
+    style = [
+        ('FONTNAME', (0, 1), (-1, -1), 'Helvetica'),
+        ('FONTSIZE', (0, 1), (-1, -1), 8),
+        ('TEXTCOLOR', (0, 1), (-1, -1), INK),
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 3), ('RIGHTPADDING', (0, 0), (-1, -1), 3),
+        ('TOPPADDING', (0, 0), (-1, -1), 3), ('BOTTOMPADDING', (0, 0), (-1, -1), 3),
+        ('LINEBELOW', (0, 0), (-1, 0), 1.2, INK),
+        ('LINEBELOW', (0, 1), (-1, -1), 0.4, RULE_2),
+        *(('ALIGN', (c, 1), (c, -1), 'RIGHT') for c in right_cols),
+        *extra_style,
+    ]
+    table.setStyle(TableStyle(style))
+    return table
+
+
+def _cell(markup: str, *, right=False, style='cell') -> Paragraph:
+    if right:
+        return Paragraph(markup, ParagraphStyle('cf-cell-r', parent=S[style], alignment=TA_RIGHT))
+    return P(markup, style)
+
+
+def _note(sale) -> str:
+    own = symbol(sale.currency)
+    other = symbol('DOP' if sale.currency == 'USD' else 'USD')
+    return f'Sin interés ni mora. Montos en {own}; pagos en {other} convertidos a la tasa del día del pago.'
+
+
+def _user_name(user) -> str:
+    if user is None:
+        return ''
+    return (user.get_full_name() or '').strip() or getattr(user, 'email', '') or str(user)
+
+
+def _canvas_maker(footer: str, watermark: str | None = None):
+    """Canvas de dos pasadas: guarda cada página y al final escribe el pie con «Página n de N»."""
+
+    class NumberedCanvas(rl_canvas.Canvas):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._pages = []
+
+        def showPage(self):
+            self._pages.append(dict(self.__dict__))
+            self._startPage()
+
+        def save(self):
+            total = len(self._pages)
+            for n, state in enumerate(self._pages, start=1):
+                self.__dict__.update(state)
+                self._decorate(n, total)
+                super().showPage()
+            super().save()
+
+        def _decorate(self, n, total):
+            self.saveState()
+            if watermark:
+                self.setFillColor(VOID)
+                self.setFillAlpha(0.12)
+                self.setFont('Helvetica-Bold', 96)
+                self.translate(PAGE_W / 2, PAGE_H / 2)
+                self.rotate(30)
+                self.drawCentredString(0, -30, watermark)
+                self.restoreState()
+                self.saveState()
+            y = 0.45 * inch
+            self.setStrokeColor(RULE)
+            self.setLineWidth(0.5)
+            self.line(MARGIN_X, y + 10, PAGE_W - MARGIN_X, y + 10)
+            self.setFillColor(INK_3)
+            self.setFont('Helvetica', 7)
+            self.drawString(MARGIN_X, y, footer)
+            self.drawRightString(PAGE_W - MARGIN_X, y, f'Página {n} de {total}')
+            self.restoreState()
+
+    return NumberedCanvas
+
+
+def _build(story, *, title: str, user, watermark: str | None = None) -> bytes:
+    buffer = BytesIO()
+    # El marco de platypus deja 6 pt de relleno: el contenido queda justo en MARGIN_X.
+    doc = SimpleDocTemplate(
+        buffer, pagesize=letter, leftMargin=MARGIN_X - 6, rightMargin=MARGIN_X - 6,
+        topMargin=0.6 * inch, bottomMargin=0.8 * inch, title=title, author='CrediFlux',
+    )
+    now = timezone.localtime(timezone.now())
+    footer = f'Generado el {fmt_date(now.date())} {now:%H:%M}'
+    name = _user_name(user)
+    if name:
+        footer += f' por {name}'
+    footer += ' · CrediFlux'
+    doc.build(story, canvasmaker=_canvas_maker(footer, watermark))
+    return buffer.getvalue()
+
+
+# ---------------------------------------------------------------------------
+# Render: los tres impresos
+# ---------------------------------------------------------------------------
+
+
+def render_balance(sale, *, today: date, user, tenant=None) -> bytes:
+    """Balance de cuotas: el plan del inicial fila por fila."""
+    tenant = tenant if tenant is not None else _tenant_from_connection()
+    data = balance_data(sale, today=today)
+    s, cur = data['summary'], sale.currency
+    chargeable = [r for r in data['rows'] if r['kind'] != PlanItem.Kind.ENTREGA]
+    late = [r for r in chargeable if r['status'] == ATRASADO]
+    if not late:
+        late_note = 'al día'
+    elif len(late) == 1:
+        d = late[0]['due_date']
+        late_note = f"{late[0]['label'].split(' /')[0].lower()} · {d.day:02d} {MONTHS_SHORT[d.month - 1]}"
+    else:
+        late_note = f'{len(late)} vencimientos'
+    nxt = s['next']
+    story = [
+        _letterhead(tenant, 'Balance de cuotas', sale.number, f'Al {fmt_long_date(today)}'),
+        Spacer(1, 14), _parties(sale), Spacer(1, 14),
+        _boxes([
+            ('Pagado del inicial', fmt_money(s['paid'], cur), f"{s['paid_pct']} %"),
+            ('Falta del inicial', fmt_money(s['pending'], cur), ''),
+            ('Atrasado', fmt_money(s['overdue_amount'], cur), late_note),
+            ('Próximo', fmt_money(nxt['amount'], cur) if nxt else '—',
+             fmt_date(nxt['due_date']) if nxt else 'sin pendientes'),
+        ]),
+        Spacer(1, 14),
+        P(f'PLAN DEL INICIAL · {len(chargeable)} VENCIMIENTOS', 'eb'), Spacer(1, 3),
+    ]
+    rows, extra = [], []
+    for n, row in enumerate(data['rows'], start=1):
+        if row['kind'] == PlanItem.Kind.ENTREGA:
+            continue
+        rows.append([
+            fmt_date(row['due_date']), row['label'], fmt_amount(row['amount']),
+            _cell(_e(', '.join(row['receipts'])) or '—'), fmt_amount(row['remaining']), row['status'],
+        ])
+        if row['status'] == ATRASADO:
+            extra += [('BACKGROUND', (0, n), (-1, n), LATE_BG), ('FONTNAME', (0, n), (-1, n), 'Helvetica-Bold'),
+                      ('TEXTCOLOR', (5, n), (5, n), LATE)]
+        elif row['status'] == PAGADO:
+            extra += [('TEXTCOLOR', (0, n), (4, n), INK_2), ('TEXTCOLOR', (5, n), (5, n), PAID)]
+    total_row = len(rows) + 1
+    rows.append(['', 'Total del inicial', fmt_amount(sale.initial_amount.amount), '',
+                 fmt_amount(chargeable[-1]['remaining'] if chargeable else ZERO), ''])
+    extra += [('LINEABOVE', (0, total_row), (-1, total_row), 1.2, INK),
+              ('FONTNAME', (0, total_row), (-1, total_row), 'Helvetica-Bold')]
+    for row in data['rows']:
+        if row['kind'] == PlanItem.Kind.ENTREGA:
+            rows.append([fmt_date(row['due_date']), 'Entrega (saldo)', fmt_amount(row['amount']), '', '', ''])
+            extra.append(('TEXTCOLOR', (0, len(rows)), (-1, len(rows)), INK_3))
+    story.append(_grid(
+        ['Vence', 'Concepto', f'Monto {symbol(cur)}', 'Recibo', 'Falta', 'Estado'], rows,
+        [62, 106, 68, 145, 70, 60], right_cols=(2, 4), extra_style=extra,
+    ))
+    story += [Spacer(1, 10), P(_e(
+        'La entrega no forma parte del inicial: se paga al recibir la unidad. ' + _note(sale)), 'note')]
+    return _build(story, title=f'Balance de cuotas {sale.number}', user=user)
+
+
+def render_statement(sale, *, today: date, user, tenant=None) -> bytes:
+    """Estado del cliente: pagos recibidos, saldo tras cada uno y próximos vencimientos."""
+    tenant = tenant if tenant is not None else _tenant_from_connection()
+    data = statement_data(sale, today=today)
+    s, cur = data['summary'], sale.currency
+    count = s['payments_count']
+    story = [
+        _letterhead(tenant, 'Estado del cliente', sale.number, f'Al {fmt_long_date(today)}'),
+        Spacer(1, 14), _parties(sale), Spacer(1, 14),
+        _boxes([
+            ('Precio de venta', fmt_money(s['price'], cur), ''),
+            ('Pagado a la fecha', fmt_money(s['paid'], cur), f"{count} pago{'' if count == 1 else 's'}"),
+            ('Falta del inicial', fmt_money(s['pending'], cur), ''),
+            ('Saldo total', fmt_money(s['total_balance'], cur), 'incluye la entrega'),
+        ]),
+        Spacer(1, 14), P('INGRESOS RECIBIDOS', 'eb'), Spacer(1, 3),
+    ]
+    rows, extra = [], []
+    for row in data['rows']:
+        method = _e(row['method'])
+        if row['unconfirmed']:
+            method += '<br/><font color="#a64600">por confirmar</font>'
+        rows.append([
+            fmt_date(row['date']), row['number'], _cell(_e(row['concept'])), _cell(method),
+            row['received'], row['rate'], fmt_amount(row['applied']), fmt_amount(row['balance']),
+        ])
+    if rows:
+        n = len(rows) + 1
+        rows.append(['', '', 'Totales', '', '', '', fmt_amount(data['totals']['applied']),
+                     fmt_amount(data['totals']['balance'])])
+        extra += [('LINEABOVE', (0, n), (-1, n), 1.2, INK), ('FONTNAME', (0, n), (-1, n), 'Helvetica-Bold')]
+    else:
+        rows.append(['Sin pagos registrados.', '', '', '', '', '', '', ''])
+        extra += [('SPAN', (0, 1), (-1, 1)), ('TEXTCOLOR', (0, 1), (-1, 1), INK_3)]
+    story.append(_grid(
+        ['Fecha', 'Recibo', 'Concepto', 'Forma', 'Recibido', 'Tasa', f'Aplicado {symbol(cur)}', 'Saldo'], rows,
+        [50, 68, 100, 80, 64, 38, 54, 57], right_cols=(4, 5, 6, 7), extra_style=extra,
+    ))
+
+    upcoming = []
+    for item in data['upcoming']:
+        label = f"{item['label']} · atrasada" if item['overdue'] else item['label']
+        upcoming.append([label, fmt_date(item['due_date']), fmt_amount(item['amount'])])
+    if upcoming:
+        late = [('BACKGROUND', (0, n), (-1, n), LATE_BG) for n, u in enumerate(data['upcoming'], 1) if u['overdue']]
+        block = [P('PRÓXIMOS VENCIMIENTOS', 'eb'), Spacer(1, 3), _grid(
+            ['Concepto', 'Vence', f'Monto {symbol(cur)}'], upcoming, [150, 80, 80], right_cols=(2,),
+            extra_style=late,
+        )]
+    else:
+        block = [P('PRÓXIMOS VENCIMIENTOS', 'eb'), Spacer(1, 3), P('Sin vencimientos pendientes.', 'muted')]
+    story += [Spacer(1, 14), KeepTogether(block), Spacer(1, 10), P(_e(
+        f"Saldo total = lo que falta del inicial ({fmt_money(s['pending'], cur)}) más el saldo a la "
+        f"entrega ({fmt_money(sale.delivery_balance.amount, cur)}). " + _note(sale)), 'note')]
+    return _build(story, title=f'Estado del cliente {sale.number}', user=user)
+
+
+def render_receipt(payment, *, user, tenant=None) -> bytes:
+    """Recibo de un pago. El anulado se imprime igual, con «ANULADO» y el motivo."""
+    tenant = tenant if tenant is not None else _tenant_from_connection()
+    data = receipt_data(payment)
+    sale = payment.sale
+    cur = sale.currency
+    customer = sale.customer
+    story = [_letterhead(tenant, 'Recibo de pago', payment.number, fmt_long_date(payment.date)), Spacer(1, 14)]
+    if data['voided']:
+        lines = [P('ANULADO', 'void'), P(f"Motivo: {_e(data['void_reason'])}", 'voidnote')]
+        if payment.voided_at:
+            when = timezone.localtime(payment.voided_at)
+            by = f' por {_e(_user_name(payment.voided_by))}' if payment.voided_by_id else ''
+            lines.append(P(f'Anulado el {fmt_date(when.date())}{by}. Este pago no cuenta en la venta.', 'voidnote'))
+        box = Table([[lines]], colWidths=[CONTENT_W])
+        box.setStyle(TableStyle([
+            ('BOX', (0, 0), (-1, -1), 1.5, VOID),
+            ('TOPPADDING', (0, 0), (-1, -1), 8), ('BOTTOMPADDING', (0, 0), (-1, -1), 8),
+        ]))
+        story += [box, Spacer(1, 14)]
+
+    id_label = ID_TYPES.get(customer.id_type, 'Documento')
+    half = (CONTENT_W - 24) / 2
+    who = [
+        P('RECIBIMOS DE', 'eb'), P(_e(customer.get_full_name()), 'name'),
+        P(f'{id_label} {_e(customer.id_number)}', 'muted'),
+    ]
+    what = [P('POR LA VENTA', 'eb'), _kv([
+        ('Venta', P(_e(sale.number))),
+        ('Proyecto', P(_e(sale.unit.building.project.name))),
+        ('Unidad', P(_unit_text(sale.unit))),
+    ], [60, half - 60])]
+    parties = Table([[who, '', what]], colWidths=[half, 24, half])
+    parties.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0), ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+    ]))
+    details = [
+        ('Forma de pago', P(_e(data['method']))),
+        ('Destino', P(_e(data['destination']))),
+    ]
+    if data['reference']:
+        details.append(('Referencia', P(_e(data['reference']))))
+    if data['rate_line']:
+        details.append(('Conversión', P(_e(data['rate_line']))))
+    details.append(('Aplicado a la venta', P(f"<b>{fmt_money(data['applied'], cur)}</b>")))
+    if data['pending_after'] is not None:
+        details.append(('Falta del inicial', P(fmt_money(data['pending_after'], cur))))
+    story += [
+        parties, Spacer(1, 16),
+        P('MONTO RECIBIDO', 'eb'), P(_e(data['received']), 'big'), Spacer(1, 8),
+        _kv(details, [110, CONTENT_W - 110]), Spacer(1, 14),
+    ]
+    if data['allocations']:
+        rows = [[a['label'], fmt_amount(a['amount'])] for a in data['allocations']]
+        n = len(rows) + 1
+        rows.append(['Total aplicado', fmt_amount(data['applied'])])
+        story += [P('APLICADO AL PLAN', 'eb'), Spacer(1, 3), _grid(
+            ['Concepto', f'Monto {symbol(cur)}'], rows, [200, 90], right_cols=(1,),
+            extra_style=[('LINEABOVE', (0, n), (-1, n), 1.2, INK), ('FONTNAME', (0, n), (-1, n), 'Helvetica-Bold')],
+        )]
+    signatures = Table(
+        [['', '', ''], [P(f"Recibido por {_e(_user_name(payment.created_by))}".strip(), 'muted'), '',
+                        P('Firma del cliente', 'muted')]],
+        colWidths=[(CONTENT_W - 40) / 2, 40, (CONTENT_W - 40) / 2], rowHeights=[36, None],
+    )
+    signatures.setStyle(TableStyle([
+        ('LINEBELOW', (0, 0), (0, 0), 0.75, INK), ('LINEBELOW', (2, 0), (2, 0), 0.75, INK),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0),
+    ]))
+    story += [Spacer(1, 30), KeepTogether(signatures), Spacer(1, 12), P(_e(_note(sale)), 'note')]
+    return _build(
+        story, title=f'Recibo {payment.number}', user=user, watermark='ANULADO' if data['voided'] else None,
+    )

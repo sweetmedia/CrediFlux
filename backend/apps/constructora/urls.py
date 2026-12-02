@@ -12,10 +12,13 @@ from .views import (
     BuildingViewSet,
     CommissionViewSet,
     LeadViewSet,
+    PaymentReceiptPdfView,
     PlanPreviewView,
     ProjectViewSet,
     RotatePublicKeyView,
+    SaleBalancePdfView,
     SalePaymentViewSet,
+    SaleStatementPdfView,
     SaleViewSet,
     UnitTypeViewSet,
     UnitViewSet,
@@ -49,5 +52,9 @@ urlpatterns = [
     path('plan-preview/', PlanPreviewView.as_view(), name='plan-preview'),
     path('settings/', ConstructoraSettingsView.as_view(), name='settings'),
     path('settings/rotate-key/', RotatePublicKeyView.as_view(), name='settings-rotate-key'),
+    # Impresos: rutas literales antes del router (su `sales/<pk>/…` no las alcanza).
+    path('sales/<uuid:pk>/balance.pdf', SaleBalancePdfView.as_view(), name='sale-balance-pdf'),
+    path('sales/<uuid:pk>/statement.pdf', SaleStatementPdfView.as_view(), name='sale-statement-pdf'),
+    path('payments/<uuid:pk>/receipt.pdf', PaymentReceiptPdfView.as_view(), name='payment-receipt-pdf'),
     path('', include(router.urls)),
 ]

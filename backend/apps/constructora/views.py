@@ -1,4 +1,5 @@
-"""Vistas del módulo Constructora: inventario y ventas."""
+"""Vistas del módulo Constructora: inventario, ventas e impresos."""
+import json
 from decimal import Decimal
 
 from django.db import IntegrityError, transaction
@@ -8,11 +9,14 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Count, DecimalField, F, Prefetch, Q, Sum, Value
 from django.utils.dateparse import parse_date
 from django.db.models.functions import Coalesce
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404
 from djmoney.money import Money
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.renderers import BaseRenderer, JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -22,6 +26,7 @@ from apps.core.permissions import ModuleEnabled
 from apps.users.authz import MENSAJE_DENEGADO, ViewPermissionRequired, has_perm
 from apps.users.totp_authorization import authorize_with_totp
 
+from . import printouts
 from .commissions import CommissionError, cancel_commission, mark_earned, pay_commission, set_amount
 from .models import (
     Building,
@@ -865,3 +870,63 @@ class CommissionViewSet(
             })
         data.sort(key=lambda row: (row['seller_name'], row['currency']))
         return Response(data)
+
+
+# ---------------------------------------------------------------------------
+# Impresos PDF
+# ---------------------------------------------------------------------------
+
+
+class PdfRenderer(BaseRenderer):
+    """Deja pasar `Accept: application/pdf`; los errores (403/404) salen como JSON."""
+
+    media_type = 'application/pdf'
+    format = 'pdf'
+    charset = None
+    render_style = 'binary'
+
+    def render(self, data, accepted_media_type=None, renderer_context=None):
+        if isinstance(data, bytes):
+            return data
+        return json.dumps(data, ensure_ascii=False).encode('utf-8')
+
+
+class _PdfView(APIView):
+    """Base de los impresos: `sales.view`; `inline` salvo `?download=1` (adjunto)."""
+
+    permission_classes = PERMISSION_CLASSES
+    permission_codes = {'GET': SALES_VIEW}
+    renderer_classes = [JSONRenderer, PdfRenderer]
+
+    @staticmethod
+    def _pdf(request, content: bytes, filename: str) -> HttpResponse:
+        disposition = 'attachment' if request.query_params.get('download') == '1' else 'inline'
+        response = HttpResponse(content, content_type='application/pdf')
+        response['Content-Disposition'] = f'{disposition}; filename="{filename}"'
+        response['Cache-Control'] = 'private, no-store'  # datos del comprador
+        return response
+
+
+class SaleBalancePdfView(_PdfView):
+    def get(self, request, pk):
+        sale = get_object_or_404(printouts.sale_queryset(), pk=pk)
+        content = printouts.render_balance(
+            sale, today=timezone.localdate(), user=request.user, tenant=getattr(request, 'tenant', None),
+        )
+        return self._pdf(request, content, f'balance-{sale.number}.pdf')
+
+
+class SaleStatementPdfView(_PdfView):
+    def get(self, request, pk):
+        sale = get_object_or_404(printouts.sale_queryset(), pk=pk)
+        content = printouts.render_statement(
+            sale, today=timezone.localdate(), user=request.user, tenant=getattr(request, 'tenant', None),
+        )
+        return self._pdf(request, content, f'estado-{sale.number}.pdf')
+
+
+class PaymentReceiptPdfView(_PdfView):
+    def get(self, request, pk):
+        payment = get_object_or_404(printouts.payment_queryset(), pk=pk)
+        content = printouts.render_receipt(payment, user=request.user, tenant=getattr(request, 'tenant', None))
+        return self._pdf(request, content, f'recibo-{payment.number}.pdf')
