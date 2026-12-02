@@ -82,7 +82,15 @@ class ProjectSerializer(SignedFilesModelSerializer):
         read_only_fields = ['id', 'created_at', 'updated_at']
 
     def validate(self, attrs):
-        # Con PATCH lo que no viene se toma de lo guardado: la regla mira el resultado final.
+        if self.instance is not None:
+            # En un update (PUT o PATCH) la configuración que no viene en el cuerpo no se toca: sin
+            # esto, un PUT aplicaría los `default` (publish_price=True, commission_enabled=False) o el
+            # False de un checkbox HTML ausente, y un gerente la cambiaría sin pasar por el 403.
+            for campo in PROJECT_SETTINGS_FIELDS:
+                if campo not in self.initial_data:
+                    attrs.pop(campo, None)
+
+        # Lo que no viene se toma de lo guardado: la regla mira el resultado final.
         def final(campo):
             if campo in attrs:
                 return attrs[campo]
@@ -568,13 +576,17 @@ class ExchangeRateSerializer(serializers.ModelSerializer):
 # ---------------------------------------------------------------------------
 
 MAX_RECIPIENTS = 10
+MAX_ORIGINS_INPUT = 100  # tope de entrada antes de normalizar (el guardado admite 20)
 _PHONE_CHARS = re.compile(r'^[0-9+()\-. ]{7,30}$')
 
 
 class ConstructoraSettingsSerializer(serializers.ModelSerializer):
     """GET devuelve la clave completa (es pública); PATCH sólo cambia orígenes y destinatarios."""
 
-    allowed_origins = serializers.ListField(child=serializers.CharField(trim_whitespace=True), required=False)
+    allowed_origins = serializers.ListField(
+        child=serializers.CharField(trim_whitespace=True), max_length=MAX_ORIGINS_INPUT, required=False,
+        error_messages={'max_length': f'Como máximo {MAX_ORIGINS_INPUT} orígenes en la petición.'},
+    )
     inquiry_emails = serializers.ListField(
         child=serializers.EmailField(), max_length=MAX_RECIPIENTS, required=False,
         error_messages={'max_length': f'Como máximo {MAX_RECIPIENTS} correos.'},

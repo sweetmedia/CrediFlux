@@ -319,3 +319,82 @@ def test_encender_en_dos_pasos_mira_lo_guardado(auth_client, constructora_on, pr
     # Con la comisión encendida no se puede dejar sin valor.
     r = auth_client.patch(url, {'commission_value': None}, format='json')
     assert r.status_code == 400 and 'commission_value' in r.data
+
+
+# ---------------------------------------------------------------------------
+# Ronda de arreglos 1: un update no toca la configuración que no viene; auditoría de cambios
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def proyecto_configurado(tenant_schema):
+    return ProjectFactory(
+        code='CFG', currency='USD', publish_price=False, notify_channel='email', commission_enabled=True,
+        commission_type='porcentaje', commission_value=Decimal('3.00'), commission_earned_on='al_firmar',
+    )
+
+
+def _put_normal(proyecto, **extra):
+    return {
+        'name': 'Renombrado', 'code': proyecto.code, 'currency': proyecto.currency, 'location': 'Santiago',
+        'status': 'en_venta', 'default_initial_pct': '30', 'default_reservation': '1000.00',
+        'default_signing': '2000.00', 'default_installments': 36, 'notify_buyer': True, **extra,
+    }
+
+
+def _configuracion(proyecto):
+    proyecto.refresh_from_db()
+    return (
+        proyecto.publish_price, proyecto.notify_channel, proyecto.commission_enabled, proyecto.commission_type,
+        proyecto.commission_value, proyecto.commission_earned_on,
+    )
+
+
+CONFIGURADA = (False, 'email', True, 'porcentaje', Decimal('3.00'), 'al_firmar')
+
+
+@pytest.mark.parametrize('formato', ['json', 'multipart'])
+def test_put_del_gerente_no_toca_la_configuracion(formato, gerente_client, constructora_on, proyecto_configurado):
+    r = gerente_client.put(
+        f'{BASE}/projects/{proyecto_configurado.pk}/', _put_normal(proyecto_configurado), format=formato,
+    )
+    assert r.status_code == 200, r.data
+    assert _configuracion(proyecto_configurado) == CONFIGURADA
+    assert proyecto_configurado.name == 'Renombrado'
+    assert not AuditLog.objects.filter(model_name='Project').exists()
+
+
+@pytest.mark.parametrize('formato', ['json', 'multipart'])
+def test_put_del_admin_sin_los_campos_no_toca_la_configuracion(formato, auth_client, constructora_on, proyecto_configurado):
+    r = auth_client.put(f'{BASE}/projects/{proyecto_configurado.pk}/', _put_normal(proyecto_configurado), format=formato)
+    assert r.status_code == 200, r.data
+    assert _configuracion(proyecto_configurado) == CONFIGURADA
+
+
+def test_cambiar_la_configuracion_audita_old_y_new(auth_client, constructora_on, proyecto_configurado):
+    r = auth_client.patch(f'{BASE}/projects/{proyecto_configurado.pk}/', {
+        'publish_price': True, 'commission_value': '4.50', 'notify_channel': 'email', 'name': 'Otro',
+    }, format='json')
+    assert r.status_code == 200, r.data
+    log = AuditLog.objects.get(model_name='Project')
+    assert log.action == 'config_change' and log.object_id == str(proyecto_configurado.pk)
+    # Sólo lo que de verdad cambió (notify_channel vino igual; name no es configuración).
+    assert log.changes == {
+        'publish_price': {'old': False, 'new': True},
+        'commission_value': {'old': '3.00', 'new': '4.50'},
+    }
+
+
+def test_sin_cambio_de_configuracion_no_audita(auth_client, constructora_on, proyecto_configurado):
+    r = auth_client.patch(f'{BASE}/projects/{proyecto_configurado.pk}/', {
+        'publish_price': False, 'commission_value': '3', 'name': 'Otro',
+    }, format='json')
+    assert r.status_code == 200, r.data
+    assert not AuditLog.objects.filter(model_name='Project').exists()
+
+
+def test_tope_de_entrada_de_origenes(auth_client, constructora_on):
+    r = auth_client.patch(SETTINGS_URL, {'allowed_origins': ['https://a.com'] * 101}, format='json')
+    assert r.status_code == 400 and 'allowed_origins' in r.data
+    r = auth_client.patch(SETTINGS_URL, {'allowed_origins': ['https://a.com'] * 100}, format='json')
+    assert r.status_code == 200 and r.data['allowed_origins'] == ['https://a.com']

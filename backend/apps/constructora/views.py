@@ -93,6 +93,11 @@ class InventoryViewSet(viewsets.ModelViewSet):
         serializer.save(updated_by=self.request.user)
 
 
+def _audit_value(value):
+    """Decimal → texto para el JSON del AuditLog; lo demás tal cual."""
+    return str(value) if isinstance(value, Decimal) else value
+
+
 class ProjectViewSet(InventoryViewSet):
     queryset = Project.objects.all()
     serializer_class = ProjectSerializer
@@ -113,6 +118,28 @@ class ProjectViewSet(InventoryViewSet):
     def update(self, request, *args, **kwargs):
         self._check_settings_fields(request)
         return super().update(request, *args, **kwargs)
+
+    def perform_update(self, serializer):
+        """Guarda y, si cambió algún campo de configuración, lo audita en la misma transacción."""
+        with transaction.atomic():
+            locked = Project.objects.select_for_update().get(pk=serializer.instance.pk)
+            old = {campo: getattr(locked, campo) for campo in PROJECT_SETTINGS_FIELDS}
+            project = serializer.save(updated_by=self.request.user)
+            changes = {
+                campo: {'old': _audit_value(old[campo]), 'new': _audit_value(getattr(project, campo))}
+                for campo in PROJECT_SETTINGS_FIELDS
+                if old[campo] != getattr(project, campo)
+            }
+            if changes:
+                AuditLog.log(
+                    tenant=_tenant(),
+                    user=self.request.user,
+                    action='config_change',
+                    model_name='Project',
+                    object_id=project.pk,
+                    object_repr=str(project),
+                    changes=changes,
+                )
 
     def perform_destroy(self, instance):
         if Unit.objects.filter(building__project=instance).exists():
