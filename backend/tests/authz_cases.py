@@ -244,6 +244,10 @@ CASES = [
     ('cstr_tasa_manual_crear', 'POST', '/api/constructora/exchange-rates/', {}),
     ('cstr_ajustes_leer', 'GET', '/api/constructora/settings/', {}),
     ('cstr_ajustes_rotar_clave', 'POST', '/api/constructora/settings/rotate-key/', {}),
+    # Prospectos: lectura = leads.view; alta y edición = leads.manage
+    ('cstr_prospecto_leer', 'GET', '/api/constructora/leads/', {}),
+    ('cstr_prospecto_crear', 'POST', '/api/constructora/leads/', {}),
+    ('cstr_prospecto_editar', 'PATCH', f'/api/constructora/leads/{UUID_INEXISTENTE}/', {}),
 ]
 
 CASE_NAMES = [case[0] for case in CASES]
@@ -451,6 +455,9 @@ EXPECTED = {
     'cstr_tasa_manual_crear': _matrix(CSTR_AJUSTES, {400}),
     'cstr_ajustes_leer': _matrix(CSTR_AJUSTES, {200}),
     'cstr_ajustes_rotar_clave': _matrix(CSTR_AJUSTES, {200}),  # genera una clave: está bien
+    'cstr_prospecto_leer': _matrix(CSTR_GERENTE, {200}),
+    'cstr_prospecto_crear': _matrix(CSTR_GERENTE, {400}),
+    'cstr_prospecto_editar': _matrix(CSTR_GERENTE, {404}),
 }
 
 # Casos de alcance: ¿la respuesta incluye el objeto de otro usuario?
@@ -665,6 +672,9 @@ CODE = {
     'cstr_tasa_manual_crear': 'constructora.settings',
     'cstr_ajustes_leer': 'constructora.settings',
     'cstr_ajustes_rotar_clave': 'constructora.settings',
+    'cstr_prospecto_leer': 'constructora.leads.view',
+    'cstr_prospecto_crear': 'constructora.leads.manage',
+    'cstr_prospecto_editar': 'constructora.leads.manage',
 }
 
 # Respuesta que significa «denegado» cuando no es 403 (restricción por queryset).

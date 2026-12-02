@@ -158,11 +158,14 @@ def create_sale(
     lines: list[PlanLine],
     reservation_date: date,
     user,
+    lead=None,
 ) -> Sale:
     """Crea la venta `separada` con su plan y deja la unidad `bloqueada`.
 
     Bloquea la unidad con `select_for_update` y exige que esté disponible: de dos altas
     simultáneas sobre la misma unidad, la segunda espera y encuentra la unidad ya bloqueada.
+    Con `lead`, lo convierte en la misma transacción: si no se puede (otro proyecto, ya
+    convertido o descartado), no se crea la venta.
     """
     if agreed_price <= 0:
         raise SaleError('El precio pactado debe ser mayor que cero.')
@@ -222,6 +225,13 @@ def create_sale(
             customer=str(customer.pk), seller=str(seller.pk),
             agreed_price=str(sale.agreed_price.amount), initial_amount=str(initial), currency=currency,
         )
+        if lead is not None:
+            from .leads import LeadError, convert_lead
+
+            try:
+                convert_lead(lead, sale, user)
+            except LeadError as exc:
+                raise SaleError(str(exc)) from exc
     return sale
 
 

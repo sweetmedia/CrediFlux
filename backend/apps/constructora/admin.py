@@ -2,7 +2,7 @@ from django.contrib import admin
 
 from apps.core.admin_mixins import TenantHistoryMixin, TenantUserFKMixin
 
-from .models import Building, Project, Unit, UnitType
+from .models import Building, Lead, Project, Unit, UnitType
 
 
 @admin.register(Project)
@@ -29,3 +29,12 @@ class UnitAdmin(TenantHistoryMixin, TenantUserFKMixin, admin.ModelAdmin):
     list_display = ['number', 'building', 'floor', 'unit_type', 'list_price', 'status']
     list_filter = ['status', 'building__project']
     search_fields = ['number']
+
+
+@admin.register(Lead)
+class LeadAdmin(TenantHistoryMixin, TenantUserFKMixin, admin.ModelAdmin):
+    list_display = ['name', 'project', 'unit', 'status', 'source', 'assigned_to', 'created_at']
+    list_filter = ['status', 'source', 'project']
+    search_fields = ['name', 'phone', 'email']
+    list_select_related = ['project', 'unit__building', 'assigned_to']
+    readonly_fields = ['origin', 'sale', 'contacted_at']

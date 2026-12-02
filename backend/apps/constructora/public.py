@@ -1,4 +1,5 @@
-"""API pública del módulo Constructora: la web de la constructora consulta la disponibilidad.
+"""API pública del módulo Constructora: la web de la constructora consulta la disponibilidad y
+envía solicitudes de información (prospectos).
 
 Sin usuario: la autoriza la clave pública del tenant (`X-CrediFlux-Key`) y el navegador sólo la
 puede llamar desde los orígenes que el tenant configuró (CORS, `cors_allows_public_api`). Nunca
@@ -9,7 +10,7 @@ import hmac
 from django.db import connection
 from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
-from rest_framework import serializers
+from rest_framework import serializers, status
 from rest_framework.exceptions import AuthenticationFailed, NotAuthenticated
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
@@ -21,7 +22,9 @@ from apps.core.media import signed_media_url
 from apps.core.net import client_network_key
 from apps.core.permissions import ModuleEnabled
 
+from .leads import create_inquiry
 from .models import ConstructoraSettings, Project, Unit
+from .serializers import PublicInquirySerializer
 
 PUBLIC_PREFIX = '/api/public/v1/'
 KEY_HEADER = 'X-CrediFlux-Key'
@@ -86,13 +89,17 @@ class PublicKeyThrottle(_RateFromSettings):
 
 
 class PublicIPThrottle(_RateFromSettings):
-    """Tope por cliente (IPv4 o red IPv6 /56, respetando NUM_PROXIES)."""
+    """Tope por cliente (IPv4 o red IPv6 /56, respetando NUM_PROXIES) dentro de cada tenant.
+
+    El schema va en la identidad: un visitante de dos constructoras no comparte el tope.
+    """
 
     scope = 'public_api_ip'
     default_rate = '60/minute'
 
     def get_cache_key(self, request, view):
-        return self.cache_format % {'scope': self.scope, 'ident': client_network_key(request)}
+        ident = f'{connection.schema_name}:{client_network_key(request)}'
+        return self.cache_format % {'scope': self.scope, 'ident': ident}
 
 
 class PublicInquiryThrottle(PublicIPThrottle):
@@ -121,11 +128,37 @@ def cors_allows_public_api(sender, request, **kwargs) -> bool:
 
 
 class PublicBaseView(APIView):
-    """Base de las vistas públicas: sin usuario, clave pública, throttles propios y `no-store`."""
+    """Base de las vistas públicas: sin usuario, clave pública, throttles propios y `no-store`.
+
+    Orden: módulo (404) → tope por IP → clave (401) → tope por clave y los de la vista. DRF
+    revisa los permisos antes que los throttles; el tope por IP va antes de la clave para que
+    una ráfaga sin clave o con una clave mala también termine en 429. Cada petición cuenta una
+    sola vez: `ip_throttle_classes` no está en `throttle_classes`.
+    """
 
     authentication_classes = []
     permission_classes = [ModuleEnabled.de(MODULE), HasPublicKey]
-    throttle_classes = [PublicKeyThrottle, PublicIPThrottle]
+    ip_throttle_classes = [PublicIPThrottle]
+    throttle_classes = [PublicKeyThrottle]
+
+    def check_permissions(self, request):
+        for permission in self.get_permissions():
+            if isinstance(permission, HasPublicKey):
+                self._check_ip_throttles(request)
+            if not permission.has_permission(request, self):
+                self.permission_denied(
+                    request,
+                    message=getattr(permission, 'message', None),
+                    code=getattr(permission, 'code', None),
+                )
+
+    def _check_ip_throttles(self, request):
+        waits = []
+        for throttle in (cls() for cls in self.ip_throttle_classes):
+            if not throttle.allow_request(request, self):
+                waits.append(throttle.wait())
+        if waits:
+            self.throttled(request, max((w for w in waits if w is not None), default=None))
 
     def get_authenticate_header(self, request):
         # Con un esquema declarado, DRF responde 401 (no 403) a NotAuthenticated/AuthenticationFailed.
@@ -232,3 +265,34 @@ class PublicProjectUnitsView(PublicBaseView):
             'project': PublicProjectSerializer(project, context=context).data,
             'units': PublicUnitSerializer(units, many=True, context=context).data,
         })
+
+
+HONEYPOT_FIELD = 'website'
+INQUIRY_RECEIVED = {'detail': 'Solicitud recibida.'}
+
+
+class PublicInquiryView(PublicBaseView):
+    """Solicitud de información de la web: crea un prospecto y avisa al equipo.
+
+    Siempre responde lo mismo (201 `Solicitud recibida.`), sin el id del prospecto: también si
+    se llenó el campo trampa `website` (no crea nada) o si repite otra reciente (Q6, Q7).
+    """
+
+    throttle_classes = [PublicKeyThrottle, PublicInquiryThrottle]
+
+    def post(self, request, code):
+        project = get_object_or_404(Project.objects.filter(status=Project.Status.EN_VENTA), code=code.strip().upper())
+        if not hasattr(request.data, 'get'):
+            return Response(
+                {'detail': 'El cuerpo de la petición debe ser un objeto JSON.'}, status=status.HTTP_400_BAD_REQUEST,
+            )
+        if str(request.data.get(HONEYPOT_FIELD) or '').strip():
+            return Response(INQUIRY_RECEIVED, status=status.HTTP_201_CREATED)
+        serializer = PublicInquirySerializer(data=request.data, context={'project': project})
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        create_inquiry(
+            project=project, unit=data['unit'], name=data['name'], phone=data['phone'], email=data['email'],
+            message=data['message'], origin=request.headers.get('Origin', ''),
+        )
+        return Response(INQUIRY_RECEIVED, status=status.HTTP_201_CREATED)

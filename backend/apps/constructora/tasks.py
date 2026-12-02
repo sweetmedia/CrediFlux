@@ -8,7 +8,7 @@ from django.core.cache import cache
 from django.core.mail import send_mail
 from django.db import transaction
 from django.utils import timezone
-from django_tenants.utils import schema_context
+from django_tenants.utils import schema_context, tenant_context
 
 from apps.core.models import ReferenceRate
 
@@ -72,3 +72,25 @@ def fetch_reference_rate():
         _alert_stale_rate()
         return None
     return str(data['date'])
+
+
+@shared_task(name='constructora.notify_new_lead')
+def notify_new_lead(lead_id, tenant_schema):
+    """Aviso al equipo de un prospecto nuevo, dentro del schema del tenant. Nunca lanza.
+
+    Devuelve los conteos `{"emails": n, "whatsapp": n}` (ceros si algo falló).
+    """
+    from apps.tenants.models import Tenant
+
+    from . import leads
+    from .models import Lead
+
+    try:
+        with schema_context('public'):
+            tenant = Tenant.objects.get(schema_name=tenant_schema)
+        with tenant_context(tenant):
+            lead = Lead.objects.select_related('project', 'unit__building').get(pk=lead_id)
+            return leads.notify_new_lead(lead)
+    except Exception as exc:  # noqa: BLE001 — la tarea nunca lanza; sin datos del prospecto en el log
+        logger.warning('Prospecto %s: no se pudo avisar al equipo (%s).', lead_id, type(exc).__name__)
+        return {'emails': 0, 'whatsapp': 0}

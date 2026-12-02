@@ -99,7 +99,7 @@ def test_el_barrido_ve_todas_las_rutas():
         'unit-list', 'sale-list', 'sale-detail', 'sale-cancel', 'sale-deliver', 'sale-payments',
         'sale-plan', 'sale-plan-preview', 'sale-plan-revisions', 'sale-payment-confirm-deposit',
         'sale-payment-void', 'plan-preview', 'exchange-rate-today', 'exchange-rates',
-        'settings', 'settings-rotate-key',
+        'settings', 'settings-rotate-key', 'lead-list', 'lead-detail',
     } <= nombres
     assert len(RUTAS) >= 30
 

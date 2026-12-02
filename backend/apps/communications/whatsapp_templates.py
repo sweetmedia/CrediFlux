@@ -32,6 +32,8 @@ class TemplateSpec:
     example: tuple  # valores de ejemplo para la revisión de Meta, en orden {{1}}..{{n}}
     button_text: Optional[str] = None  # botón URL con sufijo variable
     button_example: Optional[str] = None
+    # Módulo del tenant que la usa (`Tenant.modules`); None = todas las financieras.
+    module: Optional[str] = None
 
     @property
     def name(self) -> str:
@@ -92,6 +94,16 @@ CATALOG = {
                 'Nos comunicaremos con usted para coordinar el desembolso.'
             ),
             example=('Juan', 'Financiera Ejemplo', 'LN-2026-0001', 'RD$50,000.00'),
+        ),
+        # Aviso al equipo de la constructora (no al cliente): llega una solicitud desde su web.
+        TemplateSpec(
+            key='prospecto_nuevo',
+            body=(
+                'Nueva solicitud en {{1}}: {{2}} pidió información de {{3}}. Teléfono: {{4}}. '
+                'Revísela en la lista de prospectos.'
+            ),
+            example=('Residencial Gabriel III', 'Miguel Rosario', 'Edificio 2 · 502', '829-555-0142'),
+            module='constructora',
         ),
     )
 }

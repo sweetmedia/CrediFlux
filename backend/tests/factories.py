@@ -65,6 +65,16 @@ class UnitFactory(factory.django.DjangoModelFactory):
     list_price = 120000
 
 
+class LeadFactory(factory.django.DjangoModelFactory):
+    class Meta:
+        model = "constructora.Lead"
+
+    project = factory.SubFactory(ProjectFactory)
+    name = factory.Sequence(lambda n: f"Prospecto {n}")
+    phone = factory.Sequence(lambda n: f"809-555-{n % 10000:04d}")
+    source = "web"
+
+
 class CustomerFactory(factory.django.DjangoModelFactory):
     class Meta:
         model = "loans.Customer"

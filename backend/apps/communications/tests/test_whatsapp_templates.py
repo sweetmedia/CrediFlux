@@ -32,6 +32,10 @@ def wa_tenant(tenant_schema):
     return Tenant.objects.get(pk=tenant_schema.pk)
 
 
+# Plantillas que van al equipo de la financiera, no al cliente (no llevan el «usted» del cliente).
+AVISOS_AL_EQUIPO = {'prospecto_nuevo'}
+
+
 def _approve_all():
     from apps.communications.models import WhatsAppTemplate
 
@@ -53,14 +57,17 @@ def test_catalogo_cumple_las_reglas_de_meta_y_de_la_marca(spec):
     assert len(spec.example) == spec.param_count
     assert not spec.body.startswith('{{') and not spec.body.rstrip('.').endswith('}}')
     assert 'CrediFlux' not in spec.body
-    assert 'usted' in spec.body.lower() or 'su ' in spec.body  # trato de usted (VOICE.md §4.3)
+    if spec.key not in AVISOS_AL_EQUIPO:
+        assert 'usted' in spec.body.lower() or 'su ' in spec.body  # trato de usted (VOICE.md §4.3)
     assert spec.name.startswith('crediflux_')
     assert len(spec.body) <= 1024
 
 
-def test_los_cinco_avisos_del_diseno():
+def test_los_cinco_avisos_del_diseno_y_el_de_constructora():
     assert set(CATALOG) == {'recordatorio_cuota', 'cuota_vencida', 'recibo_pago', 'firma_contrato',
-                            'prestamo_aprobado'}
+                            'prestamo_aprobado', 'prospecto_nuevo'}
+    assert {k for k, s in CATALOG.items() if s.module} == {'prospecto_nuevo'}
+    assert CATALOG['prospecto_nuevo'].module == 'constructora'
 
 
 def test_firma_contrato_lleva_boton_url_con_sufijo_variable():
@@ -102,8 +109,9 @@ def test_sincronizar_crea_las_que_faltan_y_toma_el_estado_de_las_existentes(wa_t
     summary = sync_tenant_templates(wa_tenant)
 
     assert summary['updated'] == ['crediflux_recibo_pago']
+    # Sin el módulo constructora, su plantilla (prospecto_nuevo) no se crea.
     assert sorted(summary['created']) == sorted(
-        s.name for s in CATALOG.values() if s.key != 'recibo_pago'
+        s.name for s in CATALOG.values() if s.key != 'recibo_pago' and s.module is None
     )
     creados = [json.loads(c.request.body) for c in responses.calls if c.request.method == 'POST']
     assert {c['name'] for c in creados} == set(summary['created'])

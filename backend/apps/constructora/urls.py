@@ -10,6 +10,7 @@ from .views import (
     ExchangeRateTodayView,
     ExchangeRateView,
     BuildingViewSet,
+    LeadViewSet,
     PlanPreviewView,
     ProjectViewSet,
     RotatePublicKeyView,
@@ -36,6 +37,7 @@ router.register(r'unit-types', UnitTypeViewSet, basename='unit-type')
 router.register(r'units', UnitViewSet, basename='unit')
 router.register(r'sales', SaleViewSet, basename='sale')
 router.register(r'payments', SalePaymentViewSet, basename='sale-payment')
+router.register(r'leads', LeadViewSet, basename='lead')
 
 app_name = 'constructora'
 

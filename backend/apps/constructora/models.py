@@ -440,3 +440,51 @@ class ConstructoraSettings(UUIDModel, AuditModel):
 
     def __str__(self):
         return 'Configuración de la constructora'
+
+
+class Lead(UUIDModel, AuditModel):
+    """Prospecto: alguien pidió información de un proyecto (por la web o en la oficina).
+
+    No es un cliente ni una venta: no bloquea la unidad. Pasa a `convertido` sólo al crear la
+    venta con él (`leads.convert_lead`). Lleva datos personales: la API pública nunca lo devuelve.
+    """
+
+    class Source(models.TextChoices):
+        WEB = 'web', 'Web'
+        OFICINA = 'oficina', 'Oficina'
+        WHATSAPP = 'whatsapp', 'WhatsApp'
+        OTRO = 'otro', 'Otro'
+
+    class Status(models.TextChoices):
+        NUEVO = 'nuevo', 'Nuevo'
+        CONTACTADO = 'contactado', 'Contactado'
+        CONVERTIDO = 'convertido', 'Convertido'
+        DESCARTADO = 'descartado', 'Descartado'
+
+    project = models.ForeignKey(Project, on_delete=models.PROTECT, related_name='leads')
+    unit = models.ForeignKey(Unit, on_delete=models.SET_NULL, null=True, blank=True, related_name='leads')
+    name = models.CharField(max_length=150)
+    phone = models.CharField(max_length=30, blank=True)
+    email = models.EmailField(blank=True)
+    message = models.TextField(max_length=1000, blank=True)
+    source = models.CharField(max_length=10, choices=Source.choices, default=Source.OFICINA)
+    origin = models.CharField(max_length=255, blank=True, help_text='Cabecera Origin de la solicitud web')
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.NUEVO)
+    assigned_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='constructora_leads',
+    )
+    sale = models.ForeignKey(Sale, on_delete=models.SET_NULL, null=True, blank=True, related_name='leads')
+    contacted_at = models.DateTimeField(null=True, blank=True)
+    discard_reason = models.TextField(blank=True)
+
+    class Meta:
+        db_table = 'constructora_leads'
+        ordering = ['-created_at']
+        indexes = [
+            # Lista por estado y búsqueda de solicitudes repetidas (proyecto, estado, recientes).
+            models.Index(fields=['project', 'status', 'created_at'], name='constructora_lead_proj_st'),
+        ]
+
+    def __str__(self):
+        return f'{self.name} ({self.project.code})'

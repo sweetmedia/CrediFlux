@@ -58,7 +58,10 @@ def signature_base_url(tenant) -> str:
 
 
 def sync_tenant_templates(tenant) -> dict:
-    """Crea las plantillas que falten y refresca los estados. Devuelve un resumen."""
+    """Crea las plantillas que falten y refresca los estados. Devuelve un resumen.
+
+    Las plantillas de un módulo (`TemplateSpec.module`) sólo van a las financieras que lo tienen.
+    """
     summary = {'created': [], 'updated': [], 'errors': []}
     if not has_template_credentials(tenant):
         return summary
@@ -71,6 +74,8 @@ def sync_tenant_templates(tenant) -> dict:
     }
 
     for spec in CATALOG.values():
+        if spec.module and not tenant.has_module(spec.module):
+            continue
         local, _ = WhatsAppTemplate.objects.get_or_create(
             name=spec.name, language=TEMPLATE_LANGUAGE, defaults={'key': spec.key},
         )

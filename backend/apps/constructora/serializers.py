@@ -17,6 +17,7 @@ from .models import (
     Building,
     ConstructoraSettings,
     ExchangeRate,
+    Lead,
     PaymentAllocation,
     PlanItem,
     PlanRevision,
@@ -378,6 +379,9 @@ class PlanParamsSerializer(serializers.Serializer):
 class SaleCreateSerializer(PlanParamsSerializer):
     customer = serializers.PrimaryKeyRelatedField(queryset=Customer.objects.all())
     seller = serializers.PrimaryKeyRelatedField(queryset=get_user_model().objects.all(), required=False)
+    # Prospecto que se convierte con esta venta (Q10); el estado y el proyecto se validan en
+    # `convert_lead`, dentro de la transacción de la venta.
+    lead = serializers.PrimaryKeyRelatedField(queryset=Lead.objects.all(), required=False, allow_null=True)
 
     def validate_seller(self, value):
         tenant = getattr(self.context.get('request'), 'tenant', None)
@@ -624,3 +628,129 @@ class ConstructoraSettingsSerializer(serializers.ModelSerializer):
             if phone not in result:
                 result.append(phone)
         return result
+
+
+# ---------------------------------------------------------------------------
+# Prospectos
+# ---------------------------------------------------------------------------
+
+LEAD_MESSAGE_MAX = 1000
+_LEAD_PHONE = re.compile(r'^[0-9+()\- ]+$')
+PHONE_OR_EMAIL = 'Indique un teléfono o un correo.'
+
+
+def validate_lead_phone(value):
+    """Sólo dígitos, `+`, espacios, guiones y paréntesis, con al menos 7 dígitos (vacío vale)."""
+    value = (value or '').strip()
+    if value and (not _LEAD_PHONE.match(value) or sum(ch.isdigit() for ch in value) < 7):
+        raise serializers.ValidationError(
+            'Teléfono inválido: use dígitos, +, espacios, guiones o paréntesis (al menos 7 dígitos).'
+        )
+    return value
+
+
+class PublicInquirySerializer(serializers.Serializer):
+    """Solicitud que envía la web de la constructora (campos uno por uno)."""
+
+    name = serializers.CharField(max_length=150)
+    phone = serializers.CharField(max_length=30, required=False, allow_blank=True, default='')
+    email = serializers.EmailField(max_length=254, required=False, allow_blank=True, default='')
+    unit = serializers.UUIDField(required=False, allow_null=True, default=None)
+    message = serializers.CharField(
+        max_length=LEAD_MESSAGE_MAX, required=False, allow_blank=True, default='',
+        trim_whitespace=True,
+    )
+
+    def validate_phone(self, value):
+        return validate_lead_phone(value)
+
+    def validate_email(self, value):
+        return (value or '').strip()
+
+    def validate(self, attrs):
+        if not attrs['phone'] and not attrs['email']:
+            raise serializers.ValidationError({'detail': PHONE_OR_EMAIL})
+        unit_id = attrs.pop('unit')
+        attrs['unit'] = None
+        if unit_id is not None:
+            unit = (
+                Unit.objects.select_related('building')
+                .filter(pk=unit_id, building__project=self.context['project']).first()
+            )
+            if unit is None:
+                raise serializers.ValidationError({'unit': 'La unidad no es de este proyecto.'})
+            attrs['unit'] = unit
+        return attrs
+
+
+class LeadSerializer(serializers.ModelSerializer):
+    """Prospecto en la app interna. `status=convertido` sólo lo pone la venta."""
+
+    project_name = serializers.CharField(source='project.name', read_only=True)
+    unit_label = serializers.SerializerMethodField()
+    assigned_to_name = serializers.SerializerMethodField()
+    sale_number = serializers.CharField(source='sale.number', read_only=True, default=None)
+    status = serializers.ChoiceField(
+        choices=[Lead.Status.NUEVO, Lead.Status.CONTACTADO, Lead.Status.DESCARTADO], required=False,
+        error_messages={'invalid_choice': 'Estado inválido: «convertido» sólo lo pone la venta.'},
+    )
+    source = serializers.ChoiceField(
+        choices=[Lead.Source.OFICINA, Lead.Source.WHATSAPP, Lead.Source.OTRO], required=False,
+        error_messages={'invalid_choice': 'Origen inválido.'},
+    )
+    message = serializers.CharField(max_length=LEAD_MESSAGE_MAX, required=False, allow_blank=True)
+
+    class Meta:
+        model = Lead
+        fields = [
+            'id', 'project', 'project_name', 'unit', 'unit_label', 'name', 'phone', 'email', 'message',
+            'source', 'origin', 'status', 'assigned_to', 'assigned_to_name', 'sale', 'sale_number',
+            'contacted_at', 'discard_reason', 'created_at', 'updated_at',
+        ]
+        read_only_fields = ['id', 'origin', 'sale', 'contacted_at', 'created_at', 'updated_at']
+
+    def get_unit_label(self, obj):
+        from .leads import unit_label
+
+        return unit_label(obj.unit) if obj.unit_id else None
+
+    def get_assigned_to_name(self, obj):
+        return obj.assigned_to.get_full_name() if obj.assigned_to_id else None
+
+    def validate_name(self, value):
+        value = value.strip()
+        if not value:
+            raise serializers.ValidationError('Indique el nombre.')
+        return value
+
+    def validate_phone(self, value):
+        return validate_lead_phone(value)
+
+    def validate_assigned_to(self, value):
+        tenant = getattr(self.context.get('request'), 'tenant', None)
+        if value is not None and (not value.is_active or tenant is None or value.tenant_id != tenant.pk):
+            raise serializers.ValidationError('El usuario no es un usuario activo de la financiera.')
+        return value
+
+    def validate(self, attrs):
+        instance = self.instance
+        if instance is not None and instance.status == Lead.Status.CONVERTIDO:
+            raise serializers.ValidationError({'detail': 'Un prospecto convertido no se edita.'})
+        _proyecto_inmutable(self, attrs)
+
+        def final(campo):
+            if campo in attrs:
+                return attrs[campo]
+            return getattr(instance, campo) if instance is not None else ''
+
+        project = attrs.get('project') or getattr(instance, 'project', None)
+        unit = attrs.get('unit')
+        if unit is not None and project is not None and unit.building.project_id != project.pk:
+            raise serializers.ValidationError({'unit': 'La unidad no es de este proyecto.'})
+        if not final('phone') and not final('email'):
+            raise serializers.ValidationError({'detail': PHONE_OR_EMAIL})
+        if attrs.get('status') == Lead.Status.DESCARTADO and not (final('discard_reason') or '').strip():
+            raise serializers.ValidationError({'discard_reason': 'Indique el motivo del descarte.'})
+        if 'discard_reason' in attrs:
+            attrs['discard_reason'] = attrs['discard_reason'].strip()
+        return attrs

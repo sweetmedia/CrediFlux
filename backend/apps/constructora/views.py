@@ -22,6 +22,7 @@ from apps.users.totp_authorization import authorize_with_totp
 from .models import (
     Building,
     ExchangeRate,
+    Lead,
     PaymentAllocation,
     PlanItem,
     Project,
@@ -41,6 +42,7 @@ from .serializers import (
     ConstructoraSettingsSerializer,
     ExchangeRateSerializer,
     BuildingSerializer,
+    LeadSerializer,
     PlanParamsSerializer,
     PlanPreviewLineSerializer,
     PlanRevisionSerializer,
@@ -66,6 +68,8 @@ PAYMENTS_CREATE = 'constructora.payments.create'
 PAYMENTS_CONFIRM_DEPOSIT = 'constructora.payments.confirm_deposit'
 PAYMENTS_VOID = 'constructora.payments.void'
 SETTINGS = 'constructora.settings'
+LEADS_VIEW = 'constructora.leads.view'
+LEADS_MANAGE = 'constructora.leads.manage'
 
 VIEW = 'constructora.projects.view'
 MANAGE = 'constructora.projects.manage'
@@ -306,6 +310,7 @@ class SaleViewSet(
                 lines=data['plan_lines'],
                 reservation_date=data['reservation_date'],
                 user=request.user,
+                lead=data.get('lead'),
             )
         except SaleError as exc:
             raise _sale_error(exc) from exc
@@ -639,3 +644,62 @@ class RotatePublicKeyView(APIView):
 
     def post(self, request):
         return Response({'public_key': rotate_public_key(request.user)})
+
+
+class LeadViewSet(
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.CreateModelMixin,
+    mixins.UpdateModelMixin,
+    viewsets.GenericViewSet,
+):
+    """Prospectos: listar, ver, crear a mano (sin aviso) y editar (PATCH). Sin PUT ni DELETE.
+
+    `convertido` sólo lo pone la venta (`POST sales/` con `lead`); cada cambio de estado se audita.
+    """
+
+    permission_classes = PERMISSION_CLASSES
+    permission_codes = {
+        'list': LEADS_VIEW,
+        'retrieve': LEADS_VIEW,
+        'create': LEADS_MANAGE,
+        'partial_update': LEADS_MANAGE,
+    }
+    http_method_names = ['get', 'post', 'patch', 'head', 'options']
+    queryset = Lead.objects.select_related('project', 'unit__building', 'assigned_to', 'sale')
+    serializer_class = LeadSerializer
+    filterset_fields = ['status', 'project', 'assigned_to']
+    search_fields = ['name', 'phone', 'email']
+
+    def perform_create(self, serializer):
+        with transaction.atomic():
+            lead = serializer.save(
+                source=serializer.validated_data.get('source', Lead.Source.OFICINA),
+                created_by=self.request.user, updated_by=self.request.user,
+            )
+            AuditLog.log(
+                tenant=_tenant(), user=self.request.user, action='create', model_name='Lead',
+                object_id=lead.pk, object_repr=str(lead),
+                changes={'status': {'old': None, 'new': lead.status}},
+                extra_data={'source': lead.source, 'project': str(lead.project_id)},
+            )
+
+    def perform_update(self, serializer):
+        with transaction.atomic():
+            locked = Lead.objects.select_for_update().get(pk=serializer.instance.pk)
+            if locked.status == Lead.Status.CONVERTIDO:
+                # Se convirtió entre la validación y el candado.
+                raise ValidationError({'detail': 'Un prospecto convertido no se edita.'})
+            old_status = locked.status
+            new_status = serializer.validated_data.get('status', old_status)
+            extra = {}
+            if new_status == Lead.Status.CONTACTADO and old_status != new_status:
+                extra['contacted_at'] = timezone.now()
+            lead = serializer.save(updated_by=self.request.user, **extra)
+            if old_status != lead.status:
+                AuditLog.log(
+                    tenant=_tenant(), user=self.request.user, action='update', model_name='Lead',
+                    object_id=lead.pk, object_repr=str(lead),
+                    changes={'status': {'old': old_status, 'new': lead.status}},
+                    extra_data={'discard_reason': lead.discard_reason} if lead.status == Lead.Status.DESCARTADO else {},
+                )
