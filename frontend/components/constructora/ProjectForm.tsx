@@ -1,6 +1,7 @@
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { FieldRow, fieldErrorsFrom } from '@/components/constructora/FieldRow';
 import Image from '@/components/ui/image';
 import Link from '@/lib/navigation/link';
 import { useConstructoraMutation, useProjectsSummary } from '@/hooks/useConstructora';
@@ -61,35 +62,6 @@ function initial(p?: Project): Values {
   };
 }
 
-function fieldErrors(err: unknown): Partial<Record<FieldName, string>> {
-  const data = (err as { response?: { status?: number; data?: unknown } } | null)?.response;
-  if (data?.status !== 400 || !data.data || typeof data.data !== 'object' || Array.isArray(data.data)) return {};
-  const out: Partial<Record<FieldName, string>> = {};
-  for (const name of FIELDS) {
-    const raw = (data.data as Record<string, unknown>)[name];
-    const text = Array.isArray(raw) ? raw[0] : raw;
-    if (typeof text === 'string' && text) out[name] = text;
-  }
-  return out;
-}
-
-function FieldRow({ id, label, error, hint, className, children }: {
-  id: string; label: string; error?: string; hint?: string; className?: string;
-  children: (props: { id: string; 'aria-invalid'?: boolean; 'aria-describedby'?: string }) => ReactNode;
-}) {
-  const errorId = `${id}-error`;
-  const hintId = `${id}-hint`;
-  const describedBy = [hint && hintId, error && errorId].filter(Boolean).join(' ') || undefined;
-  return (
-    <div className={`cf-field ${className ?? ''}`}>
-      <label className="cf-label" htmlFor={id}>{label}</label>
-      {children({ id, 'aria-invalid': error ? true : undefined, 'aria-describedby': describedBy })}
-      {hint && <div className="cf-hint" id={hintId}>{hint}</div>}
-      {error && <p className="cf-error" id={errorId} role="alert">{error}</p>}
-    </div>
-  );
-}
-
 export function ProjectForm({ project, onSaved }: ProjectFormProps) {
   const [values, setValues] = useState<Values>(() => initial(project));
   const [photo, setPhoto] = useState<File | null>(null);
@@ -132,7 +104,7 @@ export function ProjectForm({ project, onSaved }: ProjectFormProps) {
     save.mutate(body, {
       onSuccess: (saved) => onSaved(saved),
       onError: (err) => {
-        const byField = fieldErrors(err);
+        const byField = fieldErrorsFrom(err, FIELDS);
         setErrors(byField);
         if (Object.keys(byField).length === 0) setGeneral(constructoraError(err, 'No se pudo guardar el proyecto.'));
       },
