@@ -4,6 +4,7 @@ import { StatusBadge } from '@/components/constructora/StatusBadge';
 import { DataTable } from '@/components/ui/data-table';
 import Link from '@/lib/navigation/link';
 import { formatArrival, timeAgo } from '@/lib/constructora/dates';
+import { isStale, whatsappNumber } from '@/lib/constructora/leads';
 import { LEAD_SOURCE_LABELS, labelOf } from '@/lib/constructora/labels';
 import type { Lead } from '@/types/constructora';
 
@@ -11,15 +12,11 @@ export interface LeadActions {
   onContact: (lead: Lead) => void;
   onAssign: (lead: Lead) => void;
   onDiscard: (lead: Lead) => void;
-  contactPending: boolean;
 }
 
-const DAY_MS = 24 * 3600 * 1000;
-
-/** Sólo dígitos: lo único que llega a `wa.me`; el resto del teléfono (o texto raro) no se usa. */
 const whatsappUrl = (phone: string) => {
-  const digits = phone.replace(/\D/g, '');
-  return digits ? `https://wa.me/${digits}` : null;
+  const number = whatsappNumber(phone);
+  return number ? `https://wa.me/${number}` : null;
 };
 
 interface LeadsTableProps {
@@ -28,14 +25,16 @@ interface LeadsTableProps {
   canManage: boolean;
   canCreateSale: boolean;
   canViewSale: boolean;
+  /** Estable entre renderizados (el memo de columnas depende de él). */
   actions: LeadActions;
+  contactPending: boolean;
 }
 
 /**
  * Tabla de prospectos. Nombre, mensaje y origen vienen de un formulario público: se pintan sólo como
  * texto de React y ningún dato del prospecto es un enlace (el de WhatsApp se arma con los dígitos).
  */
-export function LeadsTable({ leads, now, canManage, canCreateSale, canViewSale, actions }: LeadsTableProps) {
+export function LeadsTable({ leads, now, canManage, canCreateSale, canViewSale, actions, contactPending }: LeadsTableProps) {
   const columns = useMemo<ColumnDef<Lead, any>[]>(
     () => [
       {
@@ -93,7 +92,7 @@ export function LeadsTable({ leads, now, canManage, canCreateSale, canViewSale, 
         header: 'Estado',
         accessorFn: (l) => l.status,
         cell: ({ row: { original: l } }) =>
-          l.status === 'nuevo' && now - Date.parse(l.created_at) > DAY_MS ? (
+          isStale(l, now) ? (
             <span className="cf-badge cf-badge--vencido">Sin contactar</span>
           ) : (
             <div>
@@ -121,7 +120,7 @@ export function LeadsTable({ leads, now, canManage, canCreateSale, canViewSale, 
             <div className="flex flex-wrap justify-end gap-1 whitespace-nowrap">
               {wa && <a href={wa} target="_blank" rel="noopener noreferrer" className="cf-btn cf-btn--ghost cf-btn--sm">WhatsApp</a>}
               {canManage && l.status === 'nuevo' && (
-                <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" disabled={actions.contactPending} onClick={() => actions.onContact(l)}>Marcar contactado</button>
+                <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" disabled={contactPending} onClick={() => actions.onContact(l)}>Marcar contactado</button>
               )}
               {canManage && open && (
                 <>
@@ -141,7 +140,7 @@ export function LeadsTable({ leads, now, canManage, canCreateSale, canViewSale, 
         meta: { sortable: false },
       },
     ],
-    [now, canManage, canCreateSale, canViewSale, actions],
+    [now, canManage, canCreateSale, canViewSale, actions, contactPending],
   );
 
   return (

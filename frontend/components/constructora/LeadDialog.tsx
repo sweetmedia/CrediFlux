@@ -7,8 +7,7 @@ import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { FieldRow, fieldErrorsFrom } from '@/components/constructora/FieldRow';
 import { useConstructoraMutation, useProjects } from '@/hooks/useConstructora';
-import { authAPI } from '@/lib/api/auth';
-import { constructoraAPI } from '@/lib/api/constructora';
+import { constructoraAPI, type TeamMemberRow } from '@/lib/api/constructora';
 import { constructoraError } from '@/lib/constructora/errors';
 import { LEAD_SOURCE_LABELS } from '@/lib/constructora/labels';
 import type { Lead, LeadSource } from '@/types/constructora';
@@ -18,11 +17,11 @@ const MANUAL_SOURCES: LeadSource[] = ['oficina', 'whatsapp', 'otro'];
 const FIELDS = ['project', 'name', 'phone', 'email', 'message', 'source', 'status', 'detail'] as const;
 type Field = (typeof FIELDS)[number];
 
-function Footer({ onClose, pending, label }: { onClose: () => void; pending: boolean; label: string }) {
+function Footer({ onClose, pending, label, disabled }: { onClose: () => void; pending: boolean; label: string; disabled?: boolean }) {
   return (
     <div className="flex justify-end gap-3 pt-2">
       <button type="button" className="cf-btn cf-btn--secondary" onClick={onClose} disabled={pending}>Cancelar</button>
-      <button type="submit" className="cf-btn cf-btn--primary" disabled={pending}>
+      <button type="submit" className="cf-btn cf-btn--primary" disabled={pending || disabled}>
         {pending && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
         {label}
       </button>
@@ -121,32 +120,41 @@ export function LeadDialog({ onClose }: { onClose: () => void }) {
   );
 }
 
-interface Member { id: number; full_name?: string; first_name?: string; last_name?: string; email?: string; is_active?: boolean }
-
-/** El endpoint de equipo responde paginado, aunque su tipo diga lista: se aceptan las dos formas. */
-function useActiveMembers() {
-  return useQuery({
-    queryKey: ['team'],
-    queryFn: () => authAPI.getTeamMembers() as Promise<unknown>,
-    staleTime: 2 * 60 * 1000,
-    select: (data): Member[] => {
-      const rows = (Array.isArray(data) ? data : (data as { results?: Member[] } | null)?.results ?? []) as Member[];
-      return rows.filter((m) => m.is_active !== false);
-    },
-  });
-}
+type Member = TeamMemberRow;
 
 const memberName = (m: Member) => m.full_name || [m.first_name, m.last_name].filter(Boolean).join(' ') || m.email || `Usuario ${m.id}`;
 
-/** «Asignar»: quién atiende al prospecto (o nadie). */
+/** Equipo completo (todas las páginas) y sólo usuarios activos. */
+function useActiveMembers() {
+  return useQuery({
+    queryKey: ['team', 'all'],
+    queryFn: () => constructoraAPI.listTeam(),
+    staleTime: 2 * 60 * 1000,
+    retry: false,
+    select: (rows): Member[] => rows.filter((m) => m.is_active !== false),
+  });
+}
+
+const status403 = (err: unknown) => (err as { response?: { status?: number } } | null)?.response?.status === 403;
+
+/** «Asignar»: quién atiende al prospecto (o nadie, sólo si se elige «Sin asignar»). */
 export function AssignLeadDialog({ lead, onClose }: { lead: Lead; onClose: () => void }) {
   const members = useActiveMembers();
   const [value, setValue] = useState(lead.assigned_to ? String(lead.assigned_to) : '');
   const [error, setError] = useState<string | null>(null);
   const save = useConstructoraMutation((assigned_to: number | null) => constructoraAPI.updateLead(lead.id, { assigned_to }));
 
+  const list = members.data ?? [];
+  // Quien atiende hoy siempre es una opción, aunque no venga en la lista (usuario dado de baja o error de lectura).
+  const current: Member | null =
+    lead.assigned_to && !list.some((m) => m.id === lead.assigned_to)
+      ? { id: lead.assigned_to, full_name: lead.assigned_to_name ?? undefined }
+      : null;
+  const ready = members.isSuccess;
+
   function submit(e: FormEvent) {
     e.preventDefault();
+    if (!ready) return;
     setError(null);
     save.mutate(value ? Number(value) : null, {
       onSuccess: () => { toast.success('Prospecto asignado'); onClose(); },
@@ -162,16 +170,26 @@ export function AssignLeadDialog({ lead, onClose }: { lead: Lead; onClose: () =>
           <DialogDescription>Quién atiende a {lead.name}.</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} noValidate className="space-y-5">
+          {members.isError && (
+            <Alert variant="destructive" role="alert">
+              <AlertDescription>
+                {status403(members.error)
+                  ? 'No tienes permiso para ver al equipo, así que no se puede elegir a quién asignar. Pídele a un administrador el permiso «ver equipo».'
+                  : 'No se pudo cargar la lista del equipo. Cierra e inténtalo de nuevo.'}
+              </AlertDescription>
+            </Alert>
+          )}
           {error && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
           <FieldRow id="lead-assignee" label="Atiende">
             {(p) => (
-              <select {...p} className="cf-select-line" value={value} onChange={(e) => setValue(e.target.value)}>
+              <select {...p} className="cf-select-line" disabled={!ready} value={value} onChange={(e) => setValue(e.target.value)}>
                 <option value="">Sin asignar</option>
-                {(members.data ?? []).map((m) => <option key={m.id} value={m.id}>{memberName(m)}</option>)}
+                {current && <option value={current.id}>{memberName(current)}</option>}
+                {list.map((m) => <option key={m.id} value={m.id}>{memberName(m)}</option>)}
               </select>
             )}
           </FieldRow>
-          <Footer onClose={onClose} pending={save.isPending} label={save.isPending ? 'Guardando…' : 'Asignar'} />
+          <Footer onClose={onClose} pending={save.isPending} disabled={!ready} label={save.isPending ? 'Guardando…' : members.isPending ? 'Cargando equipo…' : 'Asignar'} />
         </form>
       </DialogContent>
     </Dialog>

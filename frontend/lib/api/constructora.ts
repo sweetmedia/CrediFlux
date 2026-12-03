@@ -26,7 +26,29 @@ type Params = Record<string, string | number | boolean | undefined>;
 const list = <T>(path: string, params?: object) =>
   apiClient.get<PaginatedResponse<T>>(`${BASE}/${path}/`, { params: params as Params | undefined });
 
+/** Una fila del equipo (`/api/users/team/`); sólo lo que usa «Asignar». */
+export interface TeamMemberRow { id: number; full_name?: string; first_name?: string; last_name?: string; email?: string; is_active?: boolean }
+
+const TEAM_MAX_PAGES = 50;
+
 export const constructoraAPI = {
+  /**
+   * Todo el equipo: ese endpoint pagina de 20 en 20 y no admite `page_size`, así que se sigue `next`
+   * hasta el final. Un 403 (falta `team.view`) no manda a «acceso denegado»: «Asignar» lo explica.
+   */
+  async listTeam(): Promise<TeamMemberRow[]> {
+    const out: TeamMemberRow[] = [];
+    for (let page = 1; page <= TEAM_MAX_PAGES; page += 1) {
+      const res = await apiClient.get<PaginatedResponse<TeamMemberRow> | TeamMemberRow[]>('/api/users/team/', {
+        params: { page }, skipForbiddenRedirect: true,
+      });
+      if (Array.isArray(res)) return res;
+      out.push(...res.results);
+      if (!res.next) break;
+    }
+    return out;
+  },
+
   // Proyectos
   listProjects: (params?: { status?: string; page?: number; page_size?: number }) => list<Project>('projects', params),
   projectsSummary: () => apiClient.get<ProjectSummary[]>(`${BASE}/projects/summary/`),

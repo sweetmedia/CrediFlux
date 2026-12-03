@@ -7,13 +7,11 @@ import type { Lead, Project } from '@/types/constructora';
 const auth = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock('@/lib/contexts/AuthContext', () => ({ useAuth: () => auth.current }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock('@/lib/api/auth', () => ({ authAPI: { getTeamMembers: vi.fn() } }));
 vi.mock('@/lib/api/constructora', () => ({
-  constructoraAPI: { listLeads: vi.fn(), listProjects: vi.fn(), createLead: vi.fn(), updateLead: vi.fn() },
+  constructoraAPI: { listLeads: vi.fn(), listProjects: vi.fn(), createLead: vi.fn(), updateLead: vi.fn(), listTeam: vi.fn() },
 }));
 
 import LeadsPage from '@/app/constructora/leads/page';
-import { authAPI } from '@/lib/api/auth';
 import { constructoraAPI } from '@/lib/api/constructora';
 import { timeAgo } from '@/lib/constructora/dates';
 
@@ -36,7 +34,11 @@ function lead(over: Partial<Lead> = {}): Lead {
 const project: Project = { id: 'p1', name: 'Residencial Gabriel III', code: 'GAB' } as Project;
 
 function mockLeads(results: Lead[], count = results.length) {
-  vi.mocked(constructoraAPI.listLeads).mockResolvedValue({ count, next: null, previous: null, results } as never);
+  // Como el servidor: con `status` devuelve sólo esos; sin él, `count` es el total (puede ser mayor que lo recibido).
+  vi.mocked(constructoraAPI.listLeads).mockImplementation((async (params?: { status?: string }) => {
+    const rows = params?.status ? results.filter((l) => l.status === params.status) : results;
+    return { count: params?.status ? rows.length : count, next: null, previous: null, results: rows };
+  }) as never);
 }
 
 const show = () => renderWithQuery(<MemoryRouter><LeadsPage /></MemoryRouter>);
@@ -46,9 +48,9 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'], now: NOW });
   auth.current = authValue({ permissions: MANAGE });
   vi.mocked(constructoraAPI.listProjects).mockResolvedValue({ count: 1, next: null, previous: null, results: [project] } as never);
-  vi.mocked(authAPI.getTeamMembers).mockResolvedValue({
-    results: [{ id: 7, full_name: 'Carlos Tejada', is_active: true }, { id: 8, full_name: 'Baja Inactiva', is_active: false }],
-  } as never);
+  vi.mocked(constructoraAPI.listTeam).mockResolvedValue([
+    { id: 7, full_name: 'Carlos Tejada', is_active: true }, { id: 8, full_name: 'Baja Inactiva', is_active: false },
+  ] as never);
   vi.mocked(constructoraAPI.updateLead).mockResolvedValue({} as never);
 });
 
@@ -80,19 +82,48 @@ describe('Prospectos', () => {
     expect(within(kpi('Sin contactar')).getByText('1')).toBeInTheDocument();
     expect(within(kpi('Contactados')).getByText('1')).toBeInTheDocument();
     expect(within(kpi('Convertidos este mes')).getByText('1')).toBeInTheDocument();
-    expect(screen.getAllByText('hace 2 días')).toHaveLength(1 + 1); // 50 h y 70 h
+    expect(screen.getAllByText('hace 2 días')).toHaveLength(2); // 50 h y 70 h
     expect(screen.getByText('Sin contactar', { selector: '.cf-badge' })).toBeInTheDocument();
   });
 
-  it('las pestañas filtran por estado y el filtro de proyecto va al servidor', async () => {
-    mockLeads([lead(), lead({ id: 'x', name: 'Luis Mota', status: 'descartado', discard_reason: 'ya vendida' })]);
+  it('cada pestaña pide su estado al servidor; «Abiertos» junta nuevo y contactado', async () => {
+    mockLeads([
+      lead(), lead({ id: 'c', name: 'Francisco', status: 'contactado' }),
+      lead({ id: 'x', name: 'Luis Mota', status: 'descartado', discard_reason: 'ya vendida' }),
+    ]);
     show();
     await screen.findByText('Luis Mota');
+    const sent = () => vi.mocked(constructoraAPI.listLeads).mock.calls.map(([p]) => (p as { status?: string }).status);
+    expect(sent()).toEqual([undefined]);
+
     fireEvent.click(screen.getByRole('tab', { name: /Descartados/ }));
-    expect(screen.getByText('Luis Mota')).toBeInTheDocument();
+    expect(await screen.findByText('Luis Mota')).toBeInTheDocument();
     expect(screen.queryByText('Miguel Ángel Rosario')).not.toBeInTheDocument();
+    expect(sent()).toContain('descartado');
+
+    fireEvent.click(screen.getByRole('tab', { name: /Abiertos/ }));
+    expect(await screen.findByText('Francisco')).toBeInTheDocument();
+    expect(screen.getByText('Miguel Ángel Rosario')).toBeInTheDocument();
+    expect(screen.queryByText('Luis Mota')).not.toBeInTheDocument();
+    expect(sent()).toEqual(expect.arrayContaining(['nuevo', 'contactado']));
+  });
+
+  it('el filtro de proyecto va al servidor', async () => {
+    mockLeads([lead()]);
+    show();
+    await screen.findByText('Miguel Ángel Rosario');
     fireEvent.click(await screen.findByRole('button', { name: 'Residencial Gabriel III' }));
     await waitFor(() => expect(constructoraAPI.listLeads).toHaveBeenLastCalledWith(expect.objectContaining({ project: 'p1', page_size: 500 })));
+  });
+
+  it('con la lista truncada, KPI y contadores llevan «+» y se explica', async () => {
+    mockLeads([lead()], 731);
+    show();
+    await screen.findByText('Miguel Ángel Rosario');
+    const kpi = screen.getByText('Nuevos', { selector: '.cf-kpi__label' }).closest('.cf-kpi') as HTMLElement;
+    expect(within(kpi).getByText('1+')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /Todos/ })).toHaveTextContent('1+');
+    expect(screen.getByText(/el «\+» marca que hay más/)).toBeInTheDocument();
   });
 
   it('avisa cuando hay más prospectos de los recibidos', async () => {
@@ -128,6 +159,12 @@ describe('Prospectos', () => {
     mockLeads([lead({ id: 'abc-1' })]);
     show();
     expect(await screen.findByRole('link', { name: 'Iniciar venta' })).toHaveAttribute('href', '/constructora/sales/new?lead=abc-1');
+  });
+
+  it('un número local de diez dígitos lleva el 1 de país en WhatsApp', async () => {
+    mockLeads([lead({ phone: '829-555-0142' })]);
+    show();
+    expect(await screen.findByRole('link', { name: 'WhatsApp' })).toHaveAttribute('href', 'https://wa.me/18295550142');
   });
 
   it('el enlace de WhatsApp usa sólo dígitos', async () => {
@@ -177,6 +214,53 @@ describe('Prospectos', () => {
     fireEvent.change(within(dialog).getByLabelText('Atiende'), { target: { value: '7' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Asignar' }));
     await waitFor(() => expect(constructoraAPI.updateLead).toHaveBeenCalledWith('l1', { assigned_to: 7 }));
+  });
+
+  it('«Asignar» conserva a quien atiende aunque no esté en la lista y no lo desasigna por accidente', async () => {
+    mockLeads([lead({ assigned_to: 99, assigned_to_name: 'Marleny Cruz' })]);
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Asignar' }));
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByRole('option', { name: 'Carlos Tejada' });
+    expect(within(dialog).getByRole('option', { name: 'Marleny Cruz' })).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Atiende')).toHaveValue('99');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Asignar' }));
+    await waitFor(() => expect(constructoraAPI.updateLead).toHaveBeenCalledWith('l1', { assigned_to: 99 }));
+    expect(constructoraAPI.updateLead).not.toHaveBeenCalledWith('l1', { assigned_to: null });
+  });
+
+  it('«Sin asignar» explícito sí manda null', async () => {
+    mockLeads([lead({ assigned_to: 7, assigned_to_name: 'Carlos Tejada' })]);
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Asignar' }));
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByRole('option', { name: 'Carlos Tejada' });
+    fireEvent.change(within(dialog).getByLabelText('Atiende'), { target: { value: '' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Asignar' }));
+    await waitFor(() => expect(constructoraAPI.updateLead).toHaveBeenCalledWith('l1', { assigned_to: null }));
+  });
+
+  it('«Asignar» queda deshabilitado mientras carga el equipo', async () => {
+    mockLeads([lead()]);
+    vi.mocked(constructoraAPI.listTeam).mockReturnValue(new Promise(() => {}) as never);
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Asignar' }));
+    const dialog = await screen.findByRole('dialog');
+    const submit = within(dialog).getByRole('button', { name: 'Cargando equipo…' });
+    expect(submit).toBeDisabled();
+    fireEvent.submit(within(dialog).getByLabelText('Atiende').closest('form')!);
+    expect(constructoraAPI.updateLead).not.toHaveBeenCalled();
+  });
+
+  it('si el equipo no carga muestra el error (con el permiso si es 403) y no deja asignar', async () => {
+    mockLeads([lead({ assigned_to: 7, assigned_to_name: 'Carlos Tejada' })]);
+    vi.mocked(constructoraAPI.listTeam).mockRejectedValue({ response: { status: 403, data: {} } });
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Asignar' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText(/No tienes permiso para ver al equipo/)).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: 'Asignar' })).toBeDisabled();
+    expect(constructoraAPI.updateLead).not.toHaveBeenCalled();
   });
 
   it('el 400 «Indique un teléfono o un correo.» se ve en el formulario de alta', async () => {

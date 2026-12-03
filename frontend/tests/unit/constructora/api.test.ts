@@ -32,6 +32,16 @@ describe('constructoraAPI', () => {
     patch.mockReset().mockResolvedValue({});
   });
 
+  it('listTeam sigue `next` hasta el final y no salta a /access-denied en un 403', async () => {
+    get
+      .mockResolvedValueOnce({ count: 3, next: 'http://x/api/users/team/?page=2', previous: null, results: [{ id: 1 }, { id: 2 }] })
+      .mockResolvedValueOnce({ count: 3, next: null, previous: null, results: [{ id: 3 }] });
+    const rows = await constructoraAPI.listTeam();
+    expect(rows.map((r) => r.id)).toEqual([1, 2, 3]);
+    expect(get).toHaveBeenNthCalledWith(1, '/api/users/team/', expect.objectContaining({ params: { page: 1 }, skipForbiddenRedirect: true }));
+    expect(get).toHaveBeenNthCalledWith(2, '/api/users/team/', expect.objectContaining({ params: { page: 2 }, skipForbiddenRedirect: true }));
+  });
+
   it('registerPayment hace POST a payments/ y no salta a /access-denied en un 403', async () => {
     const body = { amount: '100.00', currency: 'DOP', method: 'cash', destination: 'caja' } as const;
     await constructoraAPI.registerPayment('s1', body);
