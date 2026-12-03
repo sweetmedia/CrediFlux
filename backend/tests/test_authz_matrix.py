@@ -196,6 +196,12 @@ def _proyecto(ctx):
     return ProjectFactory()
 
 
+def _edificio(ctx):
+    from tests.factories import BuildingFactory
+
+    return BuildingFactory()
+
+
 def _venta_activa(ctx):
     """Venta del caso canónico (la de `apps/constructora/tests/test_payments.py`), vendida por `otro`."""
     from apps.constructora.tests.test_payments import _nueva_venta
@@ -229,6 +235,7 @@ OBJETOS = {
     'registro_auditoria': _registro_auditoria,
     'politica_permisiva': _politica_permisiva,
     'proyecto': _proyecto,
+    'edificio': _edificio,
     'venta_activa': _venta_activa,
     'pago_venta': _pago_venta,
 }

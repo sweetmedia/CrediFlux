@@ -6,7 +6,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import Count, DecimalField, F, Prefetch, Q, Sum, Value
+from django.db.models import Count, DecimalField, F, Min, Prefetch, Q, Sum, Value
 from django.utils.dateparse import parse_date
 from django.db.models.functions import Coalesce
 from django.http import HttpResponse
@@ -42,6 +42,7 @@ from .models import (
     Unit,
     UnitType,
 )
+from .inventory import BulkUnitsError, bulk_create_units
 from .notifications import (
     BALANCE_CLOSED,
     BALANCE_COOLDOWN,
@@ -54,12 +55,23 @@ from .payments import confirm_deposit as confirm_payment_deposit
 from .plan import PlanLine
 from .rates import PAIR, rate_for
 from .replan import ReplanError, ReplanWarnings, Tramo, apply_replan, preview_replan
-from .sales import SaleError, _tenant, cancel_sale, create_sale, initial_for, mark_delivered
+from .sales import (
+    ARREARS_STATUSES,
+    ONGOING_STATUSES,
+    SOLD_STATUSES,
+    SaleError,
+    _tenant,
+    cancel_sale,
+    create_sale,
+    initial_for,
+    mark_delivered,
+)
 from .serializers import (
     PROJECT_SETTINGS_FIELDS,
     ConstructoraSettingsSerializer,
     ExchangeRateSerializer,
     BuildingSerializer,
+    BulkUnitsSerializer,
     CommissionAmountSerializer,
     CommissionPaySerializer,
     CommissionReasonSerializer,
@@ -129,10 +141,22 @@ def _audit_value(value):
     return str(value) if isinstance(value, Decimal) else value
 
 
+def _overdue_q(item, sale):
+    """Ítems cobrables vencidos y con pendiente de una venta `separada` o `activa`.
+
+    `item` y `sale` son los prefijos de la ruta hasta el ítem (`'items__'`) y hasta la venta (`'sale__'`).
+    """
+    return Q(**{
+        f'{sale}status__in': ARREARS_STATUSES,
+        f'{item}due_date__lt': timezone.localdate(),
+        f'{item}amount__gt': F(f'{item}paid_amount'),
+    }) & ~Q(**{f'{item}kind': PlanItem.Kind.ENTREGA})
+
+
 class ProjectViewSet(InventoryViewSet):
     queryset = Project.objects.all()
     serializer_class = ProjectSerializer
-    permission_codes = {**CRUD_CODES, 'units': VIEW}
+    permission_codes = {**CRUD_CODES, 'units': VIEW, 'summary': VIEW}
 
     def _check_settings_fields(self, request):
         """Publicación, avisos y comisión sólo los cambia quien tiene `constructora.settings`.
@@ -187,11 +211,99 @@ class ProjectViewSet(InventoryViewSet):
         )
         return Response(UnitSerializer(unidades, many=True, context={'request': request}).data)
 
+    @action(detail=False, methods=['get'], pagination_class=None)
+    def summary(self, request):
+        """Una fila por proyecto: unidades por estado y, con `sales.view`, lo vendido, lo por cobrar y el atraso.
+
+        Todo con agregados (cuatro consultas sin importar cuántos proyectos haya). Las ventas
+        canceladas y los borradores no cuentan; el atraso es de ventas `separada` o `activa`.
+        """
+        proyectos = list(Project.objects.order_by('name').values('pk', 'currency'))
+        disponible = Q(status=Unit.Status.DISPONIBLE)
+        unidades = {
+            row['building__project_id']: row
+            for row in Unit.objects.order_by().values('building__project_id').annotate(
+                total=Count('pk'),
+                disponible=Count('pk', filter=disponible),
+                bloqueada=Count('pk', filter=Q(status=Unit.Status.BLOQUEADA)),
+                vendida=Count('pk', filter=Q(status=Unit.Status.VENDIDA)),
+                min_price=Min('list_price', filter=disponible),
+            )
+        }
+        con_ventas = has_perm(request.user, SALES_VIEW)
+        ventas = items = {}
+        if con_ventas:
+            ventas = {
+                row['unit__building__project_id']: row
+                for row in Sale.objects.filter(status__in=SOLD_STATUSES).order_by()
+                .values('unit__building__project_id').annotate(
+                    sold=Sum('agreed_price'), active=Count('pk', filter=Q(status__in=ONGOING_STATUSES)),
+                )
+            }
+            vencido = _overdue_q('', 'sale__')
+            items = {
+                row['sale__unit__building__project_id']: row
+                for row in PlanItem.objects.filter(sale__status__in=SOLD_STATUSES)
+                .exclude(kind=PlanItem.Kind.ENTREGA).order_by().values('sale__unit__building__project_id')
+                .annotate(
+                    total=Sum('amount'), paid=Sum('paid_amount'),
+                    late_total=Sum('amount', filter=vencido), late_paid=Sum('paid_amount', filter=vencido),
+                    late_count=Count('pk', filter=vencido),
+                )
+            }
+        zero = Decimal('0')
+        data = []
+        for project in proyectos:
+            row = unidades.get(project['pk'], {})
+            min_price = row.get('min_price')
+            fila = {
+                'project': str(project['pk']),
+                'currency': project['currency'],
+                'units': {k: row.get(k, 0) for k in ('total', 'disponible', 'bloqueada', 'vendida')},
+                'min_available_price': None if min_price is None else f'{Decimal(min_price):.2f}',
+                'sold_amount': None, 'active_sales': None, 'receivable': None,
+                'overdue_amount': None, 'overdue_count': None,
+            }
+            if con_ventas:
+                venta, item = ventas.get(project['pk'], {}), items.get(project['pk'], {})
+                fila.update(
+                    sold_amount=f"{Decimal(venta.get('sold') or zero):.2f}",
+                    active_sales=venta.get('active', 0),
+                    receivable=f"{Decimal(item.get('total') or zero) - Decimal(item.get('paid') or zero):.2f}",
+                    overdue_amount=(
+                        f"{Decimal(item.get('late_total') or zero) - Decimal(item.get('late_paid') or zero):.2f}"
+                    ),
+                    overdue_count=item.get('late_count', 0),
+                )
+            data.append(fila)
+        return Response(data)
+
 
 class BuildingViewSet(InventoryViewSet):
     queryset = Building.objects.select_related('project')
     serializer_class = BuildingSerializer
     filterset_fields = ['project']
+    permission_codes = {**CRUD_CODES, 'units_bulk': MANAGE}
+
+    @action(detail=True, methods=['post'], url_path='units/bulk')
+    def units_bulk(self, request, pk=None):
+        """Crea `piso × posiciones` unidades con el precio por piso del proyecto; salta las que ya existen."""
+        building = self.get_object()
+        if not _body_is_object(request):
+            return _not_an_object()
+        serializer = BulkUnitsSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            result = bulk_create_units(
+                building,
+                [(p['suffix'], p['unit_type']) for p in data['positions']],
+                floors=data.get('floors'),
+                user=request.user,
+            )
+        except BulkUnitsError as exc:
+            raise ValidationError({'detail': str(exc)}) from exc
+        return Response(result, status=status.HTTP_201_CREATED)
 
     def perform_destroy(self, instance):
         if instance.units.exists():
@@ -303,6 +415,8 @@ class SaleViewSet(
         'notify_buyer': SALES_CREATE,
     }
     filterset_fields = ['status', 'unit', 'unit__building__project', 'customer', 'seller']
+    search_fields = ['number', 'customer__first_name', 'customer__last_name', 'customer__customer_id']
+    ordering_fields = ['reservation_date', 'number']
 
     def get_queryset(self):
         qs = Sale.objects.select_related('customer', 'seller', 'unit__building__project')
@@ -315,6 +429,15 @@ class SaleViewSet(
                 paid_total_annotated=Coalesce(Sum('items__paid_amount', filter=cobrable), cero),
                 amount_total=Coalesce(Sum('items__amount', filter=cobrable), cero),
             ).annotate(pending_total_annotated=F('amount_total') - F('paid_total_annotated'))
+            # Atraso: misma definición que `sales.arrears_from_plan` y que el resumen de proyectos.
+            vencido = _overdue_q('items__', '')
+            pendiente = Q(status__in=ARREARS_STATUSES, items__amount__gt=F('items__paid_amount')) & cobrable
+            qs = qs.annotate(
+                overdue_gross=Coalesce(Sum('items__amount', filter=vencido), cero),
+                overdue_paid=Coalesce(Sum('items__paid_amount', filter=vencido), cero),
+                overdue_count_annotated=Count('items', filter=vencido),
+                next_due_date_annotated=Min('items__due_date', filter=pendiente),
+            ).annotate(overdue_amount_annotated=F('overdue_gross') - F('overdue_paid'))
         else:
             qs = qs.select_related('commission').prefetch_related('items', _payments_prefetch())
         return qs

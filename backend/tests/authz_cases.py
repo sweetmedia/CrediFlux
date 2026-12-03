@@ -207,6 +207,7 @@ CASES = [
     ('cstr_tipo_unidad_leer', 'GET', '/api/constructora/unit-types/', {}),
     ('cstr_unidad_leer', 'GET', '/api/constructora/units/', {}),
     ('cstr_proyecto_mapa_unidades', 'GET', '/api/constructora/projects/{proyecto}/units/', {}),
+    ('cstr_proyecto_resumen', 'GET', '/api/constructora/projects/summary/', {}),
     # Detalle por id (uuid inexistente: 404 si pasa el permiso; la lectura de un objeto real
     # comparte vista y permiso con la lista).
     ('cstr_proyecto_detalle', 'GET', f'/api/constructora/projects/{UUID_INEXISTENTE}/', {}),
@@ -217,6 +218,8 @@ CASES = [
     ('cstr_proyecto_editar', 'PATCH', f'/api/constructora/projects/{UUID_INEXISTENTE}/', {}),
     ('cstr_proyecto_borrar', 'DELETE', f'/api/constructora/projects/{UUID_INEXISTENTE}/', {}),
     ('cstr_edificio_crear', 'POST', '/api/constructora/buildings/', {}),
+    # Unidades en bloque: sin `positions` → 400 y no se crea nada.
+    ('cstr_unidades_en_bloque', 'POST', '/api/constructora/buildings/{edificio}/units/bulk/', {}),
     ('cstr_edificio_editar', 'PATCH', f'/api/constructora/buildings/{UUID_INEXISTENTE}/', {}),
     ('cstr_edificio_borrar', 'DELETE', f'/api/constructora/buildings/{UUID_INEXISTENTE}/', {}),
     ('cstr_tipo_unidad_crear', 'POST', '/api/constructora/unit-types/', {}),
@@ -452,6 +455,7 @@ EXPECTED = {
     'cstr_tipo_unidad_leer': _matrix(CSTR_VER, {200}),
     'cstr_unidad_leer': _matrix(CSTR_VER, {200}),
     'cstr_proyecto_mapa_unidades': _matrix(CSTR_VER, {200}),
+    'cstr_proyecto_resumen': _matrix(CSTR_VER, {200}),
     'cstr_proyecto_detalle': _matrix(CSTR_VER, {404}),
     'cstr_edificio_detalle': _matrix(CSTR_VER, {404}),
     'cstr_tipo_unidad_detalle': _matrix(CSTR_VER, {404}),
@@ -460,6 +464,7 @@ EXPECTED = {
     'cstr_proyecto_editar': _matrix(CSTR_GERENTE, {404}),
     'cstr_proyecto_borrar': _matrix(CSTR_GERENTE, {404}),
     'cstr_edificio_crear': _matrix(CSTR_GERENTE, {400}),
+    'cstr_unidades_en_bloque': _matrix(CSTR_GERENTE, {400}),
     'cstr_edificio_editar': _matrix(CSTR_GERENTE, {404}),
     'cstr_edificio_borrar': _matrix(CSTR_GERENTE, {404}),
     'cstr_tipo_unidad_crear': _matrix(CSTR_GERENTE, {400}),
@@ -688,6 +693,7 @@ CODE = {
     'cstr_tipo_unidad_leer': 'constructora.projects.view',
     'cstr_unidad_leer': 'constructora.projects.view',
     'cstr_proyecto_mapa_unidades': 'constructora.projects.view',
+    'cstr_proyecto_resumen': 'constructora.projects.view',
     'cstr_proyecto_detalle': 'constructora.projects.view',
     'cstr_edificio_detalle': 'constructora.projects.view',
     'cstr_tipo_unidad_detalle': 'constructora.projects.view',
@@ -696,6 +702,7 @@ CODE = {
     'cstr_proyecto_editar': 'constructora.projects.manage',
     'cstr_proyecto_borrar': 'constructora.projects.manage',
     'cstr_edificio_crear': 'constructora.projects.manage',
+    'cstr_unidades_en_bloque': 'constructora.projects.manage',
     'cstr_edificio_editar': 'constructora.projects.manage',
     'cstr_edificio_borrar': 'constructora.projects.manage',
     'cstr_tipo_unidad_crear': 'constructora.projects.manage',

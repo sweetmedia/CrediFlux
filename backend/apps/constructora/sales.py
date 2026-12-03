@@ -39,6 +39,33 @@ UNIT_STATUS_FOR_SALE = {
 _RECALCULABLE = (Sale.Status.SEPARADA, Sale.Status.ACTIVA, Sale.Status.INICIAL_SALDADO)
 _CANCELABLE = (Sale.Status.SEPARADA, Sale.Status.ACTIVA, Sale.Status.INICIAL_SALDADO)
 
+# Resumen y listas: qué ventas cuentan como vendidas, cuáles siguen en curso y en cuáles hay atraso.
+SOLD_STATUSES = (
+    Sale.Status.SEPARADA, Sale.Status.ACTIVA, Sale.Status.INICIAL_SALDADO, Sale.Status.ENTREGADA,
+)
+ONGOING_STATUSES = _RECALCULABLE
+ARREARS_STATUSES = (Sale.Status.SEPARADA, Sale.Status.ACTIVA)
+
+
+def arrears_from_plan(sale):
+    """`(monto vencido, cuotas vencidas, primera fecha pendiente)` de una venta, del plan en memoria.
+
+    Cobrable = todo menos `entrega`; vencido = `due_date` anterior a hoy y pendiente > 0, sólo en
+    ventas `separada` o `activa`. La fecha es la del primer ítem cobrable con pendiente (puede ser
+    una vencida). Usa `sale.items.all()`: con el plan precargado no hace consultas. La lista de ventas
+    trae lo mismo anotado (`SaleViewSet.get_queryset`).
+    """
+    if sale.status not in ARREARS_STATUSES:
+        return Decimal('0'), 0, None
+    today = timezone.localdate()
+    pending = [
+        item for item in sale.items.all()
+        if item.kind != PlanItem.Kind.ENTREGA and item.amount.amount > item.paid_amount.amount
+    ]
+    overdue = [item for item in pending if item.due_date < today]
+    amount = sum((item.amount.amount - item.paid_amount.amount for item in overdue), Decimal('0'))
+    return amount, len(overdue), min((item.due_date for item in pending), default=None)
+
 
 class SaleError(ValueError):
     """La operación sobre la venta no procede; el mensaje es para el usuario."""

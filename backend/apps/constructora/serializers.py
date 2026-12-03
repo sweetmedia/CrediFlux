@@ -31,7 +31,7 @@ from .models import (
     UnitType,
 )
 from .plan import PlanError, PlanLine, _add_months, build_plan, validate_delivery, validate_plan
-from .sales import MIN_DATE, MIN_DATE_MESSAGE, initial_for
+from .sales import MIN_DATE, MIN_DATE_MESSAGE, arrears_from_plan, initial_for
 from .settings_api import normalize_origins
 from .validators import validate_upload
 
@@ -210,6 +210,20 @@ class UnitTypeSerializer(SignedFilesModelSerializer):
     def validate(self, attrs):
         _proyecto_inmutable(self, attrs)
         return attrs
+
+
+class BulkUnitPositionSerializer(serializers.Serializer):
+    suffix = serializers.RegexField(
+        r'^[0-9]{2}\Z', error_messages={'invalid': 'El sufijo debe tener exactamente dos dígitos (01, 02…).'},
+    )
+    unit_type = serializers.PrimaryKeyRelatedField(queryset=UnitType.objects.all())
+
+
+class BulkUnitsSerializer(serializers.Serializer):
+    """Cuerpo de `buildings/{id}/units/bulk/`: posiciones por piso y, opcional, los pisos a crear."""
+
+    positions = BulkUnitPositionSerializer(many=True, allow_empty=False)
+    floors = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False, allow_empty=False)
 
 
 class UnitSerializer(SignedFilesModelSerializer):
@@ -425,6 +439,9 @@ class SaleSerializer(serializers.ModelSerializer):
     project_code = serializers.CharField(source='unit.building.project.code', read_only=True)
     paid_total = serializers.SerializerMethodField()
     pending_total = serializers.SerializerMethodField()
+    overdue_amount = serializers.SerializerMethodField()
+    overdue_count = serializers.SerializerMethodField()
+    next_due_date = serializers.SerializerMethodField()
 
     class Meta:
         model = Sale
@@ -432,8 +449,8 @@ class SaleSerializer(serializers.ModelSerializer):
             'id', 'number', 'customer', 'customer_name', 'unit', 'unit_number', 'building_name',
             'project', 'project_code', 'seller', 'seller_name', 'reservation_date', 'agreed_price',
             'initial_pct', 'initial_amount', 'delivery_balance', 'currency', 'status',
-            'paid_total', 'pending_total', 'cancel_reason', 'cancelled_at', 'cancelled_by',
-            'created_at', 'updated_at',
+            'paid_total', 'pending_total', 'overdue_amount', 'overdue_count', 'next_due_date',
+            'cancel_reason', 'cancelled_at', 'cancelled_by', 'created_at', 'updated_at',
         ]
         read_only_fields = fields
 
@@ -449,6 +466,22 @@ class SaleSerializer(serializers.ModelSerializer):
 
     def get_pending_total(self, obj):
         return self._total(obj, 'pending_total')
+
+    def _arrears(self, obj):
+        # El listado anota el atraso (una consulta); el detalle lo calcula del plan precargado.
+        if hasattr(obj, 'overdue_count_annotated'):
+            return obj.overdue_amount_annotated, obj.overdue_count_annotated, obj.next_due_date_annotated
+        return arrears_from_plan(obj)
+
+    def get_overdue_amount(self, obj):
+        return f'{Decimal(self._arrears(obj)[0]):.2f}'
+
+    def get_overdue_count(self, obj):
+        return self._arrears(obj)[1]
+
+    def get_next_due_date(self, obj):
+        fecha = self._arrears(obj)[2]
+        return fecha.isoformat() if fecha else None
 
 
 class PaymentAllocationSerializer(serializers.ModelSerializer):

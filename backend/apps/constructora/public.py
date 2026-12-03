@@ -6,7 +6,9 @@ puede llamar desde los orígenes que el tenant configuró (CORS, `cors_allows_pu
 devuelve compradores, ventas ni montos cobrados, ni distingue `bloqueada` de `vendida`.
 """
 import hmac
+from urllib.parse import urlparse
 
+from django.conf import settings
 from django.db import connection
 from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
@@ -120,11 +122,32 @@ class PublicInquiryTenantThrottle(_RateFromSettings):
         return self.cache_format % {'scope': self.scope, 'ident': connection.schema_name}
 
 
+def _own_origins(request, tenant) -> set:
+    """Orígenes de la propia app del tenant: cada uno de sus dominios, en `http` y `https`, y con el
+    puerto de `FRONTEND_URL` si lo trae (desarrollo: `http://tenant.localhost:3000`).
+
+    Se calcula una vez por petición (se guarda en el `HttpRequest`, como `_public_settings`).
+    """
+    django_request = getattr(request, '_request', request)
+    cached = getattr(django_request, '_constructora_own_origins', None)
+    if cached is None:
+        port = urlparse(getattr(settings, 'FRONTEND_URL', '') or '').port
+        cached = set()
+        for domain in tenant.domains.values_list('domain', flat=True):
+            for scheme in ('http', 'https'):
+                cached.add(f'{scheme}://{domain}')
+                if port:
+                    cached.add(f'{scheme}://{domain}:{port}')
+        django_request._constructora_own_origins = cached
+    return cached
+
+
 def cors_allows_public_api(sender, request, **kwargs) -> bool:
     """Receptor de `corsheaders.signals.check_request_enabled`.
 
     Abre CORS sólo en `/api/public/v1/`, si el tenant del host tiene el módulo y el `Origin` está
-    en sus `allowed_origins` (normalizados como los manda el navegador). El preflight no lleva clave.
+    en sus `allowed_origins` (normalizados como los manda el navegador) o es la propia app del
+    tenant (`_own_origins`, sin configurar nada). La clave se sigue exigiendo. El preflight no lleva clave.
     """
     if not request.path_info.startswith(PUBLIC_PREFIX):
         return False
@@ -135,7 +158,7 @@ def cors_allows_public_api(sender, request, **kwargs) -> bool:
     if not origin:
         return False
     _, allowed = _public_settings(request)
-    return origin in allowed
+    return origin in allowed or origin in _own_origins(request, tenant)
 
 
 class PublicBaseView(APIView):

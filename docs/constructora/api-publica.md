@@ -19,7 +19,9 @@ Constructora (permiso «Configurar la constructora»):
 - **Orígenes permitidos.** La dirección exacta desde donde se carga la web, con esquema y sin
   ruta: `https://martinsa.com.do`, `https://www.martinsa.com.do`. Cada variante (con y sin `www`,
   otro puerto, `http` o `https`) se registra aparte. Como máximo 20. Sin el origen en la lista, el
-  navegador bloquea la respuesta (CORS) aunque la clave sea buena.
+  navegador bloquea la respuesta (CORS) aunque la clave sea buena. La propia app de CrediFlux de su
+  empresa (su dominio, en `http` o `https`) cuenta como origen permitido sin registrarla; la clave
+  se exige igual.
 - **Avisos.** Los correos y teléfonos de WhatsApp que reciben cada solicitud nueva. Sin correos,
   el aviso va al correo de la empresa.
 
