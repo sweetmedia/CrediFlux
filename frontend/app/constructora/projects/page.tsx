@@ -1,0 +1,231 @@
+import { useMemo, useState } from 'react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { BlockedUnitsTable } from '@/components/constructora/BlockedUnitsTable';
+import { ConstructoraPage } from '@/components/constructora/ConstructoraPage';
+import { KpiStrip, type KpiItem } from '@/components/constructora/KpiStrip';
+import { MoneyText } from '@/components/constructora/MoneyText';
+import { ProjectCard } from '@/components/constructora/ProjectCard';
+import { useProjects, useProjectsSummary, useSales } from '@/hooks/useConstructora';
+import { constructoraError } from '@/lib/constructora/errors';
+import { formatMoneyIn, sumAmounts } from '@/lib/constructora/money';
+import { PROJECT_STATUS_LABELS } from '@/lib/constructora/labels';
+import { useCan } from '@/lib/permissions';
+import Link from '@/lib/navigation/link';
+import type { Currency, Project, ProjectStatus, ProjectSummary } from '@/types/constructora';
+
+const TABS: ProjectStatus[] = ['en_venta', 'planificado', 'cerrado'];
+const TAB_LABELS: Record<ProjectStatus, string> = {
+  en_venta: 'En venta',
+  planificado: 'Planificados',
+  cerrado: PROJECT_STATUS_LABELS.cerrado + 's',
+};
+const SYMBOL: Record<Currency, string> = { USD: 'US$', DOP: 'RD$' };
+
+interface CurrencyTotal {
+  currency: Currency;
+  total: number;
+  vendida: number;
+  bloqueada: number;
+  disponible: number;
+  sold: string;
+  receivable: string;
+  overdue: string;
+  overdueCount: number;
+}
+
+/** Un renglón por moneda: los montos de US$ y RD$ nunca se suman entre sí. */
+function totalsByCurrency(rows: ProjectSummary[]): CurrencyTotal[] {
+  const out: CurrencyTotal[] = [];
+  for (const currency of ['USD', 'DOP'] as Currency[]) {
+    const mine = rows.filter((r) => r.currency === currency);
+    if (mine.length === 0) continue;
+    out.push({
+      currency,
+      total: mine.reduce((n, r) => n + r.units.total, 0),
+      vendida: mine.reduce((n, r) => n + r.units.vendida, 0),
+      bloqueada: mine.reduce((n, r) => n + r.units.bloqueada, 0),
+      disponible: mine.reduce((n, r) => n + r.units.disponible, 0),
+      sold: sumAmounts(mine.map((r) => r.sold_amount ?? '0')),
+      receivable: sumAmounts(mine.map((r) => r.receivable ?? '0')),
+      overdue: sumAmounts(mine.map((r) => r.overdue_amount ?? '0')),
+      overdueCount: mine.reduce((n, r) => n + (r.overdue_count ?? 0), 0),
+    });
+  }
+  return out;
+}
+
+const sum = (rows: ProjectSummary[], pick: (r: ProjectSummary) => number) => rows.reduce((n, r) => n + pick(r), 0);
+
+function ProjectsContent({ canManage, canSales, canCreateSale }: { canManage: boolean; canSales: boolean; canCreateSale: boolean }) {
+  const [tab, setTab] = useState<ProjectStatus>('en_venta');
+  const projectsQ = useProjects({ page_size: 500 });
+  const summaryQ = useProjectsSummary();
+  const blockedQ = useSales({ status: 'separada', page_size: 500 }, { enabled: canSales });
+
+  const projects: Project[] = projectsQ.data?.results ?? [];
+  const summaries = summaryQ.data ?? [];
+  const summaryOf = useMemo(() => new Map(summaries.map((r) => [r.project, r])), [summaries]);
+
+  const visible = projects.filter((p) => p.status === tab);
+  const visibleRows = visible.map((p) => summaryOf.get(p.id)).filter((r): r is ProjectSummary => !!r);
+
+  const onSale = projects.filter((p) => p.status === 'en_venta');
+  const onSaleRows = onSale.map((p) => summaryOf.get(p.id)).filter((r): r is ProjectSummary => !!r);
+
+  const kpis = useMemo<KpiItem[]>(() => {
+    const items: KpiItem[] = [
+      { label: 'Proyectos en venta', value: onSale.length, hint: `de ${projects.length} ${projects.length === 1 ? 'proyecto' : 'proyectos'}` },
+      { label: 'Unidades disponibles', value: sum(onSaleRows, (r) => r.units.disponible), hint: `de ${sum(onSaleRows, (r) => r.units.total)} en venta` },
+      { label: 'Bloqueadas', value: sum(onSaleRows, (r) => r.units.bloqueada), hint: 'separación por saldar' },
+    ];
+    if (canSales) {
+      const byCurrency = totalsByCurrency(summaries);
+      const receivable = byCurrency.length ? byCurrency : [{ currency: 'DOP' as Currency, receivable: '0.00' }];
+      for (const t of receivable) {
+        items.push({
+          label: receivable.length > 1 ? `Por cobrar del inicial (${SYMBOL[t.currency]})` : 'Por cobrar del inicial',
+          value: t.receivable,
+          currency: t.currency,
+        });
+      }
+      items.push({
+        label: 'Cuotas atrasadas',
+        value: sum(summaries, (r) => r.overdue_count ?? 0),
+        tone: 'overdue',
+        hint: byCurrency.filter((t) => t.overdueCount > 0).map((t) => formatMoneyIn(t.overdue, t.currency)).join(' · ') || 'sin atrasos',
+      });
+    }
+    return items;
+  }, [onSale.length, projects.length, onSaleRows, summaries, canSales]);
+
+  if (projectsQ.isLoading || summaryQ.isLoading) return <p role="status" aria-busy="true">Cargando…</p>;
+
+  const error = projectsQ.error ?? summaryQ.error;
+  if (error) {
+    return (
+      <Alert variant="destructive">
+        <AlertDescription>{constructoraError(error, 'No se pudieron cargar los proyectos.')}</AlertDescription>
+      </Alert>
+    );
+  }
+
+  const newButton = canManage && (
+    <Link href="/constructora/projects/new" className="cf-btn cf-btn--primary">Nuevo proyecto</Link>
+  );
+
+  if (projects.length === 0) {
+    return (
+      <div className="cf-empty">
+        <h2 className="cf-empty__title">Todavía no hay proyectos</h2>
+        <p className="cf-empty__text">Crea el primero para cargar su inventario de unidades y empezar a vender sobre plano.</p>
+        {newButton && <div className="cf-empty__actions">{newButton}</div>}
+      </div>
+    );
+  }
+
+  const totals = totalsByCurrency(visibleRows);
+  const blocked = blockedQ.data?.results ?? [];
+
+  return (
+    <>
+      <KpiStrip items={kpis} />
+
+      <section className="mt-10" aria-labelledby="pj-t">
+        <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
+          <h2 id="pj-t" className="cf-sec__title" style={{ fontSize: 18 }}>Proyectos</h2>
+          <div className="cf-tabs cf-tabs--line" role="tablist" aria-label="Estado del proyecto">
+            {TABS.map((status) => (
+              <button
+                key={status}
+                type="button"
+                role="tab"
+                aria-selected={tab === status}
+                className={`cf-tab${tab === status ? ' active' : ''}`}
+                onClick={() => setTab(status)}
+              >
+                {TAB_LABELS[status]} <span className="cf-tab__count">{projects.filter((p) => p.status === status).length}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {projectsQ.data && projectsQ.data.count > projects.length && (
+          <p className="mb-3 text-[12px] text-sage-600">Mostrando {projects.length} de {projectsQ.data.count} — filtra para ver el resto</p>
+        )}
+
+        {visible.length === 0 ? (
+          <p className="py-8 text-center text-[13px] text-sage-600" role="tabpanel">No hay proyectos {TAB_LABELS[tab].toLowerCase()}.</p>
+        ) : (
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-2" role="tabpanel">
+            {visible.map((p) => (
+              <ProjectCard key={p.id} project={p} summary={summaryOf.get(p.id)} canSales={canSales} canCreateSale={canCreateSale} />
+            ))}
+          </div>
+        )}
+
+        {totals.map((t) => (
+          <dl
+            key={t.currency}
+            role="group"
+            aria-label={`Total en venta (${SYMBOL[t.currency]})`}
+            className="mt-4 flex flex-wrap items-baseline gap-x-8 gap-y-2 rounded border border-forest-900/10 bg-white px-6 py-4 text-[13px]"
+          >
+            <div className="flex gap-2"><dt className="text-sage-600">Total {SYMBOL[t.currency]}</dt><dd className="text-forest-900"><span className="cf-mono">{t.vendida}</span> de <span className="cf-mono">{t.total}</span> vendidas</dd></div>
+            <div className="flex gap-2"><dt className="text-sage-600">Bloqueadas</dt><dd className="cf-mono text-forest-900">{t.bloqueada}</dd></div>
+            <div className="flex gap-2"><dt className="text-sage-600">Disponibles</dt><dd className="cf-mono text-forest-900">{t.disponible}</dd></div>
+            {canSales && (
+              <>
+                <div className="flex gap-2"><dt className="text-sage-600">Vendido</dt><dd className="text-forest-900"><MoneyText amount={t.sold} currency={t.currency} /></dd></div>
+                <div className="flex gap-2"><dt className="text-sage-600">Por cobrar del inicial</dt><dd className="text-forest-900"><MoneyText amount={t.receivable} currency={t.currency} /></dd></div>
+              </>
+            )}
+          </dl>
+        ))}
+        {canSales && totals.length > 0 && (
+          <p className="mt-3 text-[12px] text-sage-600">
+            «Por cobrar del inicial» = lo que falta de separación, firma, pagos extra y cuotas. El saldo a la entrega lo paga el comprador con su banco y no entra aquí.
+          </p>
+        )}
+      </section>
+
+      {canSales && (
+        <section className="mt-12" aria-labelledby="pj-blk-t">
+          <div className="mb-4">
+            <h2 id="pj-blk-t" className="cf-sec__title" style={{ fontSize: 18 }}>
+              Unidades bloqueadas <span className="cf-mono text-[13px] font-normal text-sage-600">{blockedQ.data?.count ?? 0}</span>
+            </h2>
+            <p className="mt-1 text-[13px] text-sage-600">Separaron la unidad y falta saldar la separación. Al saldarla, la venta pasa a activa.</p>
+          </div>
+          {blockedQ.error ? (
+            <Alert variant="destructive"><AlertDescription>{constructoraError(blockedQ.error, 'No se pudieron cargar las unidades bloqueadas.')}</AlertDescription></Alert>
+          ) : blockedQ.isLoading ? (
+            <p role="status" aria-busy="true">Cargando…</p>
+          ) : (
+            <>
+              {blockedQ.data && blockedQ.data.count > blocked.length && (
+                <p className="mb-3 text-[12px] text-sage-600">Mostrando {blocked.length} de {blockedQ.data.count} — filtra para ver el resto</p>
+              )}
+              <BlockedUnitsTable sales={blocked} />
+            </>
+          )}
+        </section>
+      )}
+    </>
+  );
+}
+
+export default function ProjectsPage() {
+  const can = useCan();
+  const canManage = can('constructora.projects.manage');
+  return (
+    <ConstructoraPage
+      permission="constructora.projects.view"
+      eyebrow="Constructora — venta sobre plano"
+      title="Proyectos"
+      description="Cada proyecto tiene su inventario de unidades. Una unidad vendida queda amarrada a su comprador: nadie más la puede vender."
+      actions={canManage ? <Link href="/constructora/projects/new" className="cf-btn cf-btn--primary">Nuevo proyecto</Link> : undefined}
+    >
+      <ProjectsContent canManage={canManage} canSales={can('constructora.sales.view')} canCreateSale={can('constructora.sales.create')} />
+    </ConstructoraPage>
+  );
+}
