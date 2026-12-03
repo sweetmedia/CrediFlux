@@ -1,46 +1,75 @@
-import { render, renderHook, screen } from '@testing-library/react';
+import { act, render, renderHook, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authValue } from './helpers';
 
 const auth = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock('@/lib/contexts/AuthContext', () => ({ useAuth: () => auth.current }));
 
 import { ConstructoraPage } from '@/components/constructora/ConstructoraPage';
-import { hasModule, useModules } from '@/lib/modules';
+import { hasModule, resetModulesRefresh, useModules } from '@/lib/modules';
 
 const refreshTenant = vi.fn();
+const unhandled: unknown[] = [];
+const onUnhandled = (reason: unknown) => unhandled.push(reason);
 
 function setAuth(over: Parameters<typeof authValue>[0] = {}) {
   auth.current = { ...authValue(over), refreshTenant };
 }
 
 beforeEach(() => {
+  resetModulesRefresh();
+  unhandled.length = 0;
+  process.on('unhandledRejection', onUnhandled);
   refreshTenant.mockReset().mockResolvedValue(undefined);
   setAuth();
 });
+afterEach(() => {
+  process.off('unhandledRejection', onUnhandled);
+});
+
+/** Deja correr las promesas pendientes (y sus `finally`). */
+const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 
 describe('useModules / hasModule', () => {
-  it('sin `modules` (sesión vieja) devuelve [loans] y pide refrescar el tenant una vez', () => {
+  it('sin `modules` (sesión vieja) devuelve [loans] y pide refrescar el tenant una vez', async () => {
     setAuth({ modules: null });
     const { result, rerender } = renderHook(() => useModules());
+    await settle();
     expect(result.current).toEqual(['loans']);
     rerender();
+    await settle();
     expect(refreshTenant).toHaveBeenCalledTimes(1);
   });
 
-  it('con `modules` los devuelve y no refresca', () => {
+  it('dos consumidores a la vez (menú y página) refrescan una sola vez', async () => {
+    setAuth({ modules: null });
+    renderHook(() => useModules());
+    renderHook(() => useModules());
+    await settle();
+    expect(refreshTenant).toHaveBeenCalledTimes(1);
+    // Otra página después, aún con el tenant sin `modules`: no vuelve a pedirlo.
+    renderHook(() => useModules());
+    await settle();
+    expect(refreshTenant).toHaveBeenCalledTimes(1);
+  });
+
+  it('con `modules` los devuelve y no refresca', async () => {
     const { result } = renderHook(() => useModules());
+    await settle();
     expect(result.current).toEqual(['loans', 'constructora']);
     expect(refreshTenant).not.toHaveBeenCalled();
   });
 
-  it('un refresh que falla no rompe la pantalla', async () => {
+  it('un refresh que falla no deja rechazos sin manejar y sigue con [loans]', async () => {
     setAuth({ modules: null });
     refreshTenant.mockRejectedValue(new Error('red'));
     const { result } = renderHook(() => useModules());
-    await Promise.resolve();
+    await settle();
+    await settle();
     expect(result.current).toEqual(['loans']);
+    expect(refreshTenant).toHaveBeenCalledTimes(1);
+    expect(unhandled).toEqual([]);
   });
 
   it('hasModule mira el tenant; sin `modules` sólo vale loans', () => {
@@ -67,6 +96,35 @@ function montar(permission = 'constructora.sales.view') {
     </MemoryRouter>,
   );
 }
+
+describe('<ConstructoraPage> con sesión vieja (sin `modules`)', () => {
+  it('mientras el refresh está pendiente muestra «Cargando», sin «No encontrado» ni hijos', async () => {
+    setAuth({ modules: null, permissions: ['constructora.sales.view'] });
+    let release!: () => void;
+    refreshTenant.mockReturnValue(new Promise<void>((r) => { release = r; }));
+    montar();
+    await settle();
+    expect(screen.getByRole('status')).toHaveTextContent('Cargando');
+    expect(screen.queryByText('Esta página no existe')).not.toBeInTheDocument();
+    expect(hijoMontado).not.toHaveBeenCalled();
+    await act(async () => { release(); });
+    await settle();
+    // El refresh terminó sin traer `modules`: ahora sí se sabe, y es «No encontrado».
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.getByText('Esta página no existe')).toBeInTheDocument();
+    expect(hijoMontado).not.toHaveBeenCalled();
+  });
+
+  it('si el refresh falla, tras asentarse muestra «No encontrado»', async () => {
+    setAuth({ modules: null, permissions: ['constructora.sales.view'] });
+    refreshTenant.mockRejectedValue(new Error('red'));
+    montar();
+    await settle();
+    await settle();
+    expect(screen.getByText('Esta página no existe')).toBeInTheDocument();
+    expect(unhandled).toEqual([]);
+  });
+});
 
 describe('<ConstructoraPage>', () => {
   beforeEach(() => hijoMontado.mockReset());

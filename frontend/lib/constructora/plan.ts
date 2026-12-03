@@ -15,11 +15,11 @@ function monthYear(iso: string): string {
 
 /**
  * Nombre de un ítem del plan: «Cuota 6 / 40», «Separación», «Firma», «Pago extra · nov 2025»,
- * «Saldo a la entrega». El número de la cuota sale de contar las cuotas por `order` en `items`
- * (el `order` del servidor cuenta también separación, firma y pagos extra, así que no sirve).
- * Sin `items` se usa el propio `order`, que sólo es exacto si no hay nada delante.
+ * «Saldo a la entrega». `items` (todo el plan) es obligatorio: el número de la cuota sale de
+ * contar las cuotas por `order`, porque el `order` del servidor cuenta también separación,
+ * firma y pagos extra (en la venta canónica la cuota 6 tiene `order` 9).
  */
-export function itemLabel(item: PlanItem, totalCuotas: number, items?: PlanItem[]): string {
+export function itemLabel(item: PlanItem, totalCuotas: number, items: PlanItem[]): string {
   switch (item.kind) {
     case 'separacion':
       return 'Separación';
@@ -30,10 +30,10 @@ export function itemLabel(item: PlanItem, totalCuotas: number, items?: PlanItem[
     case 'entrega':
       return 'Saldo a la entrega';
     default: {
-      const cuotas = (items ?? [item]).filter((i) => i.kind === 'cuota').sort((a, b) => a.order - b.order);
-      const position = cuotas.findIndex((i) => i.order === item.order);
-      const n = items && position >= 0 ? position + 1 : item.order;
-      return `Cuota ${n} / ${totalCuotas}`;
+      const cuotas = items.filter((i) => i.kind === 'cuota').sort((a, b) => a.order - b.order);
+      const byId = cuotas.findIndex((i) => i.id === item.id);
+      const position = byId >= 0 ? byId : cuotas.findIndex((i) => i.order === item.order);
+      return `Cuota ${position + 1} / ${totalCuotas}`;
     }
   }
 }
