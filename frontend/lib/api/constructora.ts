@@ -1,0 +1,132 @@
+/**
+ * API del módulo Constructora: una función por ruta de `backend/apps/constructora/urls.py`.
+ * Las páginas no llaman a `apiClient` directo; usan estas funciones (vía `hooks/useConstructora`).
+ *
+ * Las escrituras mandan `skipForbiddenRedirect`: un 403 aquí es un permiso fino del módulo
+ * (p. ej. `tasa_sin_permiso`) que la pantalla explica, no un «acceso denegado» de toda la página.
+ * Los `…PdfUrl` devuelven la ruta relativa al API: se abren con `openPdf`/`downloadPdf`
+ * (`lib/api/download.ts`), que mandan el JWT.
+ */
+import { apiClient } from './client';
+import type { PaginatedResponse } from '@/types';
+import type {
+  Building, BulkUnitsBody, BulkUnitsResult, CancelSaleResult, Commission, CommissionSummaryRow,
+  CommissionsParams, ConstructoraSettings, InventoryParams, Lead, LeadsListParams, ManualRate,
+  NotificationChannel, PayCommissionBody, PlanPreview, PlanPreviewBody,
+  PlanRevision, Project, ProjectSummary, RateBody, RegisterPaymentBody, ReplanBody, ReplanPreview,
+  ReplanResult, Sale, SaleCreateBody, SaleDetail, SaleNotification, SalePayment, SalesListParams,
+  TodayRate, Unit, UnitType, VoidPaymentBody,
+} from '@/types/constructora';
+
+const BASE = '/api/constructora';
+const WRITE = { skipForbiddenRedirect: true } as const;
+const multipart = { ...WRITE, headers: { 'Content-Type': 'multipart/form-data' } };
+
+type Params = Record<string, string | number | boolean | undefined>;
+const list = <T>(path: string, params?: object) =>
+  apiClient.get<PaginatedResponse<T>>(`${BASE}/${path}/`, { params: params as Params | undefined });
+
+export const constructoraAPI = {
+  // Proyectos
+  listProjects: (params?: { status?: string; page?: number; page_size?: number }) => list<Project>('projects', params),
+  projectsSummary: () => apiClient.get<ProjectSummary[]>(`${BASE}/projects/summary/`),
+  getProject: (id: string) => apiClient.get<Project>(`${BASE}/projects/${id}/`),
+  /** Alta (`id` null) o edición; va en multipart por la foto. */
+  saveProject: (id: string | null, body: FormData) =>
+    id === null
+      ? apiClient.post<Project>(`${BASE}/projects/`, body, multipart)
+      : apiClient.patch<Project>(`${BASE}/projects/${id}/`, body, multipart),
+  deleteProject: (id: string) => apiClient.delete<void>(`${BASE}/projects/${id}/`, WRITE),
+  projectUnits: (id: string) => apiClient.get<Unit[]>(`${BASE}/projects/${id}/units/`),
+
+  // Edificios, tipos de unidad y unidades
+  listBuildings: (params?: InventoryParams) => list<Building>('buildings', params),
+  createBuilding: (body: Partial<Building>) => apiClient.post<Building>(`${BASE}/buildings/`, body, WRITE),
+  updateBuilding: (id: string, body: Partial<Building>) =>
+    apiClient.patch<Building>(`${BASE}/buildings/${id}/`, body, WRITE),
+  deleteBuilding: (id: string) => apiClient.delete<void>(`${BASE}/buildings/${id}/`, WRITE),
+  bulkUnits: (buildingId: string, body: BulkUnitsBody) =>
+    apiClient.post<BulkUnitsResult>(`${BASE}/buildings/${buildingId}/units/bulk/`, body, WRITE),
+
+  listUnitTypes: (params?: InventoryParams) => list<UnitType>('unit-types', params),
+  saveUnitType: (id: string | null, body: FormData) =>
+    id === null
+      ? apiClient.post<UnitType>(`${BASE}/unit-types/`, body, multipart)
+      : apiClient.patch<UnitType>(`${BASE}/unit-types/${id}/`, body, multipart),
+  deleteUnitType: (id: string) => apiClient.delete<void>(`${BASE}/unit-types/${id}/`, WRITE),
+
+  listUnits: (params?: InventoryParams) => list<Unit>('units', params),
+  getUnit: (id: string) => apiClient.get<Unit>(`${BASE}/units/${id}/`),
+  saveUnit: (id: string | null, body: FormData) =>
+    id === null
+      ? apiClient.post<Unit>(`${BASE}/units/`, body, multipart)
+      : apiClient.patch<Unit>(`${BASE}/units/${id}/`, body, multipart),
+  deleteUnit: (id: string) => apiClient.delete<void>(`${BASE}/units/${id}/`, WRITE),
+
+  // Ventas
+  planPreview: (body: PlanPreviewBody) => apiClient.post<PlanPreview>(`${BASE}/plan-preview/`, body, WRITE),
+  listSales: (params?: SalesListParams) => list<Sale>('sales', params),
+  getSale: (id: string) => apiClient.get<SaleDetail>(`${BASE}/sales/${id}/`),
+  createSale: (body: SaleCreateBody) => apiClient.post<SaleDetail>(`${BASE}/sales/`, body, WRITE),
+  cancelSale: (saleId: string, reason: string) =>
+    apiClient.post<CancelSaleResult>(`${BASE}/sales/${saleId}/cancel/`, { reason }, WRITE),
+  deliverSale: (saleId: string) => apiClient.post<SaleDetail>(`${BASE}/sales/${saleId}/deliver/`, {}, WRITE),
+
+  // Pagos
+  listPayments: (saleId: string) => apiClient.get<SalePayment[]>(`${BASE}/sales/${saleId}/payments/`),
+  registerPayment: (saleId: string, body: RegisterPaymentBody) =>
+    apiClient.post<SalePayment>(`${BASE}/sales/${saleId}/payments/`, body, WRITE),
+  confirmDeposit: (paymentId: string) =>
+    apiClient.post<SalePayment>(`${BASE}/payments/${paymentId}/confirm-deposit/`, {}, WRITE),
+  /** Anula con la autorización TOTP de un dueño o administrador (`authorizer_id` + `code`). */
+  voidPayment: (paymentId: string, body: VoidPaymentBody) =>
+    apiClient.post<SalePayment>(`${BASE}/payments/${paymentId}/void/`, body, WRITE),
+
+  // Reacomodo del plan
+  replanPreview: (saleId: string, body: ReplanBody) =>
+    apiClient.post<ReplanPreview>(`${BASE}/sales/${saleId}/plan/preview/`, body, WRITE),
+  replan: (saleId: string, body: ReplanBody) =>
+    apiClient.post<ReplanResult>(`${BASE}/sales/${saleId}/plan/`, body, WRITE),
+  planRevisions: (saleId: string) => apiClient.get<PlanRevision[]>(`${BASE}/sales/${saleId}/plan/revisions/`),
+
+  // Avisos al comprador
+  notifications: (saleId: string) => apiClient.get<SaleNotification[]>(`${BASE}/sales/${saleId}/notifications/`),
+  /** `channels` vacío = los canales del proyecto. */
+  sendBalance: (saleId: string, channels: NotificationChannel[]) =>
+    apiClient.post<SaleNotification[]>(`${BASE}/sales/${saleId}/send-balance/`, { channels }, WRITE),
+  setNotifyBuyer: (saleId: string, enabled: boolean) =>
+    apiClient.post<SaleDetail>(`${BASE}/sales/${saleId}/notify-buyer/`, { enabled }, WRITE),
+
+  // Tasa de cambio
+  todayRate: () => apiClient.get<TodayRate>(`${BASE}/exchange-rates/today/`),
+  listRates: () => apiClient.get<ManualRate[]>(`${BASE}/exchange-rates/`),
+  setRate: (body: RateBody) => apiClient.post<ManualRate>(`${BASE}/exchange-rates/`, body, WRITE),
+
+  // Configuración del módulo
+  getSettings: () => apiClient.get<ConstructoraSettings>(`${BASE}/settings/`),
+  patchSettings: (body: Partial<Pick<ConstructoraSettings, 'allowed_origins' | 'inquiry_emails' | 'inquiry_phones'>>) =>
+    apiClient.patch<ConstructoraSettings>(`${BASE}/settings/`, body, WRITE),
+  rotateKey: () => apiClient.post<{ public_key: string }>(`${BASE}/settings/rotate-key/`, {}, WRITE),
+
+  // Prospectos
+  listLeads: (params?: LeadsListParams) => list<Lead>('leads', params),
+  createLead: (body: Partial<Lead>) => apiClient.post<Lead>(`${BASE}/leads/`, body, WRITE),
+  updateLead: (id: string, body: Partial<Lead>) => apiClient.patch<Lead>(`${BASE}/leads/${id}/`, body, WRITE),
+
+  // Comisiones
+  listCommissions: (params?: CommissionsParams) => list<Commission>('commissions', params),
+  commissionsSummary: (params?: Omit<CommissionsParams, 'status' | 'page' | 'page_size'>) =>
+    apiClient.get<CommissionSummaryRow[]>(`${BASE}/commissions/summary/`, { params: params as Params | undefined }),
+  setCommissionAmount: (id: string, body: { amount: string; reason?: string }) =>
+    apiClient.patch<Commission>(`${BASE}/commissions/${id}/`, body, WRITE),
+  earnCommission: (id: string) => apiClient.post<Commission>(`${BASE}/commissions/${id}/earn/`, {}, WRITE),
+  payCommission: (id: string, body: PayCommissionBody) =>
+    apiClient.post<Commission>(`${BASE}/commissions/${id}/pay/`, body, WRITE),
+  cancelCommission: (id: string, reason: string) =>
+    apiClient.post<Commission>(`${BASE}/commissions/${id}/cancel/`, { reason }, WRITE),
+
+  // Impresos PDF (rutas para `openPdf` / `downloadPdf`)
+  balancePdfUrl: (saleId: string) => `${BASE}/sales/${saleId}/balance.pdf`,
+  statementPdfUrl: (saleId: string) => `${BASE}/sales/${saleId}/statement.pdf`,
+  receiptPdfUrl: (paymentId: string) => `${BASE}/payments/${paymentId}/receipt.pdf`,
+};

@@ -20,6 +20,8 @@ export interface Tenant {
   primary_color?: string;
   created_on: string;
   updated_on: string;
+  /** Módulos activos del tenant (`['loans', 'constructora', …]`). */
+  modules?: string[];
 
   // Loan Configuration
   default_interest_rate?: number;

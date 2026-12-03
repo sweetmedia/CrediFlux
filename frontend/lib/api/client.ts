@@ -1,5 +1,16 @@
-import axios, { AxiosError, AxiosInstance, AxiosRequestConfig } from 'axios';
+import axios, { AxiosError, AxiosInstance, AxiosRequestConfig, AxiosResponse } from 'axios';
 import { endSession, goToTwoFactorSetup } from './session';
+
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    /**
+     * Un 403 de esta petición rechaza la promesa y lo maneja quien llama, en vez de mandar
+     * al usuario a `/access-denied` (p. ej. `tasa_sin_permiso` al registrar un pago). El 403
+     * `2fa_required` sigue yendo a configurar la verificación en dos pasos.
+     */
+    skipForbiddenRedirect?: boolean;
+  }
+}
 
 /**
  * Get API URL based on current browser hostname
@@ -163,6 +174,9 @@ class APIClient {
             goToTwoFactorSetup();
             return Promise.reject(error);
           }
+          if (originalRequest?.skipForbiddenRedirect) {
+            return Promise.reject(error);
+          }
           const reason = errorData?.detail || errorData?.error || 'No tienes permisos para acceder a este recurso.';
           const permission = errorData?.required_permission;
 
@@ -222,6 +236,11 @@ class APIClient {
   async get<T>(url: string, config?: AxiosRequestConfig): Promise<T> {
     const response = await this.client.get<T>(url, config);
     return response.data;
+  }
+
+  /** GET que devuelve la respuesta completa (cabeceras incluidas), p. ej. para descargar un PDF. */
+  async getResponse<T>(url: string, config?: AxiosRequestConfig): Promise<AxiosResponse<T>> {
+    return this.client.get<T>(url, config);
   }
 
   async post<T>(url: string, data?: any, config?: AxiosRequestConfig): Promise<T> {

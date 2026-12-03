@@ -1,0 +1,486 @@
+/**
+ * Tipos del módulo Constructora. Los nombres de campo salen de
+ * `backend/apps/constructora/serializers.py`; los montos llegan como texto decimal
+ * (nunca se suman como número: ver `lib/constructora/money.ts`).
+ */
+
+export type Currency = 'USD' | 'DOP';
+
+export type ProjectStatus = 'planificado' | 'en_venta' | 'cerrado';
+export type NotifyChannel = 'email' | 'whatsapp' | 'ambos';
+export type CommissionType = 'porcentaje' | 'fijo';
+export type CommissionEarnedOn = 'al_firmar' | 'al_saldar_inicial' | 'manual';
+export type UnitStatus = 'disponible' | 'bloqueada' | 'vendida';
+export type SaleStatus = 'borrador' | 'separada' | 'activa' | 'inicial_saldado' | 'entregada' | 'cancelada';
+export type PlanItemKind = 'separacion' | 'firma' | 'adicional' | 'cuota' | 'entrega';
+export type PlanItemStatus = 'pendiente' | 'parcial' | 'pagado';
+export type PaymentMethod = 'cash' | 'transfer' | 'deposit' | 'check' | 'card';
+export type PaymentDestination = 'caja' | 'banco';
+export type PaymentStatus = 'completado' | 'anulado';
+export type RateSource = 'bcrd' | 'manual' | 'none';
+export type LeadSource = 'web' | 'oficina' | 'whatsapp' | 'otro';
+export type LeadStatus = 'nuevo' | 'contactado' | 'convertido' | 'descartado';
+export type CommissionStatus = 'pendiente' | 'ganada' | 'pagada' | 'cancelada';
+export type NotificationKind = 'pago' | 'balance';
+export type NotificationChannel = 'email' | 'whatsapp';
+export type NotificationStatus = 'enviado' | 'fallido' | 'omitido';
+
+export interface Project {
+  id: string;
+  name: string;
+  code: string;
+  location: string;
+  photo: string | null;
+  currency: Currency;
+  status: ProjectStatus;
+  delivery_date: string | null;
+  default_initial_pct: string;
+  default_reservation: string;
+  default_signing: string;
+  default_installments: number;
+  base_price: string | null;
+  price_per_floor: string | null;
+  min_installment: string | null;
+  publish_price: boolean;
+  notify_channel: NotifyChannel;
+  commission_enabled: boolean;
+  commission_type: CommissionType | '';
+  commission_value: string | null;
+  commission_earned_on: CommissionEarnedOn | '';
+  notify_buyer: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Fila de `projects/summary/`; los campos de ventas son null sin `constructora.sales.view`. */
+export interface ProjectSummary {
+  project: string;
+  currency: Currency;
+  units: { total: number; disponible: number; bloqueada: number; vendida: number };
+  min_available_price: string | null;
+  sold_amount: string | null;
+  active_sales: number | null;
+  receivable: string | null;
+  overdue_amount: string | null;
+  overdue_count: number | null;
+}
+
+export interface Building {
+  id: string;
+  project: string;
+  name: string;
+  floors: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UnitType {
+  id: string;
+  project: string;
+  name: string;
+  area_m2: string;
+  bedrooms: number;
+  bathrooms: string;
+  floor_plan: string | null;
+  thumbnail: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Unit {
+  id: string;
+  project: string;
+  building: string;
+  building_name: string;
+  floor: number;
+  number: string;
+  unit_type: string;
+  unit_type_name: string;
+  area_m2: string;
+  list_price: string;
+  currency: Currency;
+  photo: string | null;
+  floor_plan: string | null;
+  effective_floor_plan: string | null;
+  status: UnitStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BulkUnitsBody {
+  positions: { suffix: string; unit_type: string }[];
+  floors?: number[];
+}
+
+export interface BulkUnitsResult {
+  created: number;
+  skipped: number;
+}
+
+export interface PlanItem {
+  id: string;
+  kind: PlanItemKind;
+  order: number;
+  due_date: string;
+  amount: string;
+  paid_amount: string;
+  pending: string;
+  status: PlanItemStatus;
+}
+
+export interface PaymentAllocation {
+  position: number;
+  item: string;
+  item_kind: PlanItemKind;
+  item_order: number;
+  amount: string;
+}
+
+export interface SalePayment {
+  id: string;
+  number: string;
+  sale: string;
+  date: string;
+  amount: string;
+  currency: Currency;
+  rate: string | null;
+  rate_source: RateSource;
+  rate_edited: boolean;
+  rate_original: string | null;
+  converted_amount: string;
+  converted_currency: Currency;
+  method: PaymentMethod;
+  reference: string;
+  destination: PaymentDestination;
+  bank_account: string | null;
+  deposit_confirmed: boolean;
+  deposit_confirmed_by: number | null;
+  deposit_confirmed_at: string | null;
+  status: PaymentStatus;
+  voided_at: string | null;
+  void_reason: string;
+  allocations: PaymentAllocation[];
+  created_by: number | null;
+  created_at: string;
+}
+
+export interface SaleCommissionSummary {
+  id: string;
+  seller: number;
+  kind: CommissionType;
+  value: string;
+  amount: string;
+  currency: Currency;
+  amount_edited: boolean;
+  earned_on: CommissionEarnedOn;
+  status: CommissionStatus;
+  earned_at: string | null;
+  paid_at: string | null;
+}
+
+/** Fila de `sales/` (listado). */
+export interface Sale {
+  id: string;
+  number: string;
+  customer: string;
+  customer_name: string;
+  unit: string;
+  unit_number: string;
+  building_name: string;
+  project: string;
+  project_code: string;
+  seller: number;
+  seller_name: string;
+  reservation_date: string;
+  agreed_price: string;
+  initial_pct: string;
+  initial_amount: string;
+  delivery_balance: string;
+  currency: Currency;
+  status: SaleStatus;
+  paid_total: string;
+  pending_total: string;
+  overdue_amount: string;
+  overdue_count: number;
+  /** Fecha del ítem cobrable pendiente más antiguo; puede estar en el pasado. */
+  next_due_date: string | null;
+  cancel_reason: string;
+  cancelled_at: string | null;
+  cancelled_by: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SaleDetail extends Sale {
+  notify_buyer: boolean;
+  items: PlanItem[];
+  payments: SalePayment[];
+  /** null sin `constructora.commissions.view` o sin comisión. */
+  commission: SaleCommissionSummary | null;
+}
+
+export interface PlanRevision {
+  id: string;
+  version: number;
+  reason: string;
+  previous_items: Pick<PlanItem, 'id' | 'kind' | 'order' | 'due_date' | 'amount' | 'paid_amount' | 'status'>[];
+  created_by: number | null;
+  created_by_name: string | null;
+  created_at: string;
+}
+
+export interface SaleNotification {
+  id: string;
+  sale: string;
+  payment: string | null;
+  payment_number: string | null;
+  kind: NotificationKind;
+  channel: NotificationChannel;
+  status: NotificationStatus;
+  to: string;
+  detail: string;
+  created_by: number | null;
+  created_at: string;
+}
+
+export interface Lead {
+  id: string;
+  project: string;
+  project_name: string;
+  unit: string | null;
+  unit_label: string | null;
+  name: string;
+  phone: string;
+  email: string;
+  message: string;
+  source: LeadSource;
+  origin: string;
+  status: LeadStatus;
+  assigned_to: number | null;
+  assigned_to_name: string | null;
+  sale: string | null;
+  sale_number: string | null;
+  contacted_at: string | null;
+  discard_reason: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Commission {
+  id: string;
+  sale: string;
+  sale_number: string;
+  customer_name: string;
+  unit_label: string;
+  project: string;
+  project_name: string;
+  seller: number;
+  seller_name: string;
+  kind: CommissionType;
+  value: string;
+  base: string;
+  amount: string;
+  currency: Currency;
+  amount_edited: boolean;
+  earned_on: CommissionEarnedOn;
+  status: CommissionStatus;
+  earned_at: string | null;
+  paid_at: string | null;
+  paid_reference: string;
+  paid_destination: PaymentDestination | '';
+  bank_account: string | null;
+  cancel_reason: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CommissionSummaryBucket {
+  count: number;
+  amount: string;
+}
+
+/** Totales por vendedor y moneda (nunca mezcla US$ con RD$). */
+export interface CommissionSummaryRow {
+  seller: number;
+  seller_name: string;
+  currency: Currency;
+  pendiente: CommissionSummaryBucket;
+  ganada: CommissionSummaryBucket;
+  pagada: CommissionSummaryBucket;
+}
+
+export interface ConstructoraSettings {
+  public_key: string;
+  public_key_rotated_at: string | null;
+  allowed_origins: string[];
+  inquiry_emails: string[];
+  inquiry_phones: string[];
+}
+
+export interface ManualRate {
+  id: string;
+  date: string;
+  pair: string;
+  buy: string;
+  sell: string;
+  set_by: number | null;
+}
+
+export interface RateBody {
+  buy: string;
+  sell: string;
+  date?: string;
+}
+
+/** `rate` es null si no hay ninguna tasa vigente. */
+export interface TodayRate {
+  rate: {
+    buy: string;
+    sell: string;
+    date: string;
+    source: 'manual' | 'bcrd';
+    is_fallback: boolean;
+    /** Sólo con tasa de Divisa: crédito que debe mostrarse junto a la tasa. */
+    credit?: { label: string; url: string };
+  } | null;
+}
+
+export interface PlanLine {
+  kind: PlanItemKind | string;
+  order: number;
+  due_date: string;
+  amount: string;
+}
+
+export interface PlanPreview {
+  unit: string;
+  currency: Currency;
+  agreed_price: string;
+  initial_pct: string;
+  initial_amount: string;
+  delivery_balance: string;
+  lines: PlanLine[];
+}
+
+export interface PlanPreviewBody {
+  unit: string;
+  agreed_price?: string;
+  initial_pct?: string;
+  reservation?: string;
+  signing?: string;
+  extras?: { due_date: string; amount: string }[];
+  installments?: number;
+  reservation_date?: string;
+  signing_date?: string;
+  first_due?: string;
+  delivery_date?: string | null;
+  lines?: { kind: string; order: number; due_date: string; amount: string }[];
+}
+
+export interface SaleCreateBody extends PlanPreviewBody {
+  customer: string;
+  seller?: number;
+  lead?: string | null;
+}
+
+export interface ReplanBody {
+  tramos?: { count: number; amount?: string | null }[];
+  lines?: { kind: 'separacion' | 'firma' | 'adicional' | 'cuota'; due_date: string; amount: string }[];
+  reason?: string;
+  confirm_warnings?: boolean;
+}
+
+export interface ReplanPreview {
+  pending_total: string;
+  warnings: string[];
+  lines: PlanLine[];
+}
+
+export interface RegisterPaymentBody {
+  amount: string;
+  currency: Currency;
+  date?: string;
+  method: PaymentMethod;
+  destination: PaymentDestination;
+  bank_account?: string | null;
+  reference?: string;
+  rate?: string | null;
+  item_ids?: string[];
+}
+
+export interface VoidPaymentBody {
+  reason: string;
+  authorizer_id: number;
+  code: string;
+}
+
+export interface CancelSaleResult {
+  sale: SaleDetail;
+  monto_cobrado: string;
+}
+
+export interface ReplanResult {
+  revision: PlanRevision;
+  sale: SaleDetail;
+}
+
+export interface PayCommissionBody {
+  destination: PaymentDestination;
+  bank_account?: string | null;
+  reference?: string;
+  date?: string | null;
+}
+
+/** Cuenta de banco de caja (`/api/cashbox/bank-accounts/`). */
+export interface BankAccount {
+  id: string;
+  bank_name: string;
+  name: string;
+  number_last4: string;
+  currency: Currency;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SalesListParams {
+  status?: SaleStatus;
+  unit?: string;
+  unit__building__project?: string;
+  customer?: string;
+  seller?: number;
+  search?: string;
+  ordering?: string;
+  page?: number;
+  page_size?: number;
+}
+
+export interface LeadsListParams {
+  status?: LeadStatus;
+  project?: string;
+  assigned_to?: number;
+  search?: string;
+  page?: number;
+  page_size?: number;
+}
+
+export interface CommissionsParams {
+  status?: CommissionStatus;
+  seller?: number;
+  project?: string;
+  from?: string;
+  to?: string;
+  page?: number;
+  page_size?: number;
+}
+
+export interface InventoryParams {
+  project?: string;
+  building?: string;
+  building__project?: string;
+  unit_type?: string;
+  status?: UnitStatus;
+  floor?: number;
+  page?: number;
+  page_size?: number;
+}

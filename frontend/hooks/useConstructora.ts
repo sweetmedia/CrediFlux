@@ -1,0 +1,81 @@
+/**
+ * Hooks de TanStack Query del módulo Constructora. Claves `['constructora', recurso, params]`;
+ * toda mutación invalida `['constructora']` entero (una venta cambia unidades, comisiones, resúmenes…).
+ */
+import { useMutation, useQuery, useQueryClient, type UseQueryOptions } from '@tanstack/react-query';
+import { bankAccountsAPI } from '@/lib/api/cashbox';
+import { constructoraAPI } from '@/lib/api/constructora';
+import type { CommissionsParams, LeadsListParams, SalesListParams } from '@/types/constructora';
+
+export const CONSTRUCTORA_KEY = ['constructora'] as const;
+
+/** Opciones comunes: `enabled` deja a la página esperar un id o un permiso antes de pedir. */
+type Opts = { enabled?: boolean };
+
+const STALE = 30 * 1000;
+
+function useRead<T>(
+  key: readonly unknown[],
+  queryFn: () => Promise<T>,
+  { enabled = true }: Opts = {},
+  extra: Partial<UseQueryOptions<T>> = {},
+) {
+  return useQuery<T>({ queryKey: [...CONSTRUCTORA_KEY, ...key], queryFn, enabled, staleTime: STALE, ...extra });
+}
+
+export const useProjects = (params?: Parameters<typeof constructoraAPI.listProjects>[0], o?: Opts) =>
+  useRead(['projects', params], () => constructoraAPI.listProjects(params), o);
+
+export const useProjectsSummary = (o?: Opts) => useRead(['projects-summary'], () => constructoraAPI.projectsSummary(), o);
+
+export const useProject = (id: string | undefined, o?: Opts) =>
+  useRead(['project', id], () => constructoraAPI.getProject(id as string), { enabled: !!id && o?.enabled !== false });
+
+export const useProjectUnits = (id: string | undefined, o?: Opts) =>
+  useRead(['project-units', id], () => constructoraAPI.projectUnits(id as string), { enabled: !!id && o?.enabled !== false });
+
+export const useSales = (params?: SalesListParams, o?: Opts) =>
+  useRead(['sales', params], () => constructoraAPI.listSales(params), o);
+
+export const useSale = (id: string | undefined, o?: Opts) =>
+  useRead(['sale', id], () => constructoraAPI.getSale(id as string), { enabled: !!id && o?.enabled !== false });
+
+export const useTodayRate = (o?: Opts) => useRead(['today-rate'], () => constructoraAPI.todayRate(), o);
+
+export const useRates = (o?: Opts) => useRead(['rates'], () => constructoraAPI.listRates(), o);
+
+export const useLeads = (params?: LeadsListParams, o?: Opts) =>
+  useRead(['leads', params], () => constructoraAPI.listLeads(params), o);
+
+export const useCommissions = (params?: CommissionsParams, o?: Opts) =>
+  useRead(['commissions', params], () => constructoraAPI.listCommissions(params), o);
+
+export const useCommissionsSummary = (params?: Parameters<typeof constructoraAPI.commissionsSummary>[0], o?: Opts) =>
+  useRead(['commissions-summary', params], () => constructoraAPI.commissionsSummary(params), o);
+
+export const useConstructoraSettings = (o?: Opts) => useRead(['settings'], () => constructoraAPI.getSettings(), o);
+
+export const useBankAccounts = (params: { active?: boolean } = {}, o?: Opts) =>
+  useRead(['bank-accounts', params], () => bankAccountsAPI.list(params), o);
+
+export const usePlanRevisions = (saleId: string | undefined, o?: Opts) =>
+  useRead(['plan-revisions', saleId], () => constructoraAPI.planRevisions(saleId as string), {
+    enabled: !!saleId && o?.enabled !== false,
+  });
+
+export const useSaleNotifications = (saleId: string | undefined, o?: Opts) =>
+  useRead(['notifications', saleId], () => constructoraAPI.notifications(saleId as string), {
+    enabled: !!saleId && o?.enabled !== false,
+  });
+
+/**
+ * Mutación del módulo: al terminar bien invalida todo `['constructora']`. Los errores los maneja
+ * la pantalla (`constructoraError`); `isPending` sirve para deshabilitar el botón y evitar el doble clic.
+ */
+export function useConstructoraMutation<TData, TVars = void>(fn: (vars: TVars) => Promise<TData>) {
+  const queryClient = useQueryClient();
+  return useMutation<TData, unknown, TVars>({
+    mutationFn: fn,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: CONSTRUCTORA_KEY }),
+  });
+}

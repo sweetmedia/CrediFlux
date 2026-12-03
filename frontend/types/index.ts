@@ -344,6 +344,8 @@ export interface Tenant {
   /** URL firmada del logo (expira; ver Task 17). */
   logo?: string | null;
   primary_color?: string;
+  /** Módulos activos del tenant (`['loans', 'constructora', …]`); ausente en sesiones guardadas antiguas. */
+  modules?: string[];
 }
 
 // Auth Types

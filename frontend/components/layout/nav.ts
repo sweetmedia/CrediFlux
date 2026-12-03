@@ -4,9 +4,10 @@
  * recibidas, Proveedores (F6) e Impresos (F7) entran cuando existan sus rutas.
  */
 import {
-  Banknote, BarChart3, Bell, Calculator, CheckSquare, ClipboardCheck, DollarSign, FilePlus,
-  FileSignature, FileSpreadsheet, FileText, Hash, LayoutDashboard, List, MapPin, MessageSquare,
-  PenLine, Phone, Receipt, Settings, Shield, Sparkles, UserCog, Users, type LucideIcon,
+  Banknote, BarChart3, Bell, Building2, Calculator, CheckSquare, ClipboardCheck, DollarSign, FilePlus,
+  FileSignature, FileSpreadsheet, FileText, HandCoins, HardHat, Hash, LayoutDashboard, List, MapPin,
+  MessageSquare, PenLine, Percent, Phone, Receipt, Settings, Shield, Sparkles, UserCog, UserPlus,
+  Users, type LucideIcon,
 } from 'lucide-react';
 
 /*
@@ -21,6 +22,8 @@ export interface NavItem {
   icon: LucideIcon;
   /** Código de permiso para verlo; sin él, siempre visible. */
   permission?: string;
+  /** Módulo del tenant que lo habilita (`tenant.modules`); sin él, no depende de ningún módulo. */
+  module?: string;
 }
 
 export interface NavGroup {
@@ -30,6 +33,8 @@ export interface NavGroup {
   collapsible: boolean;
   /** Plegado la primera vez (luego manda lo que eligió el usuario). */
   collapsedByDefault?: boolean;
+  /** Módulo que habilita el grupo entero; los ítems lo heredan. */
+  module?: string;
   items: NavItem[];
 }
 
@@ -47,6 +52,14 @@ export const NAV_GROUPS: NavGroup[] = [
       { href: '/customers', label: 'Clientes', icon: Users, permission: 'customers.view' },
       { href: '/payments', label: 'Pagos', icon: DollarSign, permission: 'payments.view' },
       { href: '/cashbox', label: 'Caja', icon: Banknote, permission: 'cashbox.view' },
+    ],
+  },
+  {
+    id: 'constructora', label: 'Constructora', collapsible: true, module: 'constructora', items: [
+      { href: '/constructora/projects', label: 'Proyectos', icon: Building2, permission: 'constructora.projects.view' },
+      { href: '/constructora/sales', label: 'Ventas', icon: HandCoins, permission: 'constructora.sales.view' },
+      { href: '/constructora/leads', label: 'Prospectos', icon: UserPlus, permission: 'constructora.leads.view' },
+      { href: '/constructora/commissions', label: 'Comisiones', icon: Percent, permission: 'constructora.commissions.view' },
     ],
   },
   {
@@ -84,14 +97,27 @@ export const NAV_GROUPS: NavGroup[] = [
       { href: '/users', label: 'Equipo', icon: UserCog, permission: 'team.view' },
       { href: '/audit', label: 'Auditoría', icon: ClipboardCheck, permission: 'settings.audit' },
       { href: '/settings', label: 'Configuración', icon: Settings, permission: 'settings.view' },
+      { href: '/settings/constructora', label: 'Constructora', icon: HardHat, permission: 'constructora.settings', module: 'constructora' },
     ],
   },
 ];
 
-/** Grupos con sus ítems filtrados por permiso; los grupos que quedan vacíos se omiten. */
-export function visibleNavGroups(groups: NavGroup[], can: (code: string) => boolean): NavGroup[] {
+/**
+ * Grupos con sus ítems filtrados por permiso y por módulo del tenant; los grupos que quedan
+ * vacíos se omiten. Sin `modules` (sesión sin datos del tenant) sólo cuenta el módulo base.
+ */
+export function visibleNavGroups(
+  groups: NavGroup[],
+  can: (code: string) => boolean,
+  modules: readonly string[] = ['loans'],
+): NavGroup[] {
+  const has = (module?: string) => !module || modules.includes(module);
   return groups
-    .map((g) => ({ ...g, items: g.items.filter((i) => !i.permission || can(i.permission)) }))
+    .filter((g) => has(g.module))
+    .map((g) => ({
+      ...g,
+      items: g.items.filter((i) => has(i.module) && (!i.permission || can(i.permission))),
+    }))
     .filter((g) => g.items.length > 0);
 }
 

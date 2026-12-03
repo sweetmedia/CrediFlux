@@ -1,0 +1,87 @@
+/**
+ * PDFs del backend, que piden el JWT: no se pueden abrir con un enlace directo. Se bajan como
+ * blob con `apiClient` y se abren en otra pestaña o se descargan. Un error llega como JSON
+ * (`{detail}`): se convierte en `Error(detail)` para mostrarlo en un aviso.
+ */
+import { apiClient } from './client';
+
+const GENERIC = 'No se pudo obtener el PDF. Intenta de nuevo.';
+
+function readBlob(blob: Blob): Promise<string> {
+  if (typeof blob.text === 'function') return blob.text();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(blob);
+  });
+}
+
+/** `detail` de un cuerpo de error en un blob (o en un objeto ya leído); null si no hay. */
+async function detailOf(data: unknown): Promise<string | null> {
+  try {
+    const parsed = data instanceof Blob ? JSON.parse(await readBlob(data)) : data;
+    const detail = (parsed as { detail?: unknown } | null)?.detail;
+    return typeof detail === 'string' && detail ? detail : null;
+  } catch {
+    return null;
+  }
+}
+
+function header(headers: unknown, name: string): string {
+  const h = headers as { get?: (n: string) => unknown; [k: string]: unknown } | undefined;
+  const value = (typeof h?.get === 'function' ? h.get(name) : undefined) ?? h?.[name];
+  return typeof value === 'string' ? value : '';
+}
+
+/** Baja el PDF; rechaza con `Error(detail)` si la respuesta no es un PDF. */
+async function fetchPdf(path: string): Promise<{ blob: Blob; filename: string | null }> {
+  let response;
+  try {
+    response = await apiClient.getResponse<Blob>(path, {
+      responseType: 'blob',
+      skipForbiddenRedirect: true,
+      headers: { Accept: 'application/pdf' },
+    });
+  } catch (err) {
+    const detail = await detailOf((err as { response?: { data?: unknown } })?.response?.data);
+    if (detail) throw new Error(detail);
+    throw err;
+  }
+  const blob = response.data;
+  const type = header(response.headers, 'content-type') || blob.type;
+  if (!type.toLowerCase().startsWith('application/pdf')) {
+    throw new Error((await detailOf(blob)) ?? GENERIC);
+  }
+  const name = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(header(response.headers, 'content-disposition'))?.[1];
+  return { blob, filename: name ? decodeURIComponent(name) : null };
+}
+
+/** Abre el PDF en una pestaña nueva (se abre antes de pedirlo para que el navegador no la bloquee). */
+export async function openPdf(path: string): Promise<void> {
+  const tab = window.open('', '_blank');
+  if (!tab) throw new Error('El navegador bloqueó la ventana del PDF. Permite las ventanas emergentes e intenta de nuevo.');
+  try {
+    const { blob } = await fetchPdf(path);
+    const url = URL.createObjectURL(blob);
+    tab.location.href = url;
+    // La pestaña ya cargó el blob para entonces; se libera la memoria.
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  } catch (err) {
+    tab.close();
+    throw err;
+  }
+}
+
+/** Descarga el PDF; el nombre sale de `Content-Disposition` y, si falta, es `fallbackName`. */
+export async function downloadPdf(path: string, fallbackName: string): Promise<void> {
+  const { blob, filename } = await fetchPdf(path);
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename ?? fallbackName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}

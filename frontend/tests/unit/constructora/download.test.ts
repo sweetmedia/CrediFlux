@@ -1,0 +1,99 @@
+import type { AxiosResponse } from 'axios';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { apiClient } from '@/lib/api/client';
+import { downloadPdf, openPdf } from '@/lib/api/download';
+
+const PATH = '/api/constructora/sales/s1/balance.pdf';
+
+function respuesta(body: BlobPart, type: string, headers: Record<string, string> = {}) {
+  return {
+    status: 200,
+    data: new Blob([body], { type }),
+    headers: { 'content-type': type, ...headers },
+  } as unknown as AxiosResponse<Blob>;
+}
+
+describe('descarga de PDF con el JWT', () => {
+  const getResponse = vi.spyOn(apiClient, 'getResponse');
+  const createObjectURL = vi.fn(() => 'blob:pdf-1');
+  const revokeObjectURL = vi.fn();
+  let ventana: { location: { href: string }; close: ReturnType<typeof vi.fn> };
+  const open = vi.fn();
+
+  beforeEach(() => {
+    getResponse.mockReset();
+    createObjectURL.mockClear();
+    revokeObjectURL.mockClear();
+    ventana = { location: { href: '' }, close: vi.fn() };
+    open.mockReset().mockReturnValue(ventana);
+    vi.stubGlobal('open', open);
+    URL.createObjectURL = createObjectURL;
+    URL.revokeObjectURL = revokeObjectURL;
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('pide el PDF como blob, sin saltar a /access-denied, y lo abre en la pestaña', async () => {
+    getResponse.mockResolvedValue(respuesta('%PDF-1.4', 'application/pdf'));
+    await openPdf(PATH);
+    expect(getResponse).toHaveBeenCalledWith(
+      PATH,
+      expect.objectContaining({ responseType: 'blob', skipForbiddenRedirect: true }),
+    );
+    expect(ventana.location.href).toBe('blob:pdf-1');
+    expect(ventana.close).not.toHaveBeenCalled();
+  });
+
+  it('una respuesta JSON de error rechaza con el detail y cierra la pestaña', async () => {
+    getResponse.mockResolvedValue(
+      respuesta(JSON.stringify({ detail: 'No tiene permiso para ver esta venta.' }), 'application/json'),
+    );
+    await expect(openPdf(PATH)).rejects.toThrow('No tiene permiso para ver esta venta.');
+    expect(ventana.close).toHaveBeenCalled();
+    expect(createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it('un error HTTP con cuerpo blob JSON también rechaza con el detail', async () => {
+    getResponse.mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 404'), {
+        isAxiosError: true,
+        response: {
+          status: 404,
+          data: new Blob([JSON.stringify({ detail: 'No encontrado.' })], { type: 'application/json' }),
+        },
+      }),
+    );
+    await expect(openPdf(PATH)).rejects.toThrow('No encontrado.');
+  });
+
+  it('un cuerpo que no es JSON ni PDF da un mensaje en español', async () => {
+    getResponse.mockResolvedValue(respuesta('<html>', 'text/html'));
+    await expect(openPdf(PATH)).rejects.toThrow(/PDF/);
+  });
+
+  it('si el navegador bloquea la pestaña, lo dice', async () => {
+    open.mockReturnValue(null);
+    getResponse.mockResolvedValue(respuesta('%PDF', 'application/pdf'));
+    await expect(openPdf(PATH)).rejects.toThrow(/ventanas emergentes/i);
+  });
+
+  it('downloadPdf usa el nombre de Content-Disposition y, si falta, el de respaldo', async () => {
+    const clicks: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      clicks.push(this.download);
+    });
+    getResponse.mockResolvedValueOnce(
+      respuesta('%PDF', 'application/pdf', { 'content-disposition': 'attachment; filename="balance-VT-2025-0042.pdf"' }),
+    );
+    await downloadPdf(PATH, 'respaldo.pdf');
+    getResponse.mockResolvedValueOnce(respuesta('%PDF', 'application/pdf'));
+    await downloadPdf(PATH, 'respaldo.pdf');
+    expect(clicks).toEqual(['balance-VT-2025-0042.pdf', 'respaldo.pdf']);
+    click.mockRestore();
+  });
+
+  it('downloadPdf con un error JSON rechaza con el detail', async () => {
+    getResponse.mockResolvedValue(respuesta(JSON.stringify({ detail: 'Sin permiso.' }), 'application/json'));
+    await expect(downloadPdf(PATH, 'x.pdf')).rejects.toThrow('Sin permiso.');
+  });
+});

@@ -8,6 +8,7 @@ import { GlobalSearch } from '@/components/search';
 import { ChevronDown, LogOut, Search } from 'lucide-react';
 import { activeHref, NAV_GROUPS, visibleNavGroups } from './nav';
 import { useCan } from '@/lib/permissions';
+import { useModules } from '@/lib/modules';
 
 interface SidebarProps {
   /** En móvil es un cajón: cerrado sale del orden de tabulación (inert). */
@@ -60,7 +61,8 @@ export function Sidebar({ drawer = false, isOpen = false, onClose }: SidebarProp
   }, [drawer, isOpen, onClose]);
 
   const can = useCan();
-  const groups = visibleNavGroups(NAV_GROUPS, can);
+  const modules = useModules();
+  const groups = visibleNavGroups(NAV_GROUPS, can, modules);
   const current = activeHref(pathname, groups.flatMap((g) => g.items.map((i) => i.href)));
 
   const isCollapsed = (id: string, byDefault?: boolean) => {

@@ -2,6 +2,8 @@
  * Cash Management API client
  */
 import { apiClient } from './client';
+import type { PaginatedResponse } from '@/types';
+import type { BankAccount } from '@/types/constructora';
 
 export interface CashRegister {
   id: string;
@@ -117,5 +119,27 @@ export const cashboxAPI = {
     }
     const data = await apiClient.get<any>(`/api/cashbox/movements/?${qp.toString()}`);
     return Array.isArray(data) ? data : data.results || [];
+  },
+};
+
+// Cuentas de banco (`/api/cashbox/bank-accounts/`): sin DELETE, una cuenta con movimientos se desactiva.
+export type BankAccountInput = Pick<BankAccount, 'bank_name' | 'name' | 'number_last4' | 'currency'> &
+  Partial<Pick<BankAccount, 'is_active'>>;
+
+export const bankAccountsAPI = {
+  /** Todas las cuentas (hasta 500); `active: true` pide sólo las activas. */
+  async list(params: { active?: boolean } = {}): Promise<BankAccount[]> {
+    const data = await apiClient.get<PaginatedResponse<BankAccount> | BankAccount[]>('/api/cashbox/bank-accounts/', {
+      params: { ...(params.active ? { active: 1 } : {}), page_size: 500 },
+    });
+    return Array.isArray(data) ? data : data.results;
+  },
+
+  async create(data: BankAccountInput): Promise<BankAccount> {
+    return apiClient.post<BankAccount>('/api/cashbox/bank-accounts/', data, { skipForbiddenRedirect: true });
+  },
+
+  async update(id: string, data: Partial<BankAccountInput>): Promise<BankAccount> {
+    return apiClient.patch<BankAccount>(`/api/cashbox/bank-accounts/${id}/`, data, { skipForbiddenRedirect: true });
   },
 };
