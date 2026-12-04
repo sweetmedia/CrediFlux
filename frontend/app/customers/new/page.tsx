@@ -54,7 +54,7 @@ export default function NewCustomerPage() {
   const [draft, setDraft] = useState<CustomerDraft>(emptyDraft);
   const [clientErrors, setClientErrors] = useState<Record<string, string>>({});
   const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
-  const [banner, setBanner] = useState<string | null>(null);
+  const [banner, setBanner] = useState<{ text: string; porCampo: boolean } | null>(null);
   const [saving, setSaving] = useState(false);
 
   const [lookup, setLookup] = useState<LookupStatus>('idle');
@@ -183,7 +183,7 @@ export default function NewCustomerPage() {
         if (CUSTOMER_FIELD_STEP[key]) porCampo[key] = `${CUSTOMER_LABELS[key]}: ${msg}`;
       }
       setServerErrors(porCampo);
-      setBanner(r.summary);
+      setBanner(r.summary ? { text: r.summary, porCampo: Object.keys(r.fields).length > 0 } : null);
       const pasos = Object.keys(porCampo).map((k) => CUSTOMER_FIELD_STEP[k]);
       if (pasos.length) goTo(Math.min(...pasos) - 1);
       setSaving(false);
@@ -192,7 +192,7 @@ export default function NewCustomerPage() {
 
     // El cliente ya existe: lo que falle de aquí en adelante no lo pierde.
     const telefonos = [
-      { phone: toE164(draft.phone), phone_type: 'mobile' as const, is_primary: true, is_whatsapp: draft.phone_whatsapp },
+      { phone: toE164(draft.phone), phone_type: 'landline' as const, is_primary: true, is_whatsapp: draft.phone_whatsapp },
       { phone: toE164(draft.alternate_phone), phone_type: 'mobile' as const, is_primary: false, is_whatsapp: draft.alternate_whatsapp },
       { phone: toE164(draft.work_phone), phone_type: 'work' as const, is_primary: false, is_whatsapp: false },
     ].filter((p) => p.phone);
@@ -252,7 +252,7 @@ export default function NewCustomerPage() {
           <div role="alert" className="rounded border border-flame-500/30 bg-flame-100 p-4 mb-8 flex items-start gap-2 text-[12px] text-forest-900">
             <AlertTriangle aria-hidden="true" className="h-4 w-4 mt-0.5 shrink-0 text-flame-600" />
             <div className="min-w-0 break-words">
-              <strong className="font-display font-semibold">No se pudo crear el cliente.</strong> <span>Revise: {banner}</span>
+              <strong className="font-display font-semibold">No se pudo crear el cliente.</strong> <span>{banner.porCampo ? `Revise: ${banner.text}` : banner.text}</span>
             </div>
           </div>
         ) : null}

@@ -50,12 +50,10 @@ export const CUSTOMER_LABELS: Record<string, string> = {
   photo: 'Foto',
 };
 
-/** Paso (base 1) donde se corrige cada campo. Los que no están van sólo al resumen. */
+/** Paso (base 1) donde se corrige cada campo que el formulario tiene. Los demás van sólo al resumen. */
 export const CUSTOMER_FIELD_STEP: Record<string, 1 | 2 | 3 | 4> = {
   id_type: 1,
   id_number: 1,
-  id_expiry_date: 1,
-  id_document: 1,
   first_name: 2,
   middle_name: 2,
   last_name: 2,
@@ -68,13 +66,10 @@ export const CUSTOMER_FIELD_STEP: Record<string, 1 | 2 | 3 | 4> = {
   alternate_phone: 2,
   email: 2,
   address_line1: 2,
-  address_line2: 2,
   sector: 2,
   municipality: 2,
   city: 2,
   state: 2,
-  postal_code: 2,
-  country: 2,
   occupation: 3,
   employer_name: 3,
   employment_status: 3,
@@ -194,9 +189,9 @@ export function emptyDraft(): CustomerDraft {
     birth_place: '',
     nickname: '',
     phone: '',
-    phone_whatsapp: true,
+    phone_whatsapp: false,
     alternate_phone: '',
-    alternate_whatsapp: false,
+    alternate_whatsapp: true,
     email: '',
     address_line1: '',
     sector: '',
@@ -238,9 +233,12 @@ export function idNumberForApi(draft: Pick<CustomerDraft, 'id_type' | 'id_number
   return draft.id_type === 'passport' ? draft.id_number.trim().toUpperCase() : cleanIDNumber(draft.id_number);
 }
 
+/** «25,000.50» → 25000.5. Sólo dígitos, «,», «.» y espacios; otra cosa («-5000», «5k») → undefined. */
 export function parseMoney(value: string): number | undefined {
-  const clean = value.replace(/[^\d.]/g, '');
-  if (!clean) return undefined;
+  const raw = value.trim();
+  if (!raw || /[^\d.,\s]/.test(raw)) return undefined;
+  const clean = raw.replace(/[,\s]/g, '');
+  if (!/^\d+(\.\d+)?$/.test(clean)) return undefined;
   const n = Number(clean);
   return Number.isFinite(n) ? n : undefined;
 }

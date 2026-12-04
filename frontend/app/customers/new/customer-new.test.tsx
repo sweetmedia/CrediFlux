@@ -115,7 +115,9 @@ describe('nuevo cliente en 5 pasos (/customers/new)', () => {
     });
     // Sin referencias escritas no se crea ninguna.
     expect(createReference).not.toHaveBeenCalled();
-    expect(createPhone).toHaveBeenCalledWith(expect.objectContaining({ customer: 'c-1', phone: '+18095551234', is_primary: true }));
+    expect(createPhone).toHaveBeenCalledWith(
+      expect.objectContaining({ customer: 'c-1', phone: '+18095551234', phone_type: 'landline', is_primary: true }),
+    );
     await waitFor(() => expect(router.state.location.pathname).toBe('/customers/c-1'));
     expect(toast.success).toHaveBeenCalledWith('Cliente creado');
   });
@@ -150,6 +152,64 @@ describe('nuevo cliente en 5 pasos (/customers/new)', () => {
     expect(createCustomer.mock.calls[0][0]).toMatchObject({ monthly_income: 25000.5, housing_type: 'alquilada' });
   });
 
+  it('si fallan las referencias el cliente no se pierde: aviso y detalle', async () => {
+    createReference.mockRejectedValue({ response: { status: 500, data: 'error' } });
+    const router = montar();
+    const usuario = userEvent.setup();
+
+    await completarPasos1y2(usuario);
+    await screen.findByRole('heading', { name: /información laboral/i });
+    await usuario.click(screen.getByRole('button', { name: /^continuar/i }));
+    await screen.findByRole('heading', { name: /referencias personales/i });
+    await usuario.type(screen.getAllByLabelText('Nombre completo')[0], 'Juan Gómez');
+    await usuario.type(screen.getAllByLabelText('Teléfono')[0], '829-555-0000');
+    await usuario.selectOptions(screen.getAllByLabelText('Relación')[0], 'laboral');
+    await usuario.click(screen.getByRole('button', { name: /revisar y confirmar/i }));
+    await usuario.click(await screen.findByRole('button', { name: /crear cliente/i }));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe('/customers/c-1'));
+    expect(createReference).toHaveBeenCalledWith(
+      expect.objectContaining({ customer: 'c-1', full_name: 'Juan Gómez', phone: '+18295550000', relationship: 'laboral' }),
+    );
+    expect(toast.warning).toHaveBeenCalledWith('Cliente creado, pero no se guardaron las referencias');
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it('sin conexión el aviso dice su propio mensaje, sin «Revise:»', async () => {
+    createCustomer.mockRejectedValue(new Error('Network Error'));
+    montar();
+    const usuario = userEvent.setup();
+
+    await completarPasos1y2(usuario);
+    await saltarAConfirmar(usuario);
+    await usuario.click(screen.getByRole('button', { name: /crear cliente/i }));
+
+    const aviso = await screen.findByRole('alert');
+    expect(aviso).toHaveTextContent('No se pudo conectar con el servidor.');
+    expect(aviso).not.toHaveTextContent(/revise/i);
+    expect(screen.getByRole('heading', { name: /confirmar registro/i })).toBeInTheDocument();
+  });
+
+  it('un ingreso con signo o letras se marca en el paso laboral y no se reescribe', async () => {
+    montar();
+    const usuario = userEvent.setup();
+
+    await completarPasos1y2(usuario);
+    await screen.findByRole('heading', { name: /información laboral/i });
+    const ingreso = screen.getByLabelText('Ingresos mensuales');
+    await usuario.type(ingreso, '-5000');
+    await usuario.click(screen.getByRole('button', { name: /^continuar/i }));
+
+    expect(ingreso).toHaveAttribute('aria-invalid', 'true');
+    expect(ingreso).toHaveValue('-5000');
+    expect(screen.getByRole('heading', { name: /información laboral/i })).toBeInTheDocument();
+
+    await usuario.clear(ingreso);
+    await usuario.type(ingreso, '5k');
+    await usuario.click(screen.getByRole('button', { name: /^continuar/i }));
+    expect(ingreso).toHaveAttribute('aria-invalid', 'true');
+  });
+
   it('error del servidor vuelve al paso del campo con etiqueta', async () => {
     createCustomer.mockRejectedValue({ response: { status: 400, data: { phone: ['El número no es válido.'] } } });
     const router = montar();
@@ -164,6 +224,7 @@ describe('nuevo cliente en 5 pasos (/customers/new)', () => {
     expect(telefono).toHaveAttribute('aria-invalid', 'true');
     expect(telefono).toHaveAccessibleDescription('Teléfono: El número no es válido.');
     expect(screen.getByText(/no se pudo crear el cliente/i)).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Revise: Teléfono: El número no es válido.');
     expect(screen.queryByText(/\bphone\b/)).not.toBeInTheDocument();
     expect(router.state.location.pathname).toBe('/customers/new');
   });
