@@ -11,6 +11,7 @@ from .models_collections import CollectionReminder, CollectionContact
 from .models_contracts import ContractTemplate, Contract
 from .models_guarantors import Guarantor
 from apps.core.media import SignedFilesModelSerializer
+from apps.core.serializer_fields import BlankAsNullMixin
 from .fields import TenantUserField
 from .utils_ids import normalize_id_number  # noqa: F401  (reexportada)
 from .services.guarantors import guarantor_of
@@ -113,7 +114,7 @@ class CustomerDocumentListSerializer(SignedFilesModelSerializer):
         ]
 
 
-class CustomerSerializer(SignedFilesModelSerializer):
+class CustomerSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
     """Serializer for Customer model"""
     full_name = serializers.CharField(source='get_full_name', read_only=True)
     total_loans = serializers.SerializerMethodField()
@@ -801,7 +802,7 @@ class LoanListSerializer(SignedFilesModelSerializer):
         return bool(contract and contract.customer_signed_at)
 
 
-class LoanCreateSerializer(SignedFilesModelSerializer):
+class LoanCreateSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
     """Serializer for creating loans"""
 
     interest_type = serializers.ChoiceField(
@@ -1099,7 +1100,7 @@ class ContractCreateSerializer(SignedFilesModelSerializer):
         return value
 
 
-class GuarantorSerializer(SignedFilesModelSerializer):
+class GuarantorSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
     """Full serializer for Guarantor CRUD"""
     full_name = serializers.SerializerMethodField()
     monthly_income = serializers.SerializerMethodField()

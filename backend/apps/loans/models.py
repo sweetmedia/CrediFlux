@@ -43,8 +43,8 @@ class Customer(UUIDModel, AuditModel):
     address_line2 = models.CharField(max_length=255, blank=True, null=True)
     city = models.CharField(max_length=100)
     state = models.CharField(max_length=100)
-    country = models.CharField(max_length=100, default='Dominican Republic')
-    postal_code = models.CharField(max_length=20)
+    country = models.CharField(max_length=100, default='DO')
+    postal_code = models.CharField(max_length=20, blank=True, default='')
 
     # Identification
     id_type = models.CharField(
