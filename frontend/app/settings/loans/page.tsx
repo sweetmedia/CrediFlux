@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import * as z from 'zod';
@@ -187,11 +187,25 @@ export default function LoanSettingsPage() {
   const modoPagos = watch('payment_allocation_mode') ?? 'por_cuota';
   const sobrantePagos = watch('payment_excess_mode') ?? 'abono_ultimas';
 
+  // Tras mover, el foco sigue al concepto: si el botón pulsado quedó desactivado (primero/último), pasa al otro
+  const focoMover = useRef<{ concepto: Concepto; dir: 'subir' | 'bajar' } | null>(null);
   const moverConcepto = (indice: number, delta: -1 | 1) => {
     const nuevo = [...ordenPagos];
+    const concepto = nuevo[indice];
     [nuevo[indice], nuevo[indice + delta]] = [nuevo[indice + delta], nuevo[indice]];
+    const destino = indice + delta;
+    const dir = delta === -1 ? 'subir' : 'bajar';
+    const quedaDesactivado = delta === -1 ? destino === 0 : destino === nuevo.length - 1;
+    focoMover.current = { concepto, dir: quedaDesactivado ? (dir === 'subir' ? 'bajar' : 'subir') : dir };
     setValue('payment_concept_order', nuevo.join(','), { shouldDirty: true });
   };
+  const ordenClave = ordenPagos.join(',');
+  useEffect(() => {
+    const foco = focoMover.current;
+    if (!foco) return;
+    focoMover.current = null;
+    document.querySelector<HTMLButtonElement>(`[data-mover="${foco.concepto}-${foco.dir}"]`)?.focus();
+  }, [ordenClave]);
 
   useEffect(() => {
     if (!authLoading && isAuthenticated) {
@@ -874,76 +888,68 @@ export default function LoanSettingsPage() {
 
           {/* PAYMENTS TAB */}
           <TabsContent value="payments" className="space-y-6">
-            {/* Cómo se aplican los pagos */}
-            <Card className="rounded-3xl border-slate-200/80 shadow-none">
-              <CardHeader>
-                <div className="flex items-center gap-2">
-                  <ListOrdered className="h-5 w-5 text-[#163300]" />
-                  <CardTitle>Cómo se aplican los pagos</CardTitle>
+            {/* Cómo se aplican los pagos (sección en el DS nuevo: cf-root aporta los tokens claro/oscuro) */}
+            <section className="cf-root cf-card cf-reparto" aria-labelledby="reparto-titulo">
+              <div className="cf-reparto__head">
+                <ListOrdered className="h-5 w-5" aria-hidden="true" />
+                <div>
+                  <h2 id="reparto-titulo" className="cf-sec__title">Cómo se aplican los pagos</h2>
+                  <p className="cf-sec__desc">
+                    Define a qué se destina cada pago: el orden de los conceptos, cómo recorrer las cuotas y qué hacer con lo que sobre.
+                  </p>
                 </div>
-                <CardDescription>
-                  Define a qué se destina cada pago: el orden de los conceptos, cómo recorrer las cuotas y qué hacer con lo que sobre.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-6">
-                <div className="space-y-2">
-                  <p className="text-sm font-medium text-slate-900">Orden de los conceptos</p>
-                  <ol className="space-y-2">
+              </div>
+
+              <div className="cf-stack">
+                <div>
+                  <span className="cf-label">Orden de los conceptos</span>
+                  <ol className="cf-reparto__list">
                     {ordenPagos.map((concepto, i) => (
-                      <li
-                        key={concepto}
-                        className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-2"
-                      >
-                        <span className="flex items-center gap-3 text-sm text-slate-900">
-                          <span className="w-4 text-slate-500">{i + 1}.</span>
-                          <span data-testid="concepto-orden" className="font-medium">
-                            {CONCEPTO_ETIQUETA[concepto]}
-                          </span>
+                      <li key={concepto} className="cf-reparto__item">
+                        <span className="cf-reparto__n">{i + 1}.</span>
+                        <span data-testid="concepto-orden" className="cf-reparto__name">
+                          {CONCEPTO_ETIQUETA[concepto]}
                         </span>
-                        <span className="flex gap-1">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="icon"
-                            aria-label={`Subir ${CONCEPTO_ETIQUETA[concepto]}`}
-                            disabled={i === 0}
-                            onClick={() => moverConcepto(i, -1)}
-                          >
-                            <ArrowUp className="h-4 w-4" />
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="icon"
-                            aria-label={`Bajar ${CONCEPTO_ETIQUETA[concepto]}`}
-                            disabled={i === ordenPagos.length - 1}
-                            onClick={() => moverConcepto(i, 1)}
-                          >
-                            <ArrowDown className="h-4 w-4" />
-                          </Button>
-                        </span>
+                        <button
+                          type="button"
+                          className="cf-btn cf-btn--secondary cf-btn--icon"
+                          aria-label={`Subir ${CONCEPTO_ETIQUETA[concepto]}`}
+                          data-mover={`${concepto}-subir`}
+                          disabled={i === 0}
+                          onClick={() => moverConcepto(i, -1)}
+                        >
+                          <ArrowUp className="h-4 w-4" aria-hidden="true" />
+                        </button>
+                        <button
+                          type="button"
+                          className="cf-btn cf-btn--secondary cf-btn--icon"
+                          aria-label={`Bajar ${CONCEPTO_ETIQUETA[concepto]}`}
+                          data-mover={`${concepto}-bajar`}
+                          disabled={i === ordenPagos.length - 1}
+                          onClick={() => moverConcepto(i, 1)}
+                        >
+                          <ArrowDown className="h-4 w-4" aria-hidden="true" />
+                        </button>
                       </li>
                     ))}
                   </ol>
                 </div>
 
-                <fieldset className="space-y-2">
-                  <legend className="text-sm font-medium text-slate-900">Cómo recorrer las cuotas</legend>
-                  <label className="flex items-start gap-3 rounded-2xl border border-slate-200 p-3 text-sm text-slate-700">
+                <fieldset className="cf-reparto__group">
+                  <legend className="cf-label">Cómo recorrer las cuotas</legend>
+                  <label className="cf-reparto__opt">
                     <input
                       type="radio"
                       name="payment_allocation_mode"
-                      className="mt-1"
                       checked={modoPagos === 'por_cuota'}
                       onChange={() => setValue('payment_allocation_mode', 'por_cuota', { shouldDirty: true })}
                     />
                     <span>Cuota por cuota</span>
                   </label>
-                  <label className="flex items-start gap-3 rounded-2xl border border-slate-200 p-3 text-sm text-slate-700">
+                  <label className="cf-reparto__opt">
                     <input
                       type="radio"
                       name="payment_allocation_mode"
-                      className="mt-1"
                       checked={modoPagos === 'por_concepto'}
                       onChange={() => setValue('payment_allocation_mode', 'por_concepto', { shouldDirty: true })}
                     />
@@ -954,23 +960,21 @@ export default function LoanSettingsPage() {
                   </label>
                 </fieldset>
 
-                <fieldset className="space-y-2">
-                  <legend className="text-sm font-medium text-slate-900">Si el pago sobra</legend>
-                  <label className="flex items-start gap-3 rounded-2xl border border-slate-200 p-3 text-sm text-slate-700">
+                <fieldset className="cf-reparto__group">
+                  <legend className="cf-label">Si el pago sobra</legend>
+                  <label className="cf-reparto__opt">
                     <input
                       type="radio"
                       name="payment_excess_mode"
-                      className="mt-1"
                       checked={sobrantePagos === 'abono_ultimas'}
                       onChange={() => setValue('payment_excess_mode', 'abono_ultimas', { shouldDirty: true })}
                     />
                     <span>Abono a capital: reduce las últimas cuotas</span>
                   </label>
-                  <label className="flex items-start gap-3 rounded-2xl border border-slate-200 p-3 text-sm text-slate-700">
+                  <label className="cf-reparto__opt">
                     <input
                       type="radio"
                       name="payment_excess_mode"
-                      className="mt-1"
                       checked={sobrantePagos === 'adelantar_cuotas'}
                       onChange={() => setValue('payment_excess_mode', 'adelantar_cuotas', { shouldDirty: true })}
                     />
@@ -978,14 +982,14 @@ export default function LoanSettingsPage() {
                   </label>
                 </fieldset>
 
-                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
-                  <p data-testid="ejemplo-reparto">{ejemploReparto(ordenPagos, modoPagos)}</p>
-                  <p className="mt-2 text-slate-500">
+                <div className="cf-reparto__note">
+                  <p data-testid="ejemplo-reparto" aria-live="polite">{ejemploReparto(ordenPagos, modoPagos)}</p>
+                  <p className="cf-hint">
                     El cambio aplica a los pagos que se registren desde ahora; los ya registrados conservan su reparto.
                   </p>
                 </div>
-              </CardContent>
-            </Card>
+              </div>
+            </section>
 
             {/* Payment Methods */}
             <Card className="rounded-3xl border-slate-200/80 shadow-none">

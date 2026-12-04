@@ -79,6 +79,7 @@ describe('política de préstamos (/settings/loans)', () => {
     expect(body.min_interest_rate).toBeNull();
     expect(body.max_loan_amount).toBeNull();
   });
+
   describe('cómo se aplican los pagos', () => {
     const base = {
       default_interest_rate: 5,
@@ -121,6 +122,25 @@ describe('política de préstamos (/settings/loans)', () => {
       );
       await usuario.click(screen.getByRole('button', { name: 'Bajar Mora' }));
       expect(orden()).toEqual(['Interés', 'Capital', 'Mora']);
+    });
+
+    it('tras mover, el foco pasa al otro botón del mismo concepto si el pulsado queda desactivado', async () => {
+      const usuario = await abrirPagos();
+      await usuario.click(screen.getByRole('button', { name: 'Subir Interés' }));
+      expect(screen.getByRole('button', { name: 'Subir Interés' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Bajar Interés' })).toHaveFocus();
+    });
+
+    it('la frase de ejemplo avisa los cambios a lectores de pantalla', async () => {
+      await abrirPagos();
+      expect(screen.getByTestId('ejemplo-reparto')).toHaveAttribute('aria-live', 'polite');
+    });
+
+    it('usa el diseño nuevo: sección cf-root y ninguna clase slate ni hex fijo', async () => {
+      await abrirPagos();
+      const seccion = screen.getByRole('region', { name: /cómo se aplican los pagos/i });
+      expect(seccion).toHaveClass('cf-root', 'cf-card');
+      expect(seccion.innerHTML).not.toMatch(/slate-|#[0-9a-f]{6}/i);
     });
 
     it('el modo por concepto cambia el texto del radio y la frase de ejemplo', async () => {
