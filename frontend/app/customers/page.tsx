@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ChevronLeft, ChevronRight, Plus, Search, Users } from 'lucide-react';
 import Link from '@/lib/navigation/link';
@@ -117,7 +117,10 @@ export default function CustomersListPage() {
     return () => clearTimeout(t);
   }, [search]);
 
+  // Sólo la última petición escribe la tabla: una respuesta lenta de un filtro anterior se descarta.
+  const ultima = useRef(0);
   const cargar = useCallback(async () => {
+    const id = ++ultima.current;
     setLoading(true);
     setError(null);
     try {
@@ -128,12 +131,14 @@ export default function CustomersListPage() {
         ordering: orderingDe(sort),
         ...filtroDe(tab),
       });
+      if (id !== ultima.current) return;
       setRows(res.results ?? []);
       setCount(res.count ?? 0);
     } catch (err) {
+      if (id !== ultima.current) return;
       setError(apiFieldErrors(err, {}).summary ?? 'No se pudieron cargar los clientes.');
     } finally {
-      setLoading(false);
+      if (id === ultima.current) setLoading(false);
     }
   }, [page, query, tab, sort]);
 

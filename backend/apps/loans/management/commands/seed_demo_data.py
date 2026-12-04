@@ -328,7 +328,7 @@ class Command(BaseCommand):
         for i, data in enumerate(DEMO_CUSTOMERS):
             alta = hoy - timedelta(days=240 - i * 3)
             with _reloj(alta):
-                c = api(CustomerViewSet, 'create', data={**data, 'country': 'República Dominicana'})
+                c = api(CustomerViewSet, 'create', data={**data, 'country': 'DO'})
                 api(CustomerDocumentViewSet, 'create', fmt='multipart', data={
                     'customer': c['id'], 'document_type': 'id_card', 'title': 'Cédula (muestra)',
                     'document_file': SimpleUploadedFile('cedula.png', _PNG, content_type='image/png'),

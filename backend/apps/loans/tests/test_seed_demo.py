@@ -79,6 +79,8 @@ def test_seed_demo_cuadra(tenant_schema, admin_user, media_tmp):
     _sembrar()
 
     assert Customer.objects.count() == len(DEMO_CUSTOMERS)
+    # El país viaja como código ISO, igual que el formulario.
+    assert set(Customer.objects.values_list('country', flat=True)) == {'DO'}
     assert Loan.objects.count() == len(DEMO_LOANS)
     assert LoanPayment.objects.filter(status='completed').count() == PAGOS_SEMBRADOS
     estados = set(Loan.objects.values_list('status', flat=True))

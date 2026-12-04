@@ -191,6 +191,27 @@ describe('lista de clientes', () => {
     await usuario.click(tab);
     await waitFor(() => expect(getCustomers).toHaveBeenLastCalledWith(expect.objectContaining({ in_arrears: true })));
   });
+
+  it('una respuesta lenta de la pestaña anterior no pisa las filas de la nueva', async () => {
+    const usuario = userEvent.setup();
+    let soltarVieja: (v: unknown) => void = () => {};
+    const vieja = new Promise((r) => {
+      soltarVieja = r;
+    });
+    getCustomers.mockImplementation((p: { in_arrears?: boolean }) =>
+      p.in_arrears
+        ? Promise.resolve({ count: 1, next: null, previous: null, results: [fila({ id: 'c-9', full_name: 'Cliente En Mora', in_arrears: true })] })
+        : vieja,
+    );
+    montar('/customers');
+    await usuario.click(await screen.findByRole('tab', { name: /en mora/i }));
+    expect(await screen.findByRole('link', { name: 'Cliente En Mora' })).toBeInTheDocument();
+    soltarVieja({ count: 1, next: null, previous: null, results: [fila({ id: 'c-8', full_name: 'Cliente Viejo' })] });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByRole('link', { name: 'Cliente En Mora' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Cliente Viejo' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/cargando/i)).not.toBeInTheDocument();
+  });
 });
 
 describe('ficha del cliente', () => {

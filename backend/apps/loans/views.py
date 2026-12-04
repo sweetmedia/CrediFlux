@@ -29,6 +29,7 @@ from .services.arrears import (
 from .services.contracts import create_contract_for_loan, render_contract_content
 from apps.users.authz import has_perm
 from .utils_ids import normalize_id_number
+from apps.core.ordering import StableOrderingFilter
 from .serializers import (
     CustomerSerializer, CustomerListSerializer,
     CustomerDocumentSerializer, CustomerDocumentListSerializer,
@@ -72,7 +73,7 @@ class CustomerViewSet(viewsets.ModelViewSet):
         'statement_pdf': 'customers.statement',
         'statement_preview': 'customers.statement',
     }
-    filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
+    filter_backends = [DjangoFilterBackend, StableOrderingFilter]
     filterset_fields = ['status', 'employment_status', 'id_type']
     # Los campos con «_» son anotaciones de la lista (`_annotate_list`): la cabecera
     # de la tabla ordena todo el directorio, no sólo la página.
@@ -466,7 +467,7 @@ class LoanViewSet(viewsets.ModelViewSet):
         'payment_schedules', 'payments', 'collaterals'
     ).all()
     permission_classes = [IsAuthenticated, CanManageLoans]
-    filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
+    filter_backends = [DjangoFilterBackend, StableOrderingFilter]
     filterset_fields = ['status', 'loan_type', 'customer', 'loan_officer']
     # Borrar (sólo pendientes o rechazados) es editar el expediente: no hay loans.delete.
     # El maker-checker del desembolso es regla aparte (policy.validate_disbursement).
