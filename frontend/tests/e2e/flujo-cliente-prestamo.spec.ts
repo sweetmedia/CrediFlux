@@ -36,12 +36,13 @@ async function continuar(page: Page) {
   await page.getByRole('button', { name: /^Continuar/ }).click();
 }
 
-test('cliente → préstamo → aprobar → firmar → desembolsar', async ({ page }) => {
+test('cliente → préstamo → aprobar → firmar → desembolsar', async ({ page }, testInfo) => {
   test.setTimeout(120_000);
   const errores: string[] = [];
   page.on('pageerror', (e) => errores.push(e.message));
 
-  const sufijo = Date.now().toString(36).toUpperCase();
+  // Único por corrida y por proyecto (chromium y mobile corren a la vez).
+  const sufijo = `${testInfo.project.name.slice(0, 3)}${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`.toUpperCase();
   const apellido = `Prueba${sufijo}`;
 
   await entrar(page);

@@ -4,6 +4,9 @@ Datos de muestra coherentes para la financiera demo.
     python manage.py tenant_command seed_demo_data --schema=demo
     python manage.py tenant_command seed_demo_data --schema=demo --reset   # borra y vuelve a sembrar
 
+`--reset` sólo vale en el tenant `demo` (o con `--no-es-produccion` en una financiera de prueba) y
+pide escribir el nombre del schema para confirmar.
+
 Nada se escribe a mano en la BD: cada cliente, préstamo, aprobación, firma, desembolso y pago
 pasa por las mismas vistas de la API (serializers, políticas, contrato, cronograma y la
 distribución real del pago: mora → interés → capital). Para que el demo tenga historia, cada
@@ -33,10 +36,12 @@ from django.http.request import validate_host
 from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
+from apps.audit.middleware import _thread_locals as _audit_locals
 from apps.loans.models import Customer, Loan, LoanPayment
 from apps.tenants.timezones import use_tenant_timezone
 
 MARCA = 'maria.perez@demo.com'  # si este cliente existe, el demo ya está sembrado
+DEMO_SCHEMA = 'demo'  # único tenant que --reset borra sin --no-es-produccion
 
 DEMO_CUSTOMERS = [
     {
@@ -218,8 +223,14 @@ class _Api:
         view = viewset.as_view({method: action}, throttle_classes=[])
         request = getattr(self.factory, method)('/api/seed-demo/', data or {}, format=fmt)
         request.tenant = self.tenant
+        request.user = self.user  # la bitácora lee el autor del request (AuditMiddleware)
         force_authenticate(request, user=self.user)
-        response = view(request, pk=str(pk)) if pk is not None else view(request)
+        _audit_locals.request = request
+        try:
+            response = view(request, pk=str(pk)) if pk is not None else view(request)
+        finally:
+            if hasattr(_audit_locals, 'request'):
+                del _audit_locals.request
         if response.status_code >= 400:
             raise CommandError(f'{viewset.__name__}.{action} respondió {response.status_code}: {response.data}')
         return response.data
@@ -245,7 +256,10 @@ class Command(BaseCommand):
         parser.add_argument('--reset', action='store_true',
                             help='Borra TODOS los clientes, préstamos y pagos del tenant y vuelve a sembrar')
         parser.add_argument('--no-input', action='store_true', dest='no_input',
-                            help='No pedir confirmación para --reset')
+                            help='No pedir confirmación para --reset (pruebas; no usar en producción)')
+        parser.add_argument('--no-es-produccion', action='store_true', dest='no_es_produccion',
+                            help=f'Permite --reset en un tenant que no es «{DEMO_SCHEMA}» '
+                                 f'(una financiera de prueba). Nunca en una financiera real.')
         parser.add_argument('--usuario', help='Email del usuario que opera (por defecto, el dueño del tenant)')
 
     def handle(self, *args, **options):
@@ -253,6 +267,13 @@ class Command(BaseCommand):
         if tenant is None or tenant.schema_name == 'public':
             raise CommandError('Corre este comando en el schema de una financiera: '
                                'manage.py tenant_command seed_demo_data --schema=<schema>')
+
+        if options['reset'] and tenant.schema_name != DEMO_SCHEMA and not options['no_es_produccion']:
+            raise CommandError(
+                f'--reset borra todos los clientes, préstamos y pagos: sólo se permite en el tenant '
+                f'«{DEMO_SCHEMA}». «{tenant.schema_name}» no es el demo; si es una financiera de prueba, '
+                f'añade --no-es-produccion.'
+            )
 
         if Customer.objects.filter(email=MARCA).exists() and not options['reset']:
             self.stdout.write(self.style.WARNING('El demo ya está sembrado; usa --reset para rehacerlo.'))

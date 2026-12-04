@@ -353,6 +353,14 @@ describe('expediente del préstamo', () => {
     expect(screen.queryByRole('button', { name: /^aprobar/i })).not.toBeInTheDocument();
   });
 
+  it('«Mora y recargos» muestra la mora pendiente que calcula el servidor (late_fees)', async () => {
+    getLoan.mockResolvedValue({ ...PRESTAMO, late_fees: '5958.33', in_arrears: true, days_overdue: 39 });
+    montar('/loans/l-1');
+    const kpi = (await screen.findByText('Mora y recargos')).closest('.cf-kpi') as HTMLElement;
+    expect(within(kpi).getByText("5,958")).toBeInTheDocument();
+    expect(within(kpi).getByText('39 días de atraso')).toBeInTheDocument();
+  });
+
   it('aprobado sin firma del cliente: Desembolsar espera la firma', async () => {
     getLoan.mockResolvedValue({
       ...PRESTAMO,

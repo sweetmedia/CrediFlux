@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter, usePathname } from '@/lib/navigation';
 import Image from '@/components/ui/image';
 import { useAuth } from '@/lib/contexts/AuthContext';
@@ -35,6 +35,50 @@ export function AppLayout({ children }: AppLayoutProps) {
   const [escribiendo, setEscribiendo] = useState(false);
 
   const isPublicPage = esPaginaPublica(pathname);
+
+  // La barra vuelve al soltar el campo, pero no a mitad de un toque: el toque que quita el
+  // foco (p. ej. sobre «Continuar») empieza con la barra oculta y, si la barra apareciera en
+  // ese instante sobre el botón, el toque terminaría en la barra y el botón no recibiría el
+  // clic. Con un puntero abajo se espera al clic (o a soltar) para mostrarla.
+  const punteroAbajo = useRef(false);
+  useEffect(() => {
+    const abajo = () => {
+      punteroAbajo.current = true;
+    };
+    const arriba = () => {
+      punteroAbajo.current = false;
+    };
+    document.addEventListener('pointerdown', abajo, true);
+    document.addEventListener('pointerup', arriba, true);
+    document.addEventListener('pointercancel', arriba, true);
+    return () => {
+      document.removeEventListener('pointerdown', abajo, true);
+      document.removeEventListener('pointerup', arriba, true);
+      document.removeEventListener('pointercancel', arriba, true);
+    };
+  }, []);
+
+  const soltarCampo = useCallback(() => {
+    // Si el foco pasó a otro campo de texto, la barra sigue oculta.
+    const mostrar = () => {
+      if (!esCampoDeTexto(document.activeElement)) setEscribiendo(false);
+    };
+    if (!punteroAbajo.current) {
+      mostrar();
+      return;
+    }
+    let hecho = false;
+    const fin = () => {
+      if (hecho) return;
+      hecho = true;
+      window.removeEventListener('click', fin, true);
+      window.clearTimeout(respaldo);
+      // Después del clic: el manejador del botón ya corrió.
+      window.setTimeout(mostrar, 0);
+    };
+    window.addEventListener('click', fin, true);
+    const respaldo = window.setTimeout(fin, 700); // toque sin clic (arrastre, cancelado)
+  }, []);
 
   // Close sidebar on route change (mobile). Al enviar un formulario el campo
   // puede desmontarse sin blur (iOS): la barra inferior vuelve con la página nueva.
@@ -83,7 +127,7 @@ export function AppLayout({ children }: AppLayoutProps) {
         className="min-h-[100dvh] bg-background"
         data-bottom-nav={conBarraInferior || undefined}
         onFocus={(e) => esCampoDeTexto(e.target) && setEscribiendo(true)}
-        onBlur={(e) => esCampoDeTexto(e.target) && setEscribiendo(false)}
+        onBlur={(e) => esCampoDeTexto(e.target) && soltarCampo()}
       >
         {isMobile && (
           <div

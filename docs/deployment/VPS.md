@@ -227,12 +227,22 @@ cd /opt/crediflux-prod
 C="docker compose -f docker-compose.prod.yml --env-file .env.production"
 ```
 
-1. **Backup** antes de nada (es el rollback):
+1. **Backup** antes de nada (es el rollback). Si un paso falla, se detiene; no seguir sin un dump
+   que no esté vacío:
 
    ```bash
-   $C exec -T db pg_dump -U crediflux -Fc crediflux > /opt/backups/pre-f3a-$(date +%F).dump
-   tar czf /opt/backups/pre-f3a-media-$(date +%F).tgz -C data media
+   set -o pipefail
+   mkdir -p /opt/backups
+   F=$(date +%F)
+   $C exec -T db pg_dump -U crediflux -Fc crediflux > /opt/backups/pre-f3a-$F.dump \
+     && tar czf /opt/backups/pre-f3a-media-$F.tgz -C data media \
+     && test -s /opt/backups/pre-f3a-$F.dump && test -s /opt/backups/pre-f3a-media-$F.tgz \
+     && ls -lh /opt/backups/pre-f3a-$F.* \
+     && $C exec -T db pg_restore --list < /opt/backups/pre-f3a-$F.dump | head -5
    ```
+
+   El dump de la beta pesa varios cientos de MB (el padrón de la JCE va dentro); uno de pocos KB
+   es un fallo.
 
 2. **Código y migraciones** (sección 8): `git pull --ff-only`, `$C build`, luego
 
@@ -254,8 +264,11 @@ C="docker compose -f docker-compose.prod.yml --env-file .env.production"
 
    ```bash
    $C up -d
-   $C exec backend python manage.py tenant_command seed_demo_data --schema=demo --reset --no-input
+   $C exec backend python manage.py tenant_command seed_demo_data --schema=demo --reset
    ```
+
+   El comando pide escribir `demo` para confirmar: ese es el paso del visto bueno de Juan (no usar
+   `--no-input`). `--reset` se niega en cualquier tenant que no sea `demo`.
 
    Opera como el dueño del tenant (o `--usuario <email>` de un admin). Si el dueño no tiene 2FA y
    el tenant la exige, la API lo rechaza: el demo tiene `require_2fa` apagado. Si algo depende de

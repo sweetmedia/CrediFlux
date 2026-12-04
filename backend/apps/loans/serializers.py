@@ -633,7 +633,8 @@ class LoanSerializer(SignedFilesModelSerializer):
     outstanding_balance = serializers.DecimalField(source='outstanding_balance.amount', max_digits=14, decimal_places=2, read_only=True)
     total_paid = serializers.DecimalField(source='total_paid.amount', max_digits=14, decimal_places=2, read_only=True)
     total_interest_paid = serializers.DecimalField(source='total_interest_paid.amount', max_digits=14, decimal_places=2, read_only=True)
-    late_fees = serializers.DecimalField(source='late_fees.amount', max_digits=14, decimal_places=2, read_only=True)
+    # Mora pendiente de las cuotas (services/arrears.py), no el campo guardado Loan.late_fees.
+    late_fees = serializers.SerializerMethodField()
     total_amount = serializers.DecimalField(source='total_amount.amount', max_digits=14, decimal_places=2, read_only=True)
     total_interest = serializers.DecimalField(source='total_interest.amount', max_digits=14, decimal_places=2, read_only=True)
 
@@ -730,6 +731,10 @@ class LoanSerializer(SignedFilesModelSerializer):
     def get_in_arrears(self, obj):
         from .services.arrears import loan_is_in_arrears
         return loan_is_in_arrears(obj)
+
+    def get_late_fees(self, obj):
+        from .services.arrears import loan_pending_late_fees
+        return f'{loan_pending_late_fees(obj) or 0:.2f}'
 
     def get_is_overdue(self, obj):
         return _loan_is_overdue(obj)
@@ -831,7 +836,9 @@ class LoanListSerializer(SignedFilesModelSerializer):
         return float(obj.payment_amount.amount) if obj.payment_amount else 0
 
     def get_late_fees(self, obj):
-        return float(obj.late_fees.amount) if obj.late_fees else 0
+        # Mora pendiente de las cuotas (services/arrears.py), no el campo guardado Loan.late_fees.
+        from .services.arrears import loan_pending_late_fees
+        return float(loan_pending_late_fees(obj) or 0)
 
     # En la lista (`LoanViewSet._annotate_list`) vienen anotados; fuera de ella
     # (p. ej. `customers/<id>/loans/`) se calculan para ese préstamo.

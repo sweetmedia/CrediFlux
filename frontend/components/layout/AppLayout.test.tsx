@@ -88,6 +88,29 @@ describe('AppLayout en móvil', () => {
     expect(barraInferior()).toBeInTheDocument();
   });
 
+  it('con un toque en curso la barra vuelve después del clic, no debajo del dedo', () => {
+    vi.useFakeTimers();
+    try {
+      montar('/dashboard');
+      const campo = screen.getByRole('textbox', { name: 'Monto' });
+      fireEvent.focusIn(campo);
+      expect(barraInferior()).not.toBeInTheDocument();
+      // El toque sobre un botón: pointerdown → blur del campo → pointerup → click.
+      fireEvent.pointerDown(document.body);
+      fireEvent.focusOut(campo);
+      expect(barraInferior()).not.toBeInTheDocument();
+      fireEvent.pointerUp(document.body);
+      expect(barraInferior()).not.toBeInTheDocument();
+      fireEvent.click(document.body);
+      act(() => {
+        vi.runAllTimers();
+      });
+      expect(barraInferior()).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('vuelve la barra inferior al cambiar de página aunque el campo no haya perdido el foco', async () => {
     const router = montar('/customers/new');
     fireEvent.focusIn(screen.getByRole('textbox', { name: 'Monto' }));

@@ -91,3 +91,37 @@ def customer_in_arrears(today=None):
 def customer_in_arrears_q(today=None):
     """`Q` para `Count(filter=...)`/`filter()`: el cliente tiene un préstamo en mora."""
     return Q(pk__in=loans_in_arrears(today).values('customer'))
+
+
+def pending_late_fees_expr():
+    """Mora pendiente de un préstamo: Σ (mora − mora pagada) de sus cuotas (para anotar).
+
+    `Loan.late_fees` no se mantiene: la mora vive en las cuotas (`calculate_late_fees`) y lo
+    cobrado, en `late_fee_paid` (los pagos la cobran primero). Ésta es la cifra de «Mora y
+    recargos» en la lista y el detalle.
+    """
+    from decimal import Decimal
+
+    from django.db.models import DecimalField, F, Sum, Value
+    from django.db.models.functions import Coalesce, Greatest
+
+    from apps.loans.models import LoanSchedule
+
+    cero = Value(Decimal('0.00'), output_field=DecimalField(max_digits=14, decimal_places=2))
+    pendiente = (
+        LoanSchedule.objects.filter(loan=OuterRef('pk')).exclude(status='written_off').order_by()
+        .values('loan')
+        .annotate(t=Sum(Greatest(F('late_fee_amount') - F('late_fee_paid'), cero)))
+        .values('t')[:1]
+    )
+    return Coalesce(Subquery(pendiente, output_field=DecimalField(max_digits=14, decimal_places=2)), cero)
+
+
+def loan_pending_late_fees(loan):
+    """La misma cifra para un préstamo suelto (o el valor anotado si viene en la fila)."""
+    anotado = getattr(loan, '_late_fees', None)
+    if anotado is not None:
+        return anotado
+    from apps.loans.models import Loan
+
+    return Loan.objects.filter(pk=loan.pk).annotate(m=pending_late_fees_expr()).values_list('m', flat=True).first()

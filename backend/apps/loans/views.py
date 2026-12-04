@@ -24,7 +24,7 @@ from .models_guarantors import Guarantor
 from .services.guarantors import guarantor_of
 from .services.arrears import (
     arrears_since_expr, customer_in_arrears, customer_in_arrears_q, loan_in_arrears_expr, loans_in_arrears,
-    unpaid_past_due_schedules,
+    pending_late_fees_expr, unpaid_past_due_schedules,
 )
 from .services.contracts import create_contract_for_loan, render_contract_content
 from apps.users.authz import has_perm
@@ -517,6 +517,7 @@ class LoanViewSet(viewsets.ModelViewSet):
         if self.action in ('list', 'retrieve'):
             queryset = queryset.annotate(
                 _in_arrears=loan_in_arrears_expr(), _arrears_since=arrears_since_expr(),
+                _late_fees=pending_late_fees_expr(),
             )
         if self.action == 'list':
             queryset = self._annotate_list(queryset)

@@ -5,8 +5,15 @@ from decimal import Decimal
 import pytest
 from django.core.management import call_command
 
+from django.core.management.base import CommandError
+
+from apps.audit.models import AuditLog
+from apps.loans.management.commands.seed_demo_data import DEMO_CUSTOMERS, DEMO_LOANS
 from apps.loans.models import Customer, Loan, LoanPayment
 from apps.loans.models_contracts import Contract
+
+# Préstamos de muestra que se desembolsan y cuántos pagos lleva la cartera sembrada.
+PAGOS_SEMBRADOS = 15
 
 CERO = Decimal('0.00')
 
@@ -71,7 +78,9 @@ def assert_cuadra():
 def test_seed_demo_cuadra(tenant_schema, admin_user, media_tmp):
     _sembrar()
 
-    assert Customer.objects.count() >= 8
+    assert Customer.objects.count() == len(DEMO_CUSTOMERS)
+    assert Loan.objects.count() == len(DEMO_LOANS)
+    assert LoanPayment.objects.filter(status='completed').count() == PAGOS_SEMBRADOS
     estados = set(Loan.objects.values_list('status', flat=True))
     assert {'pending', 'approved', 'active', 'paid'} <= estados
     assert LoanPayment.objects.filter(status='completed').exists()
@@ -89,6 +98,26 @@ def test_seed_demo_no_duplica_y_reset_vuelve_a_sembrar(tenant_schema, admin_user
     _sembrar()
     assert Loan.objects.count() == prestamos
 
-    _sembrar(reset=True, no_input=True)
+    _sembrar(reset=True, no_input=True, no_es_produccion=True)  # el tenant de pruebas no es «demo»
     assert Loan.objects.count() == prestamos
     assert_cuadra()
+
+
+@pytest.mark.django_db
+def test_reset_fuera_del_demo_se_niega_sin_borrar(tenant_schema, admin_user, media_tmp):
+    _sembrar()
+    antes = (Customer.objects.count(), Loan.objects.count(), LoanPayment.objects.count())
+    assert tenant_schema.schema_name != 'demo'
+    with pytest.raises(CommandError, match='sólo se permite en el tenant «demo»'):
+        _sembrar(reset=True, no_input=True)
+    assert (Customer.objects.count(), Loan.objects.count(), LoanPayment.objects.count()) == antes
+
+
+@pytest.mark.django_db
+def test_bitacora_de_la_siembra_lleva_al_dueno(tenant_schema, admin_user, media_tmp):
+    previas = set(AuditLog.objects.values_list('pk', flat=True))
+    _sembrar()
+    filas = AuditLog.objects.filter(tenant=tenant_schema).exclude(pk__in=previas)
+    assert filas.exists()
+    assert not filas.filter(user__isnull=True).exists()
+    assert set(filas.values_list('user_id', flat=True)) == {admin_user.pk}
