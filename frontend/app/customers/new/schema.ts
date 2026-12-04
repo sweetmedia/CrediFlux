@@ -340,6 +340,13 @@ export function fechaCorta(iso: string): string {
   return `${Number(m[3])} · ${MESES[Number(m[2]) - 1] ?? m[2]} · ${m[1]}`;
 }
 
+/** «26 sep 2026»: para columnas de tabla, donde los separadores «·» ensanchan la columna. */
+export function fechaTabla(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  if (!m) return iso;
+  return `${Number(m[3])} ${MESES[Number(m[2]) - 1] ?? m[2]} ${m[1]}`;
+}
+
 export function labelOf<T extends string>(options: readonly { value: T; label: string }[], value: string): string {
   return options.find((o) => o.value === value)?.label ?? '';
 }

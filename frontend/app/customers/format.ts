@@ -1,6 +1,6 @@
 /** Formatos compartidos por la lista, la ficha y la edición del cliente. */
 import { formatMoney } from '@/lib/utils/currency';
-import { fechaCorta } from './new/schema';
+import { fechaCorta, fechaTabla } from './new/schema';
 
 export const CUSTOMER_STATUS: Record<string, { label: string; badge: string }> = {
   active: { label: 'Activo', badge: 'cf-badge--activo' },
@@ -39,6 +39,16 @@ export function amount(n: number | string | null | undefined, decimals = 0): str
 /** «15 · may · 2026»; vacío → «—». */
 export function fecha(iso: string | null | undefined): string {
   return iso ? fechaCorta(iso) : '—';
+}
+
+/** «26 sep»: columnas donde el año ya se lee en otra (p. ej. «Pagada» junto a «Vence»). */
+export function diaMes(iso: string | null | undefined): string {
+  return iso ? fechaTabla(iso).replace(/ \d{4}$/, '') : '—';
+}
+
+/** Fecha compacta para celdas de tabla («26 sep 2026»). */
+export function fechaCelda(iso: string | null | undefined): string {
+  return iso ? fechaTabla(iso) : '—';
 }
 
 /** «+18095551234» → «809-555-1234»; otros formatos se dejan como vienen. */

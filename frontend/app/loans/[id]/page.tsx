@@ -354,8 +354,8 @@ export default function LoanDetailPage() {
           <KpiStrip items={kpis} />
         </div>
 
-        <div className="grid grid-cols-1 gap-10 pt-8 lg:grid-cols-3">
-          <section className="min-w-0 lg:col-span-2">
+        <div className="grid grid-cols-1 gap-10 pt-8 lg:grid-cols-[minmax(0,1fr)_340px]">
+          <section className="min-w-0">
             <div className="max-w-full overflow-x-auto">
               <StatusTabs label="Secciones del préstamo" tabs={tabs} value={tab} onChange={(t) => setTab(t as Tab)} />
             </div>

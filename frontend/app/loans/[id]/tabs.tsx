@@ -11,7 +11,7 @@ import type { Collateral, LoanPayment, LoanSchedule } from '@/types';
 import { PAYMENT_METHOD } from '../../customers/format';
 import { Empty } from '../../customers/[id]/tabs';
 import { COLLATERAL_TYPES } from '../new/schema';
-import { METHOD_DESC, SCHEDULE_STATUS, amount, fecha, iniciales, money, telRD } from '../format';
+import { METHOD_DESC, SCHEDULE_STATUS, amount, diaMes, fecha, fechaCelda, iniciales, money, telRD } from '../format';
 
 export interface LoanContract {
   id: string;
@@ -50,7 +50,7 @@ const CUOTA_COLUMNS: ColumnDef<FilaCuota, any>[] = [
     header: 'Vence',
     accessorKey: 'due_date',
     meta: { type: 'date' },
-    cell: ({ getValue }) => <span className="cf-mono whitespace-nowrap">{fecha(getValue())}</span>,
+    cell: ({ getValue }) => <span className="cf-mono whitespace-nowrap">{fechaCelda(getValue())}</span>,
   },
   { id: 'capital', header: 'Capital', accessorKey: 'principal_amount', meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-mono">{amount(getValue(), 2)}</span> },
   { id: 'interes', header: 'Interés', accessorKey: 'interest_amount', meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-mono">{amount(getValue(), 2)}</span> },
@@ -60,7 +60,14 @@ const CUOTA_COLUMNS: ColumnDef<FilaCuota, any>[] = [
     header: 'Pagada',
     accessorFn: (s) => s.paid_date ?? s.actual_payment_date ?? null,
     meta: { type: 'date' },
-    cell: ({ getValue }) => <span className="cf-mono whitespace-nowrap">{fecha(getValue())}</span>,
+    cell: ({ getValue }) => {
+      const v = getValue() as string | null;
+      return (
+        <span className="cf-mono whitespace-nowrap" title={v ? fechaCelda(v) : undefined}>
+          {diaMes(v)}
+        </span>
+      );
+    },
   },
   { id: 'saldo', header: 'Saldo RD$', accessorKey: 'saldo', meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-mono">{amount(getValue(), 2)}</span> },
   {
@@ -176,7 +183,7 @@ export function PaymentsPanel({ payments, cuotaDe }: { payments: LoanPayment[]; 
         header: 'Fecha',
         accessorKey: 'payment_date',
         meta: { type: 'date' },
-        cell: ({ getValue }) => <span className="cf-mono whitespace-nowrap">{fecha(getValue())}</span>,
+        cell: ({ getValue }) => <span className="cf-mono whitespace-nowrap">{fechaCelda(getValue())}</span>,
       },
       {
         id: 'recibo',

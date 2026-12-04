@@ -11,7 +11,7 @@ import { apiFieldErrors } from '@/lib/api/errors';
 import type { AuditLog } from '@/lib/api/audit';
 import type { Contract } from '@/lib/api/contracts';
 import type { CustomerDocumentListItem, CustomerDocumentType, LoanPayment, LoanSchedule } from '@/types';
-import { LOAN_STATUS, PAYMENT_METHOD, amount, fecha, money } from '../format';
+import { LOAN_STATUS, PAYMENT_METHOD, amount, fecha, fechaCelda, money } from '../format';
 import type { SourceStatus } from './use-source';
 
 /** Fila de GET /customers/<id>/loans/ (LoanListSerializer). */
@@ -175,7 +175,7 @@ const SCHEDULE_COLUMNS: ColumnDef<LoanSchedule, any>[] = [
     meta: { type: 'num' },
     cell: ({ getValue }) => <span className="cf-mono">{getValue()}</span>,
   },
-  { id: 'vence', header: 'Vence', accessorKey: 'due_date', meta: { type: 'date' }, cell: ({ getValue }) => <span className="cf-mono">{fecha(getValue())}</span> },
+  { id: 'vence', header: 'Vence', accessorKey: 'due_date', meta: { type: 'date' }, cell: ({ getValue }) => <span className="cf-mono">{fechaCelda(getValue())}</span> },
   { id: 'capital', header: 'Capital', accessorKey: 'principal_amount', meta: { type: 'num' }, cell: ({ getValue }) => amount(getValue(), 2) },
   { id: 'interes', header: 'Interés', accessorKey: 'interest_amount', meta: { type: 'num' }, cell: ({ getValue }) => amount(getValue(), 2) },
   {
@@ -341,7 +341,7 @@ export function LoansPanel({
 }
 
 const PAYMENT_COLUMNS: ColumnDef<LoanPayment, any>[] = [
-  { id: 'fecha', header: 'Fecha', accessorKey: 'payment_date', meta: { type: 'date' }, cell: ({ getValue }) => <span className="cf-mono whitespace-nowrap">{fecha(getValue())}</span> },
+  { id: 'fecha', header: 'Fecha', accessorKey: 'payment_date', meta: { type: 'date' }, cell: ({ getValue }) => <span className="cf-mono whitespace-nowrap">{fechaCelda(getValue())}</span> },
   {
     id: 'recibo',
     header: 'Recibo',

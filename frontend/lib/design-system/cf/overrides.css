@@ -139,3 +139,16 @@
 .cf-tabs{overflow-y: hidden;border-bottom: 0;box-shadow: inset 0 -1px 0 var(--hairline);scrollbar-width: none}
 .cf-tabs::-webkit-scrollbar{display: none}
 .cf-tab.active::after,.cf-tab[aria-selected="true"]::after{bottom: 0}
+
+/* Tabla densa (cronograma del préstamo): menos aire horizontal para que
+   las 8 columnas quepan sin barra en un escritorio normal. */
+.cf-table.cf-table--dense thead th,.cf-table.cf-table--dense tbody td{padding-left: var(--space-2);padding-right: var(--space-2)}
+.cf-table.cf-table--dense thead th:first-child,.cf-table.cf-table--dense tbody td:first-child{padding-left: 0}
+.cf-table.cf-table--dense thead th:last-child,.cf-table.cf-table--dense tbody td:last-child{padding-right: 0}
+.cf-table.cf-table--dense th[aria-sort] .cf-sort{padding-left: var(--space-2);padding-right: var(--space-2)}
+.cf-table.cf-table--dense th[aria-sort]:first-child .cf-sort{padding-left: 0}
+.cf-table.cf-table--dense th[aria-sort]:last-child .cf-sort{padding-right: 0}
+.cf-table.cf-table--dense .cf-table__totals td{padding-left: var(--space-2);padding-right: var(--space-2)}
+.cf-table.cf-table--dense .cf-table__totals td:first-child{padding-left: 0}
+.cf-table.cf-table--dense thead th{letter-spacing: .08em}
+.cf-table.cf-table--dense tbody td,.cf-table.cf-table--dense .cf-amount{font-size: 12.5px}

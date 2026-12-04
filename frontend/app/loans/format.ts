@@ -1,7 +1,7 @@
 /** Etiquetas y formatos de la lista y el expediente del préstamo. */
 import { LOAN_TYPES, METHODS } from './new/schema';
 
-export { amount, diasHasta, fecha, iniciales, money, telRD } from '../customers/format';
+export { amount, diaMes, diasHasta, fecha, fechaCelda, iniciales, money, telRD } from '../customers/format';
 
 export const LOAN_TYPE_LABEL: Record<string, string> = Object.fromEntries(LOAN_TYPES.map((t) => [t.value, t.label]));
 
