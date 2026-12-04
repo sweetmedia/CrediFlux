@@ -837,12 +837,15 @@ class LoanViewSet(viewsets.ModelViewSet):
 
         hoy = timezone.localdate()
         month_start = hoy.replace(day=1)
-        qs = self.filter_queryset(self.get_queryset()).order_by()
+        qs = self._stats_queryset(request)
         en_mora = Q(pk__in=loans_in_arrears(hoy).values('pk'))
         mas_de_30 = en_mora & Q(Exists(
             unpaid_past_due_schedules(hoy - timedelta(days=30)).filter(loan=OuterRef('pk'))
         ))
-        desembolsado = Q(status__in=['active', 'paid', 'defaulted'], disbursement_date__gte=month_start)
+        desembolsado = Q(
+            status__in=['active', 'paid', 'defaulted'],
+            disbursement_date__gte=month_start, disbursement_date__lte=hoy,
+        )
         data = qs.aggregate(
             total_count=Count('pk'),
             active_count=Count('pk', filter=Q(status='active')),
@@ -879,6 +882,20 @@ class LoanViewSet(viewsets.ModelViewSet):
             for o in oficiales
         ]
         return Response(data)
+
+    def _stats_queryset(self, request):
+        """La cartera de los KPI: los filtros de la lista menos `status` (las pestañas son
+        los conteos por estado) y sin orden (`ordering` no cambia una suma)."""
+        from django_filters.utils import translate_validation
+
+        qs = self.get_queryset().order_by()
+        params = request.query_params.copy()
+        params.pop('status', None)
+        filterset_class = DjangoFilterBackend().get_filterset_class(self, qs)
+        filterset = filterset_class(data=params, queryset=qs, request=request)
+        if not filterset.is_valid():
+            raise translate_validation(filterset.errors)
+        return filterset.qs
 
     @action(detail=False, methods=['get'])
     def dashboard_statistics(self, request):

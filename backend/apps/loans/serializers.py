@@ -600,6 +600,13 @@ class LoanPaymentCreateSerializer(SignedFilesModelSerializer):
         return super().create(validated_data)
 
 
+def _loan_is_overdue(loan):
+    """Activo y en mora según services/arrears.py (la anotación `_in_arrears` si la hay).
+    La misma regla en la lista y en el detalle; no el `Loan.is_overdue` del modelo."""
+    from .services.arrears import loan_is_in_arrears
+    return loan.status == 'active' and loan_is_in_arrears(loan)
+
+
 def _primary_contract(loan):
     """Contrato vigente del préstamo: el último sin archivar (precargado en la lista)."""
     if hasattr(loan, '_open_contracts'):
@@ -630,7 +637,7 @@ class LoanSerializer(SignedFilesModelSerializer):
     total_amount = serializers.DecimalField(source='total_amount.amount', max_digits=14, decimal_places=2, read_only=True)
     total_interest = serializers.DecimalField(source='total_interest.amount', max_digits=14, decimal_places=2, read_only=True)
 
-    is_overdue = serializers.BooleanField(read_only=True)
+    is_overdue = serializers.SerializerMethodField()
     days_overdue = serializers.SerializerMethodField()
     in_arrears = serializers.SerializerMethodField()
     contract = serializers.SerializerMethodField()
@@ -724,6 +731,9 @@ class LoanSerializer(SignedFilesModelSerializer):
         from .services.arrears import loan_is_in_arrears
         return loan_is_in_arrears(obj)
 
+    def get_is_overdue(self, obj):
+        return _loan_is_overdue(obj)
+
     def _get_primary_contract(self, obj):
         return _primary_contract(obj)
 
@@ -802,11 +812,7 @@ class LoanListSerializer(SignedFilesModelSerializer):
         return loan_is_in_arrears(obj)
 
     def get_is_overdue(self, obj):
-        """Activo con cuota vencida sin saldar: la regla de services/arrears.py (anotada
-        en la lista) en vez de una consulta por fila."""
-        if hasattr(obj, '_in_arrears'):
-            return obj.status == 'active' and bool(obj._in_arrears)
-        return obj.is_overdue
+        return _loan_is_overdue(obj)
 
     def get_loan_officer_name(self, obj):
         officer = obj.loan_officer

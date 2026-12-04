@@ -383,7 +383,7 @@ export default function LoanDetailPage() {
                   guarantors={guarantorsSrc.data}
                   guarantorsGate={
                     guarantorsSrc.status === 'ok' ? null : (
-                      <SourceGate compact status={guarantorsSrc.status} what="los garantes" onRetry={guarantorsSrc.retry} denied="" />
+                      <SourceGate compact status={guarantorsSrc.status} what="los garantes" onRetry={guarantorsSrc.retry} denied="Su usuario no tiene permiso para ver los garantes." />
                     )
                   }
                 />

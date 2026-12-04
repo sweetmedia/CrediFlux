@@ -37,7 +37,7 @@ def check_disbursable(loan, user, request=None):
     Llamar dentro de una transacción, con el préstamo ya bloqueado: el contrato se bloquea aquí.
     """
     if loan.status != 'approved':
-        raise serializers.ValidationError({'error': 'Only approved loans can be disbursed'})
+        raise serializers.ValidationError({'error': 'Sólo se pueden desembolsar préstamos aprobados.'})
 
     # La política de aprobación se vuelve a aplicar: el préstamo que sale es el de hoy.
     validate_approval(loan, request)

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ChevronLeft, ChevronRight, FileText, Plus, Search } from 'lucide-react';
 import Link from '@/lib/navigation/link';
@@ -15,7 +15,7 @@ import { LOAN_TYPE_LABEL, METHOD_LABEL, amount, diasHasta, fecha, loanBadge, tas
 
 const PAGE_SIZE = 20;
 
-type Tab = 'todos' | 'pending' | 'active' | 'mora' | 'paid' | 'rejected';
+type Tab = 'todos' | 'pending' | 'approved' | 'active' | 'mora' | 'paid' | 'rejected';
 
 function filtroDe(tab: Tab): { status?: string; in_arrears?: boolean } {
   if (tab === 'mora') return { in_arrears: true };
@@ -33,7 +33,8 @@ const ORDEN: Record<string, string> = {
   tasa: 'interest_rate',
   balance: 'outstanding_balance',
   proxima: '_next_payment_date',
-  estado: 'status',
+  // La mora se agrupa dentro de cada estado (activos al día y en mora no se mezclan).
+  estado: 'status,_in_arrears',
 };
 
 function orderingDe(sort: DataTableSort | undefined): string | undefined {
@@ -194,7 +195,10 @@ export default function LoansListPage() {
     return () => clearTimeout(t);
   }, [search]);
 
+  // Sólo la última petición escribe la tabla: una respuesta lenta de un filtro anterior se descarta.
+  const ultima = useRef(0);
   const cargar = useCallback(async () => {
+    const id = ++ultima.current;
     setLoading(true);
     setError(null);
     try {
@@ -207,12 +211,14 @@ export default function LoansListPage() {
         ordering: orderingDe(sort),
         ...filtroDe(tab),
       });
+      if (id !== ultima.current) return;
       setRows(res.results ?? []);
       setCount(res.count ?? 0);
     } catch (err) {
+      if (id !== ultima.current) return;
       setError(apiFieldErrors(err, {}).summary ?? 'No se pudieron cargar los préstamos.');
     } finally {
-      setLoading(false);
+      if (id === ultima.current) setLoading(false);
     }
   }, [page, query, tab, tipo, oficial, sort]);
 
@@ -250,6 +256,7 @@ export default function LoansListPage() {
     () => [
       { id: 'todos', label: 'Todos', count: stats?.total_count },
       { id: 'pending', label: 'Por aprobar', count: stats?.pending_count },
+      { id: 'approved', label: 'Por desembolsar', count: stats?.approved_count },
       { id: 'active', label: 'Activos', count: stats?.active_count },
       { id: 'mora', label: 'En mora', count: stats?.overdue_count },
       { id: 'paid', label: 'Liquidados', count: stats?.paid_count },

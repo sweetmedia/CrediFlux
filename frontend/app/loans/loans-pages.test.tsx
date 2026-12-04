@@ -274,6 +274,51 @@ describe('lista de préstamos', () => {
     await waitFor(() => expect(getLoans).toHaveBeenLastCalledWith(expect.objectContaining({ loan_officer: '4' })));
     expect(getStats).toHaveBeenLastCalledWith(expect.objectContaining({ loan_type: 'business', loan_officer: '4' }));
   });
+
+  it('«Por desembolsar» va entre «Por aprobar» y «Activos» y filtra los aprobados', async () => {
+    const usuario = userEvent.setup();
+    montar('/loans');
+    const tab = await screen.findByRole('tab', { name: /por desembolsar/i });
+    const nombres = screen.getAllByRole('tab').map((t) => t.textContent ?? '');
+    const i = nombres.findIndex((n) => /por desembolsar/i.test(n));
+    expect(nombres[i - 1]).toMatch(/por aprobar/i);
+    expect(nombres[i + 1]).toMatch(/activos/i);
+    expect(tab).toHaveTextContent('1');
+    await usuario.click(tab);
+    await waitFor(() =>
+      expect(getLoans).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'approved', page: 1 })),
+    );
+  });
+
+  it('Estado ordena en el servidor agrupando la mora dentro de cada estado', async () => {
+    const usuario = userEvent.setup();
+    montar('/loans');
+    await screen.findByRole('link', { name: 'LN-2025-0118' });
+    await usuario.click(within(screen.getByRole('table')).getByRole('button', { name: /estado/i }));
+    await waitFor(() =>
+      expect(getLoans).toHaveBeenLastCalledWith(expect.objectContaining({ ordering: 'status,_in_arrears' })),
+    );
+  });
+
+  it('una respuesta lenta de la pestaña anterior no pisa las filas de la nueva', async () => {
+    const usuario = userEvent.setup();
+    let soltarVieja: (v: unknown) => void = () => {};
+    const vieja = new Promise((r) => {
+      soltarVieja = r;
+    });
+    getLoans.mockImplementation((p: { status?: string }) =>
+      p.status === 'paid'
+        ? Promise.resolve({ count: 1, next: null, previous: null, results: [fila({ id: 'l-9', loan_number: 'LN-PAGADO', status: 'paid' })] })
+        : vieja,
+    );
+    montar('/loans');
+    await usuario.click(await screen.findByRole('tab', { name: /liquidados/i }));
+    expect(await screen.findByRole('link', { name: 'LN-PAGADO' })).toBeInTheDocument();
+    soltarVieja({ count: 1, next: null, previous: null, results: [fila({ id: 'l-8', loan_number: 'LN-VIEJO' })] });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByRole('link', { name: 'LN-PAGADO' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'LN-VIEJO' })).not.toBeInTheDocument();
+  });
 });
 
 describe('expediente del préstamo', () => {

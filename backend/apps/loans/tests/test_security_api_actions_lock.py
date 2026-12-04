@@ -171,7 +171,7 @@ def test_disburse_does_not_activate_a_loan_reverted_to_pending_meanwhile(
     response = _post(auth_client, loan, "disburse")
 
     assert response.status_code == 400, response.content
-    assert response.json() == {"error": "Only approved loans can be disbursed"}
+    assert response.json() == {"error": "Sólo se pueden desembolsar préstamos aprobados."}
     _assert_not_disbursed(loan)
     assert loan.status == "pending"
 

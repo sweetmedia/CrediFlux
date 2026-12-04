@@ -229,3 +229,51 @@ def test_detalle_trae_contrato_y_mora(auth_client, cartera):
     sin = auth_client.get(f"{LIST_URL}{cartera['rechazado'].id}/").json()
     assert sin["contract"] is None
     assert sin["days_overdue"] == 0
+
+
+@pytest.mark.django_db
+def test_stats_ignora_status_y_ordering(auth_client, cartera):
+    """Las pestañas cuentan por estado: el `status` de la pestaña activa ni el orden
+    de la tabla cambian los KPI."""
+    base = auth_client.get(STATS_URL).json()
+    for params in ({"status": "pending"}, {"ordering": "-outstanding_balance"}, {"status": "paid", "ordering": "status"}):
+        resp = auth_client.get(STATS_URL, params)
+        assert resp.status_code == 200, resp.content
+        assert resp.json() == base, params
+
+
+@pytest.mark.django_db
+def test_stats_filtro_invalido_da_400(auth_client, cartera):
+    assert auth_client.get(STATS_URL, {"loan_officer": "no-es-un-id"}).status_code == 400
+
+
+@pytest.mark.django_db
+def test_desembolsado_del_mes_no_cuenta_fechas_futuras(auth_client, cartera, loan_factory):
+    hoy = timezone.localdate()
+    loan_factory(
+        status="active", disbursement_date=hoy + timedelta(days=1),
+        principal_amount=Money(Decimal("9999.00"), "DOP"),
+    )
+    data = auth_client.get(STATS_URL).json()
+    assert data["disbursed_month_count"] == 1
+    assert Decimal(str(data["disbursed_month_amount"])) == Decimal("20000.00")
+
+
+@pytest.mark.django_db
+def test_is_overdue_del_detalle_es_la_regla_unica(auth_client, cartera):
+    # `reciente` tiene una cuota parcial vencida: en mora por la regla única
+    # (el `Loan.is_overdue` del modelo sólo miraba cuotas `pending`).
+    reciente = auth_client.get(f"{LIST_URL}{cartera['reciente'].id}/").json()
+    assert reciente["in_arrears"] is True and reciente["is_overdue"] is True
+    fila = next(f for f in auth_client.get(LIST_URL, {"page_size": 50}).json()["results"] if f["id"] == str(cartera["reciente"].id))
+    assert fila["is_overdue"] is True
+    al_dia = auth_client.get(f"{LIST_URL}{cartera['al_dia'].id}/").json()
+    assert al_dia["is_overdue"] is False
+
+
+@pytest.mark.django_db
+def test_estado_ordena_agrupando_la_mora(auth_client, cartera):
+    resp = auth_client.get(LIST_URL, {"ordering": "status,_in_arrears", "page_size": 50})
+    assert resp.status_code == 200, resp.content
+    activos = [f["in_arrears"] for f in resp.json()["results"] if f["status"] == "active"]
+    assert activos == sorted(activos)

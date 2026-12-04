@@ -69,7 +69,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     id: 'contratos', label: 'Contratos', collapsible: true, collapsedByDefault: true, items: [
       { href: '/contracts', label: 'Contratos', icon: FileSignature, permission: 'contracts.view' },
-      { href: '/contracts/generate', label: 'Generar contrato', icon: FilePlus, permission: 'contracts.view' },
+      { href: '/contracts/generate', label: 'Contrato para préstamo existente', icon: FilePlus, permission: 'contracts.view' },
       { href: '/contract-templates', label: 'Plantillas', icon: List, permission: 'contracts.view' },
     ],
   },
