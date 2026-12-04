@@ -154,6 +154,7 @@ def replace_contract_variables(template_content, loan, tenant=None):
     - {{company_address}}: Tenant address
     - {{company_phone}}: Tenant phone
     - {{company_email}}: Tenant email
+    - {{company_rnc}}: Tenant RNC (alias de {{company_tax_id}})
     - {{contract_date}}: Date contract was generated
     - {{año}}: Current year
     - {{mes}}: Current month (name)
@@ -256,6 +257,7 @@ def replace_contract_variables(template_content, loan, tenant=None):
             '{{company_phone}}': str(tenant.phone) if tenant.phone else 'N/A',
             '{{company_email}}': tenant.email or 'N/A',
             '{{company_tax_id}}': tenant.tax_id or BLANK,
+            '{{company_rnc}}': tenant.tax_id or BLANK,
             '{{mora_porcentaje}}': f"{tenant.late_fee_percentage}%",
             '{{mora_frecuencia}}': LATE_FEE_FREQUENCY_ES.get(tenant.late_fee_frequency, ''),
             '{{ciudad}}': tenant.city or BLANK,
@@ -270,6 +272,7 @@ def replace_contract_variables(template_content, loan, tenant=None):
             '{{company_phone}}': 'N/A',
             '{{company_email}}': 'N/A',
             '{{company_tax_id}}': BLANK,
+            '{{company_rnc}}': BLANK,
             '{{mora_porcentaje}}': 'N/A',
             '{{mora_frecuencia}}': '',
             '{{ciudad}}': 'N/A',
@@ -437,6 +440,7 @@ def get_available_variables():
         {'variable': '{{company_phone}}', 'description': 'Teléfono de la empresa'},
         {'variable': '{{company_email}}', 'description': 'Correo de la empresa'},
         {'variable': '{{company_tax_id}}', 'description': 'RNC/Cédula de la empresa'},
+        {'variable': '{{company_rnc}}', 'description': 'RNC de la empresa'},
         {'variable': '{{mora_porcentaje}}', 'description': 'Porcentaje de mora configurado'},
         {'variable': '{{mora_frecuencia}}', 'description': "Frecuencia de la mora ('por cada día de retraso'…)"},
         {'variable': '{{ciudad}}', 'description': 'Ciudad de la empresa'},

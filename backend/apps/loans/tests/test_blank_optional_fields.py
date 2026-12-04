@@ -37,7 +37,11 @@ def test_cliente_con_fecha_de_empleo_vacia_se_crea(auth_client):
 
 
 @pytest.mark.django_db
-def test_prestamo_con_primer_pago_vacio_no_falla_por_fecha(auth_client, customer_factory):
+def test_prestamo_con_primer_pago_vacio_se_crea_con_fecha_nula(auth_client, customer_factory):
+    from apps.loans.models import Loan
+    from apps.loans.services.contracts import seed_system_templates
+
+    seed_system_templates()
     resp = auth_client.post(
         "/api/loans/",
         {
@@ -56,9 +60,8 @@ def test_prestamo_con_primer_pago_vacio_no_falla_por_fecha(auth_client, customer
         },
         format="json",
     )
-    body = resp.json() if resp.status_code >= 400 else {}
-    assert "first_payment_date" not in body, resp.content
-    assert "application_date" not in body, resp.content
+    assert resp.status_code == 201, resp.content
+    assert Loan.objects.get(id=resp.json()["id"]).first_payment_date is None
 
 
 @pytest.mark.django_db

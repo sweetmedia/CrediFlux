@@ -39,6 +39,7 @@ class ContractTemplate(models.Model):
     - {{company_address}}: Tenant address
     - {{company_phone}}: Tenant phone
     - {{company_email}}: Tenant email
+    - {{company_rnc}}: Tenant RNC
     - {{contract_date}}: Date contract was generated
     - {{guarantor_name}}: Guarantor name (if applicable)
     - {{guarantor_id}}: Guarantor ID (if applicable)

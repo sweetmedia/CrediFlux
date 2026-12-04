@@ -6,6 +6,7 @@ import re
 from django.core.files.uploadedfile import UploadedFile
 from django.db.models.fields.files import FieldFile
 from rest_framework import serializers
+from rest_framework.exceptions import APIException
 from .models import Customer, CustomerDocument, Loan, LoanSchedule, LoanPayment, Collateral
 from .models_collections import CollectionReminder, CollectionContact
 from .models_contracts import ContractTemplate, Contract
@@ -802,6 +803,22 @@ class LoanListSerializer(SignedFilesModelSerializer):
         return bool(contract and contract.customer_signed_at)
 
 
+class SinPlantillaActiva(APIException):
+    """400 con `code` plano (un ValidationError lo envolvería en lista)."""
+    status_code = 400
+    default_code = 'sin_plantilla'
+
+
+LOAN_TYPE_LABELS_ES = {
+    'personal': 'Personal',
+    'auto': 'Automóvil',
+    'mortgage': 'Hipotecario',
+    'business': 'Empresarial',
+    'student': 'Estudiantil',
+    'payday': 'Día de Pago',
+}
+
+
 class LoanCreateSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
     """Serializer for creating loans"""
 
@@ -837,8 +854,13 @@ class LoanCreateSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
 
         template = get_default_contract_template(attrs['loan_type'])
         if not template:
-            raise serializers.ValidationError({
-                'loan_type': 'No hay una plantilla de contrato activa para este tipo de préstamo.'
+            tipo = LOAN_TYPE_LABELS_ES.get(attrs['loan_type'], attrs['loan_type'])
+            raise SinPlantillaActiva({
+                'contract_template': [
+                    f'No hay una plantilla de contrato activa para préstamos de tipo «{tipo}». '
+                    'Actívala o crea una en Contratos › Plantillas.'
+                ],
+                'code': 'sin_plantilla',
             })
 
         return attrs

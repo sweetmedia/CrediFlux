@@ -8,25 +8,8 @@ Crea (o actualiza) las plantillas de contrato de sistema en uno o todos los tena
 Es idempotente: identifica cada plantilla por su nombre y, sin --overwrite,
 no toca las que el tenant ya tiene (pudo haberlas editado).
 """
-from pathlib import Path
-
 from django.core.management.base import BaseCommand, CommandError
 from django_tenants.utils import get_tenant_model, schema_context
-
-TEMPLATES_DIR = Path(__file__).resolve().parents[2] / 'contract_templates'
-
-SYSTEM_TEMPLATES = [
-    {
-        'name': 'Pagaré notarial con co-deudor',
-        'file': 'pagare_notarial_codeudor.txt',
-        'description': (
-            'Pagaré notarial con deudor y co-deudor solidarios por el monto total con interés. '
-            'Usa el primer garante del préstamo como co-deudor. Completa los datos del notario '
-            'y el estado civil antes de imprimir.'
-        ),
-        'includes_signatures': True,
-    },
-]
 
 
 class Command(BaseCommand):
@@ -56,19 +39,12 @@ class Command(BaseCommand):
                 self._seed(schema, options['overwrite'])
 
     def _seed(self, schema, overwrite):
-        from apps.loans.models_contracts import ContractTemplate
+        from apps.loans.services.contracts import seed_system_templates
 
-        for spec in SYSTEM_TEMPLATES:
-            content = (TEMPLATES_DIR / spec['file']).read_text(encoding='utf-8')
-            template = ContractTemplate.objects.filter(name=spec['name']).first()
-            if template and not overwrite:
-                self.stdout.write(f"[{schema}] '{spec['name']}' ya existe, sin cambios")
-                continue
+        def log(name, written):
+            if written is None:
+                self.stdout.write(f"[{schema}] '{name}' ya existe, sin cambios")
+            else:
+                self.stdout.write(self.style.SUCCESS(f"[{schema}] '{name}' guardada"))
 
-            if template is None:
-                template = ContractTemplate(name=spec['name'])
-            template.description = spec['description']
-            template.content = content
-            template.includes_signatures = spec['includes_signatures']
-            template.save()
-            self.stdout.write(self.style.SUCCESS(f"[{schema}] '{spec['name']}' guardada"))
+        seed_system_templates(overwrite=overwrite, log=log)
