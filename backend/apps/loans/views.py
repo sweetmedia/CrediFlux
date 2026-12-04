@@ -12,8 +12,8 @@ from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from django_filters.rest_framework import DjangoFilterBackend
 from django.utils import timezone
-from django.db.models import Q, Sum, Count, Value
-from django.db.models.functions import Replace
+from django.db.models import DecimalField, OuterRef, Q, Subquery, Sum, Count, Value
+from django.db.models.functions import Coalesce, Replace
 from django.http import HttpResponse
 from decimal import Decimal
 from django.db import transaction
@@ -22,6 +22,7 @@ from .models import Customer, CustomerDocument, Loan, LoanSchedule, LoanPayment,
 from .models_collections import CollectionReminder, CollectionContact
 from .models_guarantors import Guarantor
 from .services.guarantors import guarantor_of
+from .services.arrears import customer_in_arrears, customer_in_arrears_q
 from .services.contracts import create_contract_for_loan, render_contract_content
 from apps.users.authz import has_perm
 from .utils_ids import normalize_id_number
@@ -64,6 +65,7 @@ class CustomerViewSet(viewsets.ModelViewSet):
         'guarantor_check': 'customers.view',
         'loans': 'loans.view',
         'statistics': 'customers.view',
+        'stats': 'customers.view',
         'statement_pdf': 'customers.statement',
         'statement_preview': 'customers.statement',
     }
@@ -74,6 +76,43 @@ class CustomerViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         queryset = super().get_queryset()
+        if self.action in ('list', 'stats'):
+            if self.request.query_params.get('in_arrears') in ('1', 'true', 'True'):
+                queryset = queryset.filter(customer_in_arrears())
+        if self.action == 'list':
+            queryset = self._annotate_list(queryset)
+        return self._search(queryset)
+
+    @staticmethod
+    def _annotate_list(queryset):
+        """Préstamos, balance, último pago y mora por fila con subconsultas (sin N+1
+        y sin multiplicar filas por los joins)."""
+        money = DecimalField(max_digits=14, decimal_places=2)
+        loans = Loan.objects.filter(customer=OuterRef('pk')).order_by().values('customer')
+
+        def contar(qs):
+            return Coalesce(Subquery(qs.annotate(n=Count('pk')).values('n')[:1]), Value(0))
+
+        return queryset.annotate(
+            _total_loans=contar(loans),
+            _active_loans=contar(loans.filter(status='active')),
+            _total_balance=Coalesce(
+                Subquery(
+                    loans.filter(status__in=['active', 'defaulted'])
+                    .annotate(s=Sum('outstanding_balance')).values('s')[:1],
+                    output_field=money,
+                ),
+                Value(Decimal('0')),
+                output_field=money,
+            ),
+            _last_payment_date=Subquery(
+                LoanPayment.objects.filter(loan__customer=OuterRef('pk'), status='completed')
+                .order_by('-payment_date').values('payment_date')[:1]
+            ),
+            _in_arrears=customer_in_arrears(),
+        )
+
+    def _search(self, queryset):
         search = (self.request.query_params.get('search') or '').strip()
 
         if not search:
@@ -135,9 +174,23 @@ class CustomerViewSet(viewsets.ModelViewSet):
     def loans(self, request, pk=None):
         """Get all loans for a customer"""
         customer = self.get_object()
-        loans = customer.loans.all()
+        loans = customer.loans.select_related('loan_officer').all()
         serializer = LoanListSerializer(loans, many=True)
         return Response(serializer.data)
+
+    @action(detail=False, methods=['get'])
+    def stats(self, request):
+        """Conteos de la lista de clientes (respeta `search`), calculados en la BD."""
+        month_start = timezone.localtime().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        data = self.get_queryset().aggregate(
+            total=Count('pk'),
+            active=Count('pk', filter=Q(status='active')),
+            inactive=Count('pk', filter=Q(status='inactive')),
+            blacklisted=Count('pk', filter=Q(status='blacklisted')),
+            in_arrears=Count('pk', filter=customer_in_arrears_q()),
+            new_this_month=Count('pk', filter=Q(created_at__gte=month_start)),
+        )
+        return Response(data)
 
     @action(detail=True, methods=['get'])
     def statistics(self, request, pk=None):
@@ -965,7 +1018,7 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
         'reverse': 'payments.void',
     }
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
-    filterset_fields = ['status', 'payment_method', 'loan']
+    filterset_fields = ['status', 'payment_method', 'loan', 'loan__customer']
     search_fields = ['payment_number', 'reference_number', 'loan__loan_number']
     ordering_fields = ['payment_date', 'created_at', 'amount']
     ordering = ['-payment_date']

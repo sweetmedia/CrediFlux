@@ -217,49 +217,63 @@ class PublicContractSerializer(SignedFilesModelSerializer):
 
 
 class CustomerListSerializer(SignedFilesModelSerializer):
-    """Lightweight serializer for customer list"""
+    """Fila de la lista de clientes.
+
+    En la lista (`CustomerViewSet._annotate_list`) los conteos, el balance, el
+    último pago y la mora vienen anotados; fuera de ella (p. ej. `customer_details`
+    del préstamo) se calculan para ese único cliente.
+    """
     full_name = serializers.CharField(source='get_full_name', read_only=True)
     total_loans = serializers.SerializerMethodField()
     active_loans = serializers.SerializerMethodField()
-    loan_details = serializers.SerializerMethodField()
     total_balance = serializers.SerializerMethodField()
+    last_payment_date = serializers.SerializerMethodField()
+    in_arrears = serializers.SerializerMethodField()
 
     class Meta:
         model = Customer
         fields = [
             'id', 'customer_id', 'first_name', 'last_name', 'full_name', 'nickname',
-            'email', 'phone', 'id_number', 'address_line1', 'address_line2',
+            'email', 'phone', 'id_type', 'id_number', 'address_line1', 'address_line2',
             'city', 'state', 'country', 'postal_code',
-            'status', 'total_loans', 'active_loans', 'loan_details',
-            'total_balance', 'created_at'
+            'status', 'total_loans', 'active_loans',
+            'total_balance', 'last_payment_date', 'in_arrears', 'created_at'
         ]
 
     def get_total_loans(self, obj):
-        """Get total number of loans"""
+        if hasattr(obj, '_total_loans'):
+            return obj._total_loans
         return obj.loans.count()
 
     def get_active_loans(self, obj):
-        """Get number of active loans"""
+        if hasattr(obj, '_active_loans'):
+            return obj._active_loans
         return obj.loans.filter(status='active').count()
 
-    def get_loan_details(self, obj):
-        """Get list of loan numbers and their balances"""
-        loans = obj.loans.all()
-        return [
-            {
-                'loan_number': loan.loan_number,
-                'remaining_balance': float(loan.outstanding_balance.amount) if loan.outstanding_balance else 0
-            }
-            for loan in loans
-        ]
-
     def get_total_balance(self, obj):
-        """Get total balance across all loans"""
+        """Saldo de los préstamos activos y en mora (exposición)."""
+        if hasattr(obj, '_total_balance'):
+            return float(obj._total_balance or 0)
         from django.db.models import Sum
-        total = obj.loans.aggregate(
+        total = obj.loans.filter(status__in=['active', 'defaulted']).aggregate(
             total=Sum('outstanding_balance')
         )['total']
-        return float(total) if total else 0
+        return float(getattr(total, 'amount', total) or 0)
+
+    def get_last_payment_date(self, obj):
+        if hasattr(obj, '_last_payment_date'):
+            value = obj._last_payment_date
+        else:
+            value = LoanPayment.objects.filter(loan__customer=obj, status='completed').order_by(
+                '-payment_date'
+            ).values_list('payment_date', flat=True).first()
+        return value.isoformat() if value else None
+
+    def get_in_arrears(self, obj):
+        if hasattr(obj, '_in_arrears'):
+            return bool(obj._in_arrears)
+        from .services.arrears import overdue_schedules
+        return overdue_schedules().filter(loan__customer=obj).exists()
 
 
 class CollateralSerializer(SignedFilesModelSerializer):
@@ -727,6 +741,7 @@ class LoanListSerializer(SignedFilesModelSerializer):
     contract_id = serializers.SerializerMethodField()
     contract_status = serializers.SerializerMethodField()
     contract_is_signed = serializers.SerializerMethodField()
+    loan_officer_name = serializers.SerializerMethodField()
 
     # Use SerializerMethodField to convert Money to decimal
     principal_amount = serializers.SerializerMethodField()
@@ -743,8 +758,12 @@ class LoanListSerializer(SignedFilesModelSerializer):
             'status', 'disbursement_date', 'first_payment_date', 'maturity_date',
             'next_payment_date', 'is_overdue', 'days_overdue', 'late_fees',
             'contract_id', 'contract_status', 'contract_is_signed',
-            'total_installments', 'paid_installments', 'created_at'
+            'total_installments', 'paid_installments', 'loan_officer_name', 'created_at'
         ]
+
+    def get_loan_officer_name(self, obj):
+        officer = obj.loan_officer
+        return officer.get_full_name() if officer else None
 
     def get_principal_amount(self, obj):
         return float(obj.principal_amount.amount) if obj.principal_amount else 0
