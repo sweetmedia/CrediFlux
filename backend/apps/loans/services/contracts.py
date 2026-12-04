@@ -64,3 +64,27 @@ def seed_templates_for_tenant(tenant):
         return 0
     with schema_context(tenant.schema_name):
         return seed_system_templates()
+
+
+def render_contract_content(template, loan, tenant=None):
+    """Texto del contrato: la plantilla con las variables del préstamo ya sustituidas."""
+    from apps.loans.utils_contracts import replace_contract_variables
+
+    return replace_contract_variables(template.content, loan, tenant)
+
+
+def create_contract_for_loan(loan, template, special_terms='', user=None, tenant=None):
+    """Contrato inicial por firmar de un préstamo. Único camino de creación (API y admin).
+
+    Llamar dentro de la transacción que crea el préstamo: si falla, no queda préstamo huérfano.
+    """
+    from apps.loans.models_contracts import Contract
+
+    return Contract.objects.create(
+        loan=loan,
+        template=template,
+        content=render_contract_content(template, loan, tenant),
+        special_terms=special_terms or '',
+        status='pending_signature',
+        generated_by=user,
+    )

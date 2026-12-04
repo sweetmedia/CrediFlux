@@ -353,19 +353,13 @@ def generate_initial_contract(loan, user, tenant=None):
 
     Lanza NoActiveContractTemplate (un ValueError) si no hay plantilla activa para el tipo.
     """
-    from .models_contracts import Contract
+    from .services.contracts import create_contract_for_loan
 
     template = get_default_contract_template(loan.loan_type)
     if not template:
         raise NoActiveContractTemplate('No hay una plantilla de contrato activa para este tipo de préstamo.')
 
-    return Contract.objects.create(
-        loan=loan,
-        template=template,
-        content=replace_contract_variables(template.content, loan, tenant),
-        status='pending_signature',
-        generated_by=user,
-    )
+    return create_contract_for_loan(loan, template, user=user, tenant=tenant)
 
 
 def regenerate_latest_loan_contract(loan, tenant=None):

@@ -22,6 +22,7 @@ from .models import Customer, CustomerDocument, Loan, LoanSchedule, LoanPayment,
 from .models_collections import CollectionReminder, CollectionContact
 from .models_guarantors import Guarantor
 from .services.guarantors import guarantor_of
+from .services.contracts import create_contract_for_loan, render_contract_content
 from apps.users.authz import has_perm
 from .utils_ids import normalize_id_number
 from .serializers import (
@@ -480,7 +481,7 @@ class LoanViewSet(viewsets.ModelViewSet):
         return LoanSerializer
 
     def perform_create(self, serializer):
-        from .utils_contracts import generate_initial_contract
+        from .utils_contracts import get_default_contract_template
 
         with transaction.atomic():
             loan = serializer.save(created_by=self.request.user)
@@ -492,7 +493,12 @@ class LoanViewSet(viewsets.ModelViewSet):
             loan.payment_amount = calculate_payment_amount(loan)
             loan.save()
 
-            generate_initial_contract(loan, self.request.user, getattr(self.request, 'tenant', None))
+            # Sin contrato no hay préstamo: si esto falla, la transacción deshace el préstamo.
+            template = serializer.contract_template or get_default_contract_template(loan.loan_type)
+            loan._contract = create_contract_for_loan(
+                loan, template, serializer.special_terms, self.request.user,
+                getattr(self.request, 'tenant', None),
+            )
 
     def perform_update(self, serializer):
         # LoanSerializer sólo deja cambiar términos en un préstamo pendiente sin firmas;
@@ -1825,8 +1831,6 @@ class ContractViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         """Generate contract from template"""
-        from .utils_contracts import replace_contract_variables
-
         with transaction.atomic():
             # validate_loan comprobó la regla sin bloqueo (para el 400 del formulario); la decisión
             # vale sobre el préstamo bloqueado: dos altas simultáneas, o un contrato pasado a
@@ -1844,12 +1848,7 @@ class ContractViewSet(viewsets.ModelViewSet):
             tenant = getattr(self.request, 'tenant', None)
 
             if template:
-                rendered_content = replace_contract_variables(
-                    template.content,
-                    contract.loan,
-                    tenant
-                )
-                contract.content = rendered_content
+                contract.content = render_contract_content(template, contract.loan, tenant)
                 contract.save()
 
         return contract

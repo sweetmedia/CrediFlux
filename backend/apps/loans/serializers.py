@@ -826,6 +826,10 @@ class LoanCreateSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
         choices=['flat', 'saldo_insoluto', 'french', 'german', 'fixed', 'variable', 'variable_rd']
     )
     loan_officer = TenantUserField(required=False, allow_null=True)
+    contract_template = serializers.PrimaryKeyRelatedField(
+        queryset=ContractTemplate.objects.all(), required=False, allow_null=True,
+    )
+    special_terms = serializers.CharField(required=False, allow_blank=True, write_only=True)
 
     class Meta:
         model = Loan
@@ -833,9 +837,33 @@ class LoanCreateSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
             'id', 'customer', 'loan_type', 'principal_amount', 'interest_rate', 'interest_type',
             'term_months', 'payment_frequency', 'payment_amount',
             'application_date', 'first_payment_date', 'loan_officer',
-            'purpose', 'notes'
+            'purpose', 'notes', 'contract_template', 'special_terms',
         ]
         read_only_fields = ['id']
+
+    def to_internal_value(self, data):
+        # "" en la plantilla equivale a no enviarla (usa la de por defecto del tipo).
+        if hasattr(data, 'get') and data.get('contract_template') == '':
+            data = data.copy()
+            data.pop('contract_template')
+        return super().to_internal_value(data)
+
+    def create(self, validated_data):
+        # La plantilla y las cláusulas no son campos del préstamo: la vista crea el contrato.
+        self.contract_template = validated_data.pop('contract_template', None)
+        self.special_terms = validated_data.pop('special_terms', '')
+        return super().create(validated_data)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        contract = getattr(instance, '_contract', None)
+        if contract is not None:
+            data['contract'] = {
+                'id': str(contract.id),
+                'contract_number': contract.contract_number,
+                'status': contract.status,
+            }
+        return data
 
     def validate(self, attrs):
         from .utils_contracts import get_default_contract_template
@@ -851,6 +879,19 @@ class LoanCreateSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
             raise serializers.ValidationError("Term must be at least 1 month")
 
         validate_origination(attrs, attrs.get('customer'), self.context.get('request'))
+
+        chosen = attrs.get('contract_template')
+        if chosen is not None:
+            tipo = LOAN_TYPE_LABELS_ES.get(attrs['loan_type'], attrs['loan_type'])
+            if not chosen.is_active:
+                raise serializers.ValidationError({
+                    'contract_template': 'La plantilla elegida está inactiva; elige otra o actívala.'
+                })
+            if chosen.loan_types and attrs['loan_type'] not in chosen.loan_types:
+                raise serializers.ValidationError({
+                    'contract_template': f'La plantilla elegida no aplica a préstamos de tipo «{tipo}».'
+                })
+            return attrs
 
         template = get_default_contract_template(attrs['loan_type'])
         if not template:
