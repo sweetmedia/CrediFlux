@@ -1,459 +1,469 @@
-import { useState, useEffect } from 'react';
-import { useRouter } from '@/lib/navigation';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { ColumnDef } from '@tanstack/react-table';
+import { ChevronLeft, ChevronRight, FileText, Plus, Search } from 'lucide-react';
 import Link from '@/lib/navigation/link';
-import { useAuth } from '@/lib/contexts/AuthContext';
+import { PageHeader } from '@/components/cf/PageHeader';
+import { KpiStrip, type KpiItem } from '@/components/cf/KpiStrip';
+import { StatusTabs } from '@/components/cf/StatusTabs';
+import { DataTable, type DataTableSort } from '@/components/ui/data-table';
+import { loansAPI, type LoanListItem, type LoanStats } from '@/lib/api/loans';
+import { apiFieldErrors } from '@/lib/api/errors';
 import { useCan } from '@/lib/permissions';
-import { useConfig } from '@/lib/contexts/ConfigContext';
-import { loansAPI } from '@/lib/api/loans';
-import { Loan } from '@/types';
-import LoanApprovalDialog from '@/components/loans/LoanApprovalDialog';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { NativeSelect as Select } from '@/components/ui/native-select';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import { StatusBadge } from '@/components/ui/status-badge';
-import { Money } from '@/components/ui/money';
-import {
-  Loader2,
-  Plus,
-  Search,
-  DollarSign,
-  FileText,
-  AlertCircle,
-  CheckCircle,
-  X,
-} from 'lucide-react';
-import { ErrorState } from '@/components/ui/error-state';
-import { getApiErrorMessage } from '@/lib/api/client';
+import { formatDisplayIDNumber } from '@/lib/utils/id-formatter';
+import { LOAN_TYPES } from './new/schema';
+import { LOAN_TYPE_LABEL, METHOD_LABEL, amount, diasHasta, fecha, loanBadge, tasa } from './format';
+
+const PAGE_SIZE = 20;
+
+type Tab = 'todos' | 'pending' | 'active' | 'mora' | 'paid' | 'rejected';
+
+function filtroDe(tab: Tab): { status?: string; in_arrears?: boolean } {
+  if (tab === 'mora') return { in_arrears: true };
+  if (tab === 'todos') return {};
+  return { status: tab };
+}
+
+/** Columna de la tabla → campo de orden del API (toda la cartera, no la página). */
+const ORDEN: Record<string, string> = {
+  prestamo: 'loan_number',
+  cliente: 'customer__first_name,customer__last_name',
+  tipo: 'loan_type',
+  monto: 'principal_amount',
+  cuotas: '_paid_installments',
+  tasa: 'interest_rate',
+  balance: 'outstanding_balance',
+  proxima: '_next_payment_date',
+  estado: 'status',
+};
+
+function orderingDe(sort: DataTableSort | undefined): string | undefined {
+  const campo = sort ? ORDEN[sort.id] : undefined;
+  if (!campo || !sort) return undefined;
+  return sort.desc ? campo.split(',').map((c) => `-${c}`).join(',') : campo;
+}
+
+/** Sin desembolso todavía no hay saldo ni cuotas que cobrar. */
+const SIN_DESEMBOLSO = ['pending', 'approved', 'rejected'];
+
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const DIAS = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'];
+
+function hoyISO(d = new Date()): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+const COLUMNAS: ColumnDef<LoanListItem, any>[] = [
+  {
+    id: 'prestamo',
+    header: 'Préstamo',
+    accessorKey: 'loan_number',
+    cell: ({ row, getValue }) => (
+      <Link href={`/loans/${row.original.id}`} className="cf-mono font-medium hover:underline">
+        {getValue() as string}
+      </Link>
+    ),
+  },
+  {
+    id: 'cliente',
+    header: 'Cliente',
+    accessorKey: 'customer_name',
+    cell: ({ row, getValue }) => (
+      <>
+        <Link href={`/customers/${row.original.customer}`} className="hover:underline">
+          {getValue() as string}
+        </Link>
+        {row.original.customer_id_number ? (
+          <span className="cf-table__sub cf-mono">
+            {formatDisplayIDNumber(row.original.customer_id_number, row.original.customer_id_type ?? 'cedula')}
+          </span>
+        ) : null}
+      </>
+    ),
+  },
+  {
+    id: 'tipo',
+    header: 'Tipo · método',
+    accessorFn: (l) => LOAN_TYPE_LABEL[l.loan_type] ?? l.loan_type,
+    cell: ({ row, getValue }) => (
+      <>
+        {getValue() as string}
+        <span className="cf-table__sub">{METHOD_LABEL[row.original.interest_type] ?? row.original.interest_type}</span>
+      </>
+    ),
+  },
+  {
+    id: 'monto',
+    header: 'Monto RD$',
+    accessorKey: 'principal_amount',
+    meta: { type: 'num' },
+    cell: ({ getValue }) => <span className="cf-amount">{amount(getValue() as number, 2)}</span>,
+  },
+  {
+    id: 'cuotas',
+    header: 'Cuotas',
+    accessorKey: 'paid_installments',
+    meta: { type: 'num' },
+    cell: ({ row }) => {
+      const { paid_installments: pagadas, total_installments: total } = row.original;
+      if (!total) return <span className="cf-mono text-sage-600">—</span>;
+      return (
+        <span className="mini" title={`${pagadas} de ${total} cuotas pagadas`}>
+          <span className="mini__bar">
+            <span style={{ width: `${Math.min(100, Math.round((pagadas / total) * 100))}%` }} />
+          </span>
+          <span className="cf-mono">
+            {pagadas}/{total}
+          </span>
+        </span>
+      );
+    },
+  },
+  {
+    id: 'tasa',
+    header: 'Tasa mensual',
+    accessorKey: 'interest_rate',
+    meta: { type: 'num' },
+    cell: ({ getValue }) => <span className="cf-mono" title="mensual">{tasa(getValue() as string)}</span>,
+  },
+  {
+    id: 'balance',
+    header: 'Balance RD$',
+    accessorKey: 'outstanding_balance',
+    meta: { type: 'num' },
+    cell: ({ row, getValue }) => (
+      <span className="cf-amount">{SIN_DESEMBOLSO.includes(row.original.status) ? '—' : amount(getValue() as number, 2)}</span>
+    ),
+  },
+  {
+    id: 'proxima',
+    header: 'Próxima cuota',
+    accessorKey: 'next_payment_date',
+    meta: { type: 'date' },
+    cell: ({ row, getValue }) => {
+      const iso = getValue() as string | null;
+      if (!iso) return <span className="cf-mono">—</span>;
+      const dias = diasHasta(iso);
+      return (
+        <span className="cf-mono whitespace-nowrap">
+          {fecha(iso)}
+          {dias === 0 ? (
+            <>
+              {' '}
+              <span className="cf-pill cf-pill--today">Hoy</span>
+            </>
+          ) : null}
+          {dias < 0 && row.original.in_arrears ? <span className="cf-table__sub">vencida</span> : null}
+        </span>
+      );
+    },
+  },
+  {
+    id: 'estado',
+    header: 'Estado',
+    accessorFn: (l) => loanBadge(l).label,
+    cell: ({ row }) => {
+      const b = loanBadge(row.original);
+      return <span className={`cf-badge ${b.cls}`}>{b.label}</span>;
+    },
+  },
+];
 
 export default function LoansListPage() {
-  const router = useRouter();
-  const { user, isAuthenticated, isLoading: authLoading } = useAuth();
   const can = useCan();
-  const { config } = useConfig();
-  const [loans, setLoans] = useState<any[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string>('');
-  const [totalCount, setTotalCount] = useState(0);
-  const [statistics, setStatistics] = useState({
-    total_loans: 0,
-    active_loans: 0,
-    pending_loans: 0,
-    paid_loans: 0,
-    defaulted_loans: 0,
-    overdue_loans: 0,
-  });
+  const [tab, setTab] = useState<Tab>('todos');
+  const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
+  const [tipo, setTipo] = useState('');
+  const [oficial, setOficial] = useState('');
+  const [page, setPage] = useState(1);
+  const [sort, setSort] = useState<DataTableSort | undefined>();
+  const [rows, setRows] = useState<LoanListItem[]>([]);
+  const [count, setCount] = useState(0);
+  const [stats, setStats] = useState<LoanStats | null>(null);
+  const [statsError, setStatsError] = useState(false);
+  const [oficiales, setOficiales] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const [currentPage, setCurrentPage] = useState(1);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [loanTypeFilter, setLoanTypeFilter] = useState('');
-
-  const [selectedLoan, setSelectedLoan] = useState<Loan | null>(null);
-  const [approvalDialogOpen, setApprovalDialogOpen] = useState(false);
-
-  const canApproveLoan = can('loans.approve');
-
+  // La búsqueda viaja al servidor tras una pausa corta al escribir.
   useEffect(() => {
-    if (!authLoading && !isAuthenticated) {
-      router.push('/login');
-    }
-  }, [authLoading, isAuthenticated, router]);
+    const t = setTimeout(() => {
+      setQuery(search.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [search]);
 
-  useEffect(() => {
-    if (isAuthenticated) {
-      loadLoans();
-      loadStatistics();
-    }
-  }, [isAuthenticated, currentPage, searchTerm, statusFilter, loanTypeFilter]);
-
-  const loadLoans = async () => {
+  const cargar = useCallback(async () => {
+    setLoading(true);
+    setError(null);
     try {
-      setIsLoading(true);
-      setError('');
-      const params: any = { page: currentPage };
-      if (searchTerm) params.search = searchTerm;
-      if (statusFilter) params.status = statusFilter;
-      if (loanTypeFilter) params.loan_type = loanTypeFilter;
-      const response = await loansAPI.getLoans(params);
-      setLoans(response.results || []);
-      setTotalCount(response.count || 0);
-    } catch (err: any) {
-      console.error('Error loading loans:', err);
-      setError(getApiErrorMessage(err, 'Error al cargar los préstamos'));
+      const res = await loansAPI.getLoans<LoanListItem>({
+        page,
+        page_size: PAGE_SIZE,
+        search: query || undefined,
+        loan_type: tipo || undefined,
+        loan_officer: oficial || undefined,
+        ordering: orderingDe(sort),
+        ...filtroDe(tab),
+      });
+      setRows(res.results ?? []);
+      setCount(res.count ?? 0);
+    } catch (err) {
+      setError(apiFieldErrors(err, {}).summary ?? 'No se pudieron cargar los préstamos.');
     } finally {
-      setIsLoading(false);
+      setLoading(false);
     }
-  };
+  }, [page, query, tab, tipo, oficial, sort]);
 
-  const loadStatistics = async () => {
-    try {
-      const stats = await loansAPI.getStatistics();
-      setStatistics(stats);
-    } catch (err: any) {
-      console.error('Error loading statistics:', err);
-    }
-  };
+  useEffect(() => {
+    void cargar();
+  }, [cargar]);
 
-  const handleSearch = (value: string) => {
-    setSearchTerm(value);
-    setCurrentPage(1);
-  };
-
-  const handleStatusFilter = (value: string) => {
-    setStatusFilter(value);
-    setCurrentPage(1);
-  };
-
-  const handleLoanTypeFilter = (value: string) => {
-    setLoanTypeFilter(value);
-    setCurrentPage(1);
-  };
-
-  const clearFilters = () => {
-    setSearchTerm('');
-    setStatusFilter('');
-    setLoanTypeFilter('');
-    setCurrentPage(1);
-  };
-
-  const handleOpenApprovalDialog = (loan: Loan) => {
-    setSelectedLoan(loan);
-    setApprovalDialogOpen(true);
-  };
-
-  const handleApprove = async (notes?: string) => {
-    if (!selectedLoan) return;
-    try {
-      await loansAPI.approveLoan(selectedLoan.id, notes);
-      await loadLoans();
-      setApprovalDialogOpen(false);
-      setSelectedLoan(null);
-    } catch (err: any) {
-      console.error('Error approving loan:', err);
-      throw err;
-    }
-  };
-
-  const handleReject = async (notes: string) => {
-    if (!selectedLoan) return;
-    try {
-      await loansAPI.rejectLoan(selectedLoan.id, notes);
-      await loadLoans();
-      setApprovalDialogOpen(false);
-      setSelectedLoan(null);
-    } catch (err: any) {
-      console.error('Error rejecting loan:', err);
-      throw err;
-    }
-  };
-
-  const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString('es-ES', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-    });
-  };
-
-  const getLoanTypeLabel = (type: string) => {
-    const labels: Record<string, string> = {
-      personal: 'Personal',
-      auto: 'Automóvil',
-      mortgage: 'Hipotecario',
-      business: 'Empresarial',
-      other: 'Otro',
+  useEffect(() => {
+    let vivo = true;
+    loansAPI
+      .getStats({ search: query || undefined, loan_type: tipo || undefined, loan_officer: oficial || undefined })
+      .then((s) => {
+        if (!vivo) return;
+        setStats(s);
+        setStatsError(false);
+        // Los oficiales se acumulan: filtrar por uno no hace desaparecer a los demás del selector.
+        setOficiales((prev) => ({ ...prev, ...Object.fromEntries(s.officers.map((o) => [String(o.id), o.name])) }));
+      })
+      .catch(() => {
+        if (!vivo) return;
+        setStats(null);
+        setStatsError(true);
+      });
+    return () => {
+      vivo = false;
     };
-    return labels[type] || type;
+  }, [query, tipo, oficial]);
+
+  const cambiar = (fn: () => void) => {
+    fn();
+    setPage(1);
   };
 
-  const totalPages = Math.ceil(totalCount / 20);
-  const hasFilters = searchTerm || statusFilter || loanTypeFilter;
+  const tabs = useMemo(
+    () => [
+      { id: 'todos', label: 'Todos', count: stats?.total_count },
+      { id: 'pending', label: 'Por aprobar', count: stats?.pending_count },
+      { id: 'active', label: 'Activos', count: stats?.active_count },
+      { id: 'mora', label: 'En mora', count: stats?.overdue_count },
+      { id: 'paid', label: 'Liquidados', count: stats?.paid_count },
+      { id: 'rejected', label: 'Rechazados', count: stats?.rejected_count },
+    ],
+    [stats],
+  );
 
-  if (authLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <Loader2 className="h-7 w-7 animate-spin text-primary" />
-      </div>
-    );
-  }
+  const hoy = new Date();
+  const kpis: KpiItem[] = useMemo(() => {
+    const sinDatos = statsError ? 'No se pudieron cargar las cifras' : 'Cargando…';
+    if (!stats) {
+      return ['Cartera activa', `Desembolsado · ${MESES[hoy.getMonth()]}`, 'Vencido +30 días', 'Por aprobar'].map((label) => ({
+        label,
+        value: '—',
+        hint: sinDatos,
+      }));
+    }
+    const vieja = stats.pending_oldest_date ? -diasHasta(stats.pending_oldest_date) : null;
+    return [
+      {
+        label: 'Cartera activa',
+        currency: 'RD$',
+        value: amount(stats.active_balance),
+        hint: `${stats.active_count.toLocaleString('es-DO')} ${stats.active_count === 1 ? 'préstamo' : 'préstamos'}`,
+      },
+      {
+        label: `Desembolsado · ${MESES[hoy.getMonth()]}`,
+        currency: 'RD$',
+        value: amount(stats.disbursed_month_amount),
+        hint: `${stats.disbursed_month_count} ${stats.disbursed_month_count === 1 ? 'préstamo nuevo' : 'préstamos nuevos'}`,
+      },
+      {
+        label: 'Vencido +30 días',
+        currency: 'RD$',
+        value: amount(stats.overdue_30_amount),
+        tone: stats.overdue_30_count > 0 ? 'overdue' : undefined,
+        hint: `${stats.overdue_30_count} ${stats.overdue_30_count === 1 ? 'préstamo' : 'préstamos'} · ${stats.overdue_count} en mora en total`,
+      },
+      {
+        label: 'Por aprobar',
+        currency: 'RD$',
+        value: amount(stats.pending_amount),
+        hint:
+          stats.pending_count === 0
+            ? 'sin solicitudes'
+            : `${stats.pending_count} ${stats.pending_count === 1 ? 'solicitud' : 'solicitudes'}${
+                vieja !== null ? ` · la más vieja ${vieja <= 0 ? 'de hoy' : `${vieja} ${vieja === 1 ? 'día' : 'días'}`}` : ''
+              }`,
+      },
+    ];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stats, statsError]);
+
+  const pages = Math.max(1, Math.ceil(count / PAGE_SIZE));
+  const desde = count === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const hasta = Math.min(page * PAGE_SIZE, count);
+  const filtrado = Boolean(query || tipo || oficial || tab !== 'todos');
 
   return (
-    <div className="p-8">
-      {/* Header */}
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-xl font-semibold text-foreground">Gestión de Préstamos</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            Administra y monitorea todos los préstamos del sistema
-          </p>
+    <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8">
+      <div className="mx-auto max-w-[1400px] min-w-0">
+        <PageHeader
+          eyebrow={
+            <>
+              {DIAS[hoy.getDay()]} {fecha(hoyISO(hoy))} &nbsp;—&nbsp; Cartera de préstamos
+            </>
+          }
+          title="Préstamos"
+          subtitle={
+            stats ? (
+              <>
+                <span className="cf-mono">{stats.active_count.toLocaleString('es-DO')}</span> activos,{' '}
+                <span className="cf-mono">{stats.pending_count.toLocaleString('es-DO')}</span> esperando aprobación y{' '}
+                <span className="cf-mono">{stats.overdue_count.toLocaleString('es-DO')}</span> en mora.
+              </>
+            ) : undefined
+          }
+          actions={
+            <>
+              <Link href="/loans/overdue" className="cf-btn cf-btn--secondary">
+                Ver mora
+              </Link>
+              {can('loans.create') ? (
+                <Link href="/loans/new" className="cf-btn cf-btn--primary">
+                  <Plus aria-hidden="true" />
+                  Nuevo préstamo
+                </Link>
+              ) : null}
+            </>
+          }
+        />
+
+        <div className="py-6 cf-rule-b">
+          <KpiStrip items={kpis} />
         </div>
-        <Link href="/loans/new">
-          <Button size="sm" className="bg-primary hover:bg-primary/90 text-primary-foreground rounded-md shadow-none">
-            <Plus className="mr-1.5 h-3.5 w-3.5" />
-            Nuevo Préstamo
-          </Button>
-        </Link>
-      </div>
 
-      {/* KPI Cards */}
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
-        <Card className="border-border shadow-none">
-          <CardContent className="p-5">
-            <div className="flex items-start justify-between mb-3">
-              <div className="h-9 w-9 rounded-lg bg-[#e8eddf] flex items-center justify-center">
-                <FileText className="h-4.5 w-4.5 text-primary" style={{ height: 18, width: 18 }} />
-              </div>
-            </div>
-            <p className="text-xs text-muted-foreground mb-1">Total Préstamos</p>
-            <p className="font-mono text-[28px] font-medium tracking-tight tabular-nums text-foreground">{totalCount}</p>
-          </CardContent>
-        </Card>
-
-        <Card className="border-border shadow-none">
-          <CardContent className="p-5">
-            <div className="h-9 w-9 rounded-lg bg-green-50 flex items-center justify-center mb-3">
-              <CheckCircle className="h-4.5 w-4.5 text-green-600" style={{ height: 18, width: 18 }} />
-            </div>
-            <p className="text-xs text-muted-foreground mb-1">Activos</p>
-            <p className="font-mono text-[28px] font-medium tracking-tight tabular-nums text-foreground">{statistics.active_loans}</p>
-          </CardContent>
-        </Card>
-
-        <Card className="border-border shadow-none">
-          <CardContent className="p-5">
-            <div className="h-9 w-9 rounded-lg bg-yellow-50 flex items-center justify-center mb-3">
-              <AlertCircle className="h-4.5 w-4.5 text-yellow-600" style={{ height: 18, width: 18 }} />
-            </div>
-            <p className="text-xs text-muted-foreground mb-1">Pendientes</p>
-            <p className="font-mono text-[28px] font-medium tracking-tight tabular-nums text-foreground">{statistics.pending_loans}</p>
-          </CardContent>
-        </Card>
-
-        <Card className="border-border shadow-none">
-          <CardContent className="p-5">
-            <div className="h-9 w-9 rounded-lg bg-red-50 flex items-center justify-center mb-3">
-              <AlertCircle className="h-4.5 w-4.5 text-red-600" style={{ height: 18, width: 18 }} />
-            </div>
-            <p className="text-xs text-muted-foreground mb-1">Morosos</p>
-            <p className="font-mono text-[28px] font-medium tracking-tight tabular-nums text-foreground">{statistics.overdue_loans}</p>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Inline Filter Bar */}
-      <div className="flex items-center gap-3 mb-5">
-        <div className="relative flex-1 max-w-xs">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
-          <Input
-            placeholder="Buscar por número o cliente..."
-            value={searchTerm}
-            onChange={(e) => handleSearch(e.target.value)}
-            className="pl-9 h-8 text-sm border-border bg-card shadow-none"
+        <div className="mt-6 min-w-0 max-w-full overflow-x-auto">
+          <StatusTabs
+            label="Estado del préstamo"
+            tabs={tabs}
+            value={tab}
+            onChange={(id) => cambiar(() => setTab(id as Tab))}
           />
         </div>
-        <Select
-          value={statusFilter}
-          onChange={(e) => handleStatusFilter(e.target.value)}
-          className="h-8 text-sm border-border bg-card shadow-none w-40"
-        >
-          <option value="">Todos los estados</option>
-          <option value="pending">Pendiente</option>
-          <option value="approved">Aprobado</option>
-          <option value="rejected">Rechazado</option>
-          <option value="active">Activo</option>
-          <option value="paid">Pagado</option>
-          <option value="defaulted">Moroso</option>
-          <option value="completed">Completado</option>
-        </Select>
-        <Select
-          value={loanTypeFilter}
-          onChange={(e) => handleLoanTypeFilter(e.target.value)}
-          className="h-8 text-sm border-border bg-card shadow-none w-40"
-        >
-          <option value="">Todos los tipos</option>
-          <option value="personal">Personal</option>
-          <option value="auto">Automóvil</option>
-          <option value="mortgage">Hipotecario</option>
-          <option value="business">Empresarial</option>
-          <option value="other">Otro</option>
-        </Select>
-        {hasFilters && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={clearFilters}
-            className="h-8 text-xs text-muted-foreground hover:text-foreground px-2"
+
+        <div className="cf-loans-toolbar">
+          <label className="cf-customers-search">
+            <Search aria-hidden="true" />
+            <span className="sr-only">Buscar préstamo</span>
+            <input
+              type="search"
+              className="cf-input"
+              placeholder="Número, cliente o cédula"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </label>
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Tipo de préstamo">
+            {LOAN_TYPES.map((t) => (
+              <button
+                key={t.value}
+                type="button"
+                className="cf-filter"
+                aria-pressed={tipo === t.value}
+                onClick={() => cambiar(() => setTipo(tipo === t.value ? '' : t.value))}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+          <select
+            className="cf-select cf-loans-toolbar__officer"
+            aria-label="Oficial"
+            value={oficial}
+            onChange={(e) => cambiar(() => setOficial(e.target.value))}
           >
-            <X className="h-3.5 w-3.5 mr-1" />
-            Limpiar
-          </Button>
-        )}
-      </div>
-
-      {error && (
-        <ErrorState className="mb-5" title="No pudimos cargar los préstamos" message={error} onRetry={loadLoans} />
-      )}
-
-      {/* Loans Table */}
-      {isLoading ? (
-        <div className="flex flex-col items-center justify-center py-16">
-          <Loader2 className="h-7 w-7 animate-spin text-primary mb-3" />
-          <p className="text-sm text-muted-foreground">Cargando préstamos...</p>
+            <option value="">Oficial: todos</option>
+            {Object.entries(oficiales)
+              .sort((a, b) => a[1].localeCompare(b[1], 'es'))
+              .map(([id, nombre]) => (
+                <option key={id} value={id}>
+                  {nombre}
+                </option>
+              ))}
+          </select>
         </div>
-      ) : loans.length === 0 ? (
-        <Card className="border-border shadow-none">
-          <CardContent className="text-center py-14">
-            <div className="flex flex-col items-center gap-3">
-              <div className="rounded-full bg-muted p-5">
-                <FileText className="h-8 w-8 text-muted-foreground" />
-              </div>
-              <h3 className="text-base font-semibold text-foreground">No se encontraron préstamos</h3>
-              <p className="text-sm text-muted-foreground">
-                {hasFilters
-                  ? 'Intenta ajustar los filtros de búsqueda'
-                  : 'Comienza creando tu primer préstamo'}
-              </p>
-              {hasFilters ? (
-                <Button size="sm" variant="outline" className="shadow-none mt-1" onClick={clearFilters}>
-                  <X className="mr-1.5 h-3.5 w-3.5" />
-                  Limpiar filtros
-                </Button>
-              ) : (
-                <Link href="/loans/new">
-                  <Button size="sm" className="bg-primary hover:bg-primary/90 text-primary-foreground shadow-none mt-1">
-                    <Plus className="mr-1.5 h-3.5 w-3.5" />
-                    Crear primer préstamo
-                  </Button>
-                </Link>
-              )}
+
+        {error ? (
+          <div role="alert" className="cf-empty">
+            <p className="cf-empty__title">No se pudieron cargar los préstamos</p>
+            <p className="cf-empty__text">{error}</p>
+            <div className="cf-empty__actions">
+              <button type="button" className="cf-btn cf-btn--secondary" onClick={() => void cargar()}>
+                Reintentar
+              </button>
             </div>
-          </CardContent>
-        </Card>
-      ) : (
-        <Card className="border-border shadow-none">
-          <CardContent className="p-0 overflow-x-auto">
-            <table className="w-full min-w-[860px]">
-              <thead>
-                <tr className="border-b border-border">
-                  <th className="text-left py-2.5 px-5 text-xs font-medium text-muted-foreground">Cliente</th>
-                  <th className="text-left py-2.5 px-4 text-xs font-medium text-muted-foreground">Préstamo</th>
-                  <th className="text-right py-2.5 px-4 text-xs font-medium text-muted-foreground">Monto</th>
-                  <th className="text-right py-2.5 px-4 text-xs font-medium text-muted-foreground">Pagado</th>
-                  <th className="text-right py-2.5 px-4 text-xs font-medium text-muted-foreground">Balance</th>
-                  <th className="text-left py-2.5 px-4 text-xs font-medium text-muted-foreground">Estado</th>
-                  <th className="text-left py-2.5 px-4 text-xs font-medium text-muted-foreground">Acciones</th>
-                </tr>
-              </thead>
-              <tbody>
-                {loans.map((loan) => (
-                  <tr
-                    key={loan.id}
-                    className="relative border-b border-border last:border-0 hover:bg-muted/40 transition-colors has-[a:focus-visible]:bg-muted/40 has-[a:focus-visible]:outline has-[a:focus-visible]:outline-2 has-[a:focus-visible]:-outline-offset-2 has-[a:focus-visible]:outline-focus"
-                  >
-                    <td className="py-3 px-5">
-                      <Link
-                        href={`/loans/${loan.id}`}
-                        className="text-sm font-medium text-foreground after:absolute after:inset-0 focus-visible:outline-none"
-                      >
-                        {loan.customer_name}
-                      </Link>
-                      <p className="text-xs text-muted-foreground">{formatDate(loan.disbursement_date)}</p>
-                    </td>
-                    <td className="py-3 px-4">
-                      <p className="font-mono text-sm font-medium text-foreground">{loan.loan_number}</p>
-                      <p className="text-xs text-muted-foreground">{getLoanTypeLabel(loan.loan_type)}</p>
-                    </td>
-                    <td className="py-3 px-4 text-right">
-                      <Money value={loan.principal_amount} className="block text-sm font-medium text-foreground" />
-                      <p className="font-mono text-xs text-muted-foreground">{loan.interest_rate}% interés</p>
-                    </td>
-                    <td className="py-3 px-4 text-right">
-                      <Money value={loan.total_paid || 0} className="block text-sm font-medium text-success-fg" />
-                    </td>
-                    <td className="py-3 px-4 text-right">
-                      <Money value={loan.outstanding_balance} className="block text-sm font-medium text-foreground" />
-                      {loan.days_overdue > 0 && (
-                        <p className="font-mono text-xs text-danger-fg font-medium">{loan.days_overdue}d mora</p>
-                      )}
-                    </td>
-                    <td className="py-3 px-4">
-                      <StatusBadge status={loan.status} />
-                    </td>
-                    <td className="py-3 px-4">
-                      <div className="relative z-10 flex gap-2">
-                        {loan.status === 'pending' && canApproveLoan && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-7 text-xs border-border shadow-none"
-                            onClick={() => handleOpenApprovalDialog(loan)}
-                          >
-                            Gestionar
-                          </Button>
-                        )}
-                        {loan.status === 'active' && (
-                          <Button
-                            size="sm"
-                            className="h-7 text-xs bg-primary hover:bg-primary/90 text-primary-foreground shadow-none"
-                            onClick={() => router.push(`/payments/new?loan=${loan.id}`)}
-                          >
-                            <DollarSign className="mr-1 h-3 w-3" />
-                            Pagar
-                          </Button>
-                        )}
+          </div>
+        ) : (
+          <div className="cf-table-scroll" aria-busy={loading}>
+            <DataTable
+              columns={COLUMNAS}
+              data={rows}
+              className="cf-loans-table"
+              sort={sort}
+              onSortChange={(next) => cambiar(() => setSort(next))}
+              empty={
+                loading ? (
+                  <p className="py-10 text-center text-[13px] text-sage-600">Cargando préstamos…</p>
+                ) : (
+                  <div className="cf-empty">
+                    <FileText aria-hidden="true" />
+                    <p className="cf-empty__title">{filtrado ? 'Ningún préstamo coincide' : 'Todavía no hay préstamos'}</p>
+                    <p className="cf-empty__text">
+                      {filtrado
+                        ? 'Pruebe con otra búsqueda, otro filtro u otra pestaña.'
+                        : 'La solicitud se crea con su contrato; luego se aprueba y se desembolsa.'}
+                    </p>
+                    {!filtrado && can('loans.create') ? (
+                      <div className="cf-empty__actions">
+                        <Link href="/loans/new" className="cf-btn cf-btn--primary">
+                          <Plus aria-hidden="true" />
+                          Nuevo préstamo
+                        </Link>
                       </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-
-            {/* Pagination */}
-            {totalPages > 1 && (
-              <div className="border-t border-border px-5 py-3">
-                <div className="flex items-center justify-between">
-                  <p className="text-xs text-muted-foreground">
-                    Mostrando {(currentPage - 1) * 20 + 1}–{Math.min(currentPage * 20, totalCount)} de {totalCount} préstamos
-                  </p>
-                  <div className="flex items-center gap-1">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-7 text-xs border-border shadow-none"
-                      onClick={() => setCurrentPage(currentPage - 1)}
-                      disabled={currentPage === 1}
-                    >
-                      Anterior
-                    </Button>
-                    <span className="px-3 text-xs text-muted-foreground">
-                      {currentPage} / {totalPages}
-                    </span>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-7 text-xs border-border shadow-none"
-                      onClick={() => setCurrentPage(currentPage + 1)}
-                      disabled={currentPage === totalPages}
-                    >
-                      Siguiente
-                    </Button>
+                    ) : null}
                   </div>
-                </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      )}
+                )
+              }
+            />
+          </div>
+        )}
 
-      <LoanApprovalDialog
-        loan={selectedLoan}
-        open={approvalDialogOpen}
-        onOpenChange={setApprovalDialogOpen}
-        onApprove={handleApprove}
-        onReject={handleReject}
-      />
-    </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 py-5 cf-rule-t">
+          <span className="font-mono text-[11px] text-sage-600 tabular-nums">
+            {count ? `Mostrando ${desde}–${hasta} de ${count.toLocaleString('es-DO')}` : 'Sin resultados'}
+          </span>
+          {pages > 1 ? (
+            <div className="flex items-center gap-2">
+              <button type="button" className="cf-btn cf-btn--secondary cf-btn--sm" disabled={page <= 1 || loading} onClick={() => setPage(page - 1)}>
+                <ChevronLeft aria-hidden="true" />
+                Anterior
+              </button>
+              <span className="font-mono text-[11px] text-sage-600 tabular-nums">
+                {page} / {pages}
+              </span>
+              <button type="button" className="cf-btn cf-btn--secondary cf-btn--sm" disabled={page >= pages || loading} onClick={() => setPage(page + 1)}>
+                Siguiente
+                <ChevronRight aria-hidden="true" />
+              </button>
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </main>
   );
 }

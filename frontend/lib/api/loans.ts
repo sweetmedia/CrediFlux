@@ -13,6 +13,104 @@ import {
   CollectionContactCreate,
 } from '@/types';
 
+/** Fila de GET /api/loans/ (LoanListSerializer). */
+export interface LoanListItem {
+  id: string;
+  loan_number: string;
+  customer: string;
+  customer_name: string;
+  customer_id_number?: string | null;
+  customer_id_type?: string | null;
+  loan_type: string;
+  principal_amount: number;
+  interest_rate: number | string;
+  interest_type: string;
+  term_months: number;
+  payment_frequency: string;
+  payment_amount: number;
+  outstanding_balance: number;
+  total_paid: number;
+  status: string;
+  disbursement_date?: string | null;
+  first_payment_date?: string | null;
+  maturity_date?: string | null;
+  next_payment_date?: string | null;
+  is_overdue: boolean;
+  /** Días desde la cuota vencida sin saldar más antigua; 0 si no está en mora. */
+  days_overdue: number;
+  late_fees: number;
+  contract_id?: string | null;
+  contract_status?: string | null;
+  contract_is_signed?: boolean;
+  total_installments: number;
+  paid_installments: number;
+  loan_officer_name?: string | null;
+  /** Regla única de mora del backend (services/arrears.py). */
+  in_arrears?: boolean;
+  created_at: string;
+}
+
+/** GET /api/loans/stats/: KPI y conteos de la lista, calculados en la BD. */
+export interface LoanStats {
+  total_count: number;
+  active_count: number;
+  active_balance: string;
+  pending_count: number;
+  pending_amount: string;
+  pending_oldest_date: string | null;
+  approved_count: number;
+  paid_count: number;
+  rejected_count: number;
+  overdue_count: number;
+  overdue_30_count: number;
+  overdue_30_amount: string;
+  disbursed_month_count: number;
+  disbursed_month_amount: string;
+  officers: { id: number; name: string; count: number }[];
+}
+
+export interface LoanListParams {
+  page?: number;
+  page_size?: number;
+  search?: string;
+  status?: string;
+  loan_type?: string;
+  customer?: string;
+  loan_officer?: string;
+  in_arrears?: boolean;
+  ordering?: string;
+}
+
+/** Garante de un préstamo (GET /api/loans/guarantors/?loan=). */
+export interface LoanGuarantor {
+  id: string;
+  loan: string;
+  full_name: string;
+  id_type: string;
+  id_number: string;
+  phone: string;
+  relationship: string;
+  relationship_display: string;
+  status: string;
+  status_display: string;
+  created_at: string;
+}
+
+function query(params?: object): string {
+  const q = new URLSearchParams();
+  Object.entries(params ?? {}).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '' && value !== false) q.append(key, String(value));
+  });
+  return q.toString();
+}
+
+export const guarantorsAPI = {
+  async list(loan: string): Promise<LoanGuarantor[]> {
+    const r = await apiClient.get<PaginatedResponse<LoanGuarantor> | LoanGuarantor[]>(`/api/loans/guarantors/?${query({ loan, page_size: 50 })}`);
+    return Array.isArray(r) ? r : r.results ?? [];
+  },
+};
+
 export const loansAPI = {
   // Loan Calculator
   async calculateLoan(data: {
@@ -28,24 +126,15 @@ export const loansAPI = {
     return apiClient.post<any>('/api/loans/calculate/', data);
   },
 
-  // Get all loans
-  async getLoans(params?: {
-    page?: number;
-    page_size?: number;
-    search?: string;
-    status?: string;
-    loan_type?: string;
-    customer?: string;
-  }): Promise<PaginatedResponse<Loan>> {
-    const queryParams = new URLSearchParams();
-    if (params) {
-      Object.entries(params).forEach(([key, value]) => {
-        if (value) queryParams.append(key, String(value));
-      });
-    }
-    return apiClient.get<PaginatedResponse<Loan>>(
-      `/api/loans/?${queryParams.toString()}`
-    );
+  // Get all loans. Las filas son de LoanListSerializer (`LoanListItem`); el tipo por
+  // defecto `Loan` se conserva por las pantallas que aún lo usan.
+  async getLoans<T = Loan>(params?: LoanListParams): Promise<PaginatedResponse<T>> {
+    return apiClient.get<PaginatedResponse<T>>(`/api/loans/?${query(params)}`);
+  },
+
+  /** KPI y conteos de la lista (respeta búsqueda, tipo, oficial y mora). */
+  async getStats(params?: Pick<LoanListParams, 'search' | 'loan_type' | 'loan_officer'>): Promise<LoanStats> {
+    return apiClient.get<LoanStats>(`/api/loans/stats/?${query(params)}`);
   },
 
   // Get loan by ID

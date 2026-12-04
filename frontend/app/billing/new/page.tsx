@@ -64,7 +64,7 @@ export default function NewInvoicePage() {
   const loadCustomers = async () => {
     try {
       setLoadingCustomers(true);
-      const response = await apiClient.get<any>('/api/customers/?page_size=100');
+      const response = await apiClient.get<any>('/api/loans/customers/?page_size=100');
       setCustomers(response.results || []);
     } catch (err) {
       console.error('Error loading customers:', err);
