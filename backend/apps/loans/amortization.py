@@ -14,7 +14,10 @@ Este módulo sólo calcula montos; las fechas de vencimiento las pone quien lo u
 Cualquier cambio aquí cambia a la vez la cotización y el contrato, que es justo
 lo que se busca: nunca deben dar cuotas distintas.
 """
+from datetime import timedelta
 from decimal import Decimal
+
+from dateutil.relativedelta import relativedelta
 
 CENT = Decimal('0.01')
 
@@ -50,6 +53,23 @@ def number_of_payments(term_months, frequency):
     if frequency == 'quarterly':
         return max(1, term_months // 3)
     return int(term_months * PAYMENTS_PER_MONTH.get(frequency, Decimal('1')))
+
+
+def schedule_due_dates(first, frequency, n):
+    """
+    Fechas de vencimiento de `n` cuotas. La primera es `first`; las demás se calculan
+    siempre desde ella (mensual: first + i meses), de modo que el día 31 no se arrastra
+    a 28 después de febrero.
+    """
+    if frequency == 'monthly':
+        return [first + relativedelta(months=i) for i in range(n)]
+    if frequency == 'quarterly':
+        return [first + relativedelta(months=3 * i) for i in range(n)]
+    step = {'daily': timedelta(days=1), 'weekly': timedelta(weeks=1),
+            'biweekly': timedelta(weeks=2)}.get(frequency)
+    if step is None:
+        return [first + relativedelta(months=i) for i in range(n)]
+    return [first + step * i for i in range(n)]
 
 
 def build_installments(principal, monthly_rate_pct, num_payments, frequency, method):

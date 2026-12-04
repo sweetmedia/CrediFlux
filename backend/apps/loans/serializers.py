@@ -592,6 +592,7 @@ class LoanSerializer(SignedFilesModelSerializer):
     total_interest_paid = serializers.DecimalField(source='total_interest_paid.amount', max_digits=14, decimal_places=2, read_only=True)
     late_fees = serializers.DecimalField(source='late_fees.amount', max_digits=14, decimal_places=2, read_only=True)
     total_amount = serializers.DecimalField(source='total_amount.amount', max_digits=14, decimal_places=2, read_only=True)
+    total_interest = serializers.DecimalField(source='total_interest.amount', max_digits=14, decimal_places=2, read_only=True)
 
     is_overdue = serializers.BooleanField(read_only=True)
     days_overdue = serializers.SerializerMethodField()
@@ -614,7 +615,7 @@ class LoanSerializer(SignedFilesModelSerializer):
             'loan_officer_name', 'approved_by', 'approved_by_name',
             'rejected_by', 'rejected_by_name', 'approval_notes',
             'purpose', 'notes', 'terms_accepted',
-            'contract_document', 'total_amount', 'is_overdue', 'days_overdue',
+            'contract_document', 'total_amount', 'total_interest', 'is_overdue', 'days_overdue',
             'contract_id', 'contract_status', 'contract_is_signed',
             'collaterals', 'payment_schedules', 'recent_payments',
             'created_at', 'updated_at'

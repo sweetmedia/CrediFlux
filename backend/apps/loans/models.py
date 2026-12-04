@@ -467,22 +467,50 @@ class Loan(UUIDModel, AuditModel):
             self.rejection_date = timezone.localdate()
         super().save(*args, **kwargs)
 
+    def projected_totals(self):
+        """
+        Cuota, total a pagar e interés total con el mismo cálculo que la calculadora
+        (`apps.loans.amortization`). Si el cronograma ya existe, los totales salen de él.
+        """
+        from decimal import Decimal
+
+        from .amortization import build_installments, number_of_payments
+
+        principal = self.principal_amount.amount
+        schedules = list(self.payment_schedules.all()) if self.pk else []
+        if schedules:
+            total = sum((s.total_amount.amount for s in schedules), Decimal('0'))
+            ordered = sorted(schedules, key=lambda s: s.installment_number)
+            return {
+                'payment': ordered[0].total_amount.amount,
+                'total_amount': total,
+                'total_interest': total - principal,
+            }
+        rows, payment, interest = build_installments(
+            principal,
+            self.interest_rate,
+            number_of_payments(self.term_months, self.payment_frequency),
+            self.payment_frequency,
+            self.interest_type,
+        )
+        return {
+            'payment': payment,
+            'total_amount': sum((r['payment'] for r in rows), Decimal('0')),
+            'total_interest': interest,
+        }
+
     @property
     def total_amount(self):
-        """Calculate total amount to be repaid (principal + interest)"""
-        from decimal import Decimal
-        # Convert all operations to Decimal to avoid float/Decimal mixing
-        interest_rate_decimal = Decimal(str(self.interest_rate))
-        term_months_decimal = Decimal(str(self.term_months))
-
-        # Calculate using MONTHLY rate semantics
-        # principal * (1 + (monthly_rate/100) * months)
-        interest_multiplier = Decimal('1') + (interest_rate_decimal / Decimal('100')) * term_months_decimal
-
-        # For Money objects, multiply the amount and keep the currency
+        """Total a pagar (capital + interés), del mismo cálculo que la calculadora."""
         from moneyed import Money
-        total = Money(self.principal_amount.amount * interest_multiplier, self.principal_amount.currency)
-        return total
+
+        return Money(self.projected_totals()['total_amount'], self.principal_amount.currency)
+
+    @property
+    def total_interest(self):
+        from moneyed import Money
+
+        return Money(self.projected_totals()['total_interest'], self.principal_amount.currency)
 
     @property
     def is_overdue(self):

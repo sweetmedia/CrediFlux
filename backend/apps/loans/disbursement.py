@@ -93,20 +93,11 @@ def generate_payment_schedule(loan):
     Genera el cronograma con el mismo cálculo que la calculadora
     (`apps.loans.amortization`): tasa MENSUAL, período = mes / divisor.
     """
-    from dateutil.relativedelta import relativedelta
     from moneyed import Money
 
-    from .amortization import build_installments, number_of_payments
+    from .amortization import build_installments, number_of_payments, schedule_due_dates
     from .models import LoanSchedule
 
-    frequency_map = {
-        'daily': {'days': 1},
-        'weekly': {'weeks': 1},
-        'biweekly': {'weeks': 2},
-        'monthly': {'months': 1},
-        'quarterly': {'months': 3},
-    }
-    period_delta = frequency_map.get(loan.payment_frequency, {'months': 1})
     currency = loan.principal_amount.currency
 
     num_payments = number_of_payments(loan.term_months, loan.payment_frequency)
@@ -118,18 +109,18 @@ def generate_payment_schedule(loan):
         getattr(loan, 'interest_type', 'fixed'),
     )
 
-    current_date = loan.first_payment_date or loan.disbursement_date
+    first_date = loan.first_payment_date or loan.disbursement_date
+    due_dates = schedule_due_dates(first_date, loan.payment_frequency, len(rows))
     schedules = []
-    for i, row in enumerate(rows, start=1):
+    for i, (row, due_date) in enumerate(zip(rows, due_dates), start=1):
         schedules.append(LoanSchedule.objects.create(
             loan=loan,
             installment_number=i,
-            due_date=current_date,
+            due_date=due_date,
             total_amount=Money(row['payment'], currency),
             principal_amount=Money(row['principal'], currency),
             interest_amount=Money(row['interest'], currency),
         ))
-        current_date = current_date + relativedelta(**period_delta)
 
     # Vencimiento = fecha de la última cuota (antes quedaba un período después)
     if schedules:
