@@ -239,3 +239,55 @@ def test_open_installments_lee_las_lineas(active_loan, admin_user):
     c1 = open_installments(active_loan, hoy)[0]
     assert c1.interes == interes
     assert c1.capital == capital
+
+
+def test_abono_condona_el_interes_de_una_cuota_sin_capital():
+    """Una cuota restante con el capital ya cubierto y sólo interés se salda al llegarle el abono."""
+    cuotas = [_cuota(3, 0, 1350, 3750, True), _cuota(4, 0, 1350, 3750, False)]
+    cuotas += [_cuota(5, 0, 1350, 3750, False), _cuota(6, 0, 1350, 0, False)]
+    saldar = atajos(cuotas)["saldar"]
+    assert saldar == D("5100") * 2 + D("3750")
+
+    reparto = allocate(cuotas, saldar)
+
+    assert [(ln.numero, ln.tipo, ln.completa) for ln in reparto.lineas] == [
+        (3, "cuota", True),
+        (4, "cuota", True),
+        (6, "abono", True),
+        (5, "abono", True),
+    ]
+    seis = reparto.lineas[2]
+    assert _partes(seis) == (D("0"), D("0"), D("0"))
+    assert seis.interes_condonado == D("1350")
+    assert seis.falta == D("0")
+    assert reparto.lineas[3].interes_condonado == D("1350")
+
+
+def test_cuota_sin_capital_antes_de_un_abono_parcial_no_se_condona():
+    cuotas = [_cuota(4, 0, 1350, 3750, False), _cuota(5, 0, 1350, 0, False)]
+    cuotas += [_cuota(6, 0, 1350, 3750, False)]
+
+    reparto = allocate(cuotas, D("5100") + D("100"))
+
+    assert [(ln.numero, ln.tipo, ln.completa) for ln in reparto.lineas] == [
+        (4, "cuota", True),
+        (6, "abono", False),
+    ]
+    assert all(ln.interes_condonado == D("0") for ln in reparto.lineas)
+
+
+def test_sin_sobrante_no_se_condona_una_cuota_sin_capital():
+    cuotas = [_cuota(4, 0, 1350, 3750, False), _cuota(5, 0, 1350, 0, False)]
+
+    reparto = allocate(cuotas, D("5100"))
+
+    assert [(ln.numero, ln.tipo) for ln in reparto.lineas] == [(4, "cuota")]
+
+
+def test_open_installments_omite_las_cuotas_castigadas(active_loan):
+    schedules = list(active_loan.payment_schedules.order_by("installment_number"))
+    active_loan.payment_schedules.filter(pk=schedules[0].pk).update(status="written_off")
+
+    cuotas = open_installments(active_loan, schedules[0].due_date + timedelta(days=1))
+
+    assert [c.numero for c in cuotas] == [s.installment_number for s in schedules[1:]]

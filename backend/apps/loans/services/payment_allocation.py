@@ -192,17 +192,28 @@ def allocate(
         for i in resto:
             for concepto in politica.orden:
                 aplicar(i, concepto)
-    else:
+    elif resta > ZERO:
+        # Abono a capital desde la última cuota hacia atrás. Una cuota cuyo capital
+        # queda cubierto se da por pagada y su interés se condona; el recorrido se
+        # detiene en la primera que queda con capital (abono parcial). Una cuota a la
+        # que ya no le queda capital (sólo interés) se salda igual al llegarle el abono.
+        def condonar(i: int) -> None:
+            condonado[i] = pendiente[i]['interest']
+            pendiente[i]['interest'] = ZERO
+
         for i in reversed(resto):
+            if pendiente[i]['principal'] == ZERO:
+                if pendiente[i]['interest'] > ZERO:
+                    condonar(i)
+                    abonos.append(i)
+                continue
             if resta <= ZERO:
                 break
-            antes = pagado[i]['principal']
             aplicar(i, 'principal')
-            if pagado[i]['principal'] > antes:
-                abonos.append(i)
-                if pendiente[i]['principal'] == ZERO:
-                    condonado[i] = pendiente[i]['interest']
-                    pendiente[i]['interest'] = ZERO
+            abonos.append(i)
+            if pendiente[i]['principal'] > ZERO:
+                break
+            condonar(i)
 
     if resta != ZERO:  # no debería pasar: `saldar` ya acota el monto
         raise RuntimeError('El reparto dejó dinero sin aplicar.')
@@ -239,7 +250,7 @@ def open_installments(loan, today: date) -> list[CuotaAbierta]:
 
     Lo pendiente sale del cronograma (capital, interés, `late_fee_amount`) menos las
     líneas (`PaymentAllocation`) de los pagos `completed`; no se usa
-    `LoanSchedule.paid_amount`.
+    `LoanSchedule.paid_amount`. Las cuotas castigadas (`written_off`) no cuentan.
     """
     from django.db.models import Sum
 
@@ -266,7 +277,9 @@ def open_installments(loan, today: date) -> list[CuotaAbierta]:
         return _q(getattr(valor, 'amount', valor))
 
     cuotas = []
-    for s in loan.payment_schedules.order_by('due_date', 'installment_number'):
+    # Una cuota castigada (`written_off`) ya no se cobra: no recibe reparto.
+    cronograma = loan.payment_schedules.exclude(status='written_off')
+    for s in cronograma.order_by('due_date', 'installment_number'):
         fila = sumas.get(s.id, {})
         mora = _monto(s.late_fee_amount) - _monto(fila.get('mora'))
         interes = (
