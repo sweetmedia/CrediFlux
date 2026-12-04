@@ -87,7 +87,8 @@ def test_referencias_de_otro_tenant_no_visibles(
     otro = APIClient(HTTP_HOST="other.test.localhost")
     otro.force_authenticate(user=admin_user)
     resp = otro.get("/api/loans/customer-references/")
-    assert str(ref.id) not in resp.content.decode()
+    assert resp.status_code == 200, resp.content
+    assert resp.json()["results"] == []
     resp = otro.get(f"/api/loans/customer-references/{ref.id}/")
-    assert resp.status_code in (401, 403, 404)
+    assert resp.status_code == 404, resp.content
     connection.set_tenant(tenant_schema)
