@@ -1,0 +1,52 @@
+"""Política de reparto de pagos de la financiera (Configuración › Préstamos)."""
+import pytest
+
+from apps.loans.services.payment_allocation import PoliticaReparto
+from apps.tenants.models import Tenant
+
+pytestmark = pytest.mark.django_db
+
+URL = '/api/tenants/settings/'
+
+
+def test_politica_por_defecto_es_la_del_prototipo(tenant):
+    t = Tenant.objects.get(pk=tenant.pk)
+    assert t.payment_concept_order == 'late_fee,interest,principal'
+    assert t.payment_allocation_mode == 'por_cuota'
+    assert t.payment_excess_mode == 'abono_ultimas'
+    assert PoliticaReparto.de_tenant(t) == PoliticaReparto()
+
+
+def test_la_api_expone_la_politica(auth_client):
+    data = auth_client.get(URL).json()
+    assert data['payment_concept_order'] == 'late_fee,interest,principal'
+    assert data['payment_allocation_mode'] == 'por_cuota'
+    assert data['payment_excess_mode'] == 'abono_ultimas'
+
+
+def test_guardar_politica_por_api(auth_client, tenant):
+    resp = auth_client.patch(URL, {
+        'payment_concept_order': 'interest,late_fee,principal',
+        'payment_allocation_mode': 'por_concepto',
+        'payment_excess_mode': 'adelantar_cuotas',
+    }, format='json')
+    assert resp.status_code == 200, resp.content
+    t = Tenant.objects.get(pk=tenant.pk)
+    assert t.payment_concept_order == 'interest,late_fee,principal'
+    assert PoliticaReparto.de_tenant(t) == PoliticaReparto(
+        orden=('interest', 'late_fee', 'principal'),
+        modo='por_concepto', sobrante='adelantar_cuotas',
+    )
+    assert auth_client.get(URL).json()['payment_allocation_mode'] == 'por_concepto'
+
+
+@pytest.mark.parametrize('campo,valor', [
+    ('payment_concept_order', 'principal,principal,interest'),
+    ('payment_concept_order', 'late_fee,interest'),
+    ('payment_allocation_mode', 'al_azar'),
+    ('payment_excess_mode', 'regalar'),
+])
+def test_valor_invalido_400_en_el_campo(auth_client, campo, valor):
+    resp = auth_client.patch(URL, {campo: valor}, format='json')
+    assert resp.status_code == 400
+    assert campo in resp.json()

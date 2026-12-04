@@ -79,4 +79,98 @@ describe('política de préstamos (/settings/loans)', () => {
     expect(body.min_interest_rate).toBeNull();
     expect(body.max_loan_amount).toBeNull();
   });
+  describe('cómo se aplican los pagos', () => {
+    const base = {
+      default_interest_rate: 5,
+      payment_concept_order: 'late_fee,interest,principal',
+      payment_allocation_mode: 'por_cuota',
+      payment_excess_mode: 'abono_ultimas',
+    };
+
+    async function abrirPagos(extra: Record<string, unknown> = {}) {
+      getSettings.mockResolvedValue({ ...base, ...extra });
+      montar();
+      const usuario = userEvent.setup();
+      await usuario.click(await screen.findByRole('tab', { name: /^pagos$/i }));
+      await screen.findByText(/cómo se aplican los pagos/i);
+      return usuario;
+    }
+
+    const orden = () =>
+      screen.getAllByTestId('concepto-orden').map((el) => el.textContent?.trim());
+
+    it('muestra los tres conceptos en el orden guardado, con Subir y Bajar por teclado', async () => {
+      await abrirPagos();
+      expect(orden()).toEqual(['Mora', 'Interés', 'Capital']);
+      expect(screen.getByRole('button', { name: 'Subir Mora' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Bajar Capital' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Subir Interés' })).toBeEnabled();
+      expect(screen.getByRole('button', { name: 'Bajar Mora' })).toBeEnabled();
+    });
+
+    it('Subir y Bajar reordenan y la frase de ejemplo cambia con el orden', async () => {
+      const usuario = await abrirPagos();
+      const ejemplo = () => screen.getByTestId('ejemplo-reparto').textContent;
+      expect(ejemplo()).toBe(
+        'Un pago de RD$ 1,000 con mora pendiente va primero a la mora, luego al interés y luego al capital de la cuota más vieja.',
+      );
+      await usuario.click(screen.getByRole('button', { name: 'Subir Interés' }));
+      expect(orden()).toEqual(['Interés', 'Mora', 'Capital']);
+      expect(ejemplo()).toBe(
+        'Un pago de RD$ 1,000 con mora pendiente va primero al interés, luego a la mora y luego al capital de la cuota más vieja.',
+      );
+      await usuario.click(screen.getByRole('button', { name: 'Bajar Mora' }));
+      expect(orden()).toEqual(['Interés', 'Capital', 'Mora']);
+    });
+
+    it('el modo por concepto cambia el texto del radio y la frase de ejemplo', async () => {
+      const usuario = await abrirPagos();
+      expect(screen.getByRole('radio', { name: /cuota por cuota/i })).toBeChecked();
+      await usuario.click(screen.getByRole('radio', { name: /por concepto/i }));
+      expect(screen.getByRole('radio', { name: /por concepto/i })).toBeChecked();
+      expect(screen.getByRole('radio', { name: /primero toda la mora, luego todo el interés y luego todo el capital/i })).toBeInTheDocument();
+      expect(screen.getByTestId('ejemplo-reparto').textContent).toBe(
+        'Un pago de RD$ 1,000 con mora pendiente va primero a la mora de todas las cuotas vencidas, luego a su interés y luego a su capital, de la más vieja a la más nueva.',
+      );
+    });
+
+    it('ofrece las dos opciones para el sobrante y avisa que no es retroactivo', async () => {
+      const usuario = await abrirPagos();
+      expect(screen.getByRole('radio', { name: /abono a capital: reduce las últimas cuotas/i })).toBeChecked();
+      await usuario.click(screen.getByRole('radio', { name: /adelantar las cuotas siguientes/i }));
+      expect(screen.getByRole('radio', { name: /adelantar las cuotas siguientes/i })).toBeChecked();
+      expect(
+        screen.getByText('El cambio aplica a los pagos que se registren desde ahora; los ya registrados conservan su reparto.'),
+      ).toBeInTheDocument();
+    });
+
+    it('guardar manda los tres campos', async () => {
+      const usuario = await abrirPagos();
+      await usuario.click(screen.getByRole('button', { name: 'Subir Interés' }));
+      await usuario.click(screen.getByRole('radio', { name: /por concepto/i }));
+      await usuario.click(screen.getByRole('radio', { name: /adelantar las cuotas siguientes/i }));
+      await usuario.click(screen.getByRole('button', { name: /guardar cambios/i }));
+
+      await waitFor(() => expect(updateSettings).toHaveBeenCalled());
+      const body = updateSettings.mock.calls[0][0];
+      expect(body.payment_concept_order).toBe('interest,late_fee,principal');
+      expect(body.payment_allocation_mode).toBe('por_concepto');
+      expect(body.payment_excess_mode).toBe('adelantar_cuotas');
+    });
+
+    it('sin valores guardados parte de la política por defecto', async () => {
+      getSettings.mockResolvedValue({ default_interest_rate: 5 });
+      montar();
+      const usuario = userEvent.setup();
+      await usuario.click(await screen.findByRole('tab', { name: /^pagos$/i }));
+      await screen.findByText(/cómo se aplican los pagos/i);
+      expect(orden()).toEqual(['Mora', 'Interés', 'Capital']);
+      await usuario.click(screen.getByRole('button', { name: /guardar cambios/i }));
+      await waitFor(() => expect(updateSettings).toHaveBeenCalled());
+      const body = updateSettings.mock.calls[0][0];
+      expect(body.payment_concept_order).toBe('late_fee,interest,principal');
+      expect(body.payment_allocation_mode).toBe('por_cuota');
+      expect(body.payment_excess_mode).toBe('abono_ultimas');
+    });
+  });
 });

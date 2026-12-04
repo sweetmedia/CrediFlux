@@ -41,6 +41,9 @@ export interface Tenant {
   auto_approval_max_amount?: number;
   auto_approval_max_amount_currency?: string;
   default_grace_period_days?: number;
+  payment_concept_order?: string;
+  payment_allocation_mode?: 'por_cuota' | 'por_concepto';
+  payment_excess_mode?: 'abono_ultimas' | 'adelantar_cuotas';
   require_disbursement_approval?: boolean;
   allow_partial_disbursement?: boolean;
 
@@ -148,6 +151,9 @@ export interface TenantUpdateData {
   enable_auto_approval?: boolean;
   auto_approval_max_amount?: number;
   default_grace_period_days?: number;
+  payment_concept_order?: string;
+  payment_allocation_mode?: 'por_cuota' | 'por_concepto';
+  payment_excess_mode?: 'abono_ultimas' | 'adelantar_cuotas';
   require_disbursement_approval?: boolean;
   allow_partial_disbursement?: boolean;
 

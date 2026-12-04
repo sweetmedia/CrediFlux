@@ -42,6 +42,9 @@ import {
   CheckCircle2,
   AlertCircle,
   ArrowLeft,
+  ArrowUp,
+  ArrowDown,
+  ListOrdered,
 } from 'lucide-react';
 import Link from '@/lib/navigation/link';
 
@@ -64,6 +67,11 @@ const loanSettingsSchema = z.object({
   default_payment_frequency: z.string().optional(),
   default_loan_type: z.string().optional(),
   default_grace_period_days: z.number().min(0).optional(),
+
+  // Cómo se aplican los pagos
+  payment_concept_order: z.string().optional(),
+  payment_allocation_mode: z.enum(['por_cuota', 'por_concepto']).optional(),
+  payment_excess_mode: z.enum(['abono_ultimas', 'adelantar_cuotas']).optional(),
 
   // Auto-Approval
   enable_auto_approval: z.boolean().optional(),
@@ -126,6 +134,28 @@ const loanSettingsSchema = z.object({
 // Campo vacío = sin tope (null); valueAsNumber daría NaN y zod lo rechazaría
 const capValue = (v: unknown) => (v === '' || v == null ? null : Number(v));
 
+type Concepto = 'late_fee' | 'interest' | 'principal';
+const ORDEN_POR_DEFECTO: Concepto[] = ['late_fee', 'interest', 'principal'];
+const CONCEPTO_ETIQUETA: Record<Concepto, string> = { late_fee: 'Mora', interest: 'Interés', principal: 'Capital' };
+const CONCEPTO_A: Record<Concepto, string> = { late_fee: 'a la mora', interest: 'al interés', principal: 'al capital' };
+const CONCEPTO_A_SU: Record<Concepto, string> = { late_fee: 'a su mora', interest: 'a su interés', principal: 'a su capital' };
+const CONCEPTO_TODO: Record<Concepto, string> = { late_fee: 'toda la mora', interest: 'todo el interés', principal: 'todo el capital' };
+
+function ordenDe(valor: string | undefined): Concepto[] {
+  const partes = (valor ?? '').split(',').map((p) => p.trim()) as Concepto[];
+  const valido = partes.length === 3 && ORDEN_POR_DEFECTO.every((c) => partes.includes(c));
+  return valido ? partes : ORDEN_POR_DEFECTO;
+}
+
+function ejemploReparto(orden: Concepto[], modo: string | undefined): string {
+  const [a, b, c] = orden;
+  const inicio = 'Un pago de RD$ 1,000 con mora pendiente va primero';
+  if (modo === 'por_concepto') {
+    return `${inicio} ${CONCEPTO_A[a]} de todas las cuotas vencidas, luego ${CONCEPTO_A_SU[b]} y luego ${CONCEPTO_A_SU[c]}, de la más vieja a la más nueva.`;
+  }
+  return `${inicio} ${CONCEPTO_A[a]}, luego ${CONCEPTO_A[b]} y luego ${CONCEPTO_A[c]} de la cuota más vieja.`;
+}
+
 type LoanSettingsFormData = z.infer<typeof loanSettingsSchema>;
 
 export default function LoanSettingsPage() {
@@ -153,6 +183,15 @@ export default function LoanSettingsPage() {
   const watchRequireCreditScore = watch('require_credit_score');
   const watchRequireGuarantor = watch('require_guarantor');
   const watchLateFeeType = watch('late_fee_type');
+  const ordenPagos = ordenDe(watch('payment_concept_order'));
+  const modoPagos = watch('payment_allocation_mode') ?? 'por_cuota';
+  const sobrantePagos = watch('payment_excess_mode') ?? 'abono_ultimas';
+
+  const moverConcepto = (indice: number, delta: -1 | 1) => {
+    const nuevo = [...ordenPagos];
+    [nuevo[indice], nuevo[indice + delta]] = [nuevo[indice + delta], nuevo[indice]];
+    setValue('payment_concept_order', nuevo.join(','), { shouldDirty: true });
+  };
 
   useEffect(() => {
     if (!authLoading && isAuthenticated) {
@@ -180,6 +219,9 @@ export default function LoanSettingsPage() {
         default_payment_frequency: data.default_payment_frequency || 'monthly',
         default_loan_type: data.default_loan_type || 'personal',
         default_grace_period_days: data.default_grace_period_days || 0,
+        payment_concept_order: ordenDe(data.payment_concept_order).join(','),
+        payment_allocation_mode: data.payment_allocation_mode === 'por_concepto' ? 'por_concepto' : 'por_cuota',
+        payment_excess_mode: data.payment_excess_mode === 'adelantar_cuotas' ? 'adelantar_cuotas' : 'abono_ultimas',
         enable_auto_approval: data.enable_auto_approval || false,
         auto_approval_max_amount: data.auto_approval_max_amount || 1000,
         require_collateral_default: data.require_collateral_default || false,
@@ -832,6 +874,119 @@ export default function LoanSettingsPage() {
 
           {/* PAYMENTS TAB */}
           <TabsContent value="payments" className="space-y-6">
+            {/* Cómo se aplican los pagos */}
+            <Card className="rounded-3xl border-slate-200/80 shadow-none">
+              <CardHeader>
+                <div className="flex items-center gap-2">
+                  <ListOrdered className="h-5 w-5 text-[#163300]" />
+                  <CardTitle>Cómo se aplican los pagos</CardTitle>
+                </div>
+                <CardDescription>
+                  Define a qué se destina cada pago: el orden de los conceptos, cómo recorrer las cuotas y qué hacer con lo que sobre.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-6">
+                <div className="space-y-2">
+                  <p className="text-sm font-medium text-slate-900">Orden de los conceptos</p>
+                  <ol className="space-y-2">
+                    {ordenPagos.map((concepto, i) => (
+                      <li
+                        key={concepto}
+                        className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-2"
+                      >
+                        <span className="flex items-center gap-3 text-sm text-slate-900">
+                          <span className="w-4 text-slate-500">{i + 1}.</span>
+                          <span data-testid="concepto-orden" className="font-medium">
+                            {CONCEPTO_ETIQUETA[concepto]}
+                          </span>
+                        </span>
+                        <span className="flex gap-1">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="icon"
+                            aria-label={`Subir ${CONCEPTO_ETIQUETA[concepto]}`}
+                            disabled={i === 0}
+                            onClick={() => moverConcepto(i, -1)}
+                          >
+                            <ArrowUp className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="icon"
+                            aria-label={`Bajar ${CONCEPTO_ETIQUETA[concepto]}`}
+                            disabled={i === ordenPagos.length - 1}
+                            onClick={() => moverConcepto(i, 1)}
+                          >
+                            <ArrowDown className="h-4 w-4" />
+                          </Button>
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+
+                <fieldset className="space-y-2">
+                  <legend className="text-sm font-medium text-slate-900">Cómo recorrer las cuotas</legend>
+                  <label className="flex items-start gap-3 rounded-2xl border border-slate-200 p-3 text-sm text-slate-700">
+                    <input
+                      type="radio"
+                      name="payment_allocation_mode"
+                      className="mt-1"
+                      checked={modoPagos === 'por_cuota'}
+                      onChange={() => setValue('payment_allocation_mode', 'por_cuota', { shouldDirty: true })}
+                    />
+                    <span>Cuota por cuota</span>
+                  </label>
+                  <label className="flex items-start gap-3 rounded-2xl border border-slate-200 p-3 text-sm text-slate-700">
+                    <input
+                      type="radio"
+                      name="payment_allocation_mode"
+                      className="mt-1"
+                      checked={modoPagos === 'por_concepto'}
+                      onChange={() => setValue('payment_allocation_mode', 'por_concepto', { shouldDirty: true })}
+                    />
+                    <span>
+                      Por concepto: primero {CONCEPTO_TODO[ordenPagos[0]]}, luego {CONCEPTO_TODO[ordenPagos[1]]} y luego{' '}
+                      {CONCEPTO_TODO[ordenPagos[2]]}
+                    </span>
+                  </label>
+                </fieldset>
+
+                <fieldset className="space-y-2">
+                  <legend className="text-sm font-medium text-slate-900">Si el pago sobra</legend>
+                  <label className="flex items-start gap-3 rounded-2xl border border-slate-200 p-3 text-sm text-slate-700">
+                    <input
+                      type="radio"
+                      name="payment_excess_mode"
+                      className="mt-1"
+                      checked={sobrantePagos === 'abono_ultimas'}
+                      onChange={() => setValue('payment_excess_mode', 'abono_ultimas', { shouldDirty: true })}
+                    />
+                    <span>Abono a capital: reduce las últimas cuotas</span>
+                  </label>
+                  <label className="flex items-start gap-3 rounded-2xl border border-slate-200 p-3 text-sm text-slate-700">
+                    <input
+                      type="radio"
+                      name="payment_excess_mode"
+                      className="mt-1"
+                      checked={sobrantePagos === 'adelantar_cuotas'}
+                      onChange={() => setValue('payment_excess_mode', 'adelantar_cuotas', { shouldDirty: true })}
+                    />
+                    <span>Adelantar las cuotas siguientes</span>
+                  </label>
+                </fieldset>
+
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">
+                  <p data-testid="ejemplo-reparto">{ejemploReparto(ordenPagos, modoPagos)}</p>
+                  <p className="mt-2 text-slate-500">
+                    El cambio aplica a los pagos que se registren desde ahora; los ya registrados conservan su reparto.
+                  </p>
+                </div>
+              </CardContent>
+            </Card>
+
             {/* Payment Methods */}
             <Card className="rounded-3xl border-slate-200/80 shadow-none">
               <CardHeader>

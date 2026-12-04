@@ -624,6 +624,37 @@ class Tenant(TenantMixin):
         help_text='Días de gracia predeterminados antes del primer pago'
     )
 
+    # Política de reparto de pagos (Configuración › Préstamos)
+    CONCEPT_ORDER_CHOICES = [
+        ('late_fee,interest,principal', 'Mora, interés, capital'),
+        ('late_fee,principal,interest', 'Mora, capital, interés'),
+        ('interest,late_fee,principal', 'Interés, mora, capital'),
+        ('interest,principal,late_fee', 'Interés, capital, mora'),
+        ('principal,late_fee,interest', 'Capital, mora, interés'),
+        ('principal,interest,late_fee', 'Capital, interés, mora'),
+    ]
+    ALLOCATION_MODE_CHOICES = [
+        ('por_cuota', 'Cuota por cuota'),
+        ('por_concepto', 'Por concepto'),
+    ]
+    EXCESS_MODE_CHOICES = [
+        ('abono_ultimas', 'Abono a capital: reduce las últimas cuotas'),
+        ('adelantar_cuotas', 'Adelantar las cuotas siguientes'),
+    ]
+    payment_concept_order = models.CharField(
+        max_length=40, choices=CONCEPT_ORDER_CHOICES,
+        default='late_fee,interest,principal',
+        help_text='Orden en que un pago cubre mora, interés y capital',
+    )
+    payment_allocation_mode = models.CharField(
+        max_length=20, choices=ALLOCATION_MODE_CHOICES, default='por_cuota',
+        help_text='Completar cada cuota antes de la siguiente, o un concepto a la vez',
+    )
+    payment_excess_mode = models.CharField(
+        max_length=20, choices=EXCESS_MODE_CHOICES, default='abono_ultimas',
+        help_text='Qué hacer con lo que sobra después de cubrir las cuotas a cubrir',
+    )
+
     # Disbursement Settings (Configuración de Desembolso)
     require_disbursement_approval = models.BooleanField(
         default=True,

@@ -484,6 +484,7 @@ class TenantSerializer(serializers.ModelSerializer):
             'require_collateral_default', 'collateral_required_above', 'collateral_required_above_currency',
             'enable_auto_approval', 'auto_approval_max_amount', 'auto_approval_max_amount_currency',
             'default_grace_period_days', 'require_disbursement_approval', 'allow_partial_disbursement',
+            'payment_concept_order', 'payment_allocation_mode', 'payment_excess_mode',
 
             # Enabled Loan Types
             'enabled_loan_types',
@@ -583,6 +584,7 @@ class TenantUpdateSerializer(serializers.ModelSerializer):
             'require_collateral_default', 'collateral_required_above',
             'enable_auto_approval', 'auto_approval_max_amount',
             'default_grace_period_days', 'require_disbursement_approval', 'allow_partial_disbursement',
+            'payment_concept_order', 'payment_allocation_mode', 'payment_excess_mode',
 
             # Enabled Loan Types
             'enabled_loan_types',
