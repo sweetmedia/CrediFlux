@@ -125,6 +125,15 @@ function montar(url: string) {
   return router;
 }
 
+/** Hoy + 1 mes con el mismo día (ajustado a fin de mes), como el asistente por defecto. */
+function primerPagoEsperado() {
+  const hoy = new Date();
+  const fin = new Date(hoy.getFullYear(), hoy.getMonth() + 2, 0).getDate();
+  const d = new Date(hoy.getFullYear(), hoy.getMonth() + 1, Math.min(hoy.getDate(), fin));
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
 type Usuario = ReturnType<typeof userEvent.setup>;
 
 const continuar = (u: Usuario) => u.click(screen.getByRole('button', { name: /^continuar/i }));
@@ -194,6 +203,10 @@ describe('nuevo préstamo en 6 pasos (/loans/new)', () => {
       payment_amount: 5641.54,
       contract_template: 't-2',
     });
+    // La fecha de solicitud la pone el servidor (hoy); el desembolso previsto sólo define el primer pago.
+    expect(body).not.toHaveProperty('application_date');
+    expect(body).not.toHaveProperty('disbursement_date');
+    expect(body.first_payment_date).toBe(primerPagoEsperado());
     expect(body).not.toHaveProperty('special_terms');
     expect(body).not.toHaveProperty('purpose');
 

@@ -57,7 +57,7 @@ export const LOAN_LABELS: Record<string, string> = {
   term_months: 'Plazo',
   payment_frequency: 'Frecuencia de pago',
   interest_type: 'Método de amortización',
-  application_date: 'Desembolso',
+  application_date: 'Fecha de solicitud',
   first_payment_date: 'Primer pago',
   payment_amount: 'Cuota',
   contract_template: 'Plantilla de contrato',
@@ -76,7 +76,6 @@ export const LOAN_FIELD_STEP: Record<string, number> = {
   term_months: 3,
   payment_frequency: 3,
   interest_type: 3,
-  application_date: 3,
   first_payment_date: 3,
   payment_amount: 3,
   contract_template: 6,
@@ -188,7 +187,8 @@ export interface LoanDraft {
   term_months: string;
   payment_frequency: Frequency;
   interest_type: Method;
-  application_date: string;
+  /** Desembolso previsto: sólo sirve para calcular el primer pago (no viaja a la API). */
+  disbursement_date: string;
   payday: string;
   collaterals: CollateralDraft[];
   guarantors: GuarantorDraft[];
@@ -213,7 +213,7 @@ export function emptyDraft(today = todayISO()): LoanDraft {
     term_months: '',
     payment_frequency: 'monthly',
     interest_type: 'french',
-    application_date: today,
+    disbursement_date: today,
     payday: String(Number(today.slice(8, 10))),
     collaterals: [],
     guarantors: [],
@@ -247,7 +247,7 @@ export function prefillFromParams(params: URLSearchParams, base: LoanDraft): { d
   if (isFrequency(frequency)) d.payment_frequency = frequency;
   if (isMethod(method)) d.interest_type = method;
   if (start && ISO_DATE.test(start)) {
-    d.application_date = start;
+    d.disbursement_date = start;
     d.payday = String(Number(start.slice(8, 10)));
   }
   const cuotas = term ? Number(term) : NaN;
@@ -392,7 +392,7 @@ export function validateStep(step: number, d: LoanDraft, policy: LoanPolicy | nu
     else if ((pmin !== null && plazo < pmin) || (pmax !== null && plazo > pmax)) {
       e.term_months = `El plazo debe estar entre ${pmin ?? 1} y ${pmax ?? '—'} meses según la política.`;
     }
-    if (!parseISO(d.application_date)) e.application_date = 'Elige la fecha de desembolso.';
+    if (!parseISO(d.disbursement_date)) e.disbursement_date = 'Elige la fecha de desembolso.';
     if (d.payment_frequency === 'monthly') {
       const dia = Number(d.payday);
       if (!Number.isInteger(dia) || dia < 1 || dia > 31) e.payday = 'Escribe un día entre 1 y 31.';
@@ -460,8 +460,7 @@ export function buildLoanPayload(d: LoanDraft, extra: { payment_amount: number; 
     term_months: Number(d.term_months),
     payment_frequency: d.payment_frequency,
     payment_amount: extra.payment_amount,
-    application_date: d.application_date,
-    first_payment_date: firstPaymentDate(d.application_date, d.payment_frequency, d.payday),
+    first_payment_date: firstPaymentDate(d.disbursement_date, d.payment_frequency, d.payday),
     loan_officer: extra.loan_officer,
     purpose: d.purpose.trim(),
     notes: d.notes.trim(),

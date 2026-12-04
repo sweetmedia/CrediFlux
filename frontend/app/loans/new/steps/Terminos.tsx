@@ -41,7 +41,7 @@ function Sufijo({ sufijo, children }: { sufijo: string; children: ReactNode }) {
 
 export function Terminos({ draft, set, errors, policy, disabled, calc }: LoanStepProps & { calc: CalculationsState }) {
   const elegido = calc.byMethod[draft.interest_type];
-  const primer = firstPaymentDate(draft.application_date, draft.payment_frequency, draft.payday);
+  const primer = firstPaymentDate(draft.disbursement_date, draft.payment_frequency, draft.payday);
   const fechas = elegido ? dueDates(primer, draft.payment_frequency, elegido.schedule.length) : [];
   const filas: PreviewRow[] = elegido
     ? elegido.schedule.map((r, i) => ({
@@ -153,14 +153,14 @@ export function Terminos({ draft, set, errors, policy, disabled, calc }: LoanSte
       <GroupError id="interest_type" error={errors.interest_type} />
 
       <div className={`grid gap-8 mt-8 ${mensual ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
-        <Field id="application_date" label="Desembolso" error={errors.application_date}>
+        <Field id="disbursement_date" label="Desembolso" error={errors.disbursement_date} hint="Fecha prevista; define el primer pago">
           <input
-            {...fieldA11y('application_date', errors.application_date)}
+            {...fieldA11y('disbursement_date', errors.disbursement_date, 'hint')}
             type="date"
             className="cf-input cf-input--mono"
-            value={draft.application_date}
+            value={draft.disbursement_date}
             disabled={disabled}
-            onChange={(e) => set('application_date', e.target.value)}
+            onChange={(e) => set('disbursement_date', e.target.value)}
           />
         </Field>
         {mensual ? (

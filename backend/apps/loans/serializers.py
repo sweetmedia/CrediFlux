@@ -1209,7 +1209,11 @@ class ContractCreateSerializer(SignedFilesModelSerializer):
 class GuarantorSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
     """Full serializer for Guarantor CRUD"""
     full_name = serializers.SerializerMethodField()
-    monthly_income = serializers.SerializerMethodField()
+    # Ingreso en DOP: se escribe y se lee como número; "" llega como nulo (BlankAsNullMixin).
+    monthly_income = MoneyAmountField(
+        max_digits=14, decimal_places=2, min_value=Decimal('0'), coerce_to_string=False,
+        allow_null=True, required=False,
+    )
     relationship_display = serializers.CharField(source='get_relationship_display', read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     id_type_display = serializers.CharField(source='get_id_type_display', read_only=True)
@@ -1281,9 +1285,6 @@ class GuarantorSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
 
     def get_full_name(self, obj):
         return obj.get_full_name()
-
-    def get_monthly_income(self, obj):
-        return float(obj.monthly_income.amount) if obj.monthly_income else None
 
 
 class GuarantorListSerializer(SignedFilesModelSerializer):

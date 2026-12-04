@@ -47,7 +47,7 @@ export function Revision({ draft, set, errors, disabled, profile, calc, template
   const metodo = METHODS.find((m) => m.value === draft.interest_type);
   const frecuencia = FREQUENCIES.find((f) => f.value === draft.payment_frequency)?.label.toLowerCase() ?? '';
   const monto = parseMoney(draft.principal_amount) ?? 0;
-  const primer = firstPaymentDate(draft.application_date, draft.payment_frequency, draft.payday);
+  const primer = firstPaymentDate(draft.disbursement_date, draft.payment_frequency, draft.payday);
   const totalTasado = draft.collaterals.reduce((s, c) => s + (parseMoney(c.estimated_value) ?? 0), 0);
   const sinPlantilla = sinPlantillaServidor || (templates.status === 'ok' && templates.applicable.length === 0);
   const contratoError = errors.contract_template;
@@ -118,7 +118,7 @@ export function Revision({ draft, set, errors, disabled, profile, calc, template
         <div>
           <dt>Desembolso · primer pago</dt>
           <dd className="cf-mono">
-            {fechaCorta(draft.application_date)} · {primer ? fechaCorta(primer) : '—'}
+            {fechaCorta(draft.disbursement_date)} · {primer ? fechaCorta(primer) : '—'}
           </dd>
         </div>
         {draft.purpose.trim() ? (

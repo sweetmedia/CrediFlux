@@ -38,7 +38,7 @@ interface Inputs {
   interest_rate: string;
   term_months: string;
   payment_frequency: Frequency;
-  application_date: string;
+  disbursement_date: string;
 }
 
 const n = (v: unknown) => {
@@ -75,8 +75,8 @@ export function useCalculations(input: Inputs): CalculationsState {
   const payments = Number.isInteger(term) && term >= 1 ? numberOfPayments(term, input.payment_frequency) : 0;
   const valid =
     principal !== undefined && principal > 0 && Number.isFinite(rate) && rate >= 0 && rate <= 100 &&
-    payments >= 1 && payments <= 600 && /^\d{4}-\d{2}-\d{2}$/.test(input.application_date);
-  const key = valid ? [principal, rate, payments, input.payment_frequency, input.application_date].join('|') : '';
+    payments >= 1 && payments <= 600 && /^\d{4}-\d{2}-\d{2}$/.test(input.disbursement_date);
+  const key = valid ? [principal, rate, payments, input.payment_frequency, input.disbursement_date].join('|') : '';
 
   useEffect(() => {
     const mine = ++seq.current;
@@ -94,7 +94,7 @@ export function useCalculations(input: Inputs): CalculationsState {
             term: payments,
             payment_frequency: input.payment_frequency,
             amortization_method: m.value,
-            start_date: input.application_date,
+            start_date: input.disbursement_date,
           }),
         ),
       ).then(
