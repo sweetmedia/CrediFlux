@@ -244,13 +244,29 @@ C="docker compose -f docker-compose.prod.yml --env-file .env.production"
    El dump de la beta pesa varios cientos de MB (el padrón de la JCE va dentro); uno de pocos KB
    es un fallo.
 
-2. **Código y migraciones** (sección 8): `git pull --ff-only`, `$C build`, luego
+2. **Código y migraciones** (sección 8): `git pull --ff-only`, `$C build`, luego, con una foto de
+   la política de cada financiera antes y después (la migración `tenants.0022` pasa las tasas de
+   anuales a % mensual y los topes por defecto a «sin tope»):
 
    ```bash
+   POLITICA="SELECT schema_name, default_interest_rate, min_interest_rate, max_interest_rate,
+     max_loan_amount FROM tenants ORDER BY schema_name;"
+   $C exec -T db psql -U crediflux crediflux -c "$POLITICA" | tee /opt/backups/politica-antes-$F.txt
    $C run --rm backend python manage.py migrate_schemas
+   $C exec -T db psql -U crediflux crediflux -c "$POLITICA" | tee /opt/backups/politica-despues-$F.txt
    ```
 
-3. **Modelos de contrato en todas las financieras** (idempotente: no pisa plantillas editadas):
+   Revisa la foto de después fila por fila: la tasa predeterminada debe quedar dentro de
+   [mínima, máxima] (vacío = sin límite) y en valores mensuales (p. ej. 5.00, no 15.00 ni 60.00).
+   Si una financiera tenía una predeterminada anual sin topes, la migración no puede saberlo:
+   corrígela a mano en Configuración › Préstamos.
+
+   **La 0022 no es reversible** una vez que hay topes en NULL («sin tope»): `migrate tenants 0021`
+   no reconstruye los valores anuales. Volver atrás es **restaurar el dump** del paso 1.
+
+3. **Modelos de contrato en todas las financieras** (idempotente: no pisa plantillas editadas, y
+   el modelo genérico sólo queda «por defecto» en las financieras que no tienen ya una plantilla
+   activa por defecto; las que eligieron la suya la conservan):
 
    ```bash
    $C run --rm backend python manage.py seed_contract_templates --all
@@ -288,7 +304,8 @@ C="docker compose -f docker-compose.prod.yml --env-file .env.production"
    - [ ] Borrar a mano ese cliente de prueba no es posible si tiene préstamo desembolsado: déjalo
          o vuelve a correr el paso 4 (con OK de Juan).
 
-**Rollback:** como en la sección 8, restaurando `pre-f3a-<fecha>.dump` y el tgz de media.
+**Rollback:** como en la sección 8, restaurando `pre-f3a-<fecha>.dump` y el tgz de media. No hay
+rollback por migraciones: la `tenants.0022` no se puede deshacer sin perder la política (ver paso 2).
 
 ## 8. Actualizar
 
