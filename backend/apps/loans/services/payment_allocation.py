@@ -1,0 +1,290 @@
+"""Reparto de un pago entre las cuotas de un préstamo (fuente única).
+
+La vista previa, el alta de pagos y el respaldo de pagos viejos usan estas
+funciones. `allocate` es pura: recibe lo pendiente de cada cuota
+(`open_installments`) y la política de la financiera (`PoliticaReparto`) y
+devuelve cuánto va a cada cuota, sin tocar la base de datos.
+
+Regla con los valores por defecto (prototipo `payments-new.html`):
+
+1. Cuotas a cubrir: todas las vencidas con algo pendiente y la siguiente no vencida.
+2. En cada una, mora → interés → capital; no se pasa a la siguiente sin completar
+   la anterior (`por_cuota`). Con `por_concepto` se cobra primero el 1er concepto de
+   todas las cuotas a cubrir, luego el 2º y luego el 3º.
+3. El sobrante es abono a capital desde la última cuota hacia atrás; si cubre todo
+   el capital de una cuota, su interés se condona (`abono_ultimas`). Con
+   `adelantar_cuotas` sigue con las cuotas siguientes, en orden y cuota por cuota,
+   con el mismo orden de conceptos, sin condonar nada.
+4. Saldar = pendiente de las cuotas a cubrir + capital de las restantes (con
+   `adelantar_cuotas`, también su mora e interés). Un monto mayor se rechaza.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date
+from decimal import Decimal
+from typing import Any, Literal
+
+CENT = Decimal('0.01')
+ZERO = Decimal('0.00')
+
+CONCEPTOS = ('late_fee', 'interest', 'principal')
+MODOS = ('por_cuota', 'por_concepto')
+SOBRANTES = ('abono_ultimas', 'adelantar_cuotas')
+
+# Concepto de la política → atributo de `CuotaAbierta` / `Linea`.
+_ATRIBUTO = {'late_fee': 'mora', 'interest': 'interes', 'principal': 'capital'}
+
+
+def _q(valor) -> Decimal:
+    return Decimal(valor).quantize(CENT)
+
+
+class MontoExcedido(ValueError):
+    """El monto supera lo que se debe para saldar el préstamo."""
+
+    def __init__(self, saldar: Decimal):
+        self.saldar = saldar
+        super().__init__(f'El monto supera lo que se debe para saldar: RD$ {saldar:,.2f}.')
+
+
+@dataclass(frozen=True)
+class CuotaAbierta:
+    """Lo pendiente de cada parte de una cuota."""
+
+    schedule_id: Any
+    numero: int
+    vence: date
+    mora: Decimal
+    interes: Decimal
+    capital: Decimal
+    vencida: bool
+
+    @property
+    def total(self) -> Decimal:
+        return self.mora + self.interes + self.capital
+
+
+@dataclass(frozen=True)
+class Linea:
+    """Lo que un pago aplica a una cuota.
+
+    `falta` es lo que queda pendiente de la cuota después de este pago (sin el
+    interés condonado); `completa` dice si la cuota queda saldada.
+    """
+
+    schedule_id: Any
+    numero: int
+    tipo: Literal['cuota', 'abono']
+    mora: Decimal
+    interes: Decimal
+    capital: Decimal
+    interes_condonado: Decimal
+    completa: bool
+    falta: Decimal
+
+    @property
+    def total(self) -> Decimal:
+        return self.mora + self.interes + self.capital
+
+
+@dataclass(frozen=True)
+class Reparto:
+    lineas: list[Linea] = field(default_factory=list)
+    total: Decimal = ZERO
+
+
+@dataclass(frozen=True)
+class PoliticaReparto:
+    orden: tuple[str, str, str] = CONCEPTOS
+    modo: Literal['por_cuota', 'por_concepto'] = 'por_cuota'
+    sobrante: Literal['abono_ultimas', 'adelantar_cuotas'] = 'abono_ultimas'
+
+    @classmethod
+    def de_tenant(cls, tenant) -> PoliticaReparto:
+        """Política de la financiera; cada ajuste ausente o inválido cae al de defecto."""
+        defecto = cls()
+
+        orden = defecto.orden
+        crudo = getattr(tenant, 'payment_concept_order', None)
+        if isinstance(crudo, str):
+            partes = tuple(p.strip() for p in crudo.split(','))
+            if sorted(partes) == sorted(CONCEPTOS):
+                orden = partes
+
+        modo = getattr(tenant, 'payment_allocation_mode', None)
+        if modo not in MODOS:
+            modo = defecto.modo
+
+        sobrante = getattr(tenant, 'payment_excess_mode', None)
+        if sobrante not in SOBRANTES:
+            sobrante = defecto.sobrante
+
+        return cls(orden=orden, modo=modo, sobrante=sobrante)
+
+
+POLITICA_POR_DEFECTO = PoliticaReparto()
+
+
+def _a_cubrir(cuotas: list[CuotaAbierta]) -> tuple[list[int], list[int]]:
+    """Índices de las cuotas a cubrir (vencidas + la siguiente) y de las restantes."""
+    cubrir = [i for i, c in enumerate(cuotas) if c.vencida]
+    siguiente = next((i for i, c in enumerate(cuotas) if not c.vencida), None)
+    if siguiente is not None:
+        cubrir.append(siguiente)
+    elegidas = set(cubrir)
+    resto = [i for i in range(len(cuotas)) if i not in elegidas]
+    return cubrir, resto
+
+
+def atajos(cuotas: list[CuotaAbierta], politica: PoliticaReparto = POLITICA_POR_DEFECTO) -> dict:
+    """Montos de los atajos de la pantalla: al día, cuota más vieja y saldar."""
+    cubrir, resto = _a_cubrir(cuotas)
+    al_dia = sum((c.total for c in cuotas if c.vencida), ZERO)
+    mas_vieja = cuotas[0].total if cuotas else ZERO
+    saldar = sum((cuotas[i].total for i in cubrir), ZERO)
+    if politica.sobrante == 'adelantar_cuotas':
+        saldar += sum((cuotas[i].total for i in resto), ZERO)
+    else:
+        saldar += sum((cuotas[i].capital for i in resto), ZERO)
+    return {'al_dia': _q(al_dia), 'cuota_mas_vieja': _q(mas_vieja), 'saldar': _q(saldar)}
+
+
+def allocate(
+    cuotas: list[CuotaAbierta],
+    amount: Decimal,
+    politica: PoliticaReparto = POLITICA_POR_DEFECTO,
+) -> Reparto:
+    """Reparte `amount` entre `cuotas` (ordenadas por vencimiento) según `politica`."""
+    amount = _q(amount)
+    if amount < ZERO:
+        raise ValueError('El monto no puede ser negativo.')
+    saldar = atajos(cuotas, politica)['saldar']
+    if amount > saldar:
+        raise MontoExcedido(saldar)
+
+    pendiente = [{k: _q(getattr(c, _ATRIBUTO[k])) for k in CONCEPTOS} for c in cuotas]
+    pagado = [{k: ZERO for k in CONCEPTOS} for _ in cuotas]
+    condonado = [ZERO for _ in cuotas]
+    resta = amount
+
+    def aplicar(i: int, concepto: str) -> None:
+        nonlocal resta
+        monto = min(resta, pendiente[i][concepto])
+        if monto > ZERO:
+            pendiente[i][concepto] -= monto
+            pagado[i][concepto] += monto
+            resta -= monto
+
+    cubrir, resto = _a_cubrir(cuotas)
+
+    if politica.modo == 'por_concepto':
+        for concepto in politica.orden:
+            for i in cubrir:
+                aplicar(i, concepto)
+    else:
+        for i in cubrir:
+            for concepto in politica.orden:
+                aplicar(i, concepto)
+
+    abonos: list[int] = []
+    if politica.sobrante == 'adelantar_cuotas':
+        for i in resto:
+            for concepto in politica.orden:
+                aplicar(i, concepto)
+    else:
+        for i in reversed(resto):
+            if resta <= ZERO:
+                break
+            antes = pagado[i]['principal']
+            aplicar(i, 'principal')
+            if pagado[i]['principal'] > antes:
+                abonos.append(i)
+                if pendiente[i]['principal'] == ZERO:
+                    condonado[i] = pendiente[i]['interest']
+                    pendiente[i]['interest'] = ZERO
+
+    if resta != ZERO:  # no debería pasar: `saldar` ya acota el monto
+        raise RuntimeError('El reparto dejó dinero sin aplicar.')
+
+    def linea(i: int, tipo: str) -> Linea:
+        c = cuotas[i]
+        falta = sum(pendiente[i].values(), ZERO)
+        # Un abono completa la cuota cuando cubre su capital (el interés se condona).
+        completa = pendiente[i]['principal'] == ZERO if tipo == 'abono' else falta == ZERO
+        return Linea(
+            schedule_id=c.schedule_id,
+            numero=c.numero,
+            tipo=tipo,
+            mora=pagado[i]['late_fee'],
+            interes=pagado[i]['interest'],
+            capital=pagado[i]['principal'],
+            interes_condonado=condonado[i],
+            completa=completa,
+            falta=falta,
+        )
+
+    con_abono = set(abonos)
+    lineas = [
+        linea(i, 'cuota')
+        for i in range(len(cuotas))
+        if i not in con_abono and any(v > ZERO for v in pagado[i].values())
+    ]
+    lineas += [linea(i, 'abono') for i in abonos]
+    return Reparto(lineas=lineas, total=amount)
+
+
+def open_installments(loan, today: date) -> list[CuotaAbierta]:
+    """Cuotas del préstamo con algo pendiente, por vencimiento.
+
+    Lo pendiente sale del cronograma (capital, interés, `late_fee_amount`) menos las
+    líneas (`PaymentAllocation`) de los pagos `completed`; no se usa
+    `LoanSchedule.paid_amount`.
+    """
+    from django.db.models import Sum
+
+    from apps.loans.models import PaymentAllocation
+
+    sumas = {
+        fila['schedule_id']: fila
+        for fila in PaymentAllocation.objects.filter(
+            schedule__loan=loan, payment__status='completed'
+        )
+        .order_by()
+        .values('schedule_id')
+        .annotate(
+            mora=Sum('late_fee_paid'),
+            interes=Sum('interest_paid'),
+            capital=Sum('principal_paid'),
+            condonado=Sum('interest_waived'),
+        )
+    }
+
+    def _monto(valor) -> Decimal:
+        if valor is None:
+            return ZERO
+        return _q(getattr(valor, 'amount', valor))
+
+    cuotas = []
+    for s in loan.payment_schedules.order_by('due_date', 'installment_number'):
+        fila = sumas.get(s.id, {})
+        mora = _monto(s.late_fee_amount) - _monto(fila.get('mora'))
+        interes = (
+            _monto(s.interest_amount) - _monto(fila.get('interes')) - _monto(fila.get('condonado'))
+        )
+        capital = _monto(s.principal_amount) - _monto(fila.get('capital'))
+        mora, interes, capital = (max(v, ZERO) for v in (mora, interes, capital))
+        if mora + interes + capital == ZERO:
+            continue
+        cuotas.append(
+            CuotaAbierta(
+                schedule_id=s.id,
+                numero=s.installment_number,
+                vence=s.due_date,
+                mora=mora,
+                interes=interes,
+                capital=capital,
+                vencida=s.due_date < today,
+            )
+        )
+    return cuotas

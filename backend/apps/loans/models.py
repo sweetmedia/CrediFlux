@@ -609,6 +609,14 @@ class LoanSchedule(UUIDModel, TimeStampedModel):
         help_text='Mora pagada'
     )
 
+    interest_waived = MoneyField(
+        max_digits=14,
+        decimal_places=2,
+        default_currency='DOP',
+        default=Decimal('0.00'),
+        help_text='Interés condonado (abono a capital que cubrió el capital de la cuota)'
+    )
+
     STATUS_CHOICES = [
         ('pending', 'Pending'),
         ('paid', 'Paid'),
@@ -744,6 +752,62 @@ class LoanPayment(UUIDModel, AuditModel):
             # Generate unique payment number
             self.payment_number = f"PMT-{timezone.now().year}-{uuid.uuid4().hex[:8].upper()}"
         super().save(*args, **kwargs)
+
+
+class PaymentAllocation(UUIDModel, TimeStampedModel):
+    """Cuánto de un pago fue a cada cuota (una línea por cuota tocada).
+
+    Lo pendiente de una cuota es su total menos las líneas de los pagos
+    `completed` (`services.payment_allocation.open_installments`); revertir un
+    pago sólo excluye sus líneas.
+    """
+    KIND_CHOICES = [
+        ('cuota', 'Cuota'),
+        ('abono', 'Abono a capital'),
+    ]
+
+    payment = models.ForeignKey(
+        LoanPayment,
+        on_delete=models.CASCADE,
+        related_name='allocations'
+    )
+    schedule = models.ForeignKey(
+        LoanSchedule,
+        on_delete=models.PROTECT,
+        related_name='allocations'
+    )
+    kind = models.CharField(max_length=10, choices=KIND_CHOICES, default='cuota')
+    late_fee_paid = MoneyField(
+        max_digits=14,
+        decimal_places=2,
+        default_currency='DOP',
+        default=Decimal('0.00')
+    )
+    interest_paid = MoneyField(
+        max_digits=14,
+        decimal_places=2,
+        default_currency='DOP',
+        default=Decimal('0.00')
+    )
+    principal_paid = MoneyField(
+        max_digits=14,
+        decimal_places=2,
+        default_currency='DOP',
+        default=Decimal('0.00')
+    )
+    interest_waived = MoneyField(
+        max_digits=14,
+        decimal_places=2,
+        default_currency='DOP',
+        default=Decimal('0.00')
+    )
+
+    class Meta:
+        db_table = 'loan_payment_allocations'
+        ordering = ['schedule__installment_number']
+
+    def __str__(self):
+        return f"{self.payment_id} → cuota {self.schedule_id} ({self.kind})"
 
 
 class Collateral(UUIDModel, AuditModel):

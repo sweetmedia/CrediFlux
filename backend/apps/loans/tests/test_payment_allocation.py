@@ -1,0 +1,241 @@
+"""F3b-1 · Task 1: reparto puro de un pago entre las cuotas abiertas.
+
+El reparto por defecto es el del prototipo `payments-new.html`: cuota por cuota
+(mora → interés → capital, de la más vieja a la más nueva) sobre las vencidas y la
+siguiente; el sobrante es abono a capital desde la última cuota hacia atrás, y una
+cuota futura cuyo capital queda cubierto se da por pagada con su interés condonado.
+"""
+
+from datetime import date, timedelta
+from decimal import Decimal
+
+import pytest
+from moneyed import Money
+
+from apps.loans.services.payment_allocation import (
+    CuotaAbierta,
+    MontoExcedido,
+    PoliticaReparto,
+    allocate,
+    atajos,
+    open_installments,
+)
+
+D = Decimal
+HOY = date(2026, 12, 4)
+
+
+def _cuota(numero, mora, interes, capital, vencida):
+    return CuotaAbierta(
+        schedule_id=f"s{numero}",
+        numero=numero,
+        vence=HOY + timedelta(days=30 * (numero - 4)),
+        mora=D(mora),
+        interes=D(interes),
+        capital=D(capital),
+        vencida=vencida,
+    )
+
+
+def proto():
+    """LN-2025-0089: 45,000 flat 3 %, 12 × (3,750 + 1,350); 1–2 pagadas, 3–4 vencidas con mora 500."""
+    cuotas = [_cuota(3, 500, 1350, 3750, True), _cuota(4, 500, 1350, 3750, True)]
+    cuotas += [_cuota(n, 0, 1350, 3750, False) for n in range(5, 13)]
+    return cuotas
+
+
+def _partes(linea):
+    return (linea.mora, linea.interes, linea.capital)
+
+
+def test_atajos_del_prototipo():
+    assert atajos(proto()) == {
+        "al_dia": D("11200.00"),
+        "cuota_mas_vieja": D("5600.00"),
+        "saldar": D("42550.00"),
+    }
+
+
+def test_cuota_mas_vieja_completa_solo_la_3():
+    reparto = allocate(proto(), D("5600"))
+    assert len(reparto.lineas) == 1
+    linea = reparto.lineas[0]
+    assert linea.numero == 3 and linea.tipo == "cuota"
+    assert _partes(linea) == (D("500"), D("1350"), D("3750"))
+    assert linea.completa is True
+    assert linea.falta == D("0")
+    assert reparto.total == D("5600.00")
+
+
+def test_parcial_respeta_mora_interes_capital():
+    reparto = allocate(proto(), D("1000"))
+    assert len(reparto.lineas) == 1
+    linea = reparto.lineas[0]
+    assert linea.numero == 3
+    assert _partes(linea) == (D("500"), D("500"), D("0"))
+    assert linea.completa is False
+    assert linea.falta == D("4600.00")
+
+
+def test_al_dia_y_adelanto():
+    reparto = allocate(proto(), D("12000"))
+    assert [(ln.numero, ln.tipo, ln.completa) for ln in reparto.lineas] == [
+        (3, "cuota", True),
+        (4, "cuota", True),
+        (5, "cuota", False),
+    ]
+    assert _partes(reparto.lineas[2]) == (D("0"), D("800"), D("0"))
+
+
+def test_excedente_es_abono_desde_la_ultima():
+    reparto = allocate(proto(), D("20000"))
+    assert [(ln.numero, ln.tipo, ln.completa) for ln in reparto.lineas[:3]] == [
+        (3, "cuota", True),
+        (4, "cuota", True),
+        (5, "cuota", True),
+    ]
+    assert sum(ln.mora + ln.interes + ln.capital for ln in reparto.lineas[:3]) == D("16300")
+    assert len(reparto.lineas) == 4
+    abono = reparto.lineas[3]
+    assert (abono.numero, abono.tipo) == (12, "abono")
+    assert _partes(abono) == (D("0"), D("0"), D("3700"))
+    assert abono.interes_condonado == D("0")
+    assert abono.completa is False
+
+
+def test_saldar_condona_interes_futuro():
+    reparto = allocate(proto(), D("42550"))
+    abonos = [ln for ln in reparto.lineas if ln.tipo == "abono"]
+    assert [ln.numero for ln in abonos] == [12, 11, 10, 9, 8, 7, 6]
+    for linea in abonos:
+        assert linea.capital == D("3750")
+        assert linea.interes == D("0")
+        assert linea.interes_condonado == D("1350")
+        assert linea.completa is True
+        assert linea.falta == D("0")
+    assert sum(ln.capital + ln.interes + ln.mora for ln in reparto.lineas) == D("42550")
+    assert reparto.total == D("42550.00")
+
+
+def test_monto_mayor_que_saldar():
+    with pytest.raises(MontoExcedido) as exc:
+        allocate(proto(), D("42550.01"))
+    assert exc.value.saldar == D("42550.00")
+
+
+def test_sin_vencidas_cubre_la_siguiente_y_abona():
+    cuotas = [_cuota(n, 0, 500, 1000, False) for n in (1, 2, 3)]
+    reparto = allocate(cuotas, D("2000"))
+    assert [(ln.numero, ln.tipo) for ln in reparto.lineas] == [(1, "cuota"), (3, "abono")]
+    assert _partes(reparto.lineas[0]) == (D("0"), D("500"), D("1000"))
+    assert reparto.lineas[0].completa is True
+    assert reparto.lineas[1].capital == D("500")
+    assert reparto.lineas[1].interes_condonado == D("0")
+    assert reparto.lineas[1].completa is False
+
+
+def test_orden_interes_primero():
+    politica = PoliticaReparto(orden=("interest", "late_fee", "principal"))
+    reparto = allocate(proto(), D("1000"), politica)
+    assert len(reparto.lineas) == 1
+    assert reparto.lineas[0].numero == 3
+    assert _partes(reparto.lineas[0]) == (D("0"), D("1000"), D("0"))
+
+
+def test_por_concepto_cobra_toda_la_mora_primero():
+    politica = PoliticaReparto(modo="por_concepto")
+    reparto = allocate(proto(), D("3000"), politica)
+    assert [ln.numero for ln in reparto.lineas] == [3, 4]
+    assert _partes(reparto.lineas[0]) == (D("500"), D("1350"), D("0"))
+    assert _partes(reparto.lineas[1]) == (D("500"), D("650"), D("0"))
+
+
+def test_adelantar_cuotas_no_condona():
+    politica = PoliticaReparto(sobrante="adelantar_cuotas")
+    reparto = allocate(proto(), D("20000"), politica)
+    assert [(ln.numero, ln.tipo, ln.completa) for ln in reparto.lineas] == [
+        (3, "cuota", True),
+        (4, "cuota", True),
+        (5, "cuota", True),
+        (6, "cuota", False),
+    ]
+    assert _partes(reparto.lineas[3]) == (D("0"), D("1350"), D("2350"))
+    assert all(ln.interes_condonado == D("0") for ln in reparto.lineas)
+    assert atajos(proto(), politica)["saldar"] == D("42550") + 7 * D("1350")
+
+
+def test_mora_pagada_en_parte():
+    """La cuota tenía 500 de mora y ya se pagaron 300: sólo se cobra la que falta."""
+    cuotas = [_cuota(3, 200, 1350, 3750, True), _cuota(4, 0, 1350, 3750, False)]
+    reparto = allocate(cuotas, D("200"))
+    assert len(reparto.lineas) == 1
+    assert _partes(reparto.lineas[0]) == (D("200"), D("0"), D("0"))
+
+
+def test_politica_de_tenant_sin_campos_usa_los_valores_por_defecto():
+    class SinCampos:
+        pass
+
+    assert PoliticaReparto.de_tenant(SinCampos()) == PoliticaReparto()
+    assert PoliticaReparto.de_tenant(None) == PoliticaReparto()
+
+
+def test_politica_de_tenant_lee_sus_campos():
+    class Tenant:
+        payment_concept_order = "interest, principal ,late_fee"
+        payment_allocation_mode = "por_concepto"
+        payment_excess_mode = "adelantar_cuotas"
+
+    assert PoliticaReparto.de_tenant(Tenant()) == PoliticaReparto(
+        orden=("interest", "principal", "late_fee"),
+        modo="por_concepto",
+        sobrante="adelantar_cuotas",
+    )
+
+
+def test_politica_de_tenant_con_valores_invalidos_cae_a_los_de_defecto():
+    class Tenant:
+        payment_concept_order = "interest,interest,principal"
+        payment_allocation_mode = "otro"
+        payment_excess_mode = ""
+
+    assert PoliticaReparto.de_tenant(Tenant()) == PoliticaReparto()
+
+
+def test_open_installments_lee_las_lineas(active_loan, admin_user):
+    from apps.loans.models import LoanPayment, PaymentAllocation
+
+    schedules = list(active_loan.payment_schedules.order_by("installment_number"))
+    primera = schedules[0]
+    interes = primera.interest_amount.amount
+    capital = primera.principal_amount.amount
+    hoy = primera.due_date + timedelta(days=1)
+
+    pago = LoanPayment.objects.create(
+        loan=active_loan,
+        amount=Money(interes + D("100"), "DOP"),
+        payment_method="cash",
+        status="completed",
+        created_by=admin_user,
+    )
+    PaymentAllocation.objects.create(
+        payment=pago,
+        schedule=primera,
+        kind="cuota",
+        interest_paid=Money(interes, "DOP"),
+        principal_paid=Money(D("100"), "DOP"),
+    )
+
+    cuotas = open_installments(active_loan, hoy)
+    assert [c.numero for c in cuotas] == [s.installment_number for s in schedules]
+    c1 = cuotas[0]
+    assert c1.schedule_id == primera.id
+    assert c1.vencida is True and cuotas[1].vencida is False
+    assert c1.interes == D("0.00")
+    assert c1.capital == capital - D("100")
+    assert c1.mora == primera.late_fee_amount.amount
+
+    LoanPayment.objects.filter(pk=pago.pk).update(status="reversed")
+    c1 = open_installments(active_loan, hoy)[0]
+    assert c1.interes == interes
+    assert c1.capital == capital
