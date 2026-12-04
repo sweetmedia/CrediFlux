@@ -1,4 +1,4 @@
-import { EMPLOYMENT_OPTIONS } from '../schema';
+import { EMPLOYMENT_OPTIONS, HOUSING_OPTIONS } from '../schema';
 import { Divider, Field, Prefixed, StepActions, StepHeading, fieldA11y, type StepProps } from './ui';
 
 interface LaboralProps extends StepProps {
@@ -65,6 +65,18 @@ export function Laboral({ draft, set, errors, disabled, onBack, onNext }: Labora
         </Field>
         {text('work_phone', 'Teléfono de trabajo', { type: 'tel', mono: true, prefix: '+1', placeholder: '809-000-0000' })}
         {text('employment_start_date', 'Fecha de ingreso al empleo', { type: 'date', mono: true, hint: 'Para evaluar la estabilidad laboral.' })}
+        <Field id="housing_type" label="Tipo de vivienda" error={errors.housing_type}>
+          <select
+            {...fieldA11y('housing_type', errors.housing_type)}
+            className="cf-select-line"
+            value={draft.housing_type}
+            disabled={disabled}
+            onChange={(e) => set('housing_type', e.target.value)}
+          >
+            <option value="">Seleccionar…</option>
+            {HOUSING_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        </Field>
       </div>
 
       <div className="mt-10">

@@ -30,7 +30,7 @@ import { Referencias } from './steps/Referencias';
 import { Confirmar } from './steps/Confirmar';
 
 /** Campos del borrador que se llenan desde el padrón (y quedan con candado). */
-type PadronKey = 'first_name' | 'apellido1' | 'apellido2' | 'date_of_birth' | 'gender' | 'lugar_nacimiento';
+type PadronKey = 'first_name' | 'apellido1' | 'apellido2' | 'date_of_birth' | 'gender' | 'birth_place';
 
 /** Campo de la API → campo del formulario donde se muestra su error. */
 const ERROR_FIELD_ALIAS: Record<string, string> = { last_name: 'apellido1', middle_name: 'first_name' };
@@ -43,7 +43,7 @@ function padronValues(p: CedulaLookupResult): Partial<Pick<CustomerDraft, Padron
   if (p.apellido2) out.apellido2 = p.apellido2.trim();
   if (p.fecha_nacimiento) out.date_of_birth = p.fecha_nacimiento.slice(0, 10);
   if (p.sexo === 'M' || p.sexo === 'F') out.gender = p.sexo;
-  if (p.lugar_nacimiento) out.lugar_nacimiento = p.lugar_nacimiento.trim();
+  if (p.lugar_nacimiento) out.birth_place = p.lugar_nacimiento.trim();
   if (p.estado_civil && MARITAL_OPTIONS.some((o) => o.value === p.estado_civil)) out.marital_status = p.estado_civil;
   return out;
 }
@@ -200,9 +200,11 @@ export default function NewCustomerPage() {
 
     const [tels, correo, referencias] = await Promise.all([
       Promise.allSettled(telefonos.map((p) => contactsAPI.createPhone({ customer: customerId, ...p }))),
-      Promise.allSettled([
-        contactsAPI.createEmail({ customer: customerId, email: draft.email.trim(), email_type: 'personal', is_primary: true }),
-      ]),
+      Promise.allSettled(
+        draft.email.trim()
+          ? [contactsAPI.createEmail({ customer: customerId, email: draft.email.trim(), email_type: 'personal', is_primary: true })]
+          : [],
+      ),
       Promise.allSettled(
         refs.map((r) =>
           referencesAPI.create({

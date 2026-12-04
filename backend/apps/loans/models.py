@@ -29,7 +29,7 @@ class Customer(UUIDModel, AuditModel):
     )
 
     # Contact Information
-    email = models.EmailField()
+    email = models.EmailField(blank=True, default='')
     phone = PhoneNumberField()
     alternate_phone = PhoneNumberField(blank=True, null=True)
     nickname = models.CharField('apodo', max_length=80, blank=True)
@@ -49,6 +49,13 @@ class Customer(UUIDModel, AuditModel):
     marital_status = models.CharField('estado civil', max_length=1, choices=MARITAL_STATUS_CHOICES, blank=True)
     sector = models.CharField('sector', max_length=100, blank=True)
     municipality = models.CharField('municipio', max_length=100, blank=True)
+    birth_place = models.CharField('lugar de nacimiento', max_length=150, blank=True)
+    HOUSING_TYPE_CHOICES = [
+        ('propia', 'Propia'),
+        ('alquilada', 'Alquilada'),
+        ('familiar', 'Familiar'),
+    ]
+    housing_type = models.CharField('tipo de vivienda', max_length=10, choices=HOUSING_TYPE_CHOICES, blank=True)
 
     # Address
     address_line1 = models.CharField(max_length=255)

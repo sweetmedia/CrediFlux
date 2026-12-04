@@ -3,7 +3,7 @@
  * en español de cada campo de la API y el paso donde vive cada uno (los reusa
  * la edición del cliente).
  */
-import type { Customer, EmploymentStatus, MaritalStatus } from '@/types';
+import type { Customer, EmploymentStatus, HousingType, MaritalStatus } from '@/types';
 import type { CustomerReferenceRelationship } from '@/lib/api/customers';
 import { cleanPayload } from '@/lib/forms/clean-payload';
 import { validateDominicanID } from '@/lib/utils/rd-validation';
@@ -23,6 +23,7 @@ export const CUSTOMER_LABELS: Record<string, string> = {
   date_of_birth: 'Fecha de nacimiento',
   gender: 'Sexo',
   marital_status: 'Estado civil',
+  birth_place: 'Lugar de nacimiento',
   nickname: 'Apodo',
   phone: 'Teléfono',
   alternate_phone: 'Celular',
@@ -40,6 +41,7 @@ export const CUSTOMER_LABELS: Record<string, string> = {
   employment_status: 'Situación laboral',
   employment_start_date: 'Fecha de ingreso al empleo',
   monthly_income: 'Ingresos mensuales',
+  housing_type: 'Tipo de vivienda',
   supervisor_name: 'Nombre del supervisor',
   supervisor_phone: 'Teléfono del supervisor',
   credit_score: 'Puntaje de crédito',
@@ -60,6 +62,7 @@ export const CUSTOMER_FIELD_STEP: Record<string, 1 | 2 | 3 | 4> = {
   date_of_birth: 2,
   gender: 2,
   marital_status: 2,
+  birth_place: 2,
   nickname: 2,
   phone: 2,
   alternate_phone: 2,
@@ -77,6 +80,7 @@ export const CUSTOMER_FIELD_STEP: Record<string, 1 | 2 | 3 | 4> = {
   employment_status: 3,
   employment_start_date: 3,
   monthly_income: 3,
+  housing_type: 3,
   supervisor_name: 3,
   supervisor_phone: 3,
 };
@@ -119,6 +123,12 @@ export const EMPLOYMENT_OPTIONS: { value: EmploymentStatus; label: string }[] = 
   { value: 'retired', label: 'Retirado/a' },
 ];
 
+export const HOUSING_OPTIONS: { value: HousingType; label: string }[] = [
+  { value: 'propia', label: 'Propia' },
+  { value: 'alquilada', label: 'Alquilada' },
+  { value: 'familiar', label: 'Familiar' },
+];
+
 export const RELATIONSHIP_OPTIONS: { value: CustomerReferenceRelationship; label: string }[] = [
   { value: 'familiar', label: 'Familiar' },
   { value: 'personal', label: 'Amigo/a o vecino/a' },
@@ -144,8 +154,8 @@ export interface CustomerDraft {
   date_of_birth: string;
   gender: string;
   marital_status: string;
-  /** Sólo informativo (viene del padrón); Customer no lo guarda. */
-  lugar_nacimiento: string;
+  /** Del padrón (con candado) o escrito a mano. */
+  birth_place: string;
   nickname: string;
   phone: string;
   phone_whatsapp: boolean;
@@ -161,6 +171,7 @@ export interface CustomerDraft {
   employer_name: string;
   employment_status: string;
   monthly_income: string;
+  housing_type: string;
   work_phone: string;
   employment_start_date: string;
   supervisor_name: string;
@@ -180,7 +191,7 @@ export function emptyDraft(): CustomerDraft {
     date_of_birth: '',
     gender: '',
     marital_status: '',
-    lugar_nacimiento: '',
+    birth_place: '',
     nickname: '',
     phone: '',
     phone_whatsapp: true,
@@ -196,6 +207,7 @@ export function emptyDraft(): CustomerDraft {
     employer_name: '',
     employment_status: '',
     monthly_income: '',
+    housing_type: '',
     work_phone: '',
     employment_start_date: '',
     supervisor_name: '',
@@ -259,8 +271,7 @@ export function validateStep(step: number, d: CustomerDraft): Record<string, str
     if (d.alternate_phone.trim() && !PHONE_DIGITS.test(d.alternate_phone.trim())) {
       e.alternate_phone = 'Revise el número (ej.: 829-555-1234).';
     }
-    if (!d.email.trim()) e.email = 'Escriba un email.';
-    else if (!EMAIL_RE.test(d.email.trim())) e.email = 'Revise el email (ej.: nombre@correo.com).';
+    if (d.email.trim() && !EMAIL_RE.test(d.email.trim())) e.email = 'Revise el email (ej.: nombre@correo.com).';
     if (d.address_line1.trim().length < 5) e.address_line1 = 'Escriba la dirección actual.';
     if (d.city.trim().length < 2) e.city = 'Escriba la ciudad.';
     if (!d.state) e.state = 'Elija la provincia.';
@@ -301,6 +312,7 @@ export function buildCustomerPayload(d: CustomerDraft): Partial<Customer> {
     date_of_birth: d.date_of_birth,
     gender: (d.gender || undefined) as Customer['gender'],
     marital_status: (d.marital_status || undefined) as Customer['marital_status'],
+    birth_place: d.birth_place.trim(),
     nickname: d.nickname.trim(),
     phone: toE164(d.phone),
     alternate_phone: toE164(d.alternate_phone),
@@ -315,6 +327,7 @@ export function buildCustomerPayload(d: CustomerDraft): Partial<Customer> {
     employment_status: (d.employment_status || undefined) as Customer['employment_status'],
     employment_start_date: d.employment_start_date,
     monthly_income: parseMoney(d.monthly_income),
+    housing_type: (d.housing_type || undefined) as Customer['housing_type'],
     supervisor_name: d.supervisor_name.trim(),
     supervisor_phone: toE164(d.supervisor_phone),
   }) as Partial<Customer>;

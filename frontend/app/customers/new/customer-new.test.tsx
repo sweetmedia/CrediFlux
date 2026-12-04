@@ -52,7 +52,7 @@ function montar() {
 }
 
 /** Paso 1 con una cédula que no está en el padrón, y paso 2 escrito a mano. */
-async function completarPasos1y2(usuario: ReturnType<typeof userEvent.setup>) {
+async function completarPasos1y2(usuario: ReturnType<typeof userEvent.setup>, { email = true } = {}) {
   await usuario.type(await screen.findByLabelText('Número de cédula'), '00112345678');
   await screen.findByText(/no se encontró en el padrón/i);
   await usuario.click(screen.getByRole('button', { name: /^continuar/i }));
@@ -62,7 +62,8 @@ async function completarPasos1y2(usuario: ReturnType<typeof userEvent.setup>) {
   await usuario.type(screen.getByLabelText(/^Segundo apellido/), 'Guzmán');
   await usuario.type(screen.getByLabelText(/^Fecha de nacimiento/), '1988-03-12');
   await usuario.type(screen.getByLabelText('Teléfono'), '809-555-1234');
-  await usuario.type(screen.getByLabelText('Email'), 'ana@ejemplo.com');
+  if (email) await usuario.type(screen.getByLabelText('Email'), 'ana@ejemplo.com');
+  await usuario.type(screen.getByLabelText('Lugar de nacimiento'), 'Moca');
   await usuario.type(screen.getByLabelText('Dirección actual'), 'Calle 5 #12');
   await usuario.type(screen.getByLabelText('Ciudad'), 'Santiago de los Caballeros');
   await usuario.selectOptions(screen.getByLabelText('Provincia'), 'Santiago');
@@ -110,12 +111,43 @@ describe('nuevo cliente en 5 pasos (/customers/new)', () => {
       phone: '+18095551234',
       email: 'ana@ejemplo.com',
       state: 'Santiago',
+      birth_place: 'Moca',
     });
     // Sin referencias escritas no se crea ninguna.
     expect(createReference).not.toHaveBeenCalled();
     expect(createPhone).toHaveBeenCalledWith(expect.objectContaining({ customer: 'c-1', phone: '+18095551234', is_primary: true }));
     await waitFor(() => expect(router.state.location.pathname).toBe('/customers/c-1'));
     expect(toast.success).toHaveBeenCalledWith('Cliente creado');
+  });
+
+  it('sin email: no viaja la llave ni se crea el correo', async () => {
+    montar();
+    const usuario = userEvent.setup();
+
+    await completarPasos1y2(usuario, { email: false });
+    await saltarAConfirmar(usuario);
+    await usuario.click(screen.getByRole('button', { name: /crear cliente/i }));
+
+    await waitFor(() => expect(createCustomer).toHaveBeenCalledTimes(1));
+    expect(createCustomer.mock.calls[0][0]).not.toHaveProperty('email');
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Cliente creado'));
+    expect(createEmail).not.toHaveBeenCalled();
+  });
+
+  it('ingreso mensual y tipo de vivienda del paso laboral', async () => {
+    montar();
+    const usuario = userEvent.setup();
+
+    await completarPasos1y2(usuario);
+    await screen.findByRole('heading', { name: /información laboral/i });
+    await usuario.type(screen.getByLabelText('Ingresos mensuales'), '25,000.50');
+    await usuario.selectOptions(screen.getByLabelText('Tipo de vivienda'), 'alquilada');
+    await usuario.click(screen.getByRole('button', { name: /^continuar/i }));
+    await usuario.click(await screen.findByRole('button', { name: /revisar y confirmar/i }));
+    await usuario.click(await screen.findByRole('button', { name: /crear cliente/i }));
+
+    await waitFor(() => expect(createCustomer).toHaveBeenCalledTimes(1));
+    expect(createCustomer.mock.calls[0][0]).toMatchObject({ monthly_income: 25000.5, housing_type: 'alquilada' });
   });
 
   it('error del servidor vuelve al paso del campo con etiqueta', async () => {
@@ -163,6 +195,9 @@ describe('nuevo cliente en 5 pasos (/customers/new)', () => {
     expect(nombres).toHaveAttribute('readonly');
     expect(screen.getByLabelText(/^Primer apellido/)).toHaveAttribute('readonly');
     expect(screen.getByLabelText(/^Fecha de nacimiento/)).toHaveAttribute('readonly');
+    const lugar = screen.getByLabelText(/^Lugar de nacimiento/);
+    expect(lugar).toHaveValue('Santiago de los Caballeros, R.D.');
+    expect(lugar).toHaveAttribute('readonly');
     // Lo que no viene del padrón se sigue escribiendo.
     expect(screen.getByLabelText('Teléfono')).not.toHaveAttribute('readonly');
   });

@@ -110,7 +110,7 @@ export function Personales({ draft, set, errors, locked, disabled, onBack, onNex
             {MARITAL_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
           </select>
         </Field>
-        {draft.lugar_nacimiento ? text('lugar_nacimiento', 'Lugar de nacimiento') : null}
+        {text('birth_place', 'Lugar de nacimiento', { placeholder: 'Ej: Santiago de los Caballeros' })}
 
         <div className="sm:col-span-2 h-px bg-forest-900/[0.06] my-2" />
 

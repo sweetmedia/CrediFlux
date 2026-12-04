@@ -2,6 +2,7 @@
 Serializers for loan module
 """
 import re
+from decimal import Decimal
 
 from django.core.files.uploadedfile import UploadedFile
 from django.db.models.fields.files import FieldFile
@@ -123,8 +124,11 @@ class CustomerSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
     documents = CustomerDocumentListSerializer(many=True, read_only=True)
     guarantor_of = serializers.SerializerMethodField()
 
-    # Convert Money fields to decimal for frontend
-    monthly_income = serializers.SerializerMethodField()
+    # Ingreso en DOP: se escribe y se lee como número (no como Money ni string).
+    monthly_income = MoneyAmountField(
+        max_digits=14, decimal_places=2, min_value=Decimal('0'), coerce_to_string=False,
+        allow_null=True, required=False,
+    )
 
     class Meta:
         model = Customer
@@ -132,7 +136,7 @@ class CustomerSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
             'id', 'customer_id', 'first_name', 'middle_name', 'last_name', 'full_name',
             'date_of_birth', 'gender', 'email', 'phone', 'alternate_phone',
             'nickname', 'supervisor_name', 'supervisor_phone',
-            'marital_status', 'sector', 'municipality',
+            'marital_status', 'sector', 'municipality', 'birth_place', 'housing_type',
             'address_line1', 'address_line2', 'city', 'state', 'country', 'postal_code',
             'id_type', 'id_number', 'id_expiry_date', 'id_document',
             'employment_status', 'employer_name', 'occupation', 'employment_start_date', 'monthly_income',
@@ -152,9 +156,6 @@ class CustomerSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
 
     def get_active_loans(self, obj):
         return obj.loans.filter(status='active').count()
-
-    def get_monthly_income(self, obj):
-        return float(obj.monthly_income.amount) if obj.monthly_income else None
 
     def validate(self, attrs):
         attrs = super().validate(attrs)

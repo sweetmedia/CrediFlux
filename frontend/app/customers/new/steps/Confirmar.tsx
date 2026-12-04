@@ -4,6 +4,7 @@ import { formatMoney } from '@/lib/utils/currency';
 import { formatIDNumber } from '@/lib/utils/id-formatter';
 import {
   EMPLOYMENT_OPTIONS,
+  HOUSING_OPTIONS,
   ID_TYPE_OPTIONS,
   RELATIONSHIP_OPTIONS,
   fechaCorta,
@@ -77,6 +78,7 @@ export function Confirmar({ draft, saving, onEdit, onBack, onCreate }: Confirmar
             </div>
             <Item label={idLabel} value={formatIDNumber(draft.id_number, draft.id_type)} mono />
             <Item label="Nacimiento" value={draft.date_of_birth ? fechaCorta(draft.date_of_birth) : ''} mono />
+            <Item label="Lugar de nacimiento" value={draft.birth_place.trim()} wide />
           </div>
         </Bloque>
         <Bloque title="Contacto y dirección" step={1} onEdit={onEdit}>
@@ -93,6 +95,7 @@ export function Confirmar({ draft, saving, onEdit, onBack, onCreate }: Confirmar
             <Item label="Empleador" value={draft.employer_name.trim()} />
             <Item label="Ingresos" value={ingreso !== undefined ? formatMoney(ingreso, 'RD$ ') : ''} mono />
             <Item label="Supervisor" value={draft.supervisor_name.trim()} />
+            <Item label="Vivienda" value={labelOf(HOUSING_OPTIONS, draft.housing_type)} />
           </div>
         </Bloque>
         <Bloque title="Referencias" step={3} onEdit={onEdit}>
