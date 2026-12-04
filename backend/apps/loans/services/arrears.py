@@ -6,7 +6,7 @@ fecha de vencimiento anterior a hoy; la misma regla de cuotas del tablero,
 `LoanViewSet.dashboard_statistics`). Un cliente está en mora si tiene un préstamo
 en mora. La lista, los conteos y la ficha del cliente usan estas funciones.
 """
-from django.db.models import BooleanField, Exists, ExpressionWrapper, OuterRef, Q
+from django.db.models import BooleanField, Exists, ExpressionWrapper, OuterRef, Q, Subquery
 from django.utils import timezone
 
 OVERDUE_SCHEDULE_STATUSES = ('pending', 'partial', 'overdue')
@@ -38,6 +38,40 @@ def loan_in_arrears_expr(today=None):
         Q(status='defaulted') | Q(Exists(overdue_schedules(today).filter(loan=OuterRef('pk')))),
         output_field=BooleanField(),
     )
+
+
+def unpaid_past_due_schedules(today=None):
+    """Cuotas con fecha anterior a hoy sin saldar (pendiente, parcial o vencida), de
+    cualquier préstamo: la misma regla de cuotas de `overdue_schedules`, sin mirar el
+    estado del préstamo (sirve para contar los días de un préstamo ya en mora)."""
+    from apps.loans.models import LoanSchedule
+
+    return LoanSchedule.objects.filter(
+        status__in=OVERDUE_SCHEDULE_STATUSES,
+        due_date__lt=today or timezone.localdate(),
+    )
+
+
+def arrears_since_expr(today=None):
+    """Para anotar préstamos (`_arrears_since`): vencimiento de la cuota sin saldar más
+    antigua. Los días de mora son hoy − esa fecha, sólo si el préstamo está en mora."""
+    return Subquery(
+        unpaid_past_due_schedules(today).filter(loan=OuterRef('pk'))
+        .order_by('due_date').values('due_date')[:1]
+    )
+
+
+def loan_arrears_days(loan, today=None):
+    """Días de mora: desde la cuota vencida sin saldar más antigua; 0 si no está en mora."""
+    today = today or timezone.localdate()
+    if not loan_is_in_arrears(loan, today):
+        return 0
+    if hasattr(loan, '_arrears_since'):
+        since = loan._arrears_since
+    else:
+        first = unpaid_past_due_schedules(today).filter(loan=loan).order_by('due_date').first()
+        since = first.due_date if first else None
+    return (today - since).days if since else 0
 
 
 def loan_is_in_arrears(loan, today=None):

@@ -600,6 +600,17 @@ class LoanPaymentCreateSerializer(SignedFilesModelSerializer):
         return super().create(validated_data)
 
 
+def _primary_contract(loan):
+    """Contrato vigente del préstamo: el último sin archivar (precargado en la lista)."""
+    if hasattr(loan, '_open_contracts'):
+        return loan._open_contracts[0] if loan._open_contracts else None
+    if not hasattr(loan, '_primary_contract_cache'):
+        loan._primary_contract_cache = (
+            loan.contracts.filter(is_archived=False).select_related('template').order_by('-generated_at').first()
+        )
+    return loan._primary_contract_cache
+
+
 class LoanSerializer(SignedFilesModelSerializer):
     """Full serializer for Loan model"""
     customer_name = serializers.CharField(source='customer.get_full_name', read_only=True)
@@ -621,6 +632,8 @@ class LoanSerializer(SignedFilesModelSerializer):
 
     is_overdue = serializers.BooleanField(read_only=True)
     days_overdue = serializers.SerializerMethodField()
+    in_arrears = serializers.SerializerMethodField()
+    contract = serializers.SerializerMethodField()
     collaterals = CollateralSerializer(many=True, read_only=True)
     payment_schedules = LoanScheduleSerializer(many=True, read_only=True)
     recent_payments = serializers.SerializerMethodField()
@@ -641,7 +654,7 @@ class LoanSerializer(SignedFilesModelSerializer):
             'rejected_by', 'rejected_by_name', 'approval_notes',
             'purpose', 'notes', 'terms_accepted',
             'contract_document', 'total_amount', 'total_interest', 'is_overdue', 'days_overdue',
-            'contract_id', 'contract_status', 'contract_is_signed',
+            'in_arrears', 'contract_id', 'contract_status', 'contract_is_signed', 'contract',
             'collaterals', 'payment_schedules', 'recent_payments',
             'created_at', 'updated_at'
         ]
@@ -703,23 +716,33 @@ class LoanSerializer(SignedFilesModelSerializer):
         return attrs
 
     def get_days_overdue(self, obj):
-        """
-        Calculate the maximum days overdue from all pending/overdue schedules
-        """
-        from django.utils import timezone
+        """Días de mora (services/arrears.py): 0 si el préstamo no está en mora."""
+        from .services.arrears import loan_arrears_days
+        return loan_arrears_days(obj)
 
-        # Get the most overdue payment schedule (pending, overdue, or partial)
-        most_overdue = obj.payment_schedules.filter(
-            status__in=['pending', 'overdue', 'partial'],
-            due_date__lt=timezone.localdate()
-        ).order_by('due_date').first()
-
-        if most_overdue:
-            return (timezone.localdate() - most_overdue.due_date).days
-        return 0
+    def get_in_arrears(self, obj):
+        from .services.arrears import loan_is_in_arrears
+        return loan_is_in_arrears(obj)
 
     def _get_primary_contract(self, obj):
-        return obj.contracts.filter(is_archived=False).order_by('-generated_at').first()
+        return _primary_contract(obj)
+
+    def get_contract(self, obj):
+        """Contrato vigente (el último sin archivar) con el estado de sus firmas."""
+        contract = self._get_primary_contract(obj)
+        if contract is None:
+            return None
+        return {
+            'id': str(contract.id),
+            'contract_number': contract.contract_number,
+            'status': contract.status,
+            'template_name': contract.template.name if contract.template_id else None,
+            'generated_at': contract.generated_at,
+            'customer_signed_at': contract.customer_signed_at,
+            'officer_signed_at': contract.officer_signed_at,
+            'witness_name': contract.witness_name or None,
+            'witness_signed_at': contract.witness_signed_at,
+        }
 
     def get_recent_payments(self, obj):
         payments = obj.payments.filter(status='completed').order_by('-payment_date')[:5]
@@ -741,7 +764,7 @@ class LoanSerializer(SignedFilesModelSerializer):
 class LoanListSerializer(SignedFilesModelSerializer):
     """Lightweight serializer for loan list"""
     customer_name = serializers.CharField(source='customer.get_full_name', read_only=True)
-    is_overdue = serializers.BooleanField(read_only=True)
+    is_overdue = serializers.SerializerMethodField()
     days_overdue = serializers.SerializerMethodField()
     next_payment_date = serializers.SerializerMethodField()
     total_installments = serializers.SerializerMethodField()
@@ -752,6 +775,8 @@ class LoanListSerializer(SignedFilesModelSerializer):
     contract_is_signed = serializers.SerializerMethodField()
     loan_officer_name = serializers.SerializerMethodField()
     in_arrears = serializers.SerializerMethodField()
+    customer_id_number = serializers.CharField(source='customer.id_number', read_only=True)
+    customer_id_type = serializers.CharField(source='customer.id_type', read_only=True)
 
     # Use SerializerMethodField to convert Money to decimal
     principal_amount = serializers.SerializerMethodField()
@@ -762,7 +787,7 @@ class LoanListSerializer(SignedFilesModelSerializer):
     class Meta:
         model = Loan
         fields = [
-            'id', 'loan_number', 'customer_name', 'loan_type',
+            'id', 'loan_number', 'customer', 'customer_name', 'customer_id_number', 'customer_id_type', 'loan_type',
             'principal_amount', 'interest_rate', 'interest_type', 'term_months',
             'payment_frequency', 'payment_amount', 'outstanding_balance', 'total_paid',
             'status', 'disbursement_date', 'first_payment_date', 'maturity_date',
@@ -775,6 +800,13 @@ class LoanListSerializer(SignedFilesModelSerializer):
         """Mora según services/arrears.py (anotada en la lista; si no, una consulta)."""
         from .services.arrears import loan_is_in_arrears
         return loan_is_in_arrears(obj)
+
+    def get_is_overdue(self, obj):
+        """Activo con cuota vencida sin saldar: la regla de services/arrears.py (anotada
+        en la lista) en vez de una consulta por fila."""
+        if hasattr(obj, '_in_arrears'):
+            return obj.status == 'active' and bool(obj._in_arrears)
+        return obj.is_overdue
 
     def get_loan_officer_name(self, obj):
         officer = obj.loan_officer
@@ -795,16 +827,22 @@ class LoanListSerializer(SignedFilesModelSerializer):
     def get_late_fees(self, obj):
         return float(obj.late_fees.amount) if obj.late_fees else 0
 
+    # En la lista (`LoanViewSet._annotate_list`) vienen anotados; fuera de ella
+    # (p. ej. `customers/<id>/loans/`) se calculan para ese préstamo.
     def get_total_installments(self, obj):
+        if hasattr(obj, '_total_installments'):
+            return obj._total_installments
         return obj.payment_schedules.count()
 
     def get_paid_installments(self, obj):
+        if hasattr(obj, '_paid_installments'):
+            return obj._paid_installments
         return obj.payment_schedules.filter(status='paid').count()
 
     def get_next_payment_date(self, obj):
-        """Get next pending payment date"""
-        from django.utils import timezone
-
+        """Vencimiento de la próxima cuota sin saldar."""
+        if hasattr(obj, '_next_payment_date'):
+            return obj._next_payment_date
         next_schedule = obj.payment_schedules.filter(
             status__in=['pending', 'overdue', 'partial']
         ).order_by('due_date').first()
@@ -812,20 +850,12 @@ class LoanListSerializer(SignedFilesModelSerializer):
         return next_schedule.due_date if next_schedule else None
 
     def _get_primary_contract(self, obj):
-        return obj.contracts.filter(is_archived=False).order_by('-generated_at').first()
+        return _primary_contract(obj)
 
     def get_days_overdue(self, obj):
-        """Calculate days overdue from all pending/overdue/partial schedules"""
-        from django.utils import timezone
-
-        most_overdue = obj.payment_schedules.filter(
-            status__in=['pending', 'overdue', 'partial'],
-            due_date__lt=timezone.localdate()
-        ).order_by('due_date').first()
-
-        if most_overdue:
-            return (timezone.localdate() - most_overdue.due_date).days
-        return 0
+        """Días de mora (services/arrears.py): 0 si el préstamo no está en mora."""
+        from .services.arrears import loan_arrears_days
+        return loan_arrears_days(obj)
 
     def get_contract_id(self, obj):
         contract = self._get_primary_contract(obj)

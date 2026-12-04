@@ -12,7 +12,7 @@ from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from django_filters.rest_framework import DjangoFilterBackend
 from django.utils import timezone
-from django.db.models import DecimalField, OuterRef, Q, Subquery, Sum, Count, Value
+from django.db.models import DecimalField, Exists, Min, OuterRef, Prefetch, Q, Subquery, Sum, Count, Value
 from django.db.models.functions import Coalesce, Replace
 from django.http import HttpResponse
 from decimal import Decimal
@@ -22,7 +22,10 @@ from .models import Customer, CustomerDocument, Loan, LoanSchedule, LoanPayment,
 from .models_collections import CollectionReminder, CollectionContact
 from .models_guarantors import Guarantor
 from .services.guarantors import guarantor_of
-from .services.arrears import customer_in_arrears, customer_in_arrears_q, loan_in_arrears_expr
+from .services.arrears import (
+    arrears_since_expr, customer_in_arrears, customer_in_arrears_q, loan_in_arrears_expr, loans_in_arrears,
+    unpaid_past_due_schedules,
+)
 from .services.contracts import create_contract_for_loan, render_contract_content
 from apps.users.authz import has_perm
 from .utils_ids import normalize_id_number
@@ -464,7 +467,7 @@ class LoanViewSet(viewsets.ModelViewSet):
     ).all()
     permission_classes = [IsAuthenticated, CanManageLoans]
     filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
-    filterset_fields = ['status', 'loan_type', 'customer']
+    filterset_fields = ['status', 'loan_type', 'customer', 'loan_officer']
     # Borrar (sólo pendientes o rechazados) es editar el expediente: no hay loans.delete.
     # El maker-checker del desembolso es regla aparte (policy.validate_disbursement).
     permission_codes = {
@@ -474,6 +477,7 @@ class LoanViewSet(viewsets.ModelViewSet):
         'payments': 'payments.view',
         'balance_report': 'loans.view',
         'statistics': 'loans.view',
+        'stats': 'loans.view',
         'dashboard_statistics': 'loans.view',
         'create': 'loans.create',
         'update': 'loans.edit',
@@ -483,7 +487,13 @@ class LoanViewSet(viewsets.ModelViewSet):
         'reject': 'loans.reject',
         'disburse': 'loans.disburse',
     }
-    ordering_fields = ['created_at', 'disbursement_date', 'principal_amount']
+    # Los campos con «_» son anotaciones de la lista (`_annotate_list`): la cabecera de la
+    # tabla ordena toda la cartera, no sólo la página.
+    ordering_fields = [
+        'created_at', 'disbursement_date', 'principal_amount', 'loan_number',
+        'customer__first_name', 'customer__last_name', 'loan_type', 'interest_type', 'interest_rate',
+        'outstanding_balance', 'status', '_paid_installments', '_next_payment_date', '_in_arrears',
+    ]
     ordering = ['-created_at']
 
     def perform_destroy(self, instance):
@@ -505,7 +515,14 @@ class LoanViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         queryset = super().get_queryset()
         if self.action in ('list', 'retrieve'):
-            queryset = queryset.annotate(_in_arrears=loan_in_arrears_expr())
+            queryset = queryset.annotate(
+                _in_arrears=loan_in_arrears_expr(), _arrears_since=arrears_since_expr(),
+            )
+        if self.action == 'list':
+            queryset = self._annotate_list(queryset)
+        if self.action in ('list', 'stats'):
+            if self.request.query_params.get('in_arrears') in ('1', 'true', 'True'):
+                queryset = queryset.filter(pk__in=loans_in_arrears().values('pk'))
         queryset = queryset.annotate(
             normalized_customer_id_number=Replace(
                 Replace(
@@ -533,6 +550,32 @@ class LoanViewSet(viewsets.ModelViewSet):
             filters_q |= Q(normalized_customer_id_number__icontains=normalized_search)
 
         return queryset.filter(filters_q)
+
+    @staticmethod
+    def _annotate_list(queryset):
+        """Cuotas pagadas/totales y próxima cuota por subconsultas, y el contrato vigente
+        precargado: la lista no hace consultas por fila."""
+        from .models_contracts import Contract
+
+        schedules = LoanSchedule.objects.filter(loan=OuterRef('pk')).order_by().values('loan')
+
+        def contar(qs):
+            return Coalesce(Subquery(qs.annotate(n=Count('pk')).values('n')[:1]), Value(0))
+
+        return queryset.prefetch_related(None).select_related('customer', 'loan_officer').prefetch_related(
+            Prefetch(
+                'contracts',
+                queryset=Contract.objects.filter(is_archived=False).order_by('-generated_at'),
+                to_attr='_open_contracts',
+            ),
+        ).annotate(
+            _total_installments=contar(schedules),
+            _paid_installments=contar(schedules.filter(status='paid')),
+            _next_payment_date=Subquery(
+                LoanSchedule.objects.filter(loan=OuterRef('pk'), status__in=['pending', 'overdue', 'partial'])
+                .order_by('due_date').values('due_date')[:1]
+            ),
+        )
 
     def get_serializer_class(self):
         if self.action == 'list':
@@ -784,6 +827,58 @@ class LoanViewSet(viewsets.ModelViewSet):
         }
 
         return Response(stats)
+
+    @action(detail=False, methods=['get'])
+    def stats(self, request):
+        """KPI y conteos de la lista de préstamos, todo en la BD. Respeta `search`, `loan_type`,
+        `loan_officer` e `in_arrears`. Las cifras de cartera son las del tablero
+        (`dashboard_statistics`); la mora, la de `services/arrears.py`."""
+        from datetime import timedelta
+
+        hoy = timezone.localdate()
+        month_start = hoy.replace(day=1)
+        qs = self.filter_queryset(self.get_queryset()).order_by()
+        en_mora = Q(pk__in=loans_in_arrears(hoy).values('pk'))
+        mas_de_30 = en_mora & Q(Exists(
+            unpaid_past_due_schedules(hoy - timedelta(days=30)).filter(loan=OuterRef('pk'))
+        ))
+        desembolsado = Q(status__in=['active', 'paid', 'defaulted'], disbursement_date__gte=month_start)
+        data = qs.aggregate(
+            total_count=Count('pk'),
+            active_count=Count('pk', filter=Q(status='active')),
+            active_balance=Sum('outstanding_balance', filter=Q(status='active')),
+            pending_count=Count('pk', filter=Q(status='pending')),
+            pending_amount=Sum('principal_amount', filter=Q(status='pending')),
+            pending_oldest_date=Min('application_date', filter=Q(status='pending')),
+            approved_count=Count('pk', filter=Q(status='approved')),
+            paid_count=Count('pk', filter=Q(status='paid')),
+            rejected_count=Count('pk', filter=Q(status='rejected')),
+            overdue_count=Count('pk', filter=en_mora),
+            overdue_30_count=Count('pk', filter=mas_de_30),
+            overdue_30_amount=Sum('outstanding_balance', filter=mas_de_30),
+            disbursed_month_count=Count('pk', filter=desembolsado),
+            disbursed_month_amount=Sum('principal_amount', filter=desembolsado),
+        )
+        for key in ('active_balance', 'pending_amount', 'overdue_30_amount', 'disbursed_month_amount'):
+            value = data[key]
+            value = getattr(value, 'amount', value)
+            data[key] = str((value or Decimal('0')).quantize(Decimal('0.01')))
+        oficiales = (
+            qs.exclude(loan_officer__isnull=True)
+            .values('loan_officer', 'loan_officer__first_name', 'loan_officer__last_name', 'loan_officer__username')
+            .annotate(n=Count('pk'))
+            .order_by('loan_officer__first_name', 'loan_officer__last_name')
+        )
+        data['officers'] = [
+            {
+                'id': o['loan_officer'],
+                'name': f"{o['loan_officer__first_name']} {o['loan_officer__last_name']}".strip()
+                or o['loan_officer__username'],
+                'count': o['n'],
+            }
+            for o in oficiales
+        ]
+        return Response(data)
 
     @action(detail=False, methods=['get'])
     def dashboard_statistics(self, request):
