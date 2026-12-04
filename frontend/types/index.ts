@@ -77,6 +77,9 @@ export interface Customer {
   email: string;
   phone: string;
   alternate_phone?: string;
+  nickname?: string;
+  supervisor_name?: string;
+  supervisor_phone?: string;
   marital_status?: MaritalStatus | '';
   sector?: string;
   municipality?: string;
@@ -93,6 +96,7 @@ export interface Customer {
   employment_status?: EmploymentStatus;
   employer_name?: string;
   occupation?: string;
+  employment_start_date?: string;
   monthly_income?: number;
   credit_score?: number;
   status: 'active' | 'inactive' | 'blacklisted';

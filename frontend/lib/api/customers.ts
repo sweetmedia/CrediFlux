@@ -50,7 +50,29 @@ export const customersAPI = {
   async getCustomerStatistics(id: string): Promise<CustomerStatistics> {
     return apiClient.get<CustomerStatistics>(`/api/loans/customers/${id}/statistics/`);
   },
+
+  /** ¿La cédula ya es de un cliente y garantiza préstamos de otros? */
+  async guarantorCheck(idNumber: string): Promise<GuarantorCheckResult> {
+    return apiClient.get<GuarantorCheckResult>(
+      `/api/loans/customers/guarantor-check/?id_number=${encodeURIComponent(idNumber)}`
+    );
+  },
 };
+
+/** Préstamo de otro cliente garantizado por esta cédula (sin loans.view sólo trae el cliente). */
+export interface GuaranteedLoan {
+  customer_id: string;
+  customer_name: string;
+  loan_id?: string;
+  loan_number?: string;
+  status?: string;
+}
+
+export interface GuarantorCheckResult {
+  is_customer: boolean;
+  customer_id: string | null;
+  guarantor_of: GuaranteedLoan[];
+}
 
 export type CustomerReferenceRelationship = 'familiar' | 'personal' | 'laboral' | 'comercial';
 

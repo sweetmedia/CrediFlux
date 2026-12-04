@@ -1,884 +1,285 @@
-import { useState, useEffect } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, ArrowLeft } from 'lucide-react';
+import { toast } from 'sonner';
 import { useRouter } from '@/lib/navigation';
 import Link from '@/lib/navigation/link';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import * as z from 'zod';
-import { EMPLOYMENT_STATUSES, ID_TYPES } from '@/types';
-import { useAuth } from '@/lib/contexts/AuthContext';
-import { customersAPI } from '@/lib/api/customers';
+import { PageHeader } from '@/components/cf/PageHeader';
+import { Stepper } from '@/components/cf/Stepper';
+import { cedulaAPI, type CedulaLookupResult } from '@/lib/api/cedula';
+import { customersAPI, referencesAPI, type GuarantorCheckResult } from '@/lib/api/customers';
 import { contactsAPI } from '@/lib/api/contacts';
-import { rncAPI, RNCData } from '@/lib/api/rnc';
-import { cedulaAPI } from '@/lib/api/cedula';
-import { validateDominicanID } from '@/lib/utils/rd-validation';
-import { formatIDNumber, cleanIDNumber, getIDPlaceholder } from '@/lib/utils/id-formatter';
-import { Button } from '@/components/ui/button';
+import { apiFieldErrors } from '@/lib/api/errors';
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { NativeSelect as Select } from '@/components/ui/native-select';
-import { Textarea } from '@/components/ui/textarea';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import {
-  ArrowLeft, Loader2, Save, UserPlus, Search,
-  CheckCircle, AlertCircle, Info, Plus, X, Phone, Mail, Star,
-} from 'lucide-react';
-import { toast } from 'sonner';
+  CUSTOMER_FIELD_STEP,
+  CUSTOMER_LABELS,
+  MARITAL_OPTIONS,
+  STEPS,
+  buildCustomerPayload,
+  emptyDraft,
+  filledReferences,
+  idNumberForApi,
+  listaNi,
+  toE164,
+  validateStep,
+  type CustomerDraft,
+} from './schema';
+import { Identidad, type LookupStatus } from './steps/Identidad';
+import { Personales } from './steps/Personales';
+import { Laboral } from './steps/Laboral';
+import { Referencias } from './steps/Referencias';
+import { Confirmar } from './steps/Confirmar';
 
-/* --- Types for dynamic contact fields --- */
-interface PhoneEntry {
-  phone: string;
-  phone_type: 'mobile' | 'home' | 'work' | 'landline' | 'whatsapp' | 'other';
-  is_primary: boolean;
-  is_whatsapp: boolean;
+/** Campos del borrador que se llenan desde el padrón (y quedan con candado). */
+type PadronKey = 'first_name' | 'apellido1' | 'apellido2' | 'date_of_birth' | 'gender' | 'lugar_nacimiento';
+
+/** Campo de la API → campo del formulario donde se muestra su error. */
+const ERROR_FIELD_ALIAS: Record<string, string> = { last_name: 'apellido1', middle_name: 'first_name' };
+
+function padronValues(p: CedulaLookupResult): Partial<Pick<CustomerDraft, PadronKey | 'marital_status'>> {
+  const nombres = (p.nombres || [p.first_name, p.middle_name].filter(Boolean).join(' ')).trim();
+  const out: Partial<Pick<CustomerDraft, PadronKey | 'marital_status'>> = {};
+  if (nombres) out.first_name = nombres;
+  if (p.apellido1) out.apellido1 = p.apellido1.trim();
+  if (p.apellido2) out.apellido2 = p.apellido2.trim();
+  if (p.fecha_nacimiento) out.date_of_birth = p.fecha_nacimiento.slice(0, 10);
+  if (p.sexo === 'M' || p.sexo === 'F') out.gender = p.sexo;
+  if (p.lugar_nacimiento) out.lugar_nacimiento = p.lugar_nacimiento.trim();
+  if (p.estado_civil && MARITAL_OPTIONS.some((o) => o.value === p.estado_civil)) out.marital_status = p.estado_civil;
+  return out;
 }
-
-interface EmailEntry {
-  email: string;
-  email_type: 'personal' | 'work' | 'business' | 'other';
-  is_primary: boolean;
-}
-
-/* --- Zod schema (core customer fields) --- */
-const customerSchema = z.object({
-  first_name: z.string().min(2, 'Nombre requerido'),
-  last_name: z.string().min(2, 'Apellido requerido'),
-  date_of_birth: z.string().min(1, 'Fecha de nacimiento requerida'),
-  gender: z.enum(['M', 'F', 'O']).optional(),
-  email: z.string().optional(),
-  phone: z.string().optional(),
-  id_type: z.enum(ID_TYPES, { message: 'Tipo de identificación requerido' }),
-  id_number: z.string().min(5, 'Número de identificación requerido'),
-  address_line1: z.string().min(5, 'Dirección requerida'),
-  address_line2: z.string().optional(),
-  city: z.string().min(2, 'Ciudad requerida'),
-  state: z.string().min(2, 'Estado/Provincia requerido'),
-  postal_code: z.string().min(2, 'Código postal requerido'),
-  country: z.string().min(2, 'País requerido'),
-  employment_status: z.union([z.enum(EMPLOYMENT_STATUSES), z.literal('')]).optional(),
-  employer_name: z.string().optional(),
-  occupation: z.string().optional(),
-  employment_start_date: z.string().optional(),
-  monthly_income: z.string().optional(),
-  notes: z.string().optional(),
-});
-
-type CustomerFormData = z.infer<typeof customerSchema>;
-
-/* --- Constants --- */
-const PHONE_TYPES = [
-  { value: 'mobile', label: 'Celular' },
-  { value: 'home', label: 'Casa' },
-  { value: 'work', label: 'Oficina' },
-  { value: 'landline', label: 'Fijo' },
-  { value: 'whatsapp', label: 'WhatsApp' },
-  { value: 'other', label: 'Otro' },
-] as const;
-
-const EMAIL_TYPES = [
-  { value: 'personal', label: 'Personal' },
-  { value: 'work', label: 'Trabajo' },
-  { value: 'business', label: 'Empresa' },
-  { value: 'other', label: 'Otro' },
-] as const;
-
-const MAX_PHONES = 5;
-const MAX_EMAILS = 3;
 
 export default function NewCustomerPage() {
   const router = useRouter();
-  const { isAuthenticated, isLoading: authLoading } = useAuth();
-  const [error, setError] = useState<string>('');
-  const [isLoading, setIsLoading] = useState(false);
+  const [step, setStep] = useState(0);
+  const [draft, setDraft] = useState<CustomerDraft>(emptyDraft);
+  const [clientErrors, setClientErrors] = useState<Record<string, string>>({});
+  const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
+  const [banner, setBanner] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
-  /* --- RNC validation states --- */
-  const [rncData, setRncData] = useState<RNCData | null>(null);
-  const [isValidatingRnc, setIsValidatingRnc] = useState(false);
-  const [rncValidationStatus, setRncValidationStatus] = useState<'success' | 'warning' | 'error' | null>(null);
+  const [lookup, setLookup] = useState<LookupStatus>('idle');
+  const [padron, setPadron] = useState<CedulaLookupResult | null>(null);
+  const [locked, setLocked] = useState<ReadonlySet<string>>(new Set());
+  const [guarantor, setGuarantor] = useState<GuarantorCheckResult | null>(null);
+  const lookupSeq = useRef(0);
+  const lastLookup = useRef('');
+  const lockedRef = useRef<ReadonlySet<string>>(locked);
 
-  const [idFormatValidation, setIdFormatValidation] = useState<{
-    valid: boolean;
-    warning?: boolean;
-    message: string;
-  } | null>(null);
+  const set = useCallback(<K extends keyof CustomerDraft>(key: K, value: CustomerDraft[K]) => {
+    setDraft((d) => ({ ...d, [key]: value }));
+    const k = key as string;
+    setClientErrors((e) => (k in e ? omit(e, k) : e));
+    setServerErrors((e) => {
+      const apiKeys = Object.entries(ERROR_FIELD_ALIAS).filter(([, f]) => f === k).map(([a]) => a);
+      const keys = [k, ...apiKeys].filter((x) => x in e);
+      return keys.length ? omit(e, ...keys) : e;
+    });
+  }, []);
 
-  const [formattedIdNumber, setFormattedIdNumber] = useState<string>('');
-
-  /* --- Dynamic contact arrays --- */
-  const [phones, setPhones] = useState<PhoneEntry[]>([
-    { phone: '+1', phone_type: 'mobile', is_primary: true, is_whatsapp: false },
-  ]);
-  const [emails, setEmails] = useState<EmailEntry[]>([
-    { email: '', email_type: 'personal', is_primary: true },
-  ]);
-
-  useEffect(() => {
-    if (!authLoading && !isAuthenticated) {
-      router.push('/login');
-    }
-  }, [authLoading, isAuthenticated, router]);
-
-  const {
-    register,
-    handleSubmit,
-    setValue,
-    watch,
-    formState: { errors },
-  } = useForm<CustomerFormData>({
-    resolver: zodResolver(customerSchema),
-    defaultValues: {
-      country: 'Dominican Republic',
-    },
-  });
-
-  const idNumber = watch('id_number');
-  const idType = watch('id_type');
-
-  /* --- RNC/Cédula validation --- */
-  const validateRncNumber = async (rnc: string) => {
-    if (!rnc || rnc.length < 9) {
-      setRncData(null);
-      setRncValidationStatus(null);
-      return;
-    }
-
-    try {
-      setIsValidatingRnc(true);
-      setRncValidationStatus(null);
-
-      // For cédulas: try JCE Padrón first (better personal data)
-      if (idType === 'cedula') {
-        toast.loading('Buscando en Padrón JCE...', { id: 'cedula-lookup' });
-        try {
-          const jceResult = await cedulaAPI.validate(rnc);
-          if (jceResult.found) {
-            // Auto-populate from JCE
-            if (jceResult.first_name) setValue('first_name', jceResult.first_name);
-            if (jceResult.middle_name) {
-              const currentFirst = jceResult.first_name || '';
-              if (jceResult.middle_name) {
-                setValue('first_name', `${currentFirst} ${jceResult.middle_name}`.trim());
-              }
-            }
-            if (jceResult.apellido1) {
-              const fullLast = jceResult.apellido2
-                ? `${jceResult.apellido1} ${jceResult.apellido2}`
-                : jceResult.apellido1;
-              setValue('last_name', fullLast);
-            }
-            if (jceResult.fecha_nacimiento) {
-              setValue('date_of_birth', jceResult.fecha_nacimiento);
-            }
-            if (jceResult.sexo === 'M' || jceResult.sexo === 'F') {
-              setValue('gender', jceResult.sexo);
-            }
-
-            toast.success(`Encontrado: ${jceResult.nombre_completo}`, {
-              id: 'cedula-lookup',
-              description: 'Datos auto-completados desde el Padrón JCE',
-              duration: 5000,
-            });
-            setRncValidationStatus('success');
-            return;
-          }
-        } catch (jceErr) {
-          console.log('JCE lookup failed, falling back to DGII:', jceErr);
-        }
-      }
-
-      // Fallback: DGII lookup (for RNC or if JCE didn't find it)
-      if (idType === 'cedula' || idType === 'rnc') {
-        toast.loading('Buscando en DGII...', { id: 'cedula-lookup' });
-        const result = await rncAPI.validateRNC(rnc);
-
-        if (result.exists && result.data) {
-          setRncData(result.data);
-          const fullName = result.data.razon_social.trim();
-          const nameParts = fullName.split(' ');
-          if (nameParts.length >= 2) {
-            setValue('first_name', nameParts[0]);
-            setValue('last_name', nameParts.slice(1).join(' '));
-          } else {
-            setValue('first_name', fullName);
-          }
-
-          if (result.is_active) {
-            toast.success(`Encontrado en DGII: ${result.data.razon_social}`, {
-              id: 'cedula-lookup',
-              description: `Actividad: ${result.data.actividad_economica} | Estado: ${result.data.estado}`,
-              duration: 5000,
-            });
-            setRncValidationStatus('success');
-          } else {
-            toast.warning(`Encontrado pero SUSPENDIDO: ${result.data.razon_social}`, {
-              id: 'cedula-lookup',
-              description: `Estado: ${result.data.estado} | Régimen: ${result.data.regimen_pago}`,
-              duration: 6000,
-            });
-            setRncValidationStatus('warning');
-          }
-        } else {
-          setRncData(null);
-          toast.info('No encontrado en registros. Puede continuar manualmente.', {
-            id: 'cedula-lookup',
-            duration: 4000,
-          });
-          setRncValidationStatus('warning');
-        }
-      }
-    } catch (err: any) {
-      console.error('Error validating:', err);
-      setRncData(null);
-      toast.error('No se pudo validar. Puede continuar sin validación.', {
-        id: 'cedula-lookup',
-        duration: 4000,
+  /** Quita lo que vino del padrón (al cambiar de cédula o de tipo). */
+  const clearPadron = useCallback(() => {
+    lookupSeq.current += 1;
+    lastLookup.current = '';
+    const prev = lockedRef.current;
+    if (prev.size) {
+      setDraft((d) => {
+        const next = { ...d } as Record<string, unknown>;
+        prev.forEach((k) => {
+          next[k] = '';
+        });
+        return next as unknown as CustomerDraft;
       });
-      setRncValidationStatus('warning');
-    } finally {
-      setIsValidatingRnc(false);
     }
-  };
+    lockedRef.current = new Set();
+    setLocked(lockedRef.current);
+    setPadron(null);
+    setGuarantor(null);
+    setLookup('idle');
+  }, []);
 
-  const handleRncBlur = () => {
-    validateRncNumber(idNumber || '');
-  };
+  const cleanId = idNumberForApi(draft);
+  const isCedula = draft.id_type === 'cedula';
 
-  const handleIdNumberChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const inputValue = e.target.value;
-    if (!idType) {
-      setFormattedIdNumber(inputValue);
-      setValue('id_number', inputValue);
+  const runLookup = useCallback(async (cedula: string) => {
+    const seq = ++lookupSeq.current;
+    lastLookup.current = cedula;
+    setLookup('loading');
+    const [padronRes, garanteRes] = await Promise.allSettled([
+      cedulaAPI.validate(cedula),
+      customersAPI.guarantorCheck(cedula),
+    ]);
+    if (seq !== lookupSeq.current) return; // ya cambió la cédula
+    setGuarantor(garanteRes.status === 'fulfilled' ? garanteRes.value : null);
+    if (padronRes.status === 'rejected') {
+      setLookup('error');
       return;
     }
-    const formatted = formatIDNumber(inputValue, idType as any);
-    setFormattedIdNumber(formatted);
-    setValue('id_number', cleanIDNumber(formatted));
-  };
-
-  useEffect(() => {
-    if (idNumber && idType) {
-      setFormattedIdNumber(formatIDNumber(idNumber, idType as any));
-    } else if (!idNumber) {
-      setFormattedIdNumber('');
-    }
-  }, [idType]);
-
-  useEffect(() => {
-    if (!idNumber || !idType || idNumber.length < 3) {
-      setIdFormatValidation(null);
+    const p = padronRes.value;
+    if (!p.found) {
+      setPadron(null);
+      setLookup('notfound');
       return;
     }
-    const r = validateDominicanID(idNumber, idType as any);
-    setIdFormatValidation({ valid: r.valid, warning: r.warning, message: r.message });
+    const values = padronValues(p);
+    setPadron(p);
+    setDraft((d) => ({ ...d, ...values }));
+    lockedRef.current = new Set(Object.keys(values).filter((k) => k !== 'marital_status'));
+    setLocked(lockedRef.current);
+    setLookup('found');
+  }, []);
 
-    // Show format validation as toast
-    if (r.valid && !r.warning) {
-      toast.success(r.message, { id: 'id-format', duration: 2000 });
-    } else if (r.warning) {
-      toast.warning(r.message, { id: 'id-format', duration: 3000 });
-    } else if (!r.valid && idNumber.length >= 9) {
-      toast.error(r.message, { id: 'id-format', duration: 3000 });
+  // Cédula completa → padrón y garantías. Si cambia, lo del padrón se borra.
+  useEffect(() => {
+    if (lastLookup.current && lastLookup.current !== cleanId) clearPadron();
+    if (isCedula && /^\d{11}$/.test(cleanId) && lastLookup.current !== cleanId) void runLookup(cleanId);
+  }, [cleanId, isCedula, clearPadron, runLookup]);
+
+  const errors = useMemo(() => {
+    const out: Record<string, string> = { ...clientErrors };
+    for (const [key, msg] of Object.entries(serverErrors)) out[ERROR_FIELD_ALIAS[key] ?? key] = msg;
+    return out;
+  }, [clientErrors, serverErrors]);
+
+  const goTo = (n: number) => {
+    setStep(n);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const next = () => {
+    const e = validateStep(step, draft);
+    setClientErrors(e);
+    if (Object.keys(e).length) {
+      const first = Object.keys(e)[0];
+      requestAnimationFrame(() => document.getElementById(first)?.focus());
+      return;
     }
-  }, [idNumber, idType]);
-
-  /* --- Phone helpers --- */
-  const addPhone = () => {
-    if (phones.length >= MAX_PHONES) return;
-    setPhones(prev => [...prev, { phone: '+1', phone_type: 'mobile', is_primary: false, is_whatsapp: false }]);
+    goTo(step + 1);
   };
+  const back = () => goTo(Math.max(0, step - 1));
 
-  const removePhone = (idx: number) => {
-    if (phones.length <= 1) return;
-    setPhones(prev => {
-      const next = prev.filter((_, i) => i !== idx);
-      if (prev[idx].is_primary && next.length > 0) next[0].is_primary = true;
-      return next;
-    });
-  };
-
-  const updatePhone = (idx: number, field: keyof PhoneEntry, value: any) => {
-    setPhones(prev => {
-      const next = prev.map((p, i) => ({ ...p }));
-      if (field === 'is_primary' && value === true) {
-        next.forEach((p, i) => { p.is_primary = i === idx; });
-      } else {
-        (next[idx] as any)[field] = value;
+  const crear = async () => {
+    // Por si se editó un paso anterior desde el resumen y quedó incompleto.
+    for (let s = 0; s < 4; s++) {
+      const e = validateStep(s, draft);
+      if (Object.keys(e).length) {
+        setClientErrors(e);
+        goTo(s);
+        return;
       }
-      return next;
-    });
-  };
+    }
 
-  /* --- Email helpers --- */
-  const addEmail = () => {
-    if (emails.length >= MAX_EMAILS) return;
-    setEmails(prev => [...prev, { email: '', email_type: 'personal', is_primary: false }]);
-  };
+    setSaving(true);
+    setBanner(null);
+    setServerErrors({});
 
-  const removeEmail = (idx: number) => {
-    if (emails.length <= 1) return;
-    setEmails(prev => {
-      const next = prev.filter((_, i) => i !== idx);
-      if (prev[idx].is_primary && next.length > 0) next[0].is_primary = true;
-      return next;
-    });
-  };
-
-  const updateEmail = (idx: number, field: keyof EmailEntry, value: any) => {
-    setEmails(prev => {
-      const next = prev.map((e, i) => ({ ...e }));
-      if (field === 'is_primary' && value === true) {
-        next.forEach((e, i) => { e.is_primary = i === idx; });
-      } else {
-        (next[idx] as any)[field] = value;
-      }
-      return next;
-    });
-  };
-
-  /* --- Form submit --- */
-  const onSubmit = async (data: CustomerFormData) => {
+    let customerId: string;
     try {
-      setIsLoading(true);
-      setError('');
-
-      const validPhones = phones.filter(p => p.phone && p.phone.length > 3);
-      const validEmails = emails.filter(e => e.email && e.email.includes('@'));
-
-      if (validPhones.length === 0) {
-        toast.error('Debe agregar al menos un número de teléfono válido.');
-        setIsLoading(false);
-        return;
+      const customer = await customersAPI.createCustomer(buildCustomerPayload(draft));
+      customerId = customer.id;
+    } catch (err) {
+      const r = apiFieldErrors(err, CUSTOMER_LABELS);
+      const porCampo: Record<string, string> = {};
+      for (const [key, msg] of Object.entries(r.fields)) {
+        if (CUSTOMER_FIELD_STEP[key]) porCampo[key] = `${CUSTOMER_LABELS[key]}: ${msg}`;
       }
-      if (validEmails.length === 0) {
-        toast.error('Debe agregar al menos un email válido.');
-        setIsLoading(false);
-        return;
-      }
-
-      const primaryPhone = validPhones.find(p => p.is_primary) || validPhones[0];
-      const primaryEmail = validEmails.find(e => e.is_primary) || validEmails[0];
-
-      const submitData = {
-        ...data,
-        phone: primaryPhone.phone,
-        email: primaryEmail.email,
-        monthly_income: data.monthly_income ? parseFloat(data.monthly_income) : undefined,
-        employment_status: data.employment_status || undefined,
-      };
-
-      const customer = await customersAPI.createCustomer(submitData);
-      const customerId = (customer as any).id;
-
-      // Create all contact entries in parallel
-      await Promise.all([
-        ...validPhones.map(p =>
-          contactsAPI.createPhone({
-            customer: customerId,
-            phone: p.phone,
-            phone_type: p.phone_type,
-            is_primary: p.is_primary,
-            is_whatsapp: p.is_whatsapp || p.phone_type === 'whatsapp',
-          })
-        ),
-        ...validEmails.map(e =>
-          contactsAPI.createEmail({
-            customer: customerId,
-            email: e.email,
-            email_type: e.email_type,
-            is_primary: e.is_primary,
-          })
-        ),
-      ]);
-
-      toast.success('Cliente creado exitosamente');
-      router.push('/customers');
-    } catch (err: any) {
-      if (err.response?.data) {
-        const errorData = err.response.data;
-        const fieldErrors: string[] = [];
-        const labels: Record<string, string> = {
-          id_number: 'RNC/Cédula', email: 'Email', phone: 'Teléfono',
-          date_of_birth: 'Fecha nacimiento', address_line1: 'Dirección',
-          first_name: 'Nombre', last_name: 'Apellido', monthly_income: 'Ingreso mensual',
-        };
-        for (const [key, value] of Object.entries(errorData)) {
-          if (Array.isArray(value)) {
-            fieldErrors.push(`${labels[key] || key}: ${(value as string[])[0]}`);
-          }
-        }
-        const errorMsg = fieldErrors.length > 0
-          ? fieldErrors.join(' | ')
-          : errorData.detail || errorData.non_field_errors?.[0] || 'Error al crear el cliente. Verifique los datos.';
-        toast.error(errorMsg);
-        setError(errorMsg);
-      } else {
-        toast.error('Error al conectar con el servidor');
-        setError('Error al conectar con el servidor');
-      }
-    } finally {
-      setIsLoading(false);
+      setServerErrors(porCampo);
+      setBanner(r.summary);
+      const pasos = Object.keys(porCampo).map((k) => CUSTOMER_FIELD_STEP[k]);
+      if (pasos.length) goTo(Math.min(...pasos) - 1);
+      setSaving(false);
+      return;
     }
+
+    // El cliente ya existe: lo que falle de aquí en adelante no lo pierde.
+    const telefonos = [
+      { phone: toE164(draft.phone), phone_type: 'mobile' as const, is_primary: true, is_whatsapp: draft.phone_whatsapp },
+      { phone: toE164(draft.alternate_phone), phone_type: 'mobile' as const, is_primary: false, is_whatsapp: draft.alternate_whatsapp },
+      { phone: toE164(draft.work_phone), phone_type: 'work' as const, is_primary: false, is_whatsapp: false },
+    ].filter((p) => p.phone);
+    const refs = filledReferences(draft);
+
+    const [tels, correo, referencias] = await Promise.all([
+      Promise.allSettled(telefonos.map((p) => contactsAPI.createPhone({ customer: customerId, ...p }))),
+      Promise.allSettled([
+        contactsAPI.createEmail({ customer: customerId, email: draft.email.trim(), email_type: 'personal', is_primary: true }),
+      ]),
+      Promise.allSettled(
+        refs.map((r) =>
+          referencesAPI.create({
+            customer: customerId,
+            full_name: r.full_name.trim(),
+            phone: toE164(r.phone),
+            relationship: r.relationship as Exclude<typeof r.relationship, ''>,
+          }),
+        ),
+      ),
+    ]);
+    const fallo = (rs: PromiseSettledResult<unknown>[]) => rs.some((x) => x.status === 'rejected');
+    const faltan = [
+      fallo(tels) ? 'los teléfonos' : null,
+      fallo(correo) ? 'el email' : null,
+      fallo(referencias) ? 'las referencias' : null,
+    ].filter((x): x is string => !!x);
+
+    if (faltan.length) toast.warning(`Cliente creado, pero no se guardaron ${listaNi(faltan)}`);
+    else toast.success('Cliente creado');
+    router.push(`/customers/${customerId}`);
   };
 
-  if (authLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <Loader2 className="h-8 w-8 animate-spin text-[#163300]" />
-      </div>
-    );
-  }
+  const stepProps = { draft, set, errors, locked, disabled: saving };
 
-  /* ===========================================================
-     RENDER
-     =========================================================== */
   return (
-    <div className="min-h-screen bg-background">
-      <div className="p-6 lg:p-8">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900">Nuevo Cliente</h1>
-            <p className="text-sm text-gray-500 mt-1">
-              Registra un nuevo cliente en el sistema
-            </p>
+    <main className="cf-root cf-paper min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8">
+      <div className="mx-auto max-w-[960px] min-w-0">
+        <Link
+          href="/customers"
+          className="inline-flex items-center gap-1.5 text-[12px] text-sage-600 hover:text-forest-900 transition-colors mb-4"
+        >
+          <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
+          Clientes
+        </Link>
+        <PageHeader eyebrow="Operación · Registro de cliente" title="Nuevo cliente" />
+
+        <div className="py-8 flex justify-center">
+          <div className="min-w-0 max-w-full">
+            <Stepper steps={STEPS} current={step} onStep={goTo} label="Pasos del registro" />
           </div>
-          <Link href="/customers">
-            <Button variant="outline">
-              <ArrowLeft className="mr-2 h-4 w-4" />
-              Volver
-            </Button>
-          </Link>
         </div>
-        
-        <div className="max-w-4xl mx-auto">
 
-        <form onSubmit={handleSubmit(onSubmit)}>
-          <div className="space-y-6">
-            {error && (
-              <Alert variant="destructive">
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
-            )}
-
-            {/* === 1. IDENTIFICACIÓN (cédula-first) === */}
-            <Card className="border-[#163300]/20">
-              <CardHeader className="pb-3">
-                <CardTitle className="flex items-center gap-2">
-                  <Search className="h-5 w-5 text-[#163300]" />
-                  Identificación
-                </CardTitle>
-                <CardDescription>
-                  Ingrese la cédula o RNC — se buscará automáticamente en el Padrón JCE y DGII
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="id_type">
-                      Tipo de ID <span className="text-red-500">*</span>
-                    </Label>
-                    <Select id="id_type" {...register('id_type')} disabled={isLoading}>
-                      <option value="">Seleccionar...</option>
-                      <option value="cedula">Cédula (11 dígitos)</option>
-                      <option value="rnc">RNC (9 dígitos)</option>
-                      <option value="passport">Pasaporte</option>
-                    </Select>
-                    {errors.id_type && (
-                      <p className="text-sm text-red-500">{errors.id_type.message}</p>
-                    )}
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="id_number">
-                      Número de ID <span className="text-red-500">*</span>
-                    </Label>
-                    <div className="relative">
-                      <Input
-                        id="id_number"
-                        placeholder={idType ? getIDPlaceholder(idType as any) : '000-0000000-0'}
-                        value={formattedIdNumber}
-                        onChange={handleIdNumberChange}
-                        onBlur={handleRncBlur}
-                        disabled={isLoading}
-                        className="pr-10"
-                      />
-                      {isValidatingRnc && (
-                        <div className="absolute right-3 top-1/2 -translate-y-1/2">
-                          <Loader2 className="h-4 w-4 animate-spin text-[#163300]" />
-                        </div>
-                      )}
-                    </div>
-                    {errors.id_number && (
-                      <p className="text-sm text-red-500">{errors.id_number.message}</p>
-                    )}
-
-
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* === 2. DATOS PERSONALES === */}
-            <Card>
-              <CardHeader className="pb-3">
-                <CardTitle>Datos Personales</CardTitle>
-                <CardDescription>
-                  {rncData ? 'Datos auto-completados — puede editarlos' : 'Información personal del cliente'}
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="first_name">
-                      Nombre <span className="text-red-500">*</span>
-                    </Label>
-                    <Input
-                      id="first_name"
-                      placeholder="Juan"
-                      {...register('first_name')}
-                      disabled={isLoading}
-                    />
-                    {errors.first_name && (
-                      <p className="text-sm text-red-500">{errors.first_name.message}</p>
-                    )}
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="last_name">
-                      Apellido <span className="text-red-500">*</span>
-                    </Label>
-                    <Input
-                      id="last_name"
-                      placeholder="Pérez"
-                      {...register('last_name')}
-                      disabled={isLoading}
-                    />
-                    {errors.last_name && (
-                      <p className="text-sm text-red-500">{errors.last_name.message}</p>
-                    )}
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="date_of_birth">
-                      Fecha de Nacimiento <span className="text-red-500">*</span>
-                    </Label>
-                    <Input id="date_of_birth" type="date" {...register('date_of_birth')} disabled={isLoading} />
-                    {errors.date_of_birth && (
-                      <p className="text-sm text-red-500">{errors.date_of_birth.message}</p>
-                    )}
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="gender">Género</Label>
-                    <Select id="gender" {...register('gender')} disabled={isLoading}>
-                      <option value="">Seleccionar...</option>
-                      <option value="M">Masculino</option>
-                      <option value="F">Femenino</option>
-                      <option value="O">Otro</option>
-                    </Select>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* === 3. CONTACTO — Multi-phone & multi-email === */}
-            <Card>
-              <CardHeader className="pb-3">
-                <CardTitle className="flex items-center gap-2">
-                  <Phone className="h-5 w-5 text-[#738566]" />
-                  Información de Contacto
-                </CardTitle>
-                <CardDescription>
-                  Teléfonos y emails del cliente — puede agregar múltiples
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-6">
-
-                {/* -- Phone Numbers -- */}
-                <div className="space-y-3">
-                  <Label className="text-sm font-semibold text-gray-700 flex items-center gap-1.5">
-                    <Phone className="h-3.5 w-3.5" />
-                    Teléfonos <span className="text-red-500">*</span>
-                  </Label>
-                  <div className="space-y-2">
-                    {phones.map((phone, idx) => (
-                      <div
-                        key={idx}
-                        className="flex items-center gap-2 p-2.5 rounded-lg border border-gray-200 bg-white hover:border-gray-300 transition-colors"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => updatePhone(idx, 'is_primary', true)}
-                          className={`flex-shrink-0 p-1 rounded transition-colors ${
-                            phone.is_primary ? 'text-[#FFE026]' : 'text-gray-300 hover:text-gray-400'
-                          }`}
-                          title={phone.is_primary ? 'Teléfono principal' : 'Marcar como principal'}
-                        >
-                          <Star className="h-4 w-4" fill={phone.is_primary ? 'currentColor' : 'none'} />
-                        </button>
-
-                        <Input
-                          value={phone.phone}
-                          onChange={(e) => updatePhone(idx, 'phone', e.target.value)}
-                          placeholder="+1 (809) 555-1234"
-                          disabled={isLoading}
-                          className="flex-1 h-9 text-sm"
-                        />
-
-                        <select
-                          value={phone.phone_type}
-                          onChange={(e) => updatePhone(idx, 'phone_type', e.target.value)}
-                          disabled={isLoading}
-                          className="h-9 px-2 text-xs rounded-md border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring"
-                        >
-                          {PHONE_TYPES.map(t => (
-                            <option key={t.value} value={t.value}>{t.label}</option>
-                          ))}
-                        </select>
-
-                        <label className="flex items-center gap-1 text-xs text-gray-500 cursor-pointer flex-shrink-0" title="¿Tiene WhatsApp?">
-                          <input
-                            type="checkbox"
-                            checked={phone.is_whatsapp || phone.phone_type === 'whatsapp'}
-                            onChange={(e) => updatePhone(idx, 'is_whatsapp', e.target.checked)}
-                            disabled={isLoading}
-                            className="h-3.5 w-3.5 rounded border-gray-300 text-green-600 focus:ring-green-500"
-                          />
-                          <span className="hidden sm:inline">WA</span>
-                        </label>
-
-                        <button
-                          type="button"
-                          onClick={() => removePhone(idx)}
-                          disabled={phones.length <= 1 || isLoading}
-                          className="flex-shrink-0 p-1 rounded text-gray-400 hover:text-red-500 hover:bg-red-50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-                          title="Eliminar"
-                        >
-                          <X className="h-4 w-4" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-
-                  {phones.length < MAX_PHONES && (
-                    <button
-                      type="button"
-                      onClick={addPhone}
-                      disabled={isLoading}
-                      className="flex items-center gap-1.5 text-xs text-[#163300] hover:text-[#163300]/80 font-medium py-1.5 px-3 rounded-md border border-dashed border-[#163300]/30 hover:border-[#163300]/50 hover:bg-[#163300]/5 transition-colors"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      Agregar teléfono
-                    </button>
-                  )}
-                </div>
-
-                {/* -- Divider -- */}
-                <div className="border-t border-gray-100" />
-
-                {/* -- Email Addresses -- */}
-                <div className="space-y-3">
-                  <Label className="text-sm font-semibold text-gray-700 flex items-center gap-1.5">
-                    <Mail className="h-3.5 w-3.5" />
-                    Emails <span className="text-red-500">*</span>
-                  </Label>
-                  <div className="space-y-2">
-                    {emails.map((email, idx) => (
-                      <div
-                        key={idx}
-                        className="flex items-center gap-2 p-2.5 rounded-lg border border-gray-200 bg-white hover:border-gray-300 transition-colors"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => updateEmail(idx, 'is_primary', true)}
-                          className={`flex-shrink-0 p-1 rounded transition-colors ${
-                            email.is_primary ? 'text-[#FFE026]' : 'text-gray-300 hover:text-gray-400'
-                          }`}
-                          title={email.is_primary ? 'Email principal' : 'Marcar como principal'}
-                        >
-                          <Star className="h-4 w-4" fill={email.is_primary ? 'currentColor' : 'none'} />
-                        </button>
-
-                        <Input
-                          value={email.email}
-                          onChange={(e) => updateEmail(idx, 'email', e.target.value)}
-                          placeholder="cliente@ejemplo.com"
-                          type="email"
-                          disabled={isLoading}
-                          className="flex-1 h-9 text-sm"
-                        />
-
-                        <select
-                          value={email.email_type}
-                          onChange={(e) => updateEmail(idx, 'email_type', e.target.value)}
-                          disabled={isLoading}
-                          className="h-9 px-2 text-xs rounded-md border border-input bg-background focus:outline-none focus:ring-2 focus:ring-ring"
-                        >
-                          {EMAIL_TYPES.map(t => (
-                            <option key={t.value} value={t.value}>{t.label}</option>
-                          ))}
-                        </select>
-
-                        <button
-                          type="button"
-                          onClick={() => removeEmail(idx)}
-                          disabled={emails.length <= 1 || isLoading}
-                          className="flex-shrink-0 p-1 rounded text-gray-400 hover:text-red-500 hover:bg-red-50 disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-                          title="Eliminar"
-                        >
-                          <X className="h-4 w-4" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-
-                  {emails.length < MAX_EMAILS && (
-                    <button
-                      type="button"
-                      onClick={addEmail}
-                      disabled={isLoading}
-                      className="flex items-center gap-1.5 text-xs text-[#163300] hover:text-[#163300]/80 font-medium py-1.5 px-3 rounded-md border border-dashed border-[#163300]/30 hover:border-[#163300]/50 hover:bg-[#163300]/5 transition-colors"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      Agregar email
-                    </button>
-                  )}
-                </div>
-
-              </CardContent>
-            </Card>
-
-            {/* === 4. DIRECCIÓN === */}
-            <Card>
-              <CardHeader className="pb-3">
-                <CardTitle>Dirección</CardTitle>
-                <CardDescription>Domicilio del cliente</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="address_line1">
-                    Dirección Línea 1 <span className="text-red-500">*</span>
-                  </Label>
-                  <Input
-                    id="address_line1"
-                    placeholder="Calle Principal #123"
-                    {...register('address_line1')}
-                    disabled={isLoading}
-                  />
-                  {errors.address_line1 && (
-                    <p className="text-sm text-red-500">{errors.address_line1.message}</p>
-                  )}
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="address_line2">Dirección Línea 2</Label>
-                  <Input
-                    id="address_line2"
-                    placeholder="Apto/Suite (opcional)"
-                    {...register('address_line2')}
-                    disabled={isLoading}
-                  />
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="city">Ciudad <span className="text-red-500">*</span></Label>
-                    <Input id="city" placeholder="Santo Domingo" {...register('city')} disabled={isLoading} />
-                    {errors.city && <p className="text-sm text-red-500">{errors.city.message}</p>}
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="state">Estado/Provincia <span className="text-red-500">*</span></Label>
-                    <Input id="state" placeholder="Distrito Nacional" {...register('state')} disabled={isLoading} />
-                    {errors.state && <p className="text-sm text-red-500">{errors.state.message}</p>}
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="postal_code">Código Postal <span className="text-red-500">*</span></Label>
-                    <Input id="postal_code" placeholder="10100" {...register('postal_code')} disabled={isLoading} />
-                    {errors.postal_code && <p className="text-sm text-red-500">{errors.postal_code.message}</p>}
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="country">País <span className="text-red-500">*</span></Label>
-                    <Input id="country" placeholder="República Dominicana" {...register('country')} disabled={isLoading} />
-                    {errors.country && <p className="text-sm text-red-500">{errors.country.message}</p>}
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* === 5. INFORMACIÓN LABORAL === */}
-            <Card>
-              <CardHeader className="pb-3">
-                <CardTitle>Información Laboral</CardTitle>
-                <CardDescription>Datos de empleo e ingresos (opcional)</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="employment_status">Estado Laboral</Label>
-                    <Select id="employment_status" {...register('employment_status')} disabled={isLoading}>
-                      <option value="">Seleccionar...</option>
-                      <option value="employed">Empleado</option>
-                      <option value="self_employed">Trabajador Independiente</option>
-                      <option value="unemployed">Desempleado</option>
-                      <option value="retired">Retirado</option>
-                    </Select>
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="employer_name">Nombre del Empleador</Label>
-                    <Input id="employer_name" placeholder="Empresa XYZ" {...register('employer_name')} disabled={isLoading} />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="occupation">Ocupación</Label>
-                    <Input id="occupation" placeholder="Ingeniero, Contador, etc." {...register('occupation')} disabled={isLoading} />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="employment_start_date">Fecha de Ingreso al Empleo</Label>
-                    <Input id="employment_start_date" type="date" {...register('employment_start_date')} disabled={isLoading} />
-                    <p className="text-xs text-gray-500">Para evaluar estabilidad laboral</p>
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="monthly_income">Ingreso Mensual (RD$)</Label>
-                    <Input id="monthly_income" type="number" step="0.01" placeholder="0.00" {...register('monthly_income')} disabled={isLoading} />
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* === 6. NOTAS === */}
-            <Card>
-              <CardHeader className="pb-3">
-                <CardTitle>Notas Adicionales</CardTitle>
-                <CardDescription>Información adicional sobre el cliente (opcional)</CardDescription>
-              </CardHeader>
-              <CardContent>
-                <Textarea
-                  id="notes"
-                  placeholder="Notas, comentarios o información relevante..."
-                  rows={4}
-                  {...register('notes')}
-                  disabled={isLoading}
-                />
-              </CardContent>
-            </Card>
-
-            {/* === Actions === */}
-            <div className="flex justify-end gap-3">
-              <Link href="/customers">
-                <Button type="button" variant="outline" disabled={isLoading}>
-                  Cancelar
-                </Button>
-              </Link>
-              <Button type="submit" disabled={isLoading} className="bg-[#163300] hover:bg-[#0f2400] text-white">
-                {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                <Save className="mr-2 h-4 w-4" />
-                Guardar Cliente
-              </Button>
+        {banner ? (
+          <div role="alert" className="rounded border border-flame-500/30 bg-flame-100 p-4 mb-8 flex items-start gap-2 text-[12px] text-forest-900">
+            <AlertTriangle aria-hidden="true" className="h-4 w-4 mt-0.5 shrink-0 text-flame-600" />
+            <div className="min-w-0 break-words">
+              <strong className="font-display font-semibold">No se pudo crear el cliente.</strong> <span>Revise: {banner}</span>
             </div>
           </div>
-        </form>
-        </div>
+        ) : null}
+
+        {step === 0 ? (
+          <Identidad
+            {...stepProps}
+            lookup={lookup}
+            padron={padron}
+            guarantor={guarantor}
+            onSearch={() => {
+              const e = validateStep(0, draft);
+              setClientErrors(e);
+              if (!e.id_number) void runLookup(cleanId);
+            }}
+            onNext={next}
+          />
+        ) : null}
+        {step === 1 ? <Personales {...stepProps} onBack={back} onNext={next} /> : null}
+        {step === 2 ? <Laboral {...stepProps} onBack={back} onNext={next} /> : null}
+        {step === 3 ? <Referencias {...stepProps} onBack={back} onNext={next} /> : null}
+        {step === 4 ? <Confirmar draft={draft} saving={saving} onEdit={goTo} onBack={back} onCreate={crear} /> : null}
       </div>
-    </div>
+    </main>
   );
+}
+
+function omit<T extends Record<string, unknown>>(obj: T, ...keys: string[]): T {
+  const out = { ...obj };
+  for (const k of keys) delete out[k];
+  return out;
 }

@@ -19,3 +19,10 @@
   .cf-page-header__title{font-size: 30px}
   .cf-page-header__actions{flex-wrap: wrap}
 }
+
+/* Stepper en móvil: sólo los puntos (como el prototipo); el nombre del paso
+   queda para lectores de pantalla y la línea se acorta. */
+@media (max-width: 640px){
+  .cf-steps .cf-step__label{position: absolute;width: 1px;height: 1px;padding: 0;margin: -1px;overflow: hidden;clip: rect(0,0,0,0);white-space: nowrap;border: 0}
+  .cf-steps .cf-step__line{width: 16px}
+}
