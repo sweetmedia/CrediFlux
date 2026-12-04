@@ -123,6 +123,9 @@ const loanSettingsSchema = z.object({
   notification_email_from: z.string().email().optional().or(z.literal('')),
 });
 
+// Campo vacío = sin tope (null); valueAsNumber daría NaN y zod lo rechazaría
+const capValue = (v: unknown) => (v === '' || v == null ? null : Number(v));
+
 type LoanSettingsFormData = z.infer<typeof loanSettingsSchema>;
 
 export default function LoanSettingsPage() {
@@ -361,7 +364,7 @@ export default function LoanSettingsPage() {
                     id="min_interest_rate"
                     type="number"
                     step="0.01"
-                    {...register('min_interest_rate', { valueAsNumber: true })}
+                    {...register('min_interest_rate', { setValueAs: capValue })}
                   />
                 </div>
 
@@ -371,7 +374,7 @@ export default function LoanSettingsPage() {
                     id="max_interest_rate"
                     type="number"
                     step="0.01"
-                    {...register('max_interest_rate', { valueAsNumber: true })}
+                    {...register('max_interest_rate', { setValueAs: capValue })}
                   />
                 </div>
               </CardContent>
@@ -405,7 +408,7 @@ export default function LoanSettingsPage() {
                     id="max_loan_amount"
                     type="number"
                     step="0.01"
-                    {...register('max_loan_amount', { valueAsNumber: true })}
+                    {...register('max_loan_amount', { setValueAs: capValue })}
                   />
                 </div>
               </CardContent>

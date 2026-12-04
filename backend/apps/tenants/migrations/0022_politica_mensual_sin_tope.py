@@ -1,25 +1,32 @@
 """Política de préstamos en % mensual y sin tope por defecto.
 
 Antes los límites eran ANUALES al estilo EE. UU. (mín 5 %, máx 36 %, monto máx 50,000).
-Los valores que siguen siendo los defaults viejos pasan a «sin tope» (NULL); los editados
-se dividen entre 12. La tasa predeterminada 12 (anual) pasa a 5 (mensual).
+Cada valor que sigue siendo un default viejo o un centinela de la 0017 pasa a «sin tope» (NULL);
+los editados se dividen entre 12. La tasa predeterminada 12 (anual) pasa a 5 (mensual).
 """
 from decimal import Decimal
 
 import djmoney.models.fields
 from django.db import migrations, models
 
-OLD_DEFAULTS = (Decimal('5'), Decimal('36'), Decimal('50000'))
+# Valores que significan «sin tope»: los defaults viejos y los centinelas permisivos de la 0017.
+SIN_TOPE_MIN = (Decimal('5'), Decimal('0'))
+SIN_TOPE_MAX = (Decimal('36'), Decimal('600'))
+SIN_TOPE_MONTO = (Decimal('50000'), Decimal('100000000'))
 
 
 def convertir_valores(min_rate, max_rate, max_amount, default_rate):
-    """(min, max, monto máx, default) anuales → (min, max, monto máx, default) mensuales/sin tope."""
-    if (min_rate, max_rate, max_amount) == OLD_DEFAULTS:
-        min_new = max_new = amount_new = None
-    else:
-        def monthly(value):
-            return None if value is None else (value / 12).quantize(Decimal('0.01'))
-        min_new, max_new, amount_new = monthly(min_rate), monthly(max_rate), max_amount
+    """(min, max, monto máx, default) anuales → mensuales/sin tope, campo por campo.
+
+    Un valor igual a un default viejo o a un centinela de la 0017 pasa a None; los demás
+    topes de tasa se dividen entre 12 (2 decimales) y el monto se conserva.
+    """
+    def monthly(value):
+        return (value / 12).quantize(Decimal('0.01'))
+
+    min_new = None if min_rate is None or min_rate in SIN_TOPE_MIN else monthly(min_rate)
+    max_new = None if max_rate is None or max_rate in SIN_TOPE_MAX else monthly(max_rate)
+    amount_new = None if max_amount is None or max_amount in SIN_TOPE_MONTO else max_amount
     default_new = Decimal('5') if default_rate == Decimal('12') else default_rate
     return min_new, max_new, amount_new, default_new
 

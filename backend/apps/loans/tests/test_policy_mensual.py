@@ -84,10 +84,19 @@ def test_migracion_convierte_anual_a_mensual():
         Decimal('1.00'), Decimal('5.00'), Decimal('2000000'), Decimal('3'))
 
 
-def test_api_devuelve_null_y_acepta_null(tenant_defaults, admin_user):
-    from rest_framework.test import APIClient
-    client = APIClient(HTTP_HOST='tenant.test.localhost')
-    client.force_authenticate(user=admin_user)
+def test_migracion_centinela_0017_pasa_a_sin_tope():
+    convert = import_module('apps.tenants.migrations.0022_politica_mensual_sin_tope').convertir_valores
+    assert convert(Decimal('0'), Decimal('600'), Decimal('100000000'), Decimal('12')) == (
+        None, None, None, Decimal('5'))
+
+
+def test_migracion_convierte_campo_por_campo():
+    convert = import_module('apps.tenants.migrations.0022_politica_mensual_sin_tope').convertir_valores
+    assert convert(Decimal('5'), Decimal('48'), Decimal('50000'), Decimal('3')) == (
+        None, Decimal('4.00'), None, Decimal('3'))
+
+
+def test_serializer_de_actualizacion_acepta_null(tenant_defaults):
     from apps.tenants.serializers import TenantUpdateSerializer
     ser = TenantUpdateSerializer(tenant_defaults, data={
         'max_interest_rate': None, 'min_interest_rate': None, 'max_loan_amount': None}, partial=True)
