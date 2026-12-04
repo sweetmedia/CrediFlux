@@ -1,10 +1,12 @@
-"""Qué es «en mora» para clientes y préstamos.
+"""Qué es «en mora» para clientes y préstamos (fuente única).
 
-Misma regla que el tablero (`LoanViewSet.dashboard_statistics`): un préstamo activo
-con al menos una cuota vencida sin saldar (pendiente, parcial o marcada vencida, con
-fecha de vencimiento anterior a hoy).
+Un préstamo está en mora si su estado es `defaulted`, o si está activo y tiene al
+menos una cuota vencida sin saldar (pendiente, parcial o marcada vencida, con
+fecha de vencimiento anterior a hoy; la misma regla de cuotas del tablero,
+`LoanViewSet.dashboard_statistics`). Un cliente está en mora si tiene un préstamo
+en mora. La lista, los conteos y la ficha del cliente usan estas funciones.
 """
-from django.db.models import Exists, OuterRef
+from django.db.models import BooleanField, Exists, ExpressionWrapper, OuterRef, Q
 from django.utils import timezone
 
 OVERDUE_SCHEDULE_STATUSES = ('pending', 'partial', 'overdue')
@@ -21,13 +23,37 @@ def overdue_schedules(today=None):
     )
 
 
+def loans_in_arrears(today=None):
+    """Préstamos en mora: `defaulted`, o activos con una cuota vencida sin saldar."""
+    from apps.loans.models import Loan
+
+    return Loan.objects.filter(
+        Q(status='defaulted') | Q(pk__in=overdue_schedules(today).values('loan'))
+    )
+
+
+def loan_in_arrears_expr(today=None):
+    """Para anotar préstamos (`_in_arrears`) sin N+1 (OuterRef al préstamo)."""
+    return ExpressionWrapper(
+        Q(status='defaulted') | Q(Exists(overdue_schedules(today).filter(loan=OuterRef('pk')))),
+        output_field=BooleanField(),
+    )
+
+
+def loan_is_in_arrears(loan, today=None):
+    """La misma regla para un préstamo ya cargado (sin anotación)."""
+    if hasattr(loan, '_in_arrears'):
+        return bool(loan._in_arrears)
+    if loan.status == 'defaulted':
+        return True
+    return overdue_schedules(today).filter(loan=loan).exists()
+
+
 def customer_in_arrears(today=None):
     """Expresión `Exists` para anotar/filtrar clientes (OuterRef al cliente)."""
-    return Exists(overdue_schedules(today).filter(loan__customer=OuterRef('pk')))
+    return Exists(loans_in_arrears(today).filter(customer=OuterRef('pk')))
 
 
 def customer_in_arrears_q(today=None):
-    """`Q` para `Count(filter=...)`/`filter()`: el cliente tiene una cuota vencida."""
-    from django.db.models import Q
-
-    return Q(pk__in=overdue_schedules(today).values('loan__customer'))
+    """`Q` para `Count(filter=...)`/`filter()`: el cliente tiene un préstamo en mora."""
+    return Q(pk__in=loans_in_arrears(today).values('customer'))

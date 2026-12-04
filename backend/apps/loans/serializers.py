@@ -123,6 +123,7 @@ class CustomerSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
     active_loans = serializers.SerializerMethodField()
     documents = CustomerDocumentListSerializer(many=True, read_only=True)
     guarantor_of = serializers.SerializerMethodField()
+    in_arrears = serializers.SerializerMethodField()
 
     # Ingreso en DOP: se escribe y se lee como número (no como Money ni string).
     monthly_income = MoneyAmountField(
@@ -141,9 +142,14 @@ class CustomerSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
             'id_type', 'id_number', 'id_expiry_date', 'id_document',
             'employment_status', 'employer_name', 'occupation', 'employment_start_date', 'monthly_income',
             'credit_score', 'status', 'notes', 'photo',
-            'total_loans', 'active_loans', 'documents', 'guarantor_of', 'created_at', 'updated_at'
+            'total_loans', 'active_loans', 'documents', 'guarantor_of', 'in_arrears', 'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'customer_id', 'created_at', 'updated_at']
+
+    def get_in_arrears(self, obj):
+        """Misma regla que la lista (services/arrears.py)."""
+        from .services.arrears import loans_in_arrears
+        return loans_in_arrears().filter(customer=obj).exists()
 
     def get_guarantor_of(self, obj):
         # Número y estado del préstamo garantizado sólo con loans.view (sin request, no).
@@ -275,8 +281,8 @@ class CustomerListSerializer(SignedFilesModelSerializer):
     def get_in_arrears(self, obj):
         if hasattr(obj, '_in_arrears'):
             return bool(obj._in_arrears)
-        from .services.arrears import overdue_schedules
-        return overdue_schedules().filter(loan__customer=obj).exists()
+        from .services.arrears import loans_in_arrears
+        return loans_in_arrears().filter(customer=obj).exists()
 
 
 class CollateralSerializer(SignedFilesModelSerializer):
@@ -745,6 +751,7 @@ class LoanListSerializer(SignedFilesModelSerializer):
     contract_status = serializers.SerializerMethodField()
     contract_is_signed = serializers.SerializerMethodField()
     loan_officer_name = serializers.SerializerMethodField()
+    in_arrears = serializers.SerializerMethodField()
 
     # Use SerializerMethodField to convert Money to decimal
     principal_amount = serializers.SerializerMethodField()
@@ -761,8 +768,13 @@ class LoanListSerializer(SignedFilesModelSerializer):
             'status', 'disbursement_date', 'first_payment_date', 'maturity_date',
             'next_payment_date', 'is_overdue', 'days_overdue', 'late_fees',
             'contract_id', 'contract_status', 'contract_is_signed',
-            'total_installments', 'paid_installments', 'loan_officer_name', 'created_at'
+            'total_installments', 'paid_installments', 'loan_officer_name', 'in_arrears', 'created_at'
         ]
+
+    def get_in_arrears(self, obj):
+        """Mora según services/arrears.py (anotada en la lista; si no, una consulta)."""
+        from .services.arrears import loan_is_in_arrears
+        return loan_is_in_arrears(obj)
 
     def get_loan_officer_name(self, obj):
         officer = obj.loan_officer

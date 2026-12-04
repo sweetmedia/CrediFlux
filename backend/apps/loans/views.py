@@ -22,7 +22,7 @@ from .models import Customer, CustomerDocument, Loan, LoanSchedule, LoanPayment,
 from .models_collections import CollectionReminder, CollectionContact
 from .models_guarantors import Guarantor
 from .services.guarantors import guarantor_of
-from .services.arrears import customer_in_arrears, customer_in_arrears_q
+from .services.arrears import customer_in_arrears, customer_in_arrears_q, loan_in_arrears_expr
 from .services.contracts import create_contract_for_loan, render_contract_content
 from apps.users.authz import has_perm
 from .utils_ids import normalize_id_number
@@ -71,7 +71,12 @@ class CustomerViewSet(viewsets.ModelViewSet):
     }
     filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
     filterset_fields = ['status', 'employment_status', 'id_type']
-    ordering_fields = ['created_at', 'first_name', 'last_name']
+    # Los campos con «_» son anotaciones de la lista (`_annotate_list`): la cabecera
+    # de la tabla ordena todo el directorio, no sólo la página.
+    ordering_fields = [
+        'created_at', 'first_name', 'last_name', 'customer_id', 'phone', 'status',
+        '_active_loans', '_total_balance', '_last_payment_date', '_in_arrears',
+    ]
     ordering = ['-created_at']
 
     def get_queryset(self):
@@ -174,7 +179,7 @@ class CustomerViewSet(viewsets.ModelViewSet):
     def loans(self, request, pk=None):
         """Get all loans for a customer"""
         customer = self.get_object()
-        loans = customer.loans.select_related('loan_officer').all()
+        loans = customer.loans.select_related('loan_officer').annotate(_in_arrears=loan_in_arrears_expr())
         serializer = LoanListSerializer(loans, many=True)
         return Response(serializer.data)
 
@@ -498,7 +503,10 @@ class LoanViewSet(viewsets.ModelViewSet):
             loan.delete()
 
     def get_queryset(self):
-        queryset = super().get_queryset().annotate(
+        queryset = super().get_queryset()
+        if self.action in ('list', 'retrieve'):
+            queryset = queryset.annotate(_in_arrears=loan_in_arrears_expr())
+        queryset = queryset.annotate(
             normalized_customer_id_number=Replace(
                 Replace(
                     Replace('customer__id_number', Value('-'), Value('')),

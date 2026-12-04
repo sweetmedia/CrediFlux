@@ -12,6 +12,7 @@ import type { AuditLog } from '@/lib/api/audit';
 import type { Contract } from '@/lib/api/contracts';
 import type { CustomerDocumentListItem, CustomerDocumentType, LoanPayment, LoanSchedule } from '@/types';
 import { LOAN_STATUS, PAYMENT_METHOD, amount, fecha, money } from '../format';
+import type { SourceStatus } from './use-source';
 
 /** Fila de GET /customers/<id>/loans/ (LoanListSerializer). */
 export interface CustomerLoan {
@@ -36,6 +37,8 @@ export interface CustomerLoan {
   total_installments: number;
   paid_installments: number;
   loan_officer_name?: string | null;
+  /** Regla única de mora del backend (services/arrears.py). */
+  in_arrears?: boolean;
   created_at: string;
 }
 
@@ -107,8 +110,60 @@ export function Empty({ title, text, children }: { title: string; text?: string;
   );
 }
 
+/**
+ * Estado de carga de una fuente: «Cargando…», error con «Reintentar» o sin permiso.
+ * Devuelve null cuando ya hay datos.
+ */
+export function SourceGate({
+  status,
+  what,
+  onRetry,
+  denied,
+  compact,
+}: {
+  status: SourceStatus;
+  what: string;
+  onRetry: () => void;
+  denied: string;
+  compact?: boolean;
+}) {
+  if (status === 'ok') return null;
+  if (status === 'loading') {
+    return (
+      <p className={compact ? 'pt-3 text-[12px] text-sage-600' : 'py-10 text-center text-[13px] text-sage-600'} aria-live="polite">
+        Cargando {what}…
+      </p>
+    );
+  }
+  if (status === 'denied') {
+    return compact ? <p className="pt-3 text-[12px] text-sage-600">{denied}</p> : <Empty title="No disponible" text={denied} />;
+  }
+  return (
+    <div role="alert" className={compact ? 'pt-3 text-[12px] text-sage-700' : 'cf-empty'}>
+      {compact ? (
+        <>
+          No se pudieron cargar {what} ·{' '}
+          <button type="button" className="cf-link-btn" onClick={onRetry}>
+            Reintentar
+          </button>
+        </>
+      ) : (
+        <>
+          <p className="cf-empty__title">No se pudieron cargar {what}</p>
+          <p className="cf-empty__text">Revise la conexión e intente de nuevo.</p>
+          <div className="cf-empty__actions">
+            <button type="button" className="cf-btn cf-btn--secondary" onClick={onRetry}>
+              Reintentar
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
 function loanStatus(l: CustomerLoan) {
-  if (l.status === 'active' && l.is_overdue) return { label: 'En mora', badge: 'cf-badge--mora' };
+  if (l.in_arrears) return { label: 'En mora', badge: 'cf-badge--mora' };
   return LOAN_STATUS[l.status] ?? { label: l.status, badge: 'cf-badge--inactivo' };
 }
 
@@ -176,12 +231,16 @@ export function LoansPanel({
   customerId,
   loans,
   schedules,
+  schedulesStatus,
+  onRetrySchedules,
   canCreateLoan,
   canPay,
 }: {
   customerId: string;
   loans: CustomerLoan[];
   schedules: Record<string, LoanSchedule[]>;
+  schedulesStatus: SourceStatus;
+  onRetrySchedules: () => void;
   canCreateLoan: boolean;
   canPay: boolean;
 }) {
@@ -238,7 +297,9 @@ export function LoansPanel({
               <Dato label="Mora">{money(l.late_fees, 0)}</Dato>
             </div>
             <Cuotas paid={l.paid_installments} total={l.total_installments} />
-            {proximas.length ? (
+            {schedulesStatus !== 'ok' ? (
+              <SourceGate compact status={schedulesStatus} what="las próximas cuotas" onRetry={onRetrySchedules} denied="" />
+            ) : proximas.length ? (
               <div className="cf-table-scroll mt-6">
                 <DataTable columns={SCHEDULE_COLUMNS} data={proximas} />
               </div>
@@ -312,8 +373,7 @@ const PAYMENT_COLUMNS: ColumnDef<LoanPayment, any>[] = [
   },
 ];
 
-export function PaymentsPanel({ payments, total, allowed }: { payments: LoanPayment[]; total: number; allowed: boolean }) {
-  if (!allowed) return <Empty title="Pagos no disponibles" text="Su usuario no tiene permiso para ver pagos." />;
+export function PaymentsPanel({ payments, total }: { payments: LoanPayment[]; total: number }) {
   if (!payments.length) return <Empty title="Sin pagos" text="Cuando el cliente pague una cuota, aparecerá aquí." />;
   return (
     <div>
@@ -489,8 +549,7 @@ export function DocumentsPanel({
   );
 }
 
-export function ContractsPanel({ contracts, allowed }: { contracts: Contract[]; allowed: boolean }) {
-  if (!allowed) return <Empty title="Contratos no disponibles" text="Su usuario no tiene permiso para ver contratos." />;
+export function ContractsPanel({ contracts }: { contracts: Contract[] }) {
   if (!contracts.length) return <Empty title="Sin contratos" text="Los contratos se generan junto con cada préstamo." />;
   return (
     <ul className="cf-rule-t">
@@ -531,8 +590,7 @@ function hora(iso: string): string {
   return d.toLocaleTimeString('es-DO', { hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
-export function ActivityPanel({ logs, allowed, labels }: { logs: AuditLog[]; allowed: boolean; labels: Record<string, string> }) {
-  if (!allowed) return <Empty title="Actividad no disponible" text="La bitácora la ven quienes tienen acceso a auditoría." />;
+export function ActivityPanel({ logs, labels }: { logs: AuditLog[]; labels: Record<string, string> }) {
   if (!logs.length) return <Empty title="Sin actividad" text="Los cambios en la ficha del cliente aparecerán aquí." />;
   return (
     <ol className="cf-tl mt-2">

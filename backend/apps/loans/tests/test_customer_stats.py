@@ -145,3 +145,90 @@ def test_prestamos_del_cliente_traen_oficial(auth_client, escenario):
     resp = auth_client.get(f"/api/loans/customers/{escenario['al_dia'].id}/loans/")
     assert resp.status_code == 200
     assert "loan_officer_name" in resp.json()[0]
+
+
+# ---- Fix 1: una sola regla de «en mora» (services/arrears.py) en lista, conteos y ficha ----
+
+def _cuota_vencida(loan, status):
+    from apps.loans.models import LoanSchedule
+
+    return LoanSchedule.objects.create(
+        loan=loan, installment_number=1, due_date=timezone.localdate() - timedelta(days=5),
+        total_amount=Money(Decimal("1000"), "DOP"), principal_amount=Money(Decimal("800"), "DOP"),
+        interest_amount=Money(Decimal("200"), "DOP"), status=status,
+    )
+
+
+@pytest.fixture
+def morosos(customer_factory, loan_factory):
+    """Uno con la cuota marcada `overdue` (como la deja el cálculo de mora), uno con el
+    préstamo `defaulted` sin cuotas, y uno al día (cuota vencida ya pagada)."""
+    vencida = customer_factory(first_name="Cuota", last_name="Vencida")
+    _cuota_vencida(loan_factory(customer=vencida, status="active"), "overdue")
+    defaulted = customer_factory(first_name="Préstamo", last_name="Defaulted")
+    loan_factory(customer=defaulted, status="defaulted")
+    al_dia = customer_factory(first_name="Pagó", last_name="Todo")
+    _cuota_vencida(loan_factory(customer=al_dia, status="active"), "paid")
+    return {"vencida": vencida, "defaulted": defaulted, "al_dia": al_dia}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("caso, esperado", [("vencida", True), ("defaulted", True), ("al_dia", False)])
+def test_mora_igual_en_lista_ficha_y_prestamos(auth_client, morosos, caso, esperado):
+    cliente = morosos[caso]
+    filas = {f["id"]: f for f in auth_client.get(LIST_URL).json()["results"]}
+    assert filas[str(cliente.id)]["in_arrears"] is esperado
+
+    ficha = auth_client.get(f"/api/loans/customers/{cliente.id}/").json()
+    assert ficha["in_arrears"] is esperado
+
+    prestamos = auth_client.get(f"/api/loans/customers/{cliente.id}/loans/").json()
+    assert [p["in_arrears"] for p in prestamos] == [esperado]
+
+
+@pytest.mark.django_db
+def test_conteo_y_filtro_de_mora_incluyen_overdue_y_defaulted(auth_client, morosos):
+    assert auth_client.get(STATS_URL).json()["in_arrears"] == 2
+    ids = {f["id"] for f in auth_client.get(LIST_URL, {"in_arrears": "true"}).json()["results"]}
+    assert ids == {str(morosos["vencida"].id), str(morosos["defaulted"].id)}
+
+
+@pytest.mark.django_db
+def test_lista_de_prestamos_trae_in_arrears(auth_client, morosos):
+    resp = auth_client.get("/api/loans/")
+    assert resp.status_code == 200
+    por_estado = {p["customer_name"]: p["in_arrears"] for p in resp.json()["results"]}
+    assert por_estado[morosos["defaulted"].get_full_name()] is True
+    assert por_estado[morosos["al_dia"].get_full_name()] is False
+
+
+# ---- Fix 2: la cabecera ordena todo el directorio en el servidor ----
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "ordering",
+    ["_total_balance", "-_total_balance", "_last_payment_date", "-_active_loans", "customer_id", "-status", "first_name"],
+)
+def test_lista_ordena_por_columnas_anotadas(auth_client, escenario, ordering):
+    from apps.loans.views import CustomerViewSet
+
+    assert ordering.lstrip("-") in CustomerViewSet.ordering_fields
+    resp = auth_client.get(LIST_URL, {"ordering": ordering})
+    assert resp.status_code == 200, resp.content
+    assert resp.json()["count"] == 4
+
+
+@pytest.mark.django_db
+def test_ordenar_por_balance_ordena_en_la_bd(auth_client, escenario, customer_factory, loan_factory):
+    grande = customer_factory(first_name="Grande")
+    loan_factory(customer=grande, status="active", principal_amount=Money(Decimal("90000"), "DOP"))
+    from apps.loans.models import Customer
+
+    # El más antiguo: con el orden por defecto (-created_at) saldría último.
+    Customer.objects.filter(pk=grande.pk).update(created_at=timezone.now() - timedelta(days=900))
+    filas = auth_client.get(LIST_URL, {"ordering": "-_total_balance"}).json()["results"]
+    assert filas[0]["id"] == str(grande.id)
+    saldos = [Decimal(str(f["total_balance"])) for f in filas]
+    assert saldos == sorted(saldos, reverse=True)
+    asc = auth_client.get(LIST_URL, {"ordering": "_total_balance"}).json()["results"]
+    assert asc[-1]["id"] == str(grande.id)

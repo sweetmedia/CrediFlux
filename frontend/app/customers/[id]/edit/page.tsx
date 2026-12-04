@@ -23,6 +23,7 @@ import { Field, Prefixed, fieldA11y } from '../../new/steps/ui';
 import { fecha, iniciales } from '../../format';
 import {
   EDIT_LABELS,
+  COUNTRY_OPTIONS,
   SECTIONS,
   buildPatch,
   changedFields,
@@ -397,11 +398,18 @@ export default function EditCustomerPage() {
             <Section id="ce-dir" n="04" title="Dirección">
               <div className="cf-edit-grid">
                 {text('address_line1', { className: 'cf-edit-grid__wide', placeholder: 'Calle, número, referencia…' })}
+                {text('address_line2', { placeholder: 'Apartamento, edificio…' })}
                 {text('sector')}
                 {text('city')}
                 {text('municipality')}
                 {select('state', PROVINCIAS_RD.map((p) => ({ value: p, label: p })))}
                 {text('postal_code', { mono: true })}
+                {select(
+                  'country',
+                  COUNTRY_OPTIONS.some((o) => o.value === original.country) || !original.country
+                    ? COUNTRY_OPTIONS
+                    : [...COUNTRY_OPTIONS, { value: original.country, label: original.country }],
+                )}
               </div>
             </Section>
 

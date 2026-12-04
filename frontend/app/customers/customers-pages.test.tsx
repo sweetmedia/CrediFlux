@@ -9,6 +9,7 @@ const getCustomer = vi.fn();
 const getCustomerLoans = vi.fn();
 const patchCustomer = vi.fn();
 const listReferences = vi.fn();
+const getStatementPdf = vi.fn();
 vi.mock('@/lib/api/customers', () => ({
   customersAPI: {
     getCustomers: (...a: unknown[]) => getCustomers(...a),
@@ -16,7 +17,7 @@ vi.mock('@/lib/api/customers', () => ({
     getCustomer: (...a: unknown[]) => getCustomer(...a),
     getCustomerLoans: (...a: unknown[]) => getCustomerLoans(...a),
     patchCustomer: (...a: unknown[]) => patchCustomer(...a),
-    openStatement: vi.fn(),
+    getStatementPdf: (...a: unknown[]) => getStatementPdf(...a),
   },
   referencesAPI: { list: (...a: unknown[]) => listReferences(...a) },
 }));
@@ -43,7 +44,7 @@ vi.mock('@/lib/api/cedula', () => ({
 
 vi.mock('@/lib/permissions', () => ({ useCan: () => () => true }));
 
-const toast = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn(), error: vi.fn() }));
+const toast = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() }));
 vi.mock('sonner', () => ({ toast }));
 
 window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
@@ -150,22 +151,36 @@ describe('lista de clientes', () => {
     expect(link).toHaveAttribute('href', '/customers/c-1');
   });
 
-  it('ordena por Balance al pulsar la cabecera', async () => {
+  it('la cabecera Balance pide el orden al servidor (todo el directorio, no la página)', async () => {
     const usuario = userEvent.setup();
     montar('/customers');
     await screen.findByRole('link', { name: 'Ana Ramírez' });
     const tabla = screen.getByRole('table');
-    const nombres = () =>
-      within(tabla)
-        .getAllByRole('row')
-        .slice(1)
-        .map((r) => within(r).getAllByRole('link')[0].textContent);
-    expect(nombres()).toEqual(['Ana Ramírez', 'Carlos Díaz']);
 
     await usuario.click(within(tabla).getByRole('button', { name: /balance/i }));
-    expect(nombres()).toEqual(['Carlos Díaz', 'Ana Ramírez']);
+    await waitFor(() =>
+      expect(getCustomers).toHaveBeenLastCalledWith(expect.objectContaining({ ordering: '_total_balance', page: 1 })),
+    );
     await usuario.click(within(tabla).getByRole('button', { name: /balance/i }));
-    expect(nombres()).toEqual(['Ana Ramírez', 'Carlos Díaz']);
+    await waitFor(() => expect(getCustomers).toHaveBeenLastCalledWith(expect.objectContaining({ ordering: '-_total_balance' })));
+    // Las filas quedan como las manda el servidor.
+    const nombres = within(tabla)
+      .getAllByRole('row')
+      .slice(1)
+      .map((r) => within(r).getAllByRole('link')[0].textContent);
+    expect(nombres).toEqual(['Ana Ramírez', 'Carlos Díaz']);
+  });
+
+  it('ordenar por cliente manda nombre y apellido', async () => {
+    const usuario = userEvent.setup();
+    montar('/customers');
+    await screen.findByRole('link', { name: 'Ana Ramírez' });
+    const boton = within(screen.getByRole('table')).getByRole('button', { name: /^cliente/i });
+    await usuario.click(boton);
+    await usuario.click(boton);
+    await waitFor(() =>
+      expect(getCustomers).toHaveBeenLastCalledWith(expect.objectContaining({ ordering: '-first_name,-last_name' })),
+    );
   });
 
   it('las pestañas muestran los conteos y «En mora» filtra en el servidor', async () => {
@@ -191,6 +206,78 @@ describe('ficha del cliente', () => {
     await screen.findAllByRole('link', { name: /nuevo préstamo/i });
     expect(screen.getByText('Score crediticio').closest('.cf-kpi')).toHaveTextContent('—');
     expect(screen.getByText('Puntualidad').closest('.cf-kpi')).toHaveTextContent('—');
+  });
+});
+
+describe('ficha: carga, errores y mora', () => {
+  it('si fallan los préstamos muestra el error con Reintentar, no «Sin préstamos»', async () => {
+    const usuario = userEvent.setup();
+    getCustomerLoans.mockRejectedValueOnce(new Error('red'));
+    montar('/customers/c-1');
+    // Lo dicen el panel y la pista de los KPI.
+    expect((await screen.findAllByText(/no se pudieron cargar los préstamos/i)).length).toBeGreaterThan(0);
+    expect(screen.queryByText('Sin préstamos')).toBeNull();
+    expect(screen.getByText('Exposición actual').closest('.cf-kpi')).toHaveTextContent('—');
+
+    await usuario.click(screen.getAllByRole('button', { name: /reintentar/i })[0]);
+    expect(await screen.findByText('Sin préstamos')).toBeInTheDocument();
+    expect(screen.queryByText(/no se pudieron cargar los préstamos/i)).toBeNull();
+    expect(getCustomerLoans).toHaveBeenCalledTimes(2);
+  });
+
+  it('si fallan los pagos lo dice en la pestaña Pagos', async () => {
+    const usuario = userEvent.setup();
+    getPayments.mockRejectedValueOnce(new Error('red'));
+    montar('/customers/c-1');
+    await usuario.click(await screen.findByRole('tab', { name: /pagos/i }));
+    expect(await screen.findByText(/no se pudieron cargar los pagos/i)).toBeInTheDocument();
+  });
+
+  it('cliente y préstamo en mora según in_arrears del servidor (cuota vencida o defaulted)', async () => {
+    getCustomer.mockResolvedValue({ ...CLIENTE, in_arrears: true });
+    getCustomerLoans.mockResolvedValue([
+      {
+        id: 'l-1', loan_number: 'LN-1', loan_type: 'personal', principal_amount: 10000, interest_rate: 5,
+        interest_type: 'flat', term_months: 6, payment_frequency: 'monthly', payment_amount: 2000,
+        outstanding_balance: 8000, total_paid: 2000, status: 'active', is_overdue: false, in_arrears: true,
+        days_overdue: 0, late_fees: 0, total_installments: 6, paid_installments: 1, created_at: '2026-01-01',
+      },
+    ]);
+    montar('/customers/c-1');
+    const h1 = await screen.findByRole('heading', { level: 1 });
+    expect(h1.parentElement).toHaveTextContent('En mora');
+    const prestamo = (await screen.findByRole('link', { name: 'LN-1' })).closest('article')!;
+    expect(within(prestamo).getByText('En mora')).toBeInTheDocument();
+  });
+
+  it('«Estado de cuenta» abre la pestaña al hacer clic y le pone el PDF', async () => {
+    const usuario = userEvent.setup();
+    const ventana = { opener: {}, closed: false, location: { href: '' }, close: vi.fn() };
+    const open = vi.spyOn(window, 'open').mockReturnValue(ventana as unknown as Window);
+    URL.createObjectURL = vi.fn(() => 'blob:pdf');
+    URL.revokeObjectURL = vi.fn();
+    getStatementPdf.mockResolvedValue(new Blob(['%PDF']));
+    montar('/customers/c-1');
+    await usuario.click(await screen.findByRole('button', { name: /estado de cuenta/i }));
+    expect(open).toHaveBeenCalledWith('', '_blank');
+    await waitFor(() => expect(ventana.location.href).toBe('blob:pdf'));
+    expect(ventana.opener).toBeNull();
+    open.mockRestore();
+  });
+
+  it('si el navegador bloquea la pestaña, descarga el PDF y lo avisa', async () => {
+    const usuario = userEvent.setup();
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    URL.createObjectURL = vi.fn(() => 'blob:pdf');
+    URL.revokeObjectURL = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    getStatementPdf.mockResolvedValue(new Blob(['%PDF']));
+    montar('/customers/c-1');
+    await usuario.click(await screen.findByRole('button', { name: /estado de cuenta/i }));
+    await waitFor(() => expect(click).toHaveBeenCalled());
+    expect(toast.info).toHaveBeenCalledWith(expect.stringMatching(/se descargó/));
+    open.mockRestore();
+    click.mockRestore();
   });
 });
 
@@ -235,5 +322,15 @@ describe('editar cliente', () => {
     await usuario.click(within(fila).getByRole('button', { name: /usar el del padrón/i }));
     expect(screen.getByLabelText('Fecha de nacimiento')).toHaveValue('1988-03-13');
     expect(await screen.findByText(/1 cambio sin guardar/i)).toBeInTheDocument();
+  });
+
+  it('la dirección (línea 2) y el país se pueden editar', async () => {
+    const usuario = userEvent.setup();
+    montar('/customers/c-1/edit');
+    await usuario.type(await screen.findByLabelText('Dirección (línea 2)'), 'Apto 3B');
+    expect(screen.getByLabelText('País')).toHaveValue('DO');
+    await usuario.selectOptions(screen.getByLabelText('País'), 'US');
+    await usuario.click(screen.getAllByRole('button', { name: /guardar cambios/i })[0]);
+    await waitFor(() => expect(patchCustomer).toHaveBeenCalledWith('c-1', { address_line2: 'Apto 3B', country: 'US' }));
   });
 });

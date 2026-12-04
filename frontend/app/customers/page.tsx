@@ -5,7 +5,7 @@ import Link from '@/lib/navigation/link';
 import { PageHeader } from '@/components/cf/PageHeader';
 import { KpiStrip } from '@/components/cf/KpiStrip';
 import { StatusTabs } from '@/components/cf/StatusTabs';
-import { DataTable } from '@/components/ui/data-table';
+import { DataTable, type DataTableSort } from '@/components/ui/data-table';
 import { customersAPI, type CustomerListItem, type CustomerStats } from '@/lib/api/customers';
 import { apiFieldErrors } from '@/lib/api/errors';
 import { formatDisplayIDNumber } from '@/lib/utils/id-formatter';
@@ -19,6 +19,23 @@ function filtroDe(tab: Tab): { status?: string; in_arrears?: boolean } {
   if (tab === 'mora') return { in_arrears: true };
   if (tab === 'todos') return {};
   return { status: tab };
+}
+
+/** Columna de la tabla → campo de orden del API (todo el directorio, no la página). */
+const ORDEN: Record<string, string> = {
+  cliente: 'first_name,last_name',
+  codigo: 'customer_id',
+  telefono: 'phone',
+  prestamos: '_active_loans',
+  balance: '_total_balance',
+  estado: 'status',
+  ultimo_pago: '_last_payment_date',
+};
+
+function orderingDe(sort: DataTableSort | undefined): string | undefined {
+  const campo = sort ? ORDEN[sort.id] : undefined;
+  if (!campo || !sort) return undefined;
+  return sort.desc ? campo.split(',').map((c) => `-${c}`).join(',') : campo;
 }
 
 const COLUMNAS: ColumnDef<CustomerListItem, any>[] = [
@@ -84,6 +101,7 @@ export default function CustomersListPage() {
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
+  const [sort, setSort] = useState<DataTableSort | undefined>();
   const [rows, setRows] = useState<CustomerListItem[]>([]);
   const [count, setCount] = useState(0);
   const [stats, setStats] = useState<CustomerStats | null>(null);
@@ -103,7 +121,13 @@ export default function CustomersListPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await customersAPI.getCustomers({ page, page_size: PAGE_SIZE, search: query || undefined, ...filtroDe(tab) });
+      const res = await customersAPI.getCustomers({
+        page,
+        page_size: PAGE_SIZE,
+        search: query || undefined,
+        ordering: orderingDe(sort),
+        ...filtroDe(tab),
+      });
       setRows(res.results ?? []);
       setCount(res.count ?? 0);
     } catch (err) {
@@ -111,7 +135,7 @@ export default function CustomersListPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, query, tab]);
+  }, [page, query, tab, sort]);
 
   useEffect(() => {
     void cargar();
@@ -213,6 +237,11 @@ export default function CustomersListPage() {
             <DataTable
               columns={COLUMNAS}
               data={rows}
+              sort={sort}
+              onSortChange={(next) => {
+                setSort(next);
+                setPage(1);
+              }}
               empty={
                 loading ? (
                   <p className="py-10 text-center text-[13px] text-sage-600">Cargando clientes…</p>

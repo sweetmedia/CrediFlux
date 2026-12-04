@@ -231,7 +231,7 @@ export default function NewCustomerPage() {
   const stepProps = { draft, set, errors, locked, disabled: saving };
 
   return (
-    <main className="cf-root cf-paper min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8">
+    <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8">
       <div className="mx-auto max-w-[960px] min-w-0">
         <Link
           href="/customers"

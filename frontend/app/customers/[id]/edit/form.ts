@@ -23,11 +23,13 @@ export const EDIT_FIELDS = [
   'alternate_phone',
   'email',
   'address_line1',
+  'address_line2',
   'sector',
   'city',
   'municipality',
   'state',
   'postal_code',
+  'country',
   'employment_status',
   'employer_name',
   'occupation',
@@ -51,7 +53,7 @@ export const SECTIONS = [
     fields: ['first_name', 'middle_name', 'last_name', 'nickname', 'date_of_birth', 'gender', 'marital_status', 'birth_place'],
   },
   { id: 'ce-con', label: 'Contacto', fields: ['phone', 'alternate_phone', 'email'] },
-  { id: 'ce-dir', label: 'Dirección', fields: ['address_line1', 'sector', 'city', 'municipality', 'state', 'postal_code'] },
+  { id: 'ce-dir', label: 'Dirección', fields: ['address_line1', 'address_line2', 'sector', 'city', 'municipality', 'state', 'postal_code', 'country'] },
   {
     id: 'ce-lab',
     label: 'Laboral y supervisor',
@@ -59,6 +61,17 @@ export const SECTIONS = [
   },
   { id: 'ce-not', label: 'Notas', fields: ['notes'] },
 ] as const satisfies readonly { id: string; label: string; fields: readonly EditField[] }[];
+
+/** País: el modelo guarda el código ISO (por defecto «DO»). */
+export const COUNTRY_OPTIONS = [
+  { value: 'DO', label: 'República Dominicana' },
+  { value: 'US', label: 'Estados Unidos' },
+  { value: 'HT', label: 'Haití' },
+  { value: 'PR', label: 'Puerto Rico' },
+  { value: 'ES', label: 'España' },
+  { value: 'VE', label: 'Venezuela' },
+  { value: 'CO', label: 'Colombia' },
+];
 
 /** Etiquetas del formulario de edición (las de la API salen de CUSTOMER_LABELS). */
 export const EDIT_LABELS: Record<EditField, string> = {
@@ -69,6 +82,8 @@ export const EDIT_LABELS: Record<EditField, string> = {
   phone: 'Teléfono',
   alternate_phone: 'Celular',
   address_line1: 'Dirección',
+  address_line2: 'Dirección (línea 2)',
+  country: 'País',
   employment_start_date: 'Trabaja ahí desde',
   supervisor_name: 'Supervisor inmediato',
   id_expiry_date: 'Vencimiento del documento',
@@ -80,6 +95,7 @@ const PHONES: ReadonlySet<EditField> = new Set(['phone', 'alternate_phone', 'sup
 const NULLABLE: ReadonlySet<EditField> = new Set([
   'id_expiry_date',
   'middle_name',
+  'address_line2',
   'gender',
   'alternate_phone',
   'employment_status',
@@ -89,7 +105,7 @@ const NULLABLE: ReadonlySet<EditField> = new Set([
   'monthly_income',
   'notes',
 ]);
-export const REQUIRED: ReadonlySet<EditField> = new Set(['first_name', 'last_name', 'date_of_birth', 'phone', 'address_line1', 'city', 'state']);
+export const REQUIRED: ReadonlySet<EditField> = new Set(['first_name', 'last_name', 'date_of_birth', 'phone', 'address_line1', 'city', 'state', 'country']);
 
 const str = (v: unknown) => (v === null || v === undefined ? '' : String(v));
 

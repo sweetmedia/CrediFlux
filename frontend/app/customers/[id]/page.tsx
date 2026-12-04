@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { useSource } from './use-source';
 import { ArrowLeft, FileText, MessageCircle, Pencil, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { useParams } from '@/lib/navigation';
@@ -22,12 +23,14 @@ import {
   LoansPanel,
   NotesPanel,
   PaymentsPanel,
+  SourceGate,
   type CustomerLoan,
 } from './tabs';
 
 type Tab = 'loans' | 'payments' | 'docs' | 'contracts' | 'activity' | 'notes';
 
 interface Detail extends Customer {
+  in_arrears?: boolean;
   guarantor_of?: { customer_id: string; customer_name: string; loan_id?: string; loan_number?: string; status?: string }[];
 }
 
@@ -54,22 +57,33 @@ function Rail({ title, action, children }: { title: string; action?: ReactNode; 
   );
 }
 
+function scoreKpi(score: number | null | undefined): KpiItem {
+  if (!score) return { label: 'Score crediticio', value: '—', hint: 'sin score registrado' };
+  return {
+    label: 'Score crediticio',
+    value: (
+      <>
+        {score} <span className="cf-kpi__of">/ 850</span>
+      </>
+    ),
+    hint: (
+      <span className="cf-score" style={{ '--cf-score': `${Math.max(0, Math.min(100, ((score - 300) / 550) * 100))}%` } as CSSProperties}>
+        <span />
+      </span>
+    ),
+  };
+}
+
 export default function CustomerDetailPage() {
   const params = useParams();
   const id = params.id as string;
   const can = useCan();
 
   const [customer, setCustomer] = useState<Detail | null>(null);
-  const [loans, setLoans] = useState<CustomerLoan[]>([]);
-  const [schedules, setSchedules] = useState<Record<string, LoanSchedule[]>>({});
-  const [payments, setPayments] = useState<LoanPayment[]>([]);
-  const [paymentsTotal, setPaymentsTotal] = useState(0);
-  const [contracts, setContracts] = useState<Contract[]>([]);
-  const [references, setReferences] = useState<CustomerReference[]>([]);
-  const [logs, setLogs] = useState<AuditLog[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('loans');
 
+  const verPrestamos = can('loans.view');
   const verPagos = can('payments.view');
   const verContratos = can('contracts.view');
   const verBitacora = can('settings.audit');
@@ -83,59 +97,84 @@ export default function CustomerDetailPage() {
   }, [id]);
 
   useEffect(() => {
-    let vivo = true;
     setError(null);
     void cargarCliente();
+  }, [cargarCliente]);
 
-    (async () => {
-      const ls = ((await customersAPI.getCustomerLoans(id).catch(() => [])) ?? []) as unknown as CustomerLoan[];
-      if (!vivo) return;
-      setLoans(ls);
-      const abiertos = ls.filter((l) => OPEN.includes(l.status));
-      const [cuotas, contratos] = await Promise.all([
-        Promise.all(
-          abiertos.map((l) =>
-            schedulesAPI
-              .getSchedules({ loan: l.id, page_size: 500 })
-              .then((r) => [l.id, r.results ?? []] as const)
-              .catch(() => [l.id, [] as LoanSchedule[]] as const),
-          ),
-        ),
-        verContratos
-          ? Promise.all(ls.map((l) => contractsAPI.getContracts({ loan: l.id }).then((r) => r.results ?? []).catch(() => [] as Contract[])))
-          : Promise.resolve([] as Contract[][]),
-      ]);
-      if (!vivo) return;
-      setSchedules(Object.fromEntries(cuotas));
-      setContracts(contratos.flat());
-    })();
-
-    if (verPagos) {
-      paymentsAPI
-        .getPayments({ loan__customer: id, page_size: 50 })
-        .then((r) => {
-          if (!vivo) return;
-          setPayments(r.results ?? []);
-          setPaymentsTotal(r.count ?? 0);
-        })
-        .catch(() => undefined);
-    }
-    referencesAPI
-      .list(id)
-      .then((r) => vivo && setReferences(r ?? []))
-      .catch(() => undefined);
-    if (verBitacora) {
-      auditAPI
-        .getLogs({ object_id: id, page_size: 30 })
-        .then((r) => vivo && setLogs(r.results ?? []))
-        .catch(() => undefined);
-    }
-    return () => {
-      vivo = false;
-    };
-  }, [id, cargarCliente, verPagos, verContratos, verBitacora]);
-
+  // Cada fuente con su estado: un fallo se ve como error con «Reintentar», no como lista vacía.
+  const loansSrc = useSource<CustomerLoan[]>(
+    verPrestamos ? async () => (await customersAPI.getCustomerLoans(id)) as unknown as CustomerLoan[] : null,
+    [],
+    id,
+  );
+  const loans = loansSrc.data;
   const abiertos = useMemo(() => loans.filter((l) => OPEN.includes(l.status)), [loans]);
+  const loansKey = `${id}:${loansSrc.status}:${loans.map((l) => l.id).join(',')}`;
+
+  const schedulesSrc = useSource<Record<string, LoanSchedule[]>>(
+    loansSrc.status === 'ok'
+      ? async () =>
+          Object.fromEntries(
+            await Promise.all(
+              abiertos.map(async (l) => [l.id, (await schedulesAPI.getSchedules({ loan: l.id, page_size: 500 })).results ?? []] as const),
+            ),
+          )
+      : null,
+    {},
+    loansKey,
+  );
+  const contractsSrc = useSource<Contract[]>(
+    verContratos && loansSrc.status === 'ok'
+      ? async () => (await Promise.all(loans.map(async (l) => (await contractsAPI.getContracts({ loan: l.id })).results ?? []))).flat()
+      : null,
+    [],
+    loansKey,
+  );
+  const paymentsSrc = useSource<{ results: LoanPayment[]; count: number }>(
+    verPagos
+      ? async () => {
+          const r = await paymentsAPI.getPayments({ loan__customer: id, page_size: 50 });
+          return { results: r.results ?? [], count: r.count ?? 0 };
+        }
+      : null,
+    { results: [], count: 0 },
+    id,
+  );
+  const referencesSrc = useSource<CustomerReference[]>(async () => (await referencesAPI.list(id)) ?? [], [], id);
+  const logsSrc = useSource<AuditLog[]>(
+    verBitacora ? async () => (await auditAPI.getLogs({ object_id: id, page_size: 30 })).results ?? [] : null,
+    [],
+    id,
+  );
+  const payments = paymentsSrc.data.results;
+  // Los contratos se piden por préstamo: sin préstamos cargados, manda el estado de los préstamos.
+  const contratosStatus = !verContratos ? 'denied' : loansSrc.status !== 'ok' ? loansSrc.status : contractsSrc.status;
+  const paymentsTotal = paymentsSrc.data.count;
+
+  /** Abre la ventana al hacer clic (si no, Safari/iOS la bloquea) y le pone el PDF al llegar. */
+  const abrirEstadoDeCuenta = async () => {
+    const ventana = window.open('', '_blank');
+    if (ventana) ventana.opener = null;
+    try {
+      const blob = await customersAPI.getStatementPdf(id);
+      const url = URL.createObjectURL(blob);
+      if (ventana && !ventana.closed) {
+        ventana.location.href = url;
+      } else {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `estado-de-cuenta-${customer?.customer_id ?? id}.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        toast.info('El navegador no abrió otra pestaña: el estado de cuenta se descargó.');
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch {
+      ventana?.close();
+      toast.error('No se pudo abrir el estado de cuenta.');
+    }
+  };
 
   const kpis = useMemo<KpiItem[]>(() => {
     const exposicion = abiertos.reduce((s, l) => s + Number(l.outstanding_balance || 0), 0);
@@ -147,6 +186,17 @@ export default function CustomerDetailPage() {
     const score = customer?.credit_score;
     const conPagos = loans.filter((l) => Number(l.total_paid) > 0).length;
 
+    if (loansSrc.status !== 'ok') {
+      const hint =
+        loansSrc.status === 'loading' ? 'Cargando…' : loansSrc.status === 'error' ? 'No se pudieron cargar los préstamos' : 'Sin permiso para ver préstamos';
+      return [
+        { label: 'Exposición actual', value: '—', hint },
+        { label: 'Pagado acumulado', value: '—', hint },
+        { label: 'Próxima cuota', value: '—', hint },
+        { label: 'Puntualidad', value: '—', hint: 'todavía no se mide en CrediFlux' },
+        scoreKpi(customer?.credit_score),
+      ];
+    }
     return [
       {
         label: 'Exposición actual',
@@ -158,7 +208,7 @@ export default function CustomerDetailPage() {
         label: 'Pagado acumulado',
         currency: 'RD$',
         value: amount(pagado),
-        hint: verPagos && paymentsTotal ? `en ${paymentsTotal} pagos · ${conPagos} ${conPagos === 1 ? 'préstamo' : 'préstamos'}` : undefined,
+        hint: paymentsSrc.status === 'ok' && paymentsTotal ? `en ${paymentsTotal} pagos · ${conPagos} ${conPagos === 1 ? 'préstamo' : 'préstamos'}` : undefined,
       },
       proxima
         ? {
@@ -170,23 +220,9 @@ export default function CustomerDetailPage() {
           }
         : { label: 'Próxima cuota', value: '—', hint: 'sin cuotas pendientes' },
       { label: 'Puntualidad', value: '—', hint: 'todavía no se mide en CrediFlux' },
-      score
-        ? {
-            label: 'Score crediticio',
-            value: (
-              <>
-                {score} <span className="cf-kpi__of">/ 850</span>
-              </>
-            ),
-            hint: (
-              <span className="cf-score" style={{ '--cf-score': `${Math.max(0, Math.min(100, ((score - 300) / 550) * 100))}%` } as CSSProperties}>
-                <span />
-              </span>
-            ),
-          }
-        : { label: 'Score crediticio', value: '—', hint: 'sin score registrado' },
+      scoreKpi(score),
     ];
-  }, [abiertos, loans, customer?.credit_score, verPagos, paymentsTotal]);
+  }, [abiertos, loans, loansSrc.status, customer?.credit_score, verPagos, paymentsTotal]);
 
   if (error && !customer) {
     return (
@@ -215,9 +251,8 @@ export default function CustomerDetailPage() {
   }
 
   const nombre = customer.full_name || `${customer.first_name} ${customer.last_name}`.trim();
-  const enMora = abiertos.some((l) => l.is_overdue || l.status === 'defaulted');
   const estado =
-    enMora && customer.status === 'active'
+    customer.in_arrears && customer.status === 'active'
       ? { label: 'En mora', badge: 'cf-badge--mora' }
       : CUSTOMER_STATUS[customer.status] ?? { label: customer.status, badge: 'cf-badge--inactivo' };
   const oficial = abiertos.find((l) => l.loan_officer_name)?.loan_officer_name;
@@ -229,10 +264,10 @@ export default function CustomerDetailPage() {
   const docs = customer.documents ?? [];
 
   const tabs = [
-    { id: 'loans', label: 'Préstamos', count: loans.length },
-    { id: 'payments', label: 'Pagos', count: verPagos ? paymentsTotal : undefined },
+    { id: 'loans', label: 'Préstamos', count: loansSrc.status === 'ok' ? loans.length : undefined },
+    { id: 'payments', label: 'Pagos', count: paymentsSrc.status === 'ok' ? paymentsTotal : undefined },
     { id: 'docs', label: 'Documentos', count: docs.length },
-    { id: 'contracts', label: 'Contratos', count: verContratos ? contracts.length : undefined },
+    { id: 'contracts', label: 'Contratos', count: contractsSrc.status === 'ok' ? contractsSrc.data.length : undefined },
     { id: 'activity', label: 'Actividad' },
     { id: 'notes', label: 'Notas' },
   ];
@@ -295,9 +330,7 @@ export default function CustomerDetailPage() {
               <button
                 type="button"
                 className="cf-btn cf-btn--secondary"
-                onClick={() =>
-                  customersAPI.openStatement(id).catch(() => toast.error('No se pudo abrir el estado de cuenta.'))
-                }
+                onClick={() => void abrirEstadoDeCuenta()}
               >
                 <FileText aria-hidden="true" />
                 Estado de cuenta
@@ -328,15 +361,44 @@ export default function CustomerDetailPage() {
               <StatusTabs label="Secciones del cliente" tabs={tabs} value={tab} onChange={(t) => setTab(t as Tab)} />
             </div>
             <div role="tabpanel" aria-label={tabs.find((t) => t.id === tab)?.label} className="pt-6">
-              {tab === 'loans' ? (
-                <LoansPanel customerId={id} loans={loans} schedules={schedules} canCreateLoan={can('loans.create')} canPay={can('payments.create')} />
-              ) : null}
-              {tab === 'payments' ? <PaymentsPanel payments={payments} total={paymentsTotal} allowed={verPagos} /> : null}
+              {tab === 'loans'
+                ? loansSrc.status !== 'ok' ? (
+                    <SourceGate status={loansSrc.status} what="los préstamos" onRetry={loansSrc.retry} denied="Su usuario no tiene permiso para ver préstamos." />
+                  ) : (
+                    <LoansPanel
+                      customerId={id}
+                      loans={loans}
+                      schedules={schedulesSrc.data}
+                      schedulesStatus={schedulesSrc.status}
+                      onRetrySchedules={schedulesSrc.retry}
+                      canCreateLoan={can('loans.create')}
+                      canPay={can('payments.create')}
+                    />
+                  )
+                : null}
+              {tab === 'payments'
+                ? paymentsSrc.status !== 'ok' ? (
+                    <SourceGate status={paymentsSrc.status} what="los pagos" onRetry={paymentsSrc.retry} denied="Su usuario no tiene permiso para ver pagos." />
+                  ) : <PaymentsPanel payments={payments} total={paymentsTotal} />
+                : null}
               {tab === 'docs' ? (
                 <DocumentsPanel customerId={id} documents={docs} canUpload={can('customers.edit')} onUploaded={() => void cargarCliente()} />
               ) : null}
-              {tab === 'contracts' ? <ContractsPanel contracts={contracts} allowed={verContratos} /> : null}
-              {tab === 'activity' ? <ActivityPanel logs={logs} allowed={verBitacora} labels={CUSTOMER_LABELS} /> : null}
+              {tab === 'contracts'
+                ? contratosStatus !== 'ok' ? (
+                    <SourceGate
+                      status={contratosStatus}
+                      what="los contratos"
+                      onRetry={loansSrc.status === 'error' ? loansSrc.retry : contractsSrc.retry}
+                      denied="Su usuario no tiene permiso para ver contratos."
+                    />
+                  ) : <ContractsPanel contracts={contractsSrc.data} />
+                : null}
+              {tab === 'activity'
+                ? logsSrc.status !== 'ok' ? (
+                    <SourceGate status={logsSrc.status} what="la actividad" onRetry={logsSrc.retry} denied="La bitácora la ven quienes tienen acceso a auditoría." />
+                  ) : <ActivityPanel logs={logsSrc.data} labels={CUSTOMER_LABELS} />
+                : null}
               {tab === 'notes' ? (
                 <NotesPanel
                   customerId={id}
@@ -431,9 +493,10 @@ export default function CustomerDetailPage() {
             ) : null}
 
             <Rail title="Referencias">
-              {references.length ? (
+              <SourceGate compact status={referencesSrc.status} what="las referencias" onRetry={referencesSrc.retry} denied="" />
+              {referencesSrc.status !== 'ok' ? null : referencesSrc.data.length ? (
                 <dl className="cf-dl">
-                  {references.map((r) => (
+                  {referencesSrc.data.map((r) => (
                     <Fila key={r.id} label={r.full_name}>
                       <span className="text-sage-600">{labelOf(RELATIONSHIP_OPTIONS, r.relationship) || r.relationship_display} · </span>
                       <span className="font-mono">{telRD(r.phone)}</span>

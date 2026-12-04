@@ -9,8 +9,10 @@ export const customersAPI = {
     search?: string;
     status?: string;
     employment_status?: string;
-    /** Sólo clientes con una cuota vencida en un préstamo activo. */
+    /** Sólo clientes con un préstamo en mora. */
     in_arrears?: boolean;
+    /** Orden del servidor, p. ej. `-_total_balance` (ver CustomerViewSet.ordering_fields). */
+    ordering?: string;
   }): Promise<PaginatedResponse<CustomerListItem>> {
     const queryParams = new URLSearchParams();
     if (params) {
@@ -34,14 +36,9 @@ export const customersAPI = {
     return apiClient.patch<Customer>(`/api/loans/customers/${id}/`, data);
   },
 
-  /** Abre el estado de cuenta (PDF) en otra pestaña. */
-  async openStatement(id: string): Promise<void> {
-    const blob = await apiClient.get<Blob>(`/api/loans/customers/${id}/statement-preview/`, {
-      responseType: 'blob',
-    });
-    const url = URL.createObjectURL(blob);
-    window.open(url, '_blank', 'noopener');
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  /** Estado de cuenta en PDF (con el token de la sesión). */
+  async getStatementPdf(id: string): Promise<Blob> {
+    return apiClient.get<Blob>(`/api/loans/customers/${id}/statement-preview/`, { responseType: 'blob' });
   },
 
   // Get customer by ID

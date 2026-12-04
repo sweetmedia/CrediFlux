@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { ColumnDef } from '@tanstack/react-table';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DataTable } from './data-table';
 
 type Fila = { cliente: string; monto: string; vence: string };
@@ -58,5 +58,19 @@ describe('DataTable', () => {
     expect(cabecera('Monto')).toHaveClass('cf-num');
     expect(cabecera('Monto')).toHaveAttribute('aria-sort', 'descending');
     expect(screen.getByRole('button', { name: 'Monto' })).toHaveClass('cf-sort');
+  });
+
+  it('con onSortChange ordena en el servidor: avisa el orden y no mueve las filas', () => {
+    const onSortChange = vi.fn();
+    const { rerender } = render(<DataTable columns={columnas} data={datos} sort={undefined} onSortChange={onSortChange} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Monto' }));
+    expect(onSortChange).toHaveBeenLastCalledWith({ id: 'monto', desc: false });
+    expect(clientes()).toEqual(['Carmen', 'Ana', 'Luis', 'Pedro']);
+
+    rerender(<DataTable columns={columnas} data={datos} sort={{ id: 'monto', desc: false }} onSortChange={onSortChange} />);
+    expect(cabecera('Monto')).toHaveAttribute('aria-sort', 'ascending');
+    fireEvent.click(screen.getByRole('button', { name: 'Monto' }));
+    expect(onSortChange).toHaveBeenLastCalledWith({ id: 'monto', desc: true });
+    expect(clientes()).toEqual(['Carmen', 'Ana', 'Luis', 'Pedro']);
   });
 });
