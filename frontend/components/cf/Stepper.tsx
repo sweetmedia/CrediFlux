@@ -24,14 +24,14 @@ export function Stepper({ steps, current, onStep, label = 'Pasos' }: StepperProp
             </>
           );
           return (
-            <Fragment key={name}>
-              <li style={{ display: 'contents' }} aria-current={active ? 'step' : undefined}>
+            <Fragment key={`${i}-${name}`}>
+              <li style={{ display: 'contents' }}>
                 {done ? (
                   <button type="button" className={cls} onClick={() => onStep?.(i)}>
                     {inner}
                   </button>
                 ) : (
-                  <span className={cls} style={{ cursor: 'default' }}>{inner}</span>
+                  <span className={cls} style={{ cursor: 'default' }} aria-current={active ? 'step' : undefined}>{inner}</span>
                 )}
               </li>
               {i < steps.length - 1 ? <span aria-hidden="true" className={`cf-step__line${done ? ' completed' : ''}`} /> : null}

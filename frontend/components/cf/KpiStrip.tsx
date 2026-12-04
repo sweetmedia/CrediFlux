@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 
 export interface KpiItem {
   label: string;
@@ -12,7 +12,7 @@ export interface KpiItem {
 
 export function KpiStrip({ items }: { items: KpiItem[] }) {
   return (
-    <div className="cf-kpi-strip" style={{ gridTemplateColumns: `repeat(${items.length || 1},minmax(0,1fr))` }}>
+    <div className="cf-kpi-strip" style={{ '--cf-kpi-cols': items.length || 1 } as CSSProperties}>
       {items.map((item) => (
         <div className="cf-kpi" key={item.label}>
           <div className="cf-kpi__label">{item.label}</div>

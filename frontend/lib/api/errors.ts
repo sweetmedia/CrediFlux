@@ -38,11 +38,12 @@ export function apiFieldErrors(err: unknown, labels: Record<string, string>): Ap
 
   const body = data as Record<string, unknown>;
   const code = typeof body.code === 'string' ? body.code : undefined;
+  const codeIsString = code !== undefined;
   const fields: Record<string, string> = {};
   const parts: string[] = [];
 
   for (const [key, value] of Object.entries(body)) {
-    if (key === 'code') continue;
+    if (key === 'code' && codeIsString) continue;
     const text = toText(value);
     if (!text) continue;
     if (key === 'detail' || key === 'non_field_errors') {

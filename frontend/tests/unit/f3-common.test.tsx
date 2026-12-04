@@ -32,6 +32,12 @@ describe('apiFieldErrors', () => {
     expect(apiFieldErrors(axiosErr({ non_field_errors: ['Choque.'] }), {}).summary).toBe('Choque.');
   });
 
+  it('un code con array es error de campo, no código', () => {
+    const r = apiFieldErrors(axiosErr({ code: ['Ya existe'] }), { code: 'Código' });
+    expect(r.code).toBeUndefined();
+    expect(r.fields.code).toBe('Ya existe');
+  });
+
   it('devuelve el code personalizado', () => {
     const r = apiFieldErrors(
       axiosErr({ contract_template: ['Falta plantilla.'], code: 'sin_plantilla' }),
@@ -69,7 +75,7 @@ describe('Stepper', () => {
   it('marca el actual, permite volver y no saltar adelante', async () => {
     const onStep = vi.fn();
     render(<Stepper steps={['Cliente', 'Préstamo', 'Términos']} current={1} onStep={onStep} />);
-    expect(screen.getByText('Préstamo').closest('li')).toHaveAttribute('aria-current', 'step');
+    expect(screen.getByText('Préstamo').closest('[aria-current]')).toHaveAttribute('aria-current', 'step');
     await userEvent.click(screen.getByRole('button', { name: /Cliente/ }));
     expect(onStep).toHaveBeenCalledWith(0);
     expect(screen.queryByRole('button', { name: /Términos/ })).toBeNull();
@@ -80,6 +86,13 @@ describe('Stepper', () => {
 });
 
 describe('KpiStrip', () => {
+  it('fija columnas con variable CSS, no con gridTemplateColumns inline', () => {
+    const { container } = render(<KpiStrip items={[{ label: 'A', value: 1 }, { label: 'B', value: 2 }, { label: 'C', value: 3 }]} />);
+    const strip = container.querySelector('.cf-kpi-strip') as HTMLElement;
+    expect(strip.style.getPropertyValue('--cf-kpi-cols')).toBe('3');
+    expect(strip.style.gridTemplateColumns).toBe('');
+  });
+
   it('muestra etiqueta, valor mono y tono vencido', () => {
     render(<KpiStrip items={[{ label: 'Mora', value: '18', hint: 'préstamos', tone: 'overdue' }]} />);
     expect(screen.getByText('Mora')).toBeInTheDocument();
