@@ -37,7 +37,7 @@ from .serializers import (
     CollateralSerializer, CollectionReminderSerializer, CollectionReminderCreateSerializer,
     CollectionContactSerializer, CollectionContactCreateSerializer,
     LoanCalculatorInputSerializer, LoanCalculatorResultSerializer,
-    GuarantorSerializer, GuarantorListSerializer,
+    GuarantorSerializer, GuarantorListSerializer, SinPlantillaActiva,
 )
 from .permissions import CanManageCollections, CanManageLoans, CanRegisterPayments
 from .policy import (
@@ -600,6 +600,10 @@ class LoanViewSet(viewsets.ModelViewSet):
 
             # Sin contrato no hay préstamo: si esto falla, la transacción deshace el préstamo.
             template = serializer.contract_template or get_default_contract_template(loan.loan_type)
+            if template is None:
+                # Desactivada entre la validación y la creación: mismo 400 y la transacción
+                # deshace el préstamo.
+                raise SinPlantillaActiva.para_tipo(loan.loan_type)
             loan._contract = create_contract_for_loan(
                 loan, template, serializer.special_terms, self.request.user,
                 getattr(self.request, 'tenant', None),

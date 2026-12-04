@@ -14,9 +14,9 @@ SE HA CONVENIDO Y PACTADO LO SIGUIENTE:
 
 PRIMERO (Objeto): LA ACREEDORA entrega en calidad de préstamo a EL DEUDOR, quien lo recibe a su entera satisfacción, la suma de {{loan_amount_words}} ({{loan_amount}}), moneda de curso legal.
 
-SEGUNDO (Intereses): El capital prestado devengará intereses a la tasa de {{interest_rate}} mensual sobre el capital, conforme a las condiciones aceptadas por EL DEUDOR.
+SEGUNDO (Intereses): El capital prestado devengará intereses a la tasa de {{interest_rate}} mensual, calculados según el método de amortización {{amortization_method}} convenido entre las partes y conforme a la tabla de amortización que se anexa al presente contrato y forma parte integral del mismo.
 
-TERCERO (Forma de pago): EL DEUDOR se obliga a pagar la suma adeudada, que asciende a {{total_con_interes_letras}} ({{total_con_interes}}) entre capital e intereses, mediante {{cantidad_cuotas_letras}} ({{cantidad_cuotas}}) cuotas {{frecuencia_pago_plural}}, iguales y consecutivas, de {{monto_cuota_letras}} ({{monto_cuota}}) cada una. La primera cuota vence el {{first_payment_date}} y la última el {{final_payment_date}}.
+TERCERO (Forma de pago): EL DEUDOR se obliga a pagar la suma adeudada, que asciende a {{total_con_interes_letras}} ({{total_con_interes}}) entre capital e intereses, mediante {{cantidad_cuotas_letras}} ({{cantidad_cuotas}}) cuotas {{frecuencia_pago_plural}} consecutivas, por los montos y en las fechas que indica la tabla de amortización anexa, siendo la primera cuota de {{monto_cuota_letras}} ({{monto_cuota}}). La primera cuota vence el {{first_payment_date}} y la última el {{final_payment_date}}.
 
 CUARTO (Lugar de pago): Los pagos se realizarán en el domicilio de LA ACREEDORA, {{company_address}}, o por los medios que ésta habilite, y se harán constar mediante recibo.
 

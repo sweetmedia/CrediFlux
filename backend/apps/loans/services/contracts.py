@@ -32,6 +32,8 @@ def seed_system_templates(overwrite=False, log=None):
     """Crea (o con `overwrite`, repone) las plantillas de sistema en el schema activo.
 
     Idempotente por nombre: sin `overwrite` no toca las que ya existen (pudieron editarse).
+    El modelo genérico sólo nace por defecto si el schema no tiene ya una plantilla activa por
+    defecto: `ContractTemplate.save()` le quitaría la marca a la que eligió la financiera.
     `log(name, created)` se llama por cada plantilla escrita u omitida. Devuelve cuántas creó.
     """
     from apps.loans.models_contracts import ContractTemplate
@@ -44,8 +46,10 @@ def seed_system_templates(overwrite=False, log=None):
                 log(spec['name'], None)
             continue
         if template is None:
+            is_default = spec['is_default'] and not ContractTemplate.objects.filter(
+                is_default=True, is_active=True).exists()
             template = ContractTemplate(name=spec['name'], is_active=True, loan_types=[],
-                                        is_default=spec['is_default'])
+                                        is_default=is_default)
             created += 1
         template.description = spec['description']
         template.content = (TEMPLATES_DIR / spec['file']).read_text(encoding='utf-8')

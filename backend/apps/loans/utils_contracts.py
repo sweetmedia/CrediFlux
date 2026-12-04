@@ -5,6 +5,8 @@ from decimal import Decimal
 from django.utils import timezone
 import re
 
+from .amortization import normalize_method, number_of_payments, schedule_due_dates
+
 
 def get_spanish_month_name(month_number):
     """
@@ -102,6 +104,15 @@ PAYMENT_FREQUENCY_ES = {
     'quarterly': ('Trimestral', 'trimestrales'),
 }
 
+# Método de amortización en palabras, para el texto del contrato (los heredados, por su equivalente).
+AMORTIZATION_METHOD_ES = {
+    'flat': 'interés plano',
+    'saldo_insoluto': 'saldo insoluto',
+    'french': 'francés (cuota fija)',
+    'german': 'alemán (capital fijo)',
+    'variable_rd': 'tasa directa por período',
+}
+
 LATE_FEE_FREQUENCY_ES = {
     'daily': 'por cada día de retraso',
     'monthly': 'por cada mes de retraso',
@@ -144,6 +155,7 @@ def replace_contract_variables(template_content, loan, tenant=None):
     - {{interest_rate}}: Monthly interest rate (the app stores rates as % per month)
     - {{loan_term}}: Loan term in months
     - {{payment_frequency}}: Payment frequency
+    - {{amortization_method}}: Método de amortización en palabras (ej. «francés (cuota fija)»)
     - {{monthly_payment}}: Monthly payment amount
     - {{total_amount}}: Total amount to be repaid
     - {{disbursement_date}}: Date loan was disbursed
@@ -187,9 +199,14 @@ def replace_contract_variables(template_content, loan, tenant=None):
         total_with_interest = sum((s.total_amount.amount for s in schedules), Decimal('0'))
         final_payment_date = schedules[-1].due_date
     else:
-        installments = 0
+        # El contrato nace con el préstamo, antes del desembolso: aún no hay cronograma, así
+        # que las cuotas y la última fecha salen de las mismas reglas que lo generarán.
+        installments = number_of_payments(loan.term_months, loan.payment_frequency) if loan.term_months else 0
         total_with_interest = loan.total_amount.amount
         final_payment_date = loan.maturity_date
+        if loan.first_payment_date and installments:
+            final_payment_date = schedule_due_dates(
+                loan.first_payment_date, loan.payment_frequency, installments)[-1]
     frequency_singular, frequency_plural = PAYMENT_FREQUENCY_ES.get(
         loan.payment_frequency, (loan.get_payment_frequency_display(), loan.get_payment_frequency_display())
     )
@@ -223,6 +240,10 @@ def replace_contract_variables(template_content, loan, tenant=None):
         '{{payment_frequency}}': frequency_singular,
         '{{frecuencia_pago}}': frequency_singular,
         '{{frecuencia_pago_plural}}': frequency_plural,
+        '{{amortization_method}}': AMORTIZATION_METHOD_ES.get(
+            normalize_method(loan.interest_type), loan.get_interest_type_display()),
+        '{{metodo_amortizacion}}': AMORTIZATION_METHOD_ES.get(
+            normalize_method(loan.interest_type), loan.get_interest_type_display()),
         '{{monthly_payment}}': _money_str(loan.payment_amount, currency_symbol) if loan.payment_amount else 'N/A',
         '{{total_amount}}': _money_str(loan.outstanding_balance, currency_symbol) if loan.outstanding_balance else 'N/A',
         '{{monto_cuota}}': _money_str(loan.payment_amount, currency_symbol) if loan.payment_amount else 'N/A',

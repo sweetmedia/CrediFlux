@@ -26,9 +26,10 @@ class ContractTemplate(models.Model):
     - {{loan_number}}: Loan number (e.g., LN-2025-ABC123)
     - {{loan_amount}}: Principal loan amount
     - {{loan_amount_words}}: Loan amount in words
-    - {{interest_rate}}: Annual interest rate
+    - {{interest_rate}}: Monthly interest rate (% mensual)
     - {{loan_term}}: Loan term in months
     - {{payment_frequency}}: Payment frequency (weekly, biweekly, monthly)
+    - {{amortization_method}}: Método de amortización en palabras (francés, alemán, saldo insoluto…)
     - {{monthly_payment}}: Monthly payment amount
     - {{total_amount}}: Total amount to be repaid
     - {{disbursement_date}}: Date loan was disbursed

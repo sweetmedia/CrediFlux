@@ -888,6 +888,17 @@ class SinPlantillaActiva(APIException):
     status_code = 400
     default_code = 'sin_plantilla'
 
+    @classmethod
+    def para_tipo(cls, loan_type):
+        tipo = LOAN_TYPE_LABELS_ES.get(loan_type, loan_type)
+        return cls({
+            'contract_template': [
+                f'No hay una plantilla de contrato activa para préstamos de tipo «{tipo}». '
+                'Actívala o crea una en Contratos › Plantillas.'
+            ],
+            'code': 'sin_plantilla',
+        })
+
 
 LOAN_TYPE_LABELS_ES = {
     'personal': 'Personal',
@@ -981,14 +992,7 @@ class LoanCreateSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
 
         template = get_default_contract_template(attrs['loan_type'])
         if not template:
-            tipo = LOAN_TYPE_LABELS_ES.get(attrs['loan_type'], attrs['loan_type'])
-            raise SinPlantillaActiva({
-                'contract_template': [
-                    f'No hay una plantilla de contrato activa para préstamos de tipo «{tipo}». '
-                    'Actívala o crea una en Contratos › Plantillas.'
-                ],
-                'code': 'sin_plantilla',
-            })
+            raise SinPlantillaActiva.para_tipo(attrs['loan_type'])
 
         return attrs
 
