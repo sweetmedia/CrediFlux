@@ -1831,6 +1831,7 @@ class ContractViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         """Generate contract from template"""
+        # Alta suelta de un contrato (borrador); la del préstamo nuevo usa create_contract_for_loan (por firmar).
         with transaction.atomic():
             # validate_loan comprobó la regla sin bloqueo (para el 400 del formulario); la decisión
             # vale sobre el préstamo bloqueado: dos altas simultáneas, o un contrato pasado a

@@ -827,7 +827,13 @@ class LoanCreateSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
     )
     loan_officer = TenantUserField(required=False, allow_null=True)
     contract_template = serializers.PrimaryKeyRelatedField(
-        queryset=ContractTemplate.objects.all(), required=False, allow_null=True,
+        queryset=ContractTemplate.objects.all(), required=False, allow_null=True, write_only=True,
+        error_messages={
+            'invalid': 'Identificador de plantilla de contrato no válido.',
+            'does_not_exist': 'La plantilla de contrato elegida no existe.',
+            'incorrect_type': 'Identificador de plantilla de contrato no válido.',
+            'null': 'La plantilla de contrato no puede ser nula.',
+        },
     )
     special_terms = serializers.CharField(required=False, allow_blank=True, write_only=True)
 

@@ -26,7 +26,7 @@ def _payload(customer, **extra):
 
 
 @pytest.mark.django_db
-def test_crear_prestamo_crea_contrato_borrador(auth_client, customer_factory):
+def test_crear_prestamo_crea_contrato_por_firmar(auth_client, customer_factory):
     seed_system_templates()
     resp = auth_client.post("/api/loans/", _payload(customer_factory(), special_terms="Sin mora el primer mes"), format="json")
     assert resp.status_code == 201, resp.content
@@ -40,6 +40,7 @@ def test_crear_prestamo_crea_contrato_borrador(auth_client, customer_factory):
         "status": contract.status,
     }
     assert contract.status == "pending_signature"
+    assert "contract_template" not in body
     assert contract.special_terms == "Sin mora el primer mes"
     assert contract.content
 
@@ -89,6 +90,6 @@ def test_falla_del_contrato_no_deja_prestamo(auth_client, customer_factory):
     with mock.patch("apps.loans.views.create_contract_for_loan", side_effect=RuntimeError("boom")):
         auth_client.raise_request_exception = False
         resp = auth_client.post("/api/loans/", _payload(customer_factory()), format="json")
-    assert resp.status_code != 201
+    assert resp.status_code == 500
     assert Loan.objects.count() == before
     assert Contract.objects.count() == 0
