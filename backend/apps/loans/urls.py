@@ -26,9 +26,10 @@ router.register(r'contracts', ContractViewSet, basename='contract')
 router.register(r'guarantors', GuarantorViewSet, basename='guarantor')
 
 # Multi-contact
-from .views import CustomerPhoneViewSet, CustomerEmailViewSet
+from .views import CustomerPhoneViewSet, CustomerEmailViewSet, CustomerReferenceViewSet
 router.register(r'customer-phones', CustomerPhoneViewSet, basename='customer-phone')
 router.register(r'customer-emails', CustomerEmailViewSet, basename='customer-email')
+router.register(r'customer-references', CustomerReferenceViewSet, basename='customer-reference')
 
 # Geolocation
 from .views_geolocation import CollectorVisitViewSet, CollectorLocationViewSet

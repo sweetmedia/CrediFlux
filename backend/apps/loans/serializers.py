@@ -132,6 +132,7 @@ class CustomerSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
             'id', 'customer_id', 'first_name', 'middle_name', 'last_name', 'full_name',
             'date_of_birth', 'gender', 'email', 'phone', 'alternate_phone',
             'nickname', 'supervisor_name', 'supervisor_phone',
+            'marital_status', 'sector', 'municipality',
             'address_line1', 'address_line2', 'city', 'state', 'country', 'postal_code',
             'id_type', 'id_number', 'id_expiry_date', 'id_document',
             'employment_status', 'employer_name', 'occupation', 'employment_start_date', 'monthly_income',
@@ -1293,5 +1294,22 @@ class CustomerEmailSerializer(SignedFilesModelSerializer):
         fields = [
             'id', 'customer', 'email', 'email_type', 'email_type_display',
             'label', 'is_primary', 'notes', 'created_at',
+        ]
+        read_only_fields = ['id', 'created_at']
+
+
+# === Referencias del cliente ===
+
+from .models_references import CustomerReference
+
+
+class CustomerReferenceSerializer(SignedFilesModelSerializer):
+    relationship_display = serializers.CharField(source='get_relationship_display', read_only=True)
+
+    class Meta:
+        model = CustomerReference
+        fields = [
+            'id', 'customer', 'full_name', 'phone', 'relationship',
+            'relationship_display', 'notes', 'created_at',
         ]
         read_only_fields = ['id', 'created_at']

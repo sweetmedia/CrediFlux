@@ -174,6 +174,9 @@ AUTH_PASSWORD_VALIDATORS = [
     },
 ]
 
+# Teléfonos RD sin +1 (809-555-1234 se interpreta como +1 809...)
+PHONENUMBER_DEFAULT_REGION = 'DO'
+
 # Internationalization
 LANGUAGE_CODE = 'es-es'
 TIME_ZONE = 'America/New_York'  # zona por defecto; cada tenant elige la suya (Tenant.timezone)

@@ -38,6 +38,18 @@ class Customer(UUIDModel, AuditModel):
     supervisor_name = models.CharField('supervisor inmediato', max_length=120, blank=True)
     supervisor_phone = PhoneNumberField('teléfono del supervisor', blank=True)
 
+    # Datos personales del formulario de alta
+    MARITAL_STATUS_CHOICES = [
+        ('S', 'Soltero/a'),
+        ('C', 'Casado/a'),
+        ('U', 'Unión libre'),
+        ('D', 'Divorciado/a'),
+        ('V', 'Viudo/a'),
+    ]
+    marital_status = models.CharField('estado civil', max_length=1, choices=MARITAL_STATUS_CHOICES, blank=True)
+    sector = models.CharField('sector', max_length=100, blank=True)
+    municipality = models.CharField('municipio', max_length=100, blank=True)
+
     # Address
     address_line1 = models.CharField(max_length=255)
     address_line2 = models.CharField(max_length=255, blank=True, null=True)
@@ -813,3 +825,4 @@ from .models_contracts import ContractTemplate, Contract
 from .models_guarantors import Guarantor
 from .models_geolocation import CollectorVisit, CollectorLocation
 from .models_contacts import CustomerPhone, CustomerEmail
+from .models_references import CustomerReference

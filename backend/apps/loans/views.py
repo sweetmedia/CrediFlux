@@ -2738,3 +2738,25 @@ class CustomerEmailViewSet(viewsets.ModelViewSet):
         'destroy': 'collections.contacts',
     }
     filterset_fields = ['customer', 'email_type', 'is_primary']
+
+
+# === Referencias del cliente ===
+
+from .models_references import CustomerReference
+from .serializers import CustomerReferenceSerializer
+
+
+class CustomerReferenceViewSet(viewsets.ModelViewSet):
+    """CRUD de referencias personales/laborales/comerciales del cliente."""
+    queryset = CustomerReference.objects.all()
+    serializer_class = CustomerReferenceSerializer
+    permission_classes = [IsAuthenticated, CanManageCollections]
+    permission_codes = {
+        'list': 'collections.view',
+        'retrieve': 'collections.view',
+        'create': 'collections.contacts',
+        'update': 'collections.contacts',
+        'partial_update': 'collections.contacts',
+        'destroy': 'collections.contacts',
+    }
+    filterset_fields = ['customer', 'relationship']

@@ -63,6 +63,8 @@ export type IdType = (typeof ID_TYPES)[number];
 export const EMPLOYMENT_STATUSES = ['employed', 'self_employed', 'unemployed', 'retired'] as const;
 export type EmploymentStatus = (typeof EMPLOYMENT_STATUSES)[number];
 
+export type MaritalStatus = 'S' | 'C' | 'U' | 'D' | 'V';
+
 export interface Customer {
   id: string;
   customer_id: string;
@@ -75,6 +77,9 @@ export interface Customer {
   email: string;
   phone: string;
   alternate_phone?: string;
+  marital_status?: MaritalStatus | '';
+  sector?: string;
+  municipality?: string;
   address_line1: string;
   address_line2?: string;
   city: string;

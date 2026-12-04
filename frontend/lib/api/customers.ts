@@ -51,3 +51,33 @@ export const customersAPI = {
     return apiClient.get<CustomerStatistics>(`/api/loans/customers/${id}/statistics/`);
   },
 };
+
+export type CustomerReferenceRelationship = 'familiar' | 'personal' | 'laboral' | 'comercial';
+
+export interface CustomerReference {
+  id: string;
+  customer: string;
+  full_name: string;
+  phone: string;
+  relationship: CustomerReferenceRelationship;
+  relationship_display?: string;
+  notes?: string;
+  created_at?: string;
+}
+
+export const referencesAPI = {
+  async list(customerId: string): Promise<CustomerReference[]> {
+    const res = await apiClient.get<any>(`/api/loans/customer-references/?customer=${customerId}`);
+    return res.results || res;
+  },
+
+  async create(
+    data: Omit<CustomerReference, 'id' | 'relationship_display' | 'created_at'>
+  ): Promise<CustomerReference> {
+    return apiClient.post<CustomerReference>('/api/loans/customer-references/', data);
+  },
+
+  async remove(id: string): Promise<void> {
+    return apiClient.delete(`/api/loans/customer-references/${id}/`);
+  },
+};
