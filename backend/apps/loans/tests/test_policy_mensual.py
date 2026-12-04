@@ -96,6 +96,23 @@ def test_migracion_convierte_campo_por_campo():
         None, Decimal('4.00'), None, Decimal('3'))
 
 
+def test_migracion_default_anual_con_tope_se_vuelve_mensual():
+    """(mín 8, máx 30, default 15) anuales: el default 15 quedaría sobre el tope de 2.50."""
+    convert = import_module('apps.tenants.migrations.0022_politica_mensual_sin_tope').convertir_valores
+    assert convert(Decimal('8'), Decimal('30'), None, Decimal('15')) == (
+        Decimal('0.67'), Decimal('2.50'), None, Decimal('1.25'))
+
+
+def test_migracion_default_queda_dentro_de_los_topes():
+    convert = import_module('apps.tenants.migrations.0022_politica_mensual_sin_tope').convertir_valores
+    # Tras dividir sigue sobre el tope: se usa el tope.
+    assert convert(None, Decimal('12'), None, Decimal('36'))[3] == Decimal('1.00')
+    # Bajo el mínimo mensual: se usa el mínimo.
+    assert convert(Decimal('24'), None, None, Decimal('1'))[3] == Decimal('2.00')
+    # Dentro del rango: no se toca.
+    assert convert(Decimal('12'), Decimal('60'), None, Decimal('3'))[3] == Decimal('3')
+
+
 def test_serializer_de_actualizacion_acepta_null(tenant_defaults):
     from apps.tenants.serializers import TenantUpdateSerializer
     ser = TenantUpdateSerializer(tenant_defaults, data={
