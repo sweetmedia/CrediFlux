@@ -404,16 +404,16 @@ def test_collateral_admin_follows_the_loan_lifecycle(admin_client, active_loan, 
 def test_admin_applies_the_origination_policy(admin_client, superuser, tenant_schema, loan_factory):
     """La violación de política en la edición vuelve al formulario con el error (no 403)."""
     original = tenant_schema.max_interest_rate
-    tenant_schema.max_interest_rate = Decimal("36.00")
+    tenant_schema.max_interest_rate = Decimal("4.00")
     tenant_schema.save()
     try:
         loan = _pending(loan_factory, loan_officer=superuser)
         page = admin_client.get(_change_url(loan))
         body = _form_data(page)
-        body["interest_rate"] = "9.00"  # 108 % anual > 36 %
+        body["interest_rate"] = "9.00"  # 9 % mensual > 4 %
         response = admin_client.post(_change_url(loan), body)
         assert response.status_code == 200
-        assert "excede el máximo anual" in str(response.context["adminform"].form.errors["interest_rate"])
+        assert "excede el máximo de 4.00% mensual" in str(response.context["adminform"].form.errors["interest_rate"])
         loan.refresh_from_db()
         assert loan.interest_rate == Decimal("1.50")
     finally:
@@ -428,7 +428,7 @@ def test_add_form_reports_rate_above_policy_as_field_error(admin_client, superus
     from apps.loans.models import Loan
 
     original = tenant_schema.max_interest_rate
-    tenant_schema.max_interest_rate = Decimal("36.00")
+    tenant_schema.max_interest_rate = Decimal("4.00")
     tenant_schema.save()
     try:
         customer = customer_factory()
@@ -444,8 +444,8 @@ def test_add_form_reports_rate_above_policy_as_field_error(admin_client, superus
 
         assert response.status_code == 200
         errors = response.context["adminform"].form.errors
-        assert "excede el máximo anual de 36.00%" in str(errors["interest_rate"])
-        assert "excede el máximo anual" in response.content.decode()
+        assert "excede el máximo de 4.00% mensual" in str(errors["interest_rate"])
+        assert "excede el máximo de 4.00% mensual" in response.content.decode()
         assert not Loan.objects.filter(customer=customer).exists()
     finally:
         tenant_schema.max_interest_rate = original
@@ -528,11 +528,11 @@ def test_save_model_backstop_still_refuses_policy_violations(superuser, tenant_s
     from apps.loans.models import Loan
 
     original = tenant_schema.max_interest_rate
-    tenant_schema.max_interest_rate = Decimal("36.00")
+    tenant_schema.max_interest_rate = Decimal("4.00")
     tenant_schema.save()
     try:
         loan = _pending(loan_factory)
-        loan.interest_rate = Decimal("9.00")  # 108 % anual > 36 %
+        loan.interest_rate = Decimal("9.00")  # 9 % mensual > 4 %
         with pytest.raises(PermissionDenied):
             _loan_admin().save_model(_request(superuser), loan, _CraftedForm(["interest_rate"]), change=True)
         assert Loan.objects.get(pk=loan.pk).interest_rate == Decimal("1.50")

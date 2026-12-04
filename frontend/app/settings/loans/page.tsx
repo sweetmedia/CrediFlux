@@ -48,12 +48,12 @@ import Link from '@/lib/navigation/link';
 const loanSettingsSchema = z.object({
   // Interest Rates
   default_interest_rate: z.number().min(0).max(100).optional(),
-  min_interest_rate: z.number().min(0).max(100).optional(),
-  max_interest_rate: z.number().min(0).max(100).optional(),
+  min_interest_rate: z.number().min(0).max(100).nullable().optional(),
+  max_interest_rate: z.number().min(0).max(100).nullable().optional(),
 
   // Loan Amounts
   min_loan_amount: z.number().min(0).optional(),
-  max_loan_amount: z.number().min(0).optional(),
+  max_loan_amount: z.number().min(0).nullable().optional(),
 
   // Loan Terms
   default_loan_term_months: z.number().min(1).optional(),
@@ -165,11 +165,12 @@ export default function LoanSettingsPage() {
 
       // Reset form with tenant data
       reset({
-        default_interest_rate: data.default_interest_rate || 12,
-        min_interest_rate: data.min_interest_rate || 5,
-        max_interest_rate: data.max_interest_rate || 36,
+        default_interest_rate: data.default_interest_rate ?? 5,
+        // null = sin tope: el campo queda vacío
+        min_interest_rate: data.min_interest_rate ?? null,
+        max_interest_rate: data.max_interest_rate ?? null,
         min_loan_amount: data.min_loan_amount || 100,
-        max_loan_amount: data.max_loan_amount || 50000,
+        max_loan_amount: data.max_loan_amount ?? null,
         default_loan_term_months: data.default_loan_term_months || 12,
         min_loan_term_months: data.min_loan_term_months || 1,
         max_loan_term_months: data.max_loan_term_months || 60,
@@ -227,7 +228,15 @@ export default function LoanSettingsPage() {
       setError('');
       setSuccessMessage('');
 
-      await tenantsAPI.updateSettings(data as TenantUpdateData);
+      // Campo vacío (NaN con valueAsNumber) = sin tope: viaja como null
+      const capped = (value: number | null | undefined) =>
+        value == null || Number.isNaN(value) ? null : value;
+      await tenantsAPI.updateSettings({
+        ...data,
+        min_interest_rate: capped(data.min_interest_rate),
+        max_interest_rate: capped(data.max_interest_rate),
+        max_loan_amount: capped(data.max_loan_amount),
+      } as TenantUpdateData);
       await refreshTenant();
 
       setSuccessMessage('Configuración de préstamos actualizada exitosamente');
@@ -283,7 +292,7 @@ export default function LoanSettingsPage() {
                 </div>
                 <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
                   <p className="text-xs font-medium uppercase tracking-[0.18em] text-slate-500">Rango de montos</p>
-                  <p className="mt-2 text-lg font-semibold text-slate-950">RD$ {Number(watch('min_loan_amount') || 0).toLocaleString()} - RD$ {Number(watch('max_loan_amount') || 0).toLocaleString()}</p>
+                  <p className="mt-2 text-lg font-semibold text-slate-950">RD$ {Number(watch('min_loan_amount') || 0).toLocaleString()} - {watch('max_loan_amount') ? `RD$ ${Number(watch('max_loan_amount')).toLocaleString()}` : 'Sin tope'}</p>
                   <p className="mt-1 text-sm text-slate-600">Límites visibles para originación y aprobación.</p>
                 </div>
               </div>
@@ -347,7 +356,7 @@ export default function LoanSettingsPage() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="min_interest_rate">Tasa mínima (% mensual)</Label>
+                  <Label htmlFor="min_interest_rate">Tasa mínima (% mensual, vacío = sin mínimo)</Label>
                   <Input
                     id="min_interest_rate"
                     type="number"
@@ -357,7 +366,7 @@ export default function LoanSettingsPage() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="max_interest_rate">Tasa máxima (% mensual)</Label>
+                  <Label htmlFor="max_interest_rate">Tasa máxima (% mensual, vacío = sin tope)</Label>
                   <Input
                     id="max_interest_rate"
                     type="number"
@@ -391,7 +400,7 @@ export default function LoanSettingsPage() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="max_loan_amount">Monto Máximo</Label>
+                  <Label htmlFor="max_loan_amount">Monto máximo (vacío = sin tope)</Label>
                   <Input
                     id="max_loan_amount"
                     type="number"

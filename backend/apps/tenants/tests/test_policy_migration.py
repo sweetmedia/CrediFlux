@@ -58,8 +58,8 @@ def test_existing_tenants_get_permissive_policy_and_new_ones_keep_defaults(publi
     # Tenant creado después de la migración: defaults estrictos del modelo.
     Tenant.objects.bulk_create([_tenant("pol_nuevo")])  # bulk_create: sin CREATE SCHEMA
     nuevo = Tenant.objects.get(schema_name="pol_nuevo")
-    assert nuevo.max_interest_rate == Decimal("36.00")
-    assert nuevo.max_loan_amount.amount == Decimal("50000.00")
+    assert nuevo.max_interest_rate is None
+    assert nuevo.max_loan_amount is None
     assert nuevo.require_id_document is True
     assert nuevo.require_disbursement_approval is True
     assert nuevo.max_active_loans_per_customer == 3

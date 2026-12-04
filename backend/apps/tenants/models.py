@@ -502,22 +502,26 @@ class Tenant(TenantMixin):
     default_interest_rate = models.DecimalField(
         max_digits=5,
         decimal_places=2,
-        default=Decimal('12.00'),
-        help_text='Tasa de interés anual predeterminada (ej: 12.00 = 12%)'
+        default=Decimal('5.00'),
+        help_text='Tasa de interés predeterminada, % mensual (ej: 5.00 = 5% mensual)'
     )
 
     min_interest_rate = models.DecimalField(
         max_digits=5,
         decimal_places=2,
-        default=Decimal('5.00'),
-        help_text='Tasa de interés anual mínima permitida'
+        default=None,
+        null=True,
+        blank=True,
+        help_text='Tasa mínima permitida, % mensual. Vacío = sin mínimo'
     )
 
     max_interest_rate = models.DecimalField(
         max_digits=5,
         decimal_places=2,
-        default=Decimal('36.00'),
-        help_text='Tasa de interés anual máxima permitida'
+        default=None,
+        null=True,
+        blank=True,
+        help_text='Tasa máxima permitida, % mensual. Vacío = sin tope'
     )
 
     # Loan Amounts (Montos de Préstamo)
@@ -533,8 +537,10 @@ class Tenant(TenantMixin):
         max_digits=14,
         decimal_places=2,
         default_currency='DOP',
-        default=Decimal('50000.00'),
-        help_text='Monto máximo de préstamo'
+        default=None,
+        null=True,
+        blank=True,
+        help_text='Monto máximo de préstamo. Vacío = sin tope'
     )
 
     # Loan Terms (Plazos de Préstamo)

@@ -211,9 +211,11 @@ def test_validate_origination_reports_field_keys(policy, customer_factory):
 
     from apps.loans.policy import validate_origination
 
+    policy.min_interest_rate = Decimal("1.00")
+    policy.save()
     attrs = {
         "principal_amount": Money(Decimal("50.00"), "DOP"),
-        "interest_rate": Decimal("0.10"),  # 1.2% anual < mínimo anual de 5%
+        "interest_rate": Decimal("0.10"),  # 0.10% mensual < mínimo de 1.00% mensual
         "term_months": 13,
     }
     with pytest.raises(serializers.ValidationError) as exc:
@@ -240,16 +242,33 @@ def test_patch_cannot_push_loan_outside_policy(policy, manager_client, loan_fact
 
 @pytest.mark.parametrize(
     "rate, expected_status",
-    [("3.00", 201), ("0.30", 400), ("4.00", 400)],  # 36% / 3.6% / 48% anual
+    [("3.00", 201), ("5.00", 201), ("48.00", 201)],
 )
-def test_monthly_rate_is_compared_annualized_on_default_policy(
+def test_default_policy_has_no_rate_cap(
     manager_client, customer_factory, contract_template, rate, expected_status
 ):
-    """Política por defecto (5%–36% anual): la tasa mensual del préstamo se anualiza ×12."""
-    from apps.loans.models import Loan
-
+    """Política por defecto: sin tope ni mínimo de tasa (% mensual)."""
     payload = _loan_payload(customer_factory(), interest_rate=rate)
     response = manager_client.post("/api/loans/", payload, format="json")
+
+    assert response.status_code == expected_status, response.content
+
+
+@pytest.mark.parametrize("rate, expected_status", [("3.00", 201), ("4.00", 201), ("4.01", 400)])
+def test_monthly_rate_is_compared_to_monthly_cap(
+    manager_client, customer_factory, contract_template, tenant_schema, rate, expected_status
+):
+    from apps.loans.models import Loan
+
+    original = tenant_schema.max_interest_rate
+    tenant_schema.max_interest_rate = Decimal("4.00")
+    tenant_schema.save()
+    try:
+        payload = _loan_payload(customer_factory(), interest_rate=rate)
+        response = manager_client.post("/api/loans/", payload, format="json")
+    finally:
+        tenant_schema.max_interest_rate = original
+        tenant_schema.save()
 
     assert response.status_code == expected_status, response.content
     if expected_status == 400:
@@ -257,13 +276,20 @@ def test_monthly_rate_is_compared_annualized_on_default_policy(
         assert Loan.objects.count() == 0
 
 
-def test_rate_error_message_shows_both_units(manager_client, customer_factory, contract_template):
-    payload = _loan_payload(customer_factory(), interest_rate="4.00")
-    response = manager_client.post("/api/loans/", payload, format="json")
+def test_rate_error_message_shows_monthly_unit(manager_client, customer_factory, contract_template, tenant_schema):
+    original = tenant_schema.max_interest_rate
+    tenant_schema.max_interest_rate = Decimal("4.00")
+    tenant_schema.save()
+    try:
+        payload = _loan_payload(customer_factory(), interest_rate="5.00")
+        response = manager_client.post("/api/loans/", payload, format="json")
+    finally:
+        tenant_schema.max_interest_rate = original
+        tenant_schema.save()
 
     assert response.status_code == 400, response.content
     assert response.json()["interest_rate"] == [
-        "La tasa 4.00% mensual (48.00% anual) excede el máximo anual de 36.00%."
+        "La tasa 5.00% mensual excede el máximo de 4.00% mensual."
     ]
 
 

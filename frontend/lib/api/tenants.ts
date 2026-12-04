@@ -23,11 +23,11 @@ export interface Tenant {
 
   // Loan Configuration
   default_interest_rate?: number;
-  min_interest_rate?: number;
-  max_interest_rate?: number;
+  min_interest_rate?: number | null;
+  max_interest_rate?: number | null;
   min_loan_amount?: number;
   min_loan_amount_currency?: string;
-  max_loan_amount?: number;
+  max_loan_amount?: number | null;
   max_loan_amount_currency?: string;
   default_loan_term_months?: number;
   min_loan_term_months?: number;
@@ -134,10 +134,10 @@ export interface TenantUpdateData {
 
   // Loan Configuration
   default_interest_rate?: number;
-  min_interest_rate?: number;
-  max_interest_rate?: number;
+  min_interest_rate?: number | null;
+  max_interest_rate?: number | null;
   min_loan_amount?: number;
-  max_loan_amount?: number;
+  max_loan_amount?: number | null;
   default_loan_term_months?: number;
   min_loan_term_months?: number;
   max_loan_term_months?: number;

@@ -121,6 +121,11 @@ def annual_nominal_rate(rate, interest_type=None, frequency=None):
     return (rate * 12).quantize(Decimal('0.01'))
 
 
+def monthly_equivalent_rate(rate, interest_type=None, frequency=None):
+    """Tasa equivalente en % MENSUAL (= tasa anual nominal / 12) para comparar con la política."""
+    return (annual_nominal_rate(rate, interest_type, frequency) / 12).quantize(Decimal('0.01'))
+
+
 def get_policy_tenant(request=None):
     tenant = getattr(connection, 'tenant', None)
     if tenant is not None and getattr(tenant, 'schema_name', None) not in (None, get_public_schema_name()) \
@@ -148,26 +153,27 @@ def validate_origination(attrs, customer, request=None, instance=None):
     principal = _amount(attrs.get('principal_amount'))
     if principal is not None:
         low, high = _amount(tenant.min_loan_amount), _amount(tenant.max_loan_amount)
-        if (low is not None and principal < low) or (high is not None and principal > high):
+        if high is None:
+            if low is not None and principal < low:
+                errors['principal_amount'] = f'El monto debe ser al menos {low} según la política de la organización.'
+        elif (low is not None and principal < low) or principal > high:
             errors['principal_amount'] = (
                 f'El monto debe estar entre {low} y {high} según la política de la organización.'
             )
 
     rate = attrs.get('interest_rate')
     if rate is not None:
-        # Los límites del tenant son ANUALES; la tasa del préstamo es mensual o, con
-        # variable_rd, por cuota: se anualiza según el método y la frecuencia.
-        interest_type, frequency = attrs.get('interest_type'), attrs.get('payment_frequency')
-        annual = annual_nominal_rate(rate, interest_type, frequency)
-        per = 'por cuota' if normalize_method(interest_type) == 'variable_rd' else 'mensual'
+        # Los topes del tenant son % MENSUAL; la tasa del préstamo es mensual o, con
+        # variable_rd, por cuota: se lleva a su equivalente mensual. Tope nulo = sin límite.
+        monthly = monthly_equivalent_rate(rate, attrs.get('interest_type'), attrs.get('payment_frequency'))
         low, high = tenant.min_interest_rate, tenant.max_interest_rate
-        if high is not None and annual > high:
+        if high is not None and monthly > high:
             errors['interest_rate'] = (
-                f'La tasa {rate:.2f}% {per} ({annual:.2f}% anual) excede el máximo anual de {high:.2f}%.'
+                f'La tasa {monthly:.2f}% mensual excede el máximo de {high:.2f}% mensual.'
             )
-        elif low is not None and annual < low:
+        elif low is not None and monthly < low:
             errors['interest_rate'] = (
-                f'La tasa {rate:.2f}% {per} ({annual:.2f}% anual) es menor al mínimo anual de {low:.2f}%.'
+                f'La tasa {monthly:.2f}% mensual es menor al mínimo de {low:.2f}% mensual.'
             )
 
     term = attrs.get('term_months')
