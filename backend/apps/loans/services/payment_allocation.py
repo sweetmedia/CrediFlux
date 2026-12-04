@@ -126,6 +126,14 @@ class PoliticaReparto:
 POLITICA_POR_DEFECTO = PoliticaReparto()
 
 
+def politica_actual(request=None) -> PoliticaReparto:
+    """Política de la financiera de la petición (o del schema activo)."""
+    from django.db import connection
+
+    tenant = getattr(request, 'tenant', None) or getattr(connection, 'tenant', None)
+    return PoliticaReparto.de_tenant(tenant)
+
+
 def _a_cubrir(cuotas: list[CuotaAbierta]) -> tuple[list[int], list[int]]:
     """Índices de las cuotas a cubrir (vencidas + la siguiente) y de las restantes."""
     cubrir = [i for i, c in enumerate(cuotas) if c.vencida]

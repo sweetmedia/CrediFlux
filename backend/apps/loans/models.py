@@ -636,8 +636,8 @@ class LoanSchedule(UUIDModel, TimeStampedModel):
 
     @property
     def balance(self):
-        """Calculate remaining balance for this installment"""
-        return self.total_amount - self.paid_amount
+        """Lo que falta de la cuota: total − pagado − interés condonado (sin la mora)."""
+        return self.total_amount - self.paid_amount - self.interest_waived
 
 
 class LoanPayment(UUIDModel, AuditModel):

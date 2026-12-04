@@ -286,3 +286,25 @@ def test_confirmar_un_pendiente_que_ya_excede_da_400(auth_client, prototipo):
     pendiente.refresh_from_db()
     assert pendiente.status == 'pending'
     assert list(pendiente.allocations.all()) == []
+
+
+def test_cuota_pagada_con_interes_condonado_no_tiene_saldo(auth_client, prototipo):
+    _pago_ok(auth_client, prototipo, '42550.00')
+
+    doce = _cuota(prototipo, 12)
+    assert doce.status == 'paid'
+    assert doce.balance == Money(D('0.00'), 'DOP')
+    assert sum((s.balance.amount for s in prototipo.payment_schedules.all()), D('0')) == D('0')
+
+    response = auth_client.get(f'/api/loans/schedules/{doce.id}/')
+    assert response.status_code == 200, response.content
+    assert D(str(response.data['balance'])) == D('0.00')
+
+
+def test_saldo_de_cuota_con_abono_parcial(auth_client, prototipo):
+    _pago_ok(auth_client, prototipo, '11200.00')  # 3 y 4
+    _pago_ok(auth_client, prototipo, '5200.00')  # la 5 y 100 de abono parcial a la 12
+
+    doce = _cuota(prototipo, 12)
+    assert doce.interest_waived == Money(D('0.00'), 'DOP')
+    assert doce.balance == Money(D('5000.00'), 'DOP')

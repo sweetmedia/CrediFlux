@@ -1217,7 +1217,7 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
 
         from apps.cashbox.services import record_payment_inflow
 
-        from .services.payment_allocation import MontoExcedido, PoliticaReparto, repartir_pago
+        from .services.payment_allocation import MontoExcedido, politica_actual, repartir_pago
 
         # Al confirmar, el pago se reparte contra lo pendiente de ese momento (con el
         # préstamo bloqueado) y el préstamo se concilia desde las líneas.
@@ -1235,7 +1235,7 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
 
             if loan.payment_schedules.exists() and not payment.allocations.exists():
                 try:
-                    repartir_pago(payment, PoliticaReparto.de_tenant(getattr(request, 'tenant', None)))
+                    repartir_pago(payment, politica_actual(request))
                 except MontoExcedido as exc:
                     transaction.set_rollback(True)
                     return Response({'amount': [str(exc)]}, status=status.HTTP_400_BAD_REQUEST)
@@ -1450,12 +1450,14 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
         # El estado se vuelve a leer con el pago bloqueado: dos reversos simultáneos (cada uno con
         # su código válido) pasan la lectura de arriba, pero sólo uno encuentra 'completed' aquí;
         # sin esto la caja abierta saldría dos veces. La autorización (TOTP) queda fuera del lock.
+        # Orden de bloqueo como en el alta y la confirmación: préstamo → pago.
         with transaction.atomic():
+            loan = Loan.objects.select_for_update(of=('self',)).get(pk=payment.loan_id)
             payment = LoanPayment.objects.select_for_update().get(pk=payment.pk)
             status_error = self._reverse_status_error(payment)
             if status_error is not None:
                 return status_error
-            loan = payment.loan
+            payment.loan = loan
 
             payment.status = 'reversed'
             payment.reversed_at = timezone.now()

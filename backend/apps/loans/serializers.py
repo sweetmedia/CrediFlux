@@ -478,16 +478,15 @@ class LoanPaymentCreateSerializer(SignedFilesModelSerializer):
         """
         from decimal import Decimal
 
-        from django.db import connection
         from django.utils import timezone
         from moneyed import Money
 
         from .services.payment_allocation import (
             MontoExcedido,
-            PoliticaReparto,
             allocate,
             guardar_reparto,
             open_installments,
+            politica_actual,
         )
         from .signals import reconcile_loan_from_payments
 
@@ -503,9 +502,7 @@ class LoanPaymentCreateSerializer(SignedFilesModelSerializer):
         if not loan.payment_schedules.exists():
             return super().create({**validated_data, **self._sin_cronograma(loan, amount, currency)})
 
-        request = self.context.get('request')
-        tenant = getattr(request, 'tenant', None) or getattr(connection, 'tenant', None)
-        politica = PoliticaReparto.de_tenant(tenant)
+        politica = politica_actual(self.context.get('request'))
         cuotas = open_installments(loan, validated_data['payment_date'])
         try:
             reparto = allocate(cuotas, amount.amount, politica)
