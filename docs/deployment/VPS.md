@@ -213,6 +213,70 @@ de la sección 8:
    $C exec backend python -c "from django.conf import settings as s; r=s.REST_FRAMEWORK['DEFAULT_THROTTLE_RATES']; print(r['cedula_lookup'], r['cedula_lookup_day'], r['cedula_lookup_tenant_day'])"
    ```
 
+## 7c. Despliegue de F3a (clientes y préstamos): contratos y demo nuevo
+
+> **Requiere el visto bueno de Juan.** No desplegar F3a ni re-sembrar el demo sin su OK
+> explícito: el paso 4 **borra todos los clientes, préstamos y pagos del tenant demo**.
+
+F3a trae «sin contrato no hay préstamo» (todo préstamo nace con su contrato y cada financiera
+necesita los modelos de contrato de CrediFlux), la política en % mensual sin topes y una siembra
+del demo que pasa por los servicios reales (los pagos cuadran con las cuotas y los saldos).
+
+```bash
+cd /opt/crediflux-prod
+C="docker compose -f docker-compose.prod.yml --env-file .env.production"
+```
+
+1. **Backup** antes de nada (es el rollback):
+
+   ```bash
+   $C exec -T db pg_dump -U crediflux -Fc crediflux > /opt/backups/pre-f3a-$(date +%F).dump
+   tar czf /opt/backups/pre-f3a-media-$(date +%F).tgz -C data media
+   ```
+
+2. **Código y migraciones** (sección 8): `git pull --ff-only`, `$C build`, luego
+
+   ```bash
+   $C run --rm backend python manage.py migrate_schemas
+   ```
+
+3. **Modelos de contrato en todas las financieras** (idempotente: no pisa plantillas editadas):
+
+   ```bash
+   $C run --rm backend python manage.py seed_contract_templates --all
+   ```
+
+   Sin esto, crear un préstamo en una financiera existente falla con «No hay una plantilla de
+   contrato activa para este tipo».
+
+4. **Re-sembrar el demo — sólo con el OK de Juan** (borra los datos del demo y los vuelve a
+   crear; todo o nada, en una transacción):
+
+   ```bash
+   $C up -d
+   $C exec backend python manage.py tenant_command seed_demo_data --schema=demo --reset --no-input
+   ```
+
+   Opera como el dueño del tenant (o `--usuario <email>` de un admin). Si el dueño no tiene 2FA y
+   el tenant la exige, la API lo rechaza: el demo tiene `require_2fa` apagado. Si algo depende de
+   los datos (p. ej. facturas emitidas a clientes del demo) el comando se niega sin borrar nada.
+
+5. **Humo en `https://demo.crediflux.com.do`:**
+   - [ ] Préstamos: hay activos al día, uno en mora, uno saldado, uno «Por aprobar» y uno en la
+         pestaña «Por desembolsar».
+   - [ ] En un préstamo activo, «Pagado» es la suma de la pestaña Pagos y las cuotas pagadas
+         coinciden con esos pagos; el saldado tiene balance RD$ 0.00.
+   - [ ] Cliente nuevo (sin datos laborales) → préstamo RD$ 50,000 al 5 % mensual, 12 cuotas,
+         francés → el aviso dice «contrato … pendiente de firma» → aprobar → firmar como cliente
+         desde el contrato → desembolsar → la cuota es **RD$ 5,641.27** y el contrato «Vigente».
+         Es el mismo recorrido de `frontend/tests/e2e/flujo-cliente-prestamo.spec.ts`, que también
+         se puede correr contra el demo con `PLAYWRIGHT_BASE_URL`, `E2E_EMAIL` y `E2E_PASSWORD`
+         (la política del demo no debe exigir documento de identidad: el recorrido no lo carga).
+   - [ ] Borrar a mano ese cliente de prueba no es posible si tiene préstamo desembolsado: déjalo
+         o vuelve a correr el paso 4 (con OK de Juan).
+
+**Rollback:** como en la sección 8, restaurando `pre-f3a-<fecha>.dump` y el tgz de media.
+
 ## 8. Actualizar
 
 ```bash
