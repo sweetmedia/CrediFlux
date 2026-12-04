@@ -138,6 +138,19 @@ type Usuario = ReturnType<typeof userEvent.setup>;
 
 const continuar = (u: Usuario) => u.click(screen.getByRole('button', { name: /^continuar/i }));
 
+/** Desde ?customer=c-1 hasta Términos con un préstamo personal de RD$ 50,000. */
+async function hastaTerminos(u: Usuario) {
+  await screen.findByText(/perfil de crédito/i);
+  await continuar(u);
+  await screen.findByRole('heading', { name: 'Préstamo' });
+  await u.click(screen.getByRole('radio', { name: /^Personal/ }));
+  await u.type(screen.getByLabelText('Monto'), '50000');
+  await continuar(u);
+  await screen.findByRole('heading', { name: 'Términos' });
+}
+
+const cuotaFrances = (v: number) => screen.queryByText(formatMoney(v, 'RD$ '), { selector: '[data-pay="french"]' });
+
 /** Desde ?customer=c-1 hasta Revisión con un préstamo personal de RD$ 50,000 a 12 meses. */
 async function llegarARevision(u: Usuario) {
   await screen.findByText(/perfil de crédito/i);
@@ -305,5 +318,119 @@ describe('nuevo préstamo en 6 pasos (/loans/new)', () => {
     expect(screen.getByRole('radio', { name: /^Alemán/ })).toBeChecked();
     expect(screen.getByLabelText('Desembolso')).toHaveValue('2026-12-10');
     expect(screen.getByLabelText('Primer pago')).toHaveValue('10 · ene · 2027');
+  });
+
+  it('no muestra cuotas viejas mientras llega el cálculo nuevo', async () => {
+    montar('/loans/new?customer=c-1');
+    const u = userEvent.setup();
+    await hastaTerminos(u);
+    await u.type(screen.getByLabelText('Plazo'), '12');
+    await waitFor(() => expect(cuotaFrances(5641.54)).toBeInTheDocument());
+
+    let responder: (v: unknown) => void = () => {};
+    calculateLoan.mockImplementation(
+      (body: { amortization_method: string; term: number; start_date: string }) =>
+        new Promise((resolve) => {
+          const prev = responder;
+          responder = (v) => {
+            prev(v);
+            resolve(body.amortization_method === 'french' ? { ...(v as object) } : { payment_amount: '1', total_interest: '1', total_loan: '1', schedule: [] });
+          };
+        }),
+    );
+    // Cambio directo de un cálculo válido a otro (sin pasar por un plazo vacío).
+    await u.click(screen.getByRole('radio', { name: 'Semanal' }));
+    // Aún sin respuesta: la cuota mensual ya no se ve, ni la tabla con fechas semanales.
+    expect(cuotaFrances(5641.54)).toBeNull();
+    expect(screen.queryByRole('table')).toBeNull();
+    await waitFor(() => expect(calculateLoan).toHaveBeenCalledWith(expect.objectContaining({ term: 48, payment_frequency: 'weekly' })));
+    responder({ payment_amount: '2965.11', total_interest: '21162.64', total_loan: '71162.64', schedule: [] });
+    await waitFor(() => expect(cuotaFrances(2965.11)).toBeInTheDocument());
+  });
+
+  it('error del servidor en el cliente se ve junto al cliente elegido', async () => {
+    const msg = 'El cliente ya tiene 1 préstamo(s) vigente(s), el máximo permitido por la organización.';
+    createLoan.mockRejectedValue({ response: { status: 400, data: { customer: [msg] } } });
+    montar('/loans/new?customer=c-1');
+    const u = userEvent.setup();
+    await llegarARevision(u);
+    await u.click(screen.getByRole('button', { name: /crear solicitud/i }));
+
+    await screen.findByRole('heading', { name: 'Cliente' });
+    const tarjeta = screen.getByLabelText('Cliente elegido');
+    expect(tarjeta).toHaveAttribute('aria-invalid', 'true');
+    expect(tarjeta).toHaveAccessibleDescription(`Cliente: ${msg}`);
+  });
+
+  it('borrador con un cliente que ya no existe: lo quita con aviso', async () => {
+    localStorage.setItem(
+      'cf:loan-draft:3',
+      JSON.stringify({ form: { customer: 'c-x', customer_name: 'Ana Vieja', principal_amount: '1000' }, step: 2, savedAt: new Date().toISOString() }),
+    );
+    getCustomer.mockImplementation((id: string) => (id === 'c-x' ? Promise.reject({ response: { status: 404 } }) : Promise.resolve(CLIENTE)));
+    montar('/loans/new');
+    const u = userEvent.setup();
+    await u.click(await screen.findByRole('button', { name: 'Continuar borrador' }));
+
+    expect(await screen.findByText(/Ana Vieja ya no existe/)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Cliente' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Buscar cliente')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /reintentar/i })).toBeNull();
+  });
+
+  it('sin_plantilla del servidor: se queda en revisión y deja volver a cargar las plantillas', async () => {
+    createLoan.mockRejectedValue({
+      response: {
+        status: 400,
+        data: {
+          contract_template: ['No hay una plantilla de contrato activa para préstamos de tipo «Personal». Actívala o crea una en Contratos › Plantillas.'],
+          code: 'sin_plantilla',
+        },
+      },
+    });
+    montar('/loans/new?customer=c-1');
+    const u = userEvent.setup();
+    await llegarARevision(u);
+    await u.click(screen.getByRole('button', { name: /crear solicitud/i }));
+
+    expect(
+      await screen.findByText('No hay una plantilla de contrato activa para este tipo. Crea o activa una en Contratos › Plantillas.'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Revisión' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /crear solicitud/i })).toBeDisabled();
+
+    await u.click(screen.getByRole('button', { name: /volver a cargar plantillas/i }));
+    await waitFor(() => expect(getTemplates).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByRole('button', { name: /crear solicitud/i })).toBeEnabled());
+  });
+
+  it('al cambiar el tipo, la plantilla vuelve a la por defecto si la elegida no aplica', async () => {
+    montar('/loans/new?customer=c-1');
+    const u = userEvent.setup();
+    await llegarARevision(u);
+    await u.selectOptions(screen.getByLabelText('Plantilla de contrato'), 't-2');
+
+    const pasos = screen.getByRole('navigation', { name: /pasos/i });
+    await u.click(within(pasos).getByRole('button', { name: /Préstamo/ }));
+    await u.click(await screen.findByRole('radio', { name: /^Negocio/ }));
+    for (const paso of ['Términos', 'Garantías', 'Garantes', 'Revisión']) {
+      await continuar(u);
+      await screen.findByRole('heading', { name: paso });
+    }
+    const select = screen.getByLabelText('Plantilla de contrato') as HTMLSelectElement;
+    expect(select.value).toBe('t-1');
+    expect(within(select).queryByRole('option', { name: /personal/i })).toBeNull();
+  });
+
+  it('pago diario con demasiadas cuotas da un mensaje claro', async () => {
+    montar('/loans/new?customer=c-1');
+    const u = userEvent.setup();
+    await hastaTerminos(u);
+    await u.click(screen.getByRole('radio', { name: 'Diario' }));
+    await u.type(screen.getByLabelText('Plazo'), '24');
+    expect(screen.getByText(/720 cuotas; el máximo es 600/)).toBeInTheDocument();
+    await continuar(u);
+    expect(screen.getByLabelText('Plazo')).toHaveAccessibleDescription(/720 cuotas; el máximo es 600/);
+    expect(screen.getByRole('heading', { name: 'Términos' })).toBeInTheDocument();
   });
 });

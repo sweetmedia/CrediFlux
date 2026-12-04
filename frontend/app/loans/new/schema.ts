@@ -270,6 +270,9 @@ export function hasPrefill(params: URLSearchParams): boolean {
 
 export const perMonthOf = (f: Frequency) => FREQUENCIES.find((x) => x.value === f)?.perMonth ?? 1;
 
+/** Tope de cuotas de POST /calculate/ (LoanCalculatorInputSerializer.term max_value). */
+export const MAX_PAYMENTS = 600;
+
 /** Número de cuotas de un plazo en meses (igual que apps.loans.amortization.number_of_payments). */
 export function numberOfPayments(termMonths: number, f: Frequency): number {
   return Math.trunc(termMonths * perMonthOf(f));
@@ -362,6 +365,20 @@ export function anual(rate: string): string | null {
   return `${(Math.round(r * 12 * 100) / 100).toString()}%`;
 }
 
+/** «entre 1 y 60 meses», «de al menos 3 meses», «de hasta 60 meses». */
+export function plazoPolitica(min: number | null, max: number | null): string {
+  if (min !== null && max !== null) return `entre ${min} y ${max} meses`;
+  if (min !== null) return `de al menos ${min} ${min === 1 ? 'mes' : 'meses'}`;
+  if (max !== null) return `de hasta ${max} ${max === 1 ? 'mes' : 'meses'}`;
+  return 'sin límite';
+}
+
+/** Mensaje cuando el plazo y la frecuencia pasan el tope de cuotas. */
+export function cuotasDeMas(plazo: number, f: Frequency): string {
+  const label = FREQUENCIES.find((x) => x.value === f)?.label.toLowerCase() ?? f;
+  return `Con pago ${label}, ${plazo} meses son ${numberOfPayments(plazo, f)} cuotas; el máximo es ${MAX_PAYMENTS}. Reduce el plazo o cambia la frecuencia.`;
+}
+
 // --------------------------------------------------------------- validación
 
 export function validateStep(step: number, d: LoanDraft, policy: LoanPolicy | null): Record<string, string> {
@@ -390,7 +407,9 @@ export function validateStep(step: number, d: LoanDraft, policy: LoanPolicy | nu
     const pmax = num(policy?.max_loan_term_months);
     if (!Number.isInteger(plazo) || plazo < 1) e.term_months = 'Escribe el plazo en meses (1 o más).';
     else if ((pmin !== null && plazo < pmin) || (pmax !== null && plazo > pmax)) {
-      e.term_months = `El plazo debe estar entre ${pmin ?? 1} y ${pmax ?? '—'} meses según la política.`;
+      e.term_months = `El plazo debe ser ${plazoPolitica(pmin, pmax)} según la política.`;
+    } else if (numberOfPayments(plazo, d.payment_frequency) > MAX_PAYMENTS) {
+      e.term_months = cuotasDeMas(plazo, d.payment_frequency);
     }
     if (!parseISO(d.disbursement_date)) e.disbursement_date = 'Elige la fecha de desembolso.';
     if (d.payment_frequency === 'monthly') {

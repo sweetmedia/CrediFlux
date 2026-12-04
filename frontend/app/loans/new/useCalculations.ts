@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { loansAPI } from '@/lib/api/loans';
 import { parseMoney } from '@/app/customers/new/schema';
-import { METHODS, numberOfPayments, type Frequency, type Method } from './schema';
+import { MAX_PAYMENTS, METHODS, numberOfPayments, todayISO, type Frequency, type Method } from './schema';
 
 export interface CalcRow {
   installment_number: number;
@@ -75,8 +75,11 @@ export function useCalculations(input: Inputs): CalculationsState {
   const payments = Number.isInteger(term) && term >= 1 ? numberOfPayments(term, input.payment_frequency) : 0;
   const valid =
     principal !== undefined && principal > 0 && Number.isFinite(rate) && rate >= 0 && rate <= 100 &&
-    payments >= 1 && payments <= 600 && /^\d{4}-\d{2}-\d{2}$/.test(input.disbursement_date);
-  const key = valid ? [principal, rate, payments, input.payment_frequency, input.disbursement_date].join('|') : '';
+    payments >= 1 && payments <= MAX_PAYMENTS;
+  // Las fechas de la vista previa salen del primer pago (en el cliente): el desembolso
+  // no cambia los montos, así que no dispara otro cálculo.
+  const key = valid ? [principal, rate, payments, input.payment_frequency].join('|') : '';
+  const start = /^\d{4}-\d{2}-\d{2}$/.test(input.disbursement_date) ? input.disbursement_date : todayISO();
 
   useEffect(() => {
     const mine = ++seq.current;
@@ -84,7 +87,8 @@ export function useCalculations(input: Inputs): CalculationsState {
       setState({ status: 'idle', byMethod: {}, payments: 0 });
       return;
     }
-    setState((s) => ({ ...s, status: 'loading' }));
+    // Nada de montos viejos mientras llega el cálculo nuevo.
+    setState({ status: 'loading', byMethod: {}, payments });
     const timer = window.setTimeout(() => {
       Promise.all(
         METHODS.map((m) =>
@@ -94,7 +98,7 @@ export function useCalculations(input: Inputs): CalculationsState {
             term: payments,
             payment_frequency: input.payment_frequency,
             amortization_method: m.value,
-            start_date: input.disbursement_date,
+            start_date: start,
           }),
         ),
       ).then(

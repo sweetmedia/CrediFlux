@@ -38,11 +38,13 @@ interface Props {
   errors: Record<string, string>;
   profile: ProfileState;
   fromContract: boolean;
+  /** Aviso sobre el cliente (p. ej. el del borrador ya no existe). */
+  notice?: string | null;
   onSelect: (c: { id: string; full_name: string }) => void;
   onClear: () => void;
 }
 
-export function Cliente({ draft, errors, profile, fromContract, onSelect, onClear }: Props) {
+export function Cliente({ draft, errors, profile, fromContract, notice, onSelect, onClear }: Props) {
   const [q, setQ] = useState('');
   const [results, setResults] = useState<CustomerListItem[]>([]);
   const [searching, setSearching] = useState<'idle' | 'loading' | 'ok' | 'error'>('idle');
@@ -95,8 +97,23 @@ export function Cliente({ draft, errors, profile, fromContract, onSelect, onClea
         </div>
       ) : null}
 
+      {notice ? (
+        <p role="status" className="record mb-6 text-[13px]">
+          {notice}
+        </p>
+      ) : null}
+
       {draft.customer ? (
-        <div className="opt" style={{ cursor: 'default' }}>
+        <>
+        <div
+          id="customer"
+          tabIndex={-1}
+          className="opt"
+          style={{ cursor: 'default' }}
+          aria-label="Cliente elegido"
+          aria-invalid={errors.customer ? true : undefined}
+          aria-describedby={errors.customer ? 'customer-error' : undefined}
+        >
           <div className="flex items-center gap-4">
             <span className="cf-avatar cf-avatar--md cf-avatar--sage">{iniciales(nombre || '?')}</span>
             <div className="flex-1 min-w-0">
@@ -113,6 +130,8 @@ export function Cliente({ draft, errors, profile, fromContract, onSelect, onClea
             </button>
           </div>
         </div>
+        <GroupError id="customer" error={errors.customer} />
+        </>
       ) : (
         <>
           <div className="cf-field">

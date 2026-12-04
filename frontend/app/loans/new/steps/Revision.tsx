@@ -166,12 +166,17 @@ export function Revision({ draft, set, errors, disabled, profile, calc, template
         </div>
         {fromContract ? <p className="pt-3 text-[12px] text-forest-900">El contrato se genera junto con la solicitud.</p> : null}
         {sinPlantilla ? (
-          <p role="alert" className="pt-3 text-[13px] text-forest-900">
-            {SIN_PLANTILLA}{' '}
-            <Link href="/contract-templates" className="underline underline-offset-4">
-              Ir a Plantillas
-            </Link>
-          </p>
+          <div className="pt-3">
+            <p role="alert" className="text-[13px] text-forest-900">
+              {SIN_PLANTILLA}{' '}
+              <Link href="/contract-templates" className="underline underline-offset-4">
+                Ir a Plantillas
+              </Link>
+            </p>
+            <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm mt-2" onClick={templates.retry}>
+              <RotateCw aria-hidden="true" /> Volver a cargar plantillas
+            </button>
+          </div>
         ) : templates.status === 'loading' ? (
           <p className="pt-3 text-[12px] text-sage-600" aria-live="polite">
             Cargando plantillas…

@@ -30,6 +30,7 @@ import {
   guarantorStarted,
   num,
   perMonthOf,
+  plazoPolitica,
   prefillFromParams,
   validateStep,
   type GuarantorDraft,
@@ -48,6 +49,25 @@ import { Revision } from './steps/Revision';
 const hora = (iso: string) => {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? '' : `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+};
+
+/** Etiquetas de los errores de garantías y garantes (para el aviso tras crear). */
+const SECONDARY_LABELS: Record<string, string> = {
+  collateral_type: 'Tipo de garantía',
+  description: 'Descripción',
+  estimated_value: 'Valor tasado',
+  metadata: 'Datos de la garantía',
+  photos: 'Foto',
+  first_name: 'Nombre',
+  last_name: 'Apellidos',
+  id_number: 'Documento',
+  id_type: 'Tipo de documento',
+  phone: 'Teléfono',
+  address: 'Dirección',
+  relationship: 'Relación',
+  monthly_income: 'Ingreso mensual',
+  date_of_birth: 'Fecha de nacimiento',
+  loan: 'Préstamo',
 };
 
 function omit<T extends Record<string, unknown>>(obj: T, ...keys: string[]): T {
@@ -105,11 +125,26 @@ export default function NewLoanPage() {
   const policySrc = useSource<LoanPolicy | null>(() => tenantsAPI.getSettings() as Promise<LoanPolicy>, null, 'politica');
   const policy = policySrc.data;
   const profileSrc = useSource<CustomerProfile | null>(
-    form.customer ? () => customersAPI.getCustomer(form.customer) as Promise<CustomerProfile> : null,
+    form.customer
+      ? () =>
+          // 404 = el cliente ya no existe (p. ej. en un borrador viejo): null, no un error con «Reintentar».
+          (customersAPI.getCustomer(form.customer) as Promise<CustomerProfile>).catch((err: { response?: { status?: number } }) => {
+            if (err?.response?.status === 404) return null;
+            throw err;
+          })
+      : null,
     null,
     form.customer,
   );
   const profile = profileSrc.status === 'ok' ? profileSrc.data : null;
+  const [clienteAviso, setClienteAviso] = useState<string | null>(null);
+  const clienteNoExiste = profileSrc.status === 'ok' && profileSrc.data === null && !!form.customer;
+  useEffect(() => {
+    if (!clienteNoExiste) return;
+    setClienteAviso(`El cliente${form.customer_name ? ` ${form.customer_name}` : ''} ya no existe o no está disponible. Elige otro cliente.`);
+    setForm((f) => ({ ...f, customer: '', customer_name: '' }));
+    setStep(0);
+  }, [clienteNoExiste, form.customer_name]);
   const templatesSrc = useSource<ContractTemplate[]>(
     () => contractTemplatesAPI.getTemplates({ is_active: true, page_size: 100 }).then((r) => r.results ?? []),
     [],
@@ -244,12 +279,19 @@ export default function NewLoanPage() {
         ),
       ),
     ]);
-    const fallo = (rs: PromiseSettledResult<unknown>[]) => rs.some((x) => x.status === 'rejected');
-    const faltan = [fallo(garantias) ? 'las garantías' : null, fallo(garantes) ? 'los garantes' : null].filter((x): x is string => !!x);
+    const rechazos = (rs: PromiseSettledResult<unknown>[]) => rs.filter((x): x is PromiseRejectedResult => x.status === 'rejected');
+    const malGarantias = rechazos(garantias);
+    const malGarantes = rechazos(garantes);
+    const faltan = [
+      malGarantias.length ? `${malGarantias.length} de ${garantias.length} ${garantias.length === 1 ? 'garantía' : 'garantías'}` : null,
+      malGarantes.length ? `${malGarantes.length} de ${garantes.length} ${garantes.length === 1 ? 'garante' : 'garantes'}` : null,
+    ].filter((x): x is string => !!x);
+    const primerRechazo = [...malGarantias, ...malGarantes][0];
+    const primerMotivo = primerRechazo ? apiFieldErrors(primerRechazo.reason, SECONDARY_LABELS).summary : null;
 
     const c = loan.contract;
     const base = c ? `Solicitud creada · contrato ${c.contract_number} ${CONTRACT_STATUS_LABEL[c.status] ?? c.status}` : 'Solicitud creada';
-    if (faltan.length) toast.warning(`${base}, pero no se guardaron ${listaNi(faltan)}`);
+    if (faltan.length) toast.warning(`${base}, pero no se guardaron ${listaNi(faltan)}`, primerMotivo ? { description: primerMotivo } : undefined);
     else toast.success(base);
     discard();
     router.push(`/loans/${loan.id}`);
@@ -347,7 +389,9 @@ export default function NewLoanPage() {
                   data: profile,
                   retry: profileSrc.retry,
                 }}
+                notice={clienteAviso}
                 onSelect={(c) => {
+                  setClienteAviso(null);
                   set('customer', c.id);
                   set('customer_name', c.full_name);
                 }}
@@ -380,7 +424,10 @@ export default function NewLoanPage() {
                 templates={{
                   status: templatesSrc.status === 'denied' ? 'error' : templatesSrc.status,
                   applicable,
-                  retry: templatesSrc.retry,
+                  retry: () => {
+                    setSinPlantillaServidor(false);
+                    templatesSrc.retry();
+                  },
                 }}
                 onEdit={goTo}
               />
@@ -492,7 +539,7 @@ export default function NewLoanPage() {
                     <span className="cf-mono text-right">
                       {check(
                         Number.isInteger(plazo) && plazo > 0 ? (minPlazo === null || plazo >= minPlazo) && (maxPlazo === null || plazo <= maxPlazo) : null,
-                        `${minPlazo ?? 1}–${maxPlazo ?? '∞'} meses`,
+                        minPlazo === null && maxPlazo === null ? 'Sin tope' : plazoPolitica(minPlazo, maxPlazo),
                       )}
                     </span>
                   </li>

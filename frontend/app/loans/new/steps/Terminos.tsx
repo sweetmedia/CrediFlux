@@ -4,7 +4,7 @@ import { RotateCw } from 'lucide-react';
 import { DataTable } from '@/components/ui/data-table';
 import { formatMoney } from '@/lib/utils/currency';
 import { fechaCorta } from '@/app/customers/new/schema';
-import { FREQUENCIES, METHODS, anual, dueDates, firstPaymentDate, tasaPolitica } from '../schema';
+import { FREQUENCIES, MAX_PAYMENTS, METHODS, anual, cuotasDeMas, dueDates, firstPaymentDate, numberOfPayments, tasaPolitica } from '../schema';
 import type { CalculationsState } from '../useCalculations';
 import { Field, GroupError, SecHead, fieldA11y, type LoanStepProps } from './ui';
 
@@ -40,7 +40,11 @@ function Sufijo({ sufijo, children }: { sufijo: string; children: ReactNode }) {
 }
 
 export function Terminos({ draft, set, errors, policy, disabled, calc }: LoanStepProps & { calc: CalculationsState }) {
-  const elegido = calc.byMethod[draft.interest_type];
+  // Sólo montos del cálculo vigente: mientras llega uno nuevo no se muestran los viejos.
+  const listo = calc.status === 'ok';
+  const elegido = listo ? calc.byMethod[draft.interest_type] : undefined;
+  const plazo = Number(draft.term_months);
+  const demasiadas = Number.isInteger(plazo) && plazo > 0 && numberOfPayments(plazo, draft.payment_frequency) > MAX_PAYMENTS;
   const primer = firstPaymentDate(draft.disbursement_date, draft.payment_frequency, draft.payday);
   const fechas = elegido ? dueDates(primer, draft.payment_frequency, elegido.schedule.length) : [];
   const filas: PreviewRow[] = elegido
@@ -118,7 +122,7 @@ export function Terminos({ draft, set, errors, policy, disabled, calc }: LoanSte
       </div>
       <div className="grid sm:grid-cols-2 gap-2 mt-1" role="radiogroup" aria-labelledby="lbl-interest_type">
         {METHODS.map((m) => {
-          const r = calc.byMethod[m.value];
+          const r = listo ? calc.byMethod[m.value] : undefined;
           return (
             <label key={m.value} className="opt min-w-0">
               <input
@@ -138,7 +142,7 @@ export function Terminos({ draft, set, errors, policy, disabled, calc }: LoanSte
                       <span data-pay={m.value}>{formatMoney(r.payment_amount, 'RD$ ')}</span>
                     </>
                   ) : calc.status === 'loading' ? (
-                    <span className="text-[11px] text-sage-500">…</span>
+                    <span className="text-[11px] text-sage-500" aria-label="Calculando">…</span>
                   ) : null}
                 </span>
               </div>
@@ -207,7 +211,9 @@ export function Terminos({ draft, set, errors, policy, disabled, calc }: LoanSte
             </button>
           </p>
         ) : calc.status === 'idle' ? (
-          <p className="text-[12px] text-sage-600">Escribe el monto, la tasa y el plazo para ver las cuotas.</p>
+          <p className="text-[12px] text-sage-600">
+            {demasiadas ? cuotasDeMas(plazo, draft.payment_frequency) : 'Escribe el monto, la tasa y el plazo para ver las cuotas.'}
+          </p>
         ) : !elegido ? (
           <p className="text-[12px] text-sage-600" aria-live="polite">
             Calculando…
