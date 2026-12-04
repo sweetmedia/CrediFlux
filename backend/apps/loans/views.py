@@ -1159,9 +1159,12 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         from apps.cashbox.services import record_payment_inflow
 
-        # Pago, conciliación del préstamo (señal post_save) y caja: todo o nada
+        # Pago, líneas del reparto, conciliación del préstamo y caja: todo o nada. El
+        # préstamo se bloquea antes de leer lo pendiente: dos pagos seguidos al mismo
+        # préstamo se reparten uno detrás del otro (el segundo ve las líneas del primero).
         with transaction.atomic():
-            payment = serializer.save(created_by=self.request.user)
+            loan = Loan.objects.select_for_update(of=('self',)).get(pk=serializer.validated_data['loan'].pk)
+            payment = serializer.save(created_by=self.request.user, loan=loan)
             record_payment_inflow(payment, self.request.user)
 
     @action(detail=True, methods=['get'], url_path='receipt-pdf')
@@ -1214,12 +1217,29 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
 
         from apps.cashbox.services import record_payment_inflow
 
-        # Update payment status and reconcile loan + schedules from the same source of truth
+        from .services.payment_allocation import MontoExcedido, PoliticaReparto, repartir_pago
+
+        # Al confirmar, el pago se reparte contra lo pendiente de ese momento (con el
+        # préstamo bloqueado) y el préstamo se concilia desde las líneas.
         with transaction.atomic():
+            loan = Loan.objects.select_for_update(of=('self',)).get(pk=payment.loan_id)
+            payment = LoanPayment.objects.select_for_update(of=('self',)).get(pk=payment.pk)
+            payment.loan = loan
+            if payment.status != 'pending':
+                return Response(
+                    {'error': 'Solo se pueden confirmar pagos pendientes'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
             payment.status = 'completed'
             payment.save(update_fields=['status', 'updated_at'])
 
-            loan = payment.loan
+            if loan.payment_schedules.exists() and not payment.allocations.exists():
+                try:
+                    repartir_pago(payment, PoliticaReparto.de_tenant(getattr(request, 'tenant', None)))
+                except MontoExcedido as exc:
+                    transaction.set_rollback(True)
+                    return Response({'amount': [str(exc)]}, status=status.HTTP_400_BAD_REQUEST)
+
             reconcile_loan_from_payments(loan)
             record_payment_inflow(payment, request.user)
 

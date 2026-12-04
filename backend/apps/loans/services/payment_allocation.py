@@ -301,3 +301,54 @@ def open_installments(loan, today: date) -> list[CuotaAbierta]:
             )
         )
     return cuotas
+
+
+def guardar_reparto(payment, reparto: Reparto) -> None:
+    """Guarda las líneas de `reparto` para `payment` y deja sus montos = Σ líneas.
+
+    `payment.schedule` queda en la primera cuota tocada (la más vieja). El pago debe
+    estar guardado y sin líneas.
+    """
+    from moneyed import Money
+
+    from apps.loans.models import PaymentAllocation
+
+    moneda = payment.amount.currency
+
+    def dinero(valor: Decimal) -> Money:
+        return Money(_q(valor), moneda)
+
+    PaymentAllocation.objects.bulk_create(
+        [
+            PaymentAllocation(
+                payment=payment,
+                schedule_id=ln.schedule_id,
+                kind=ln.tipo,
+                late_fee_paid=dinero(ln.mora),
+                interest_paid=dinero(ln.interes),
+                principal_paid=dinero(ln.capital),
+                interest_waived=dinero(ln.interes_condonado),
+            )
+            for ln in reparto.lineas
+        ]
+    )
+    payment.late_fee_paid = dinero(sum((ln.mora for ln in reparto.lineas), ZERO))
+    payment.interest_paid = dinero(sum((ln.interes for ln in reparto.lineas), ZERO))
+    payment.principal_paid = dinero(sum((ln.capital for ln in reparto.lineas), ZERO))
+    payment.schedule_id = reparto.lineas[0].schedule_id if reparto.lineas else None
+    payment.save(
+        update_fields=['late_fee_paid', 'interest_paid', 'principal_paid', 'schedule', 'updated_at']
+    )
+
+
+def repartir_pago(payment, politica: PoliticaReparto = POLITICA_POR_DEFECTO) -> Reparto:
+    """Reparte un pago ya guardado contra lo pendiente a su fecha y guarda sus líneas.
+
+    Lanza `MontoExcedido` si el monto supera lo que se debe para saldar. Quien llama
+    debe tener bloqueado el préstamo (`select_for_update`) para que dos pagos seguidos
+    no repartan sobre el mismo pendiente.
+    """
+    cuotas = open_installments(payment.loan, payment.payment_date)
+    reparto = allocate(cuotas, payment.amount.amount, politica)
+    guardar_reparto(payment, reparto)
+    return reparto

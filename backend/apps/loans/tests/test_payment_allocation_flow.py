@@ -1,0 +1,288 @@
+"""F3b-1 · Task 3: el alta de pagos usa el reparto y las cuotas salen de las líneas.
+
+Préstamo del prototipo (`payments-new.html`): 45,000 flat 3 %, 12 × (3,750 + 1,350);
+cuotas 1–2 pagadas por la API, 3–4 vencidas con 500 de mora cada una, la 5 es la
+siguiente. Atajos: ponerse al día 11,200, cuota más vieja 5,600, saldar 42,550.
+"""
+
+from datetime import timedelta
+from decimal import Decimal
+
+import pytest
+from dateutil.relativedelta import relativedelta
+from django.utils import timezone
+from moneyed import Money
+
+D = Decimal
+
+
+def _pagar(client, loan, amount, **extra):
+    body = {
+        'loan': str(loan.id),
+        'amount': str(amount),
+        'amount_currency': 'DOP',
+        'payment_method': 'cash',
+        'payment_date': str(timezone.localdate()),
+    }
+    body.update(extra)
+    return client.post('/api/loans/payments/', body, format='json')
+
+
+def _pago_ok(client, loan, amount, **extra):
+    from apps.loans.models import LoanPayment
+
+    response = _pagar(client, loan, amount, **extra)
+    assert response.status_code == 201, response.content
+    return LoanPayment.objects.filter(loan=loan).latest('created_at')
+
+
+def _cuota(loan, numero):
+    return loan.payment_schedules.get(installment_number=numero)
+
+
+def _lineas(pago):
+    return [
+        (
+            a.schedule.installment_number,
+            a.kind,
+            a.late_fee_paid.amount,
+            a.interest_paid.amount,
+            a.principal_paid.amount,
+            a.interest_waived.amount,
+        )
+        for a in pago.allocations.select_related('schedule').order_by('created_at', 'schedule__installment_number')
+    ]
+
+
+def _pendiente_de_cuotas(loan):
+    return sum(
+        (
+            max(s.total_amount.amount - s.paid_amount.amount - s.interest_waived.amount, D('0'))
+            for s in loan.payment_schedules.all()
+        ),
+        D('0'),
+    )
+
+
+@pytest.fixture
+def politica(tenant_schema):
+    """Restaura la política de reparto de la financiera al terminar."""
+    campos = ('payment_concept_order', 'payment_allocation_mode', 'payment_excess_mode')
+    antes = {c: getattr(tenant_schema, c) for c in campos}
+
+    def cambiar(**valores):
+        for campo, valor in valores.items():
+            setattr(tenant_schema, campo, valor)
+        tenant_schema.save()
+
+    yield cambiar
+    for campo, valor in antes.items():
+        setattr(tenant_schema, campo, valor)
+    tenant_schema.save()
+
+
+@pytest.fixture
+def prototipo(loan_factory, auth_client):
+    from apps.loans.views import LoanViewSet
+
+    hoy = timezone.localdate()
+    primera = hoy - relativedelta(months=3) - timedelta(days=10)  # 1–4 vencidas, 5 futura
+    loan = loan_factory(
+        principal_amount=Money(D('45000.00'), 'DOP'),
+        interest_rate=D('3.00'),
+        interest_type='flat',
+        term_months=12,
+        disbursement_date=primera - relativedelta(months=1),
+        first_payment_date=primera,
+    )
+    loan.status = 'active'
+    loan.save()
+    LoanViewSet()._generate_payment_schedule(loan)
+    loan.refresh_from_db()
+    for s in loan.payment_schedules.all():
+        assert (s.principal_amount.amount, s.interest_amount.amount) == (D('3750.00'), D('1350.00'))
+
+    _pago_ok(auth_client, loan, '5100.00')
+    _pago_ok(auth_client, loan, '5100.00')
+    loan.payment_schedules.filter(installment_number__in=[3, 4]).update(
+        late_fee_amount=Money(D('500.00'), 'DOP')
+    )
+    loan.refresh_from_db()
+    assert _cuota(loan, 1).status == 'paid' and _cuota(loan, 2).status == 'paid'
+    return loan
+
+
+def test_alta_guarda_lineas_por_cuota(auth_client, prototipo):
+    pago = _pago_ok(auth_client, prototipo, '11200.00')
+
+    assert _lineas(pago) == [
+        (3, 'cuota', D('500.00'), D('1350.00'), D('3750.00'), D('0.00')),
+        (4, 'cuota', D('500.00'), D('1350.00'), D('3750.00'), D('0.00')),
+    ]
+    assert pago.late_fee_paid == Money(D('1000.00'), 'DOP')
+    assert pago.interest_paid == Money(D('2700.00'), 'DOP')
+    assert pago.principal_paid == Money(D('7500.00'), 'DOP')
+    assert pago.schedule == _cuota(prototipo, 3)
+    for numero in (3, 4):
+        cuota = _cuota(prototipo, numero)
+        assert cuota.status == 'paid'
+        assert cuota.paid_amount == Money(D('5100.00'), 'DOP')
+        assert cuota.late_fee_paid == Money(D('500.00'), 'DOP')
+    assert _cuota(prototipo, 5).status == 'pending'
+
+
+def test_alta_mayor_que_saldar_da_400(auth_client, prototipo):
+    from apps.cashbox.models import CashMovement
+    from apps.loans.models import LoanPayment
+
+    pagos = LoanPayment.objects.count()
+    movimientos = CashMovement.objects.count()
+
+    response = _pagar(auth_client, prototipo, '50000.00')
+
+    assert response.status_code == 400, response.content
+    assert 'RD$ 42,550.00' in str(response.data['amount'][0])
+    assert str(response.data['amount'][0]) == 'El monto supera lo que se debe para saldar: RD$ 42,550.00.'
+    assert LoanPayment.objects.count() == pagos
+    assert CashMovement.objects.count() == movimientos
+
+
+def test_saldar_deja_el_prestamo_pagado(auth_client, prototipo):
+    pago = _pago_ok(auth_client, prototipo, '42550.00')
+    prototipo.refresh_from_db()
+
+    assert prototipo.status == 'paid'
+    assert prototipo.outstanding_balance == Money(D('0.00'), 'DOP')
+    for numero in range(6, 13):
+        cuota = _cuota(prototipo, numero)
+        assert cuota.status == 'paid', numero
+        assert cuota.interest_waived == Money(D('1350.00'), 'DOP')
+        assert cuota.paid_amount == Money(D('3750.00'), 'DOP')
+    assert _cuota(prototipo, 5).interest_waived == Money(D('0.00'), 'DOP')
+    assert pago.principal_paid == Money(D('3750.00') * 10, 'DOP')
+    assert pago.interest_paid == Money(D('1350.00') * 3, 'DOP')
+
+
+def test_revertir_pago_intermedio(auth_client, prototipo, autorizacion_reverso):
+    a = _pago_ok(auth_client, prototipo, '5600.00')
+    b = _pago_ok(auth_client, prototipo, '5600.00')
+    assert [n for n, *_ in _lineas(a)] == [3]
+    assert [n for n, *_ in _lineas(b)] == [4]
+
+    response = auth_client.post(
+        f'/api/loans/payments/{a.id}/reverse/',
+        {'reason': 'Error de digitación', **autorizacion_reverso()},
+        format='json',
+    )
+    assert response.status_code == 200, response.content
+
+    prototipo.refresh_from_db()
+    tres = _cuota(prototipo, 3)
+    assert tres.status == 'overdue'
+    assert tres.paid_amount == Money(D('0.00'), 'DOP')
+    assert tres.late_fee_paid == Money(D('0.00'), 'DOP')
+    assert _lineas(b) == [(4, 'cuota', D('500.00'), D('1350.00'), D('3750.00'), D('0.00'))]
+    assert _cuota(prototipo, 4).status == 'paid'
+    assert prototipo.outstanding_balance.amount == _pendiente_de_cuotas(prototipo)
+    assert prototipo.outstanding_balance == Money(D('5100.00') * 9, 'DOP')
+
+
+def test_revertir_un_abono_devuelve_el_interes_condonado(auth_client, prototipo, autorizacion_reverso):
+    pago = _pago_ok(auth_client, prototipo, '42550.00')
+    response = auth_client.post(
+        f'/api/loans/payments/{pago.id}/reverse/',
+        {'reason': 'Error', **autorizacion_reverso()},
+        format='json',
+    )
+    assert response.status_code == 200, response.content
+
+    prototipo.refresh_from_db()
+    doce = _cuota(prototipo, 12)
+    assert doce.interest_waived == Money(D('0.00'), 'DOP')
+    assert doce.status == 'pending'
+    assert prototipo.status == 'active'
+    assert prototipo.outstanding_balance == Money(D('5100.00') * 10, 'DOP')
+
+
+def test_pagos_seguidos_ven_el_reparto_anterior(auth_client, prototipo):
+    primero = _pago_ok(auth_client, prototipo, '5600.00')
+    segundo = _pago_ok(auth_client, prototipo, '5600.00')
+
+    assert [n for n, *_ in _lineas(primero)] == [3]
+    assert [n for n, *_ in _lineas(segundo)] == [4]
+    assert segundo.schedule == _cuota(prototipo, 4)
+
+
+def test_alta_respeta_la_politica_de_la_financiera(auth_client, prototipo, politica):
+    politica(payment_allocation_mode='por_concepto')
+
+    pago = _pago_ok(auth_client, prototipo, '3000.00')
+
+    assert _lineas(pago) == [
+        (3, 'cuota', D('500.00'), D('1350.00'), D('0.00'), D('0.00')),
+        (4, 'cuota', D('500.00'), D('650.00'), D('0.00'), D('0.00')),
+    ]
+
+
+def test_cambiar_la_politica_no_toca_pagos_viejos(auth_client, prototipo, politica):
+    primero = _pago_ok(auth_client, prototipo, '3000.00')
+    antes = _lineas(primero)
+    assert antes == [(3, 'cuota', D('500.00'), D('1350.00'), D('1150.00'), D('0.00'))]
+
+    politica(payment_allocation_mode='por_concepto')
+    segundo = _pago_ok(auth_client, prototipo, '3000.00')
+
+    assert _lineas(primero) == antes
+    # Por concepto: primero la mora que falta (la de la 4), luego los intereses (4 y 5).
+    assert _lineas(segundo) == [
+        (4, 'cuota', D('500.00'), D('1350.00'), D('0.00'), D('0.00')),
+        (5, 'cuota', D('0.00'), D('1150.00'), D('0.00'), D('0.00')),
+    ]
+
+
+def test_schedule_explicito_no_salta_la_mas_vieja(auth_client, prototipo):
+    cinco = _cuota(prototipo, 5)
+
+    pago = _pago_ok(auth_client, prototipo, '5600.00', schedule=str(cinco.id))
+
+    assert [n for n, *_ in _lineas(pago)] == [3]
+    assert pago.schedule == _cuota(prototipo, 3)
+    assert _cuota(prototipo, 5).paid_amount == Money(D('0.00'), 'DOP')
+
+
+def test_cuota_castigada_no_recibe_reparto(auth_client, prototipo):
+    prototipo.payment_schedules.filter(installment_number=3).update(status='written_off')
+
+    pago = _pago_ok(auth_client, prototipo, '5600.00')
+
+    assert [n for n, *_ in _lineas(pago)] == [4]
+    assert _cuota(prototipo, 3).status == 'written_off'
+
+
+def test_pago_pendiente_se_reparte_al_confirmar(auth_client, prototipo):
+    pendiente = _pago_ok(auth_client, prototipo, '5600.00', status='pending')
+    assert list(pendiente.allocations.all()) == []
+    assert _cuota(prototipo, 3).status == 'overdue'
+
+    otro = _pago_ok(auth_client, prototipo, '5600.00')
+    assert [n for n, *_ in _lineas(otro)] == [3]
+
+    response = auth_client.post(f'/api/loans/payments/{pendiente.id}/confirm/', {}, format='json')
+    assert response.status_code == 200, response.content
+    pendiente.refresh_from_db()
+    assert [n for n, *_ in _lineas(pendiente)] == [4]
+    assert pendiente.schedule == _cuota(prototipo, 4)
+    assert _cuota(prototipo, 4).status == 'paid'
+
+
+def test_confirmar_un_pendiente_que_ya_excede_da_400(auth_client, prototipo):
+    pendiente = _pago_ok(auth_client, prototipo, '42550.00', status='pending')
+    _pago_ok(auth_client, prototipo, '5600.00')
+
+    response = auth_client.post(f'/api/loans/payments/{pendiente.id}/confirm/', {}, format='json')
+
+    assert response.status_code == 400, response.content
+    assert response.data['amount'] == ['El monto supera lo que se debe para saldar: RD$ 36,950.00.']
+    pendiente.refresh_from_db()
+    assert pendiente.status == 'pending'
+    assert list(pendiente.allocations.all()) == []

@@ -445,16 +445,6 @@ class LoanPaymentSerializer(SignedFilesModelSerializer):
         return str(obj.schedule.id) if obj.schedule else None
 
 
-def _paid_on_schedule(schedule, field):
-    """Lo ya cobrado de un componente (interest_paid / principal_paid) en una cuota."""
-    from decimal import Decimal
-
-    return sum(
-        (getattr(p, field).amount for p in schedule.payments.filter(status='completed')),
-        Decimal('0'),
-    )
-
-
 class LoanPaymentCreateSerializer(SignedFilesModelSerializer):
     """Serializer for creating LoanPayment (write-only)"""
 
@@ -475,129 +465,97 @@ class LoanPaymentCreateSerializer(SignedFilesModelSerializer):
 
     def create(self, validated_data):
         """
-        Calculate payment distribution automatically.
-        Payment priority: Late Fees -> Interest -> Principal
+        Reparte el pago según la política de la financiera (`services.payment_allocation`).
+
+        Con cronograma: lo pendiente de cada cuota sale de las líneas de los pagos
+        completados; el pago se reparte siempre desde la cuota más vieja (el campo
+        `schedule` recibido se ignora y queda la primera cuota tocada) y guarda una
+        línea por cuota. Un monto mayor que «saldar» es un 400 en `amount`. Un pago
+        `pending` no guarda líneas: se reparte al confirmarlo.
+
+        Sin cronograma: interés de un periodo sobre el capital pendiente y el resto a
+        capital, sin líneas.
         """
-        from moneyed import Money
         from decimal import Decimal
+
+        from django.db import connection
+        from django.utils import timezone
+        from moneyed import Money
+
+        from .services.payment_allocation import (
+            MontoExcedido,
+            PoliticaReparto,
+            allocate,
+            guardar_reparto,
+            open_installments,
+        )
+        from .signals import reconcile_loan_from_payments
 
         loan = validated_data['loan']
         amount = validated_data['amount']
-        schedule = validated_data.get('schedule')
-
-        # Get currency from the amount
         currency = amount.currency if hasattr(amount, 'currency') else 'DOP'
 
-        # Remove any manually provided values
-        validated_data.pop('principal_paid', None)
-        validated_data.pop('interest_paid', None)
-        validated_data.pop('late_fee_paid', None)
+        for campo in ('principal_paid', 'interest_paid', 'late_fee_paid'):
+            validated_data.pop(campo, None)
+        validated_data.setdefault('status', 'completed')
+        validated_data.setdefault('payment_date', timezone.localdate())
 
-        # Set default status to completed if not provided
-        if 'status' not in validated_data:
-            validated_data['status'] = 'completed'
+        if not loan.payment_schedules.exists():
+            return super().create({**validated_data, **self._sin_cronograma(loan, amount, currency)})
 
-        remaining_payment = amount.amount
+        request = self.context.get('request')
+        tenant = getattr(request, 'tenant', None) or getattr(connection, 'tenant', None)
+        politica = PoliticaReparto.de_tenant(tenant)
+        cuotas = open_installments(loan, validated_data['payment_date'])
+        try:
+            reparto = allocate(cuotas, amount.amount, politica)
+        except MontoExcedido as exc:
+            raise serializers.ValidationError({'amount': [str(exc)]})
 
-        # Initialize distribution amounts
-        late_fee_payment = Decimal('0')
-        interest_payment = Decimal('0')
-        principal_payment = Decimal('0')
+        def suma(attr):
+            return Money(sum((getattr(ln, attr) for ln in reparto.lineas), Decimal('0.00')), currency)
 
-        if schedule:
-            # STEP 1: Pay late fees first (mora)
-            late_fee_balance = schedule.late_fee_amount.amount - schedule.late_fee_paid.amount
-            if late_fee_balance > 0 and remaining_payment > 0:
-                late_fee_payment = min(remaining_payment, late_fee_balance)
-                remaining_payment -= late_fee_payment
+        validated_data['late_fee_paid'] = suma('mora')
+        validated_data['interest_paid'] = suma('interes')
+        validated_data['principal_paid'] = suma('capital')
+        validated_data['schedule_id'] = reparto.lineas[0].schedule_id if reparto.lineas else None
+        validated_data.pop('schedule', None)
 
-            # STEP 2: Pay interest
-            interest_balance = schedule.interest_amount.amount - _paid_on_schedule(schedule, 'interest_paid')
-            if interest_balance > 0 and remaining_payment > 0:
-                interest_payment = min(remaining_payment, interest_balance)
-                remaining_payment -= interest_payment
+        payment = LoanPayment(**validated_data)
+        # La señal post_save concilia al crear; aquí se concilia después de guardar las líneas.
+        payment._conciliar_despues = True
+        payment.save()
+        if payment.status == 'completed':
+            guardar_reparto(payment, reparto)
+            reconcile_loan_from_payments(loan)
+        return payment
 
-            # STEP 3: Pay principal
-            principal_balance = schedule.principal_amount.amount - _paid_on_schedule(schedule, 'principal_paid')
-            if principal_balance > 0 and remaining_payment > 0:
-                principal_payment = min(remaining_payment, principal_balance)
-                remaining_payment -= principal_payment
+    @staticmethod
+    def _sin_cronograma(loan, amount, currency):
+        """Préstamo sin cuotas: interés de un periodo sobre el capital pendiente, resto a capital.
 
-            # If there's still money left (overpayment), add to principal
-            if remaining_payment > 0:
-                principal_payment += remaining_payment
-        else:
-            # No schedule specified - apply to the oldest unpaid schedule (overdue
-            # first; if nothing is overdue, the next one due). Es la misma cuota
-            # a la que la conciliación aplica el pago (signals.py).
-            oldest_overdue = loan.payment_schedules.filter(
-                status__in=['pending', 'overdue', 'partial']
-            ).order_by('due_date', 'installment_number').first()
+        Nunca sobre `outstanding_balance`: incluye intereses futuros.
+        """
+        from decimal import Decimal
 
-            if oldest_overdue:
-                # Apply payment to that schedule with late fees
-                # STEP 1: Pay late fees first
-                late_fee_balance = oldest_overdue.late_fee_amount.amount - oldest_overdue.late_fee_paid.amount
-                if late_fee_balance > 0 and remaining_payment > 0:
-                    late_fee_payment = min(remaining_payment, late_fee_balance)
-                    remaining_payment -= late_fee_payment
+        from moneyed import Money
 
-                # STEP 2: Pay interest for this schedule
-                interest_balance = oldest_overdue.interest_amount.amount - _paid_on_schedule(oldest_overdue, 'interest_paid')
-                if interest_balance > 0 and remaining_payment > 0:
-                    interest_payment = min(remaining_payment, interest_balance)
-                    remaining_payment -= interest_payment
+        from .amortization import period_rate
 
-                # STEP 3: Pay principal for this schedule
-                principal_balance = oldest_overdue.principal_amount.amount - _paid_on_schedule(oldest_overdue, 'principal_paid')
-                if principal_balance > 0 and remaining_payment > 0:
-                    principal_payment = min(remaining_payment, principal_balance)
-                    remaining_payment -= principal_payment
-
-                # Link this payment to the schedule we found
-                validated_data['schedule'] = oldest_overdue
-
-                # If there's still money left (overpayment), add to principal
-                if remaining_payment > 0:
-                    principal_payment += remaining_payment
-            else:
-                # No unpaid schedules - apply to loan balances generically
-                late_fee_payment = Decimal('0')
-
-                # STEP 2: Interest for one period on the PENDING PRINCIPAL.
-                # Nunca sobre outstanding_balance: incluye intereses futuros.
-                # Con el cronograma ya saldado, no queda interés por cobrar.
-                if loan.payment_schedules.exists():
-                    interest_due = Decimal('0')
-                else:
-                    from .amortization import period_rate
-
-                    principal_paid = sum(
-                        (p.principal_paid.amount for p in loan.payments.filter(status='completed')),
-                        Decimal('0'),
-                    )
-                    pending_principal = max(loan.principal_amount.amount - principal_paid, Decimal('0'))
-                    interest_due = (
-                        pending_principal * period_rate(loan.interest_rate, loan.payment_frequency)
-                    ).quantize(Decimal('0.01'))
-
-                if remaining_payment >= interest_due:
-                    interest_payment = interest_due
-                    remaining_payment -= interest_payment
-                else:
-                    interest_payment = remaining_payment
-                    remaining_payment = Decimal('0')
-
-                # STEP 3: Rest goes to principal
-                if remaining_payment > 0:
-                    principal_payment = remaining_payment
-
-        # Set the distribution in validated_data
-        validated_data['late_fee_paid'] = Money(late_fee_payment, currency)
-        validated_data['interest_paid'] = Money(interest_payment, currency)
-        validated_data['principal_paid'] = Money(principal_payment, currency)
-
-        return super().create(validated_data)
+        principal_paid = sum(
+            (p.principal_paid.amount for p in loan.payments.filter(status='completed')),
+            Decimal('0'),
+        )
+        pending_principal = max(loan.principal_amount.amount - principal_paid, Decimal('0'))
+        interest_due = (
+            pending_principal * period_rate(loan.interest_rate, loan.payment_frequency)
+        ).quantize(Decimal('0.01'))
+        interest = min(amount.amount, interest_due)
+        return {
+            'late_fee_paid': Money(Decimal('0'), currency),
+            'interest_paid': Money(interest, currency),
+            'principal_paid': Money(amount.amount - interest, currency),
+        }
 
 
 def _loan_is_overdue(loan):

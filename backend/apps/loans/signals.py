@@ -24,32 +24,96 @@ def _zero(currency):
     return Money(Decimal('0.00'), currency)
 
 
+def _decimal(valor):
+    if valor is None:
+        return Decimal('0.00')
+    return Decimal(getattr(valor, 'amount', valor)).quantize(Decimal('0.01'))
+
+
 def recalculate_schedules_from_payments(loan):
     """
-    Rebuild all schedule balances from completed payments.
+    Reconstruye el estado de cada cuota sumando las líneas (`PaymentAllocation`) de
+    los pagos `completed`; aquí no se reparte nada (el reparto se decide al registrar
+    el pago, `services.payment_allocation`).
 
-    Source of truth for schedule progress = completed payments.
-    Payment application priority inside a linked schedule is already calculated
-    when the payment is created (late fee -> interest -> principal), but for the
-    schedule progress itself we track how much of the installment total_amount has
-    been covered. Late fees are tracked separately and should not inflate the
-    installment paid_amount.
+    - `paid_amount` = Σ (interés + capital); `late_fee_paid` = Σ mora;
+      `interest_waived` = Σ interés condonado.
+    - `paid` cuando capital e interés (pagado + condonado) están cubiertos; `partial`
+      con algo pagado; `overdue` si venció sin quedar pagada. Una cuota castigada
+      (`written_off`) conserva su estado.
+
+    Revertir un pago es sólo excluir sus líneas: sus cuotas vuelven a quedar abiertas
+    y los pagos posteriores conservan su reparto.
     """
+    from django.db.models import Max, Min, Sum
+
+    from .models import PaymentAllocation
+
     schedules = list(loan.payment_schedules.all().order_by('installment_number'))
     if not schedules:
         return
 
-    # Reset all schedules
+    sumas = {
+        fila['schedule_id']: fila
+        for fila in PaymentAllocation.objects.filter(
+            schedule__loan=loan, payment__status='completed'
+        )
+        .order_by()
+        .values('schedule_id')
+        .annotate(
+            mora=Sum('late_fee_paid'),
+            interes=Sum('interest_paid'),
+            capital=Sum('principal_paid'),
+            condonado=Sum('interest_waived'),
+            primera=Min('payment__payment_date'),
+            ultima=Max('payment__payment_date'),
+        )
+    }
+
+    today = timezone.localdate()
     for schedule in schedules:
-        schedule.paid_amount = _zero(schedule.total_amount.currency)
-        schedule.late_fee_paid = _zero(schedule.late_fee_amount.currency)
-        schedule.status = 'pending'
-        schedule.paid_date = None
-        schedule.actual_payment_date = None
-        schedule.days_overdue = 0
+        fila = sumas.get(schedule.id, {})
+        currency = schedule.total_amount.currency
+        mora = _decimal(fila.get('mora'))
+        interes = _decimal(fila.get('interes'))
+        capital = _decimal(fila.get('capital'))
+        condonado = _decimal(fila.get('condonado'))
+
+        schedule.late_fee_paid = Money(mora, currency)
+        schedule.paid_amount = Money(interes + capital, currency)
+        schedule.interest_waived = Money(condonado, currency)
+        schedule.actual_payment_date = fila.get('primera')
+
+        cubierta = (
+            capital >= schedule.principal_amount.amount
+            and interes + condonado >= schedule.interest_amount.amount
+        )
+        vencida = schedule.due_date < today
+        schedule.paid_date = fila.get('ultima') if cubierta else None
+        if schedule.status != 'written_off':
+            if cubierta:
+                schedule.status = 'paid'
+            elif vencida:
+                schedule.status = 'overdue'
+            elif interes + capital > 0:
+                schedule.status = 'partial'
+            else:
+                schedule.status = 'pending'
+
+        if cubierta:
+            schedule.days_overdue = (
+                max((schedule.actual_payment_date - schedule.due_date).days, 0)
+                if schedule.actual_payment_date else 0
+            )
+        elif vencida:
+            schedule.days_overdue = (today - schedule.due_date).days
+        else:
+            schedule.days_overdue = 0
+
         schedule.save(update_fields=[
             'paid_amount',
             'late_fee_paid',
+            'interest_waived',
             'status',
             'paid_date',
             'actual_payment_date',
@@ -57,86 +121,14 @@ def recalculate_schedules_from_payments(loan):
             'updated_at',
         ])
 
-    completed_payments = loan.payments.filter(status='completed').order_by('payment_date', 'id')
-
-    for payment in completed_payments:
-        remaining_schedule_amount = payment.amount.amount - payment.late_fee_paid.amount
-        if remaining_schedule_amount < 0:
-            remaining_schedule_amount = Decimal('0.00')
-
-        unpaid_queryset = loan.payment_schedules.filter(status__in=['pending', 'partial', 'overdue']).order_by('installment_number')
-        base_queryset = unpaid_queryset
-        if payment.schedule:
-            has_earlier_unpaid = unpaid_queryset.filter(installment_number__lt=payment.schedule.installment_number).exists()
-            if not has_earlier_unpaid:
-                base_queryset = unpaid_queryset.filter(installment_number__gte=payment.schedule.installment_number)
-
-        schedules_to_apply = list(base_queryset)
-        first_schedule = schedules_to_apply[0] if schedules_to_apply else payment.schedule
-
-        if first_schedule and payment.late_fee_paid.amount > 0:
-            late_fee_to_apply = min(
-                payment.late_fee_paid.amount,
-                max(first_schedule.late_fee_amount.amount - first_schedule.late_fee_paid.amount, Decimal('0.00')),
-            )
-            if late_fee_to_apply > 0:
-                first_schedule.late_fee_paid += Money(late_fee_to_apply, first_schedule.late_fee_paid.currency)
-                if not first_schedule.actual_payment_date:
-                    first_schedule.actual_payment_date = payment.payment_date
-                first_schedule.save(update_fields=['late_fee_paid', 'actual_payment_date', 'updated_at'])
-
-        for schedule in schedules_to_apply:
-            if remaining_schedule_amount <= 0:
-                break
-
-            amount_owed = schedule.total_amount.amount - schedule.paid_amount.amount
-            if amount_owed <= 0:
-                continue
-
-            amount_to_apply = min(remaining_schedule_amount, amount_owed)
-            schedule.paid_amount += Money(amount_to_apply, schedule.paid_amount.currency)
-
-            if not schedule.actual_payment_date:
-                schedule.actual_payment_date = payment.payment_date
-
-            if schedule.paid_amount >= schedule.total_amount:
-                schedule.status = 'paid'
-                schedule.paid_date = payment.payment_date
-            elif schedule.paid_amount > _zero(schedule.paid_amount.currency):
-                schedule.status = 'partial'
-
-            schedule.save(update_fields=[
-                'paid_amount',
-                'actual_payment_date',
-                'status',
-                'paid_date',
-                'updated_at',
-            ])
-            remaining_schedule_amount -= amount_to_apply
-
-        if not payment.schedule and first_schedule:
-            payment.schedule = first_schedule
-            payment.save(update_fields=['schedule'])
-
-    today = timezone.localdate()
-    for schedule in loan.payment_schedules.all():
-        if schedule.status in ['pending', 'partial'] and schedule.due_date < today:
-            schedule.status = 'overdue'
-            schedule.days_overdue = (today - schedule.due_date).days
-            schedule.save(update_fields=['status', 'days_overdue', 'updated_at'])
-        elif schedule.status == 'paid':
-            new_days = max((schedule.actual_payment_date - schedule.due_date).days, 0) if schedule.actual_payment_date else 0
-            if schedule.days_overdue != new_days:
-                schedule.days_overdue = new_days
-                schedule.save(update_fields=['days_overdue', 'updated_at'])
-
 
 def reconcile_loan_state(loan):
     """
     Keep loan aggregates aligned with completed payments + schedule balances.
 
-    Meaning of outstanding_balance in CrediFlux should be the remaining amount of
-    the repayment schedule, not just remaining principal.
+    `outstanding_balance` = lo que queda del cronograma: Σ (total − pagado −
+    interés condonado) de las cuotas no castigadas; sin cronograma, el capital
+    pendiente.
     """
     currency = loan.principal_amount.currency
     completed_payments = list(loan.payments.filter(status='completed'))
@@ -147,9 +139,17 @@ def reconcile_loan_state(loan):
 
     if schedules:
         outstanding_total = sum(
-            max(schedule.total_amount.amount - schedule.paid_amount.amount, Decimal('0.00'))
-            for schedule in schedules
-            if schedule.status != 'written_off'
+            (
+                max(
+                    schedule.total_amount.amount
+                    - schedule.paid_amount.amount
+                    - schedule.interest_waived.amount,
+                    Decimal('0.00'),
+                )
+                for schedule in schedules
+                if schedule.status != 'written_off'
+            ),
+            Decimal('0.00'),
         )
         loan.outstanding_balance = Money(outstanding_total, currency)
     else:
@@ -171,7 +171,9 @@ def reconcile_loan_from_payments(loan):
 @receiver(post_save, sender=LoanPayment)
 def update_loan_on_payment(sender, instance, created, **kwargs):
     """Update loan balances and schedules when a completed payment is created."""
-    if created and instance.status == 'completed':
+    # El alta por la API (`LoanPaymentCreateSerializer`) concilia ella misma después
+    # de guardar las líneas del reparto.
+    if created and instance.status == 'completed' and not getattr(instance, '_conciliar_despues', False):
         reconcile_loan_from_payments(instance.loan)
 
 
