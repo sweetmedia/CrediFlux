@@ -307,6 +307,58 @@ C="docker compose -f docker-compose.prod.yml --env-file .env.production"
 **Rollback:** como en la sección 8, restaurando `pre-f3a-<fecha>.dump` y el tgz de media. No hay
 rollback por migraciones: la `tenants.0022` no se puede deshacer sin perder la política (ver paso 2).
 
+## 7d. Despliegue de F3b (pagos con reparto por cuota)
+
+F3b guarda cuánto de cada pago fue a cada cuota (mora, interés y capital) y reconstruye el estado
+de las cuotas **sólo** con esos repartos. Los pagos registrados antes de F3b no los tienen: sin el
+respaldo dejarían de contar para las cuotas y los saldos se verían como si nunca se hubieran
+pagado.
+
+> **El respaldo debe correr justo después de `migrate_schemas` y antes de que la app reciba
+> pagos.** Es idempotente: sólo toca pagos completados sin reparto, así que repetirlo es seguro.
+
+```bash
+cd /opt/crediflux-prod
+C="docker compose -f docker-compose.prod.yml --env-file .env.production"
+```
+
+1. **Backup** como en el paso 1 de la 7c (con prefijo `pre-f3b-`); es el rollback.
+
+2. **Código, build y migraciones** (sección 8), sin levantar todavía:
+
+   ```bash
+   git pull --ff-only
+   $C build
+   $C run --rm backend python manage.py migrate_schemas
+   ```
+
+3. **Ensayo del respaldo** (no escribe nada). Revisa el resumen
+   «N pagos, M préstamos, K con diferencia»: K cuenta los pagos cuyo capital cambia al repartirse
+   con la política de la financiera y los que superaban lo que se debía a su fecha (se reparten
+   hasta saldar):
+
+   ```bash
+   $C run --rm backend python manage.py backfill_payment_allocations --dry-run
+   ```
+
+   Se puede limitar a una financiera con `--schema=<schema>`.
+
+4. **Respaldo real** (mismo comando, sin `--dry-run`):
+
+   ```bash
+   $C run --rm backend python manage.py backfill_payment_allocations
+   ```
+
+   Repetirlo debe dar «0 pagos, 0 préstamos, 0 con diferencia».
+
+5. **Levantar la app:**
+
+   ```bash
+   $C up -d
+   ```
+
+**Rollback:** restaurar `pre-f3b-<fecha>.dump` (sección 8); el respaldo no se deshace por separado.
+
 ## 8. Actualizar
 
 ```bash
