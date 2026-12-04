@@ -9,16 +9,39 @@ export const customersAPI = {
     search?: string;
     status?: string;
     employment_status?: string;
-  }): Promise<PaginatedResponse<Customer>> {
+    /** Sólo clientes con una cuota vencida en un préstamo activo. */
+    in_arrears?: boolean;
+  }): Promise<PaginatedResponse<CustomerListItem>> {
     const queryParams = new URLSearchParams();
     if (params) {
       Object.entries(params).forEach(([key, value]) => {
         if (value) queryParams.append(key, String(value));
       });
     }
-    return apiClient.get<PaginatedResponse<Customer>>(
+    return apiClient.get<PaginatedResponse<CustomerListItem>>(
       `/api/loans/customers/?${queryParams.toString()}`
     );
+  },
+
+  /** Conteos de la lista (pestañas y KPI); respeta la búsqueda. */
+  async getStats(params?: { search?: string }): Promise<CustomerStats> {
+    const q = params?.search ? `?search=${encodeURIComponent(params.search)}` : '';
+    return apiClient.get<CustomerStats>(`/api/loans/customers/stats/${q}`);
+  },
+
+  /** Guarda sólo los campos que cambiaron. */
+  async patchCustomer(id: string, data: Partial<Customer>): Promise<Customer> {
+    return apiClient.patch<Customer>(`/api/loans/customers/${id}/`, data);
+  },
+
+  /** Abre el estado de cuenta (PDF) en otra pestaña. */
+  async openStatement(id: string): Promise<void> {
+    const blob = await apiClient.get<Blob>(`/api/loans/customers/${id}/statement-preview/`, {
+      responseType: 'blob',
+    });
+    const url = URL.createObjectURL(blob);
+    window.open(url, '_blank', 'noopener');
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
   },
 
   // Get customer by ID
@@ -58,6 +81,39 @@ export const customersAPI = {
     );
   },
 };
+
+/** Fila de GET /customers/ (conteos, balance, último pago y mora anotados en la BD). */
+export interface CustomerListItem {
+  id: string;
+  customer_id: string;
+  first_name: string;
+  last_name: string;
+  full_name: string;
+  nickname?: string;
+  email?: string;
+  phone?: string;
+  id_type?: string;
+  id_number: string;
+  city?: string;
+  state?: string;
+  monthly_income?: number | null;
+  status: 'active' | 'inactive' | 'blacklisted';
+  total_loans: number;
+  active_loans: number;
+  total_balance: number;
+  last_payment_date: string | null;
+  in_arrears: boolean;
+  created_at: string;
+}
+
+export interface CustomerStats {
+  total: number;
+  active: number;
+  inactive: number;
+  in_arrears: number;
+  blacklisted: number;
+  new_this_month: number;
+}
 
 /** Préstamo de otro cliente garantizado por esta cédula (sin loans.view sólo trae el cliente). */
 export interface GuaranteedLoan {

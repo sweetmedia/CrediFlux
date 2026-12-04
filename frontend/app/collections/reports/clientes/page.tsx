@@ -4,7 +4,8 @@ import { useRouter } from '@/lib/navigation';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { customersAPI } from '@/lib/api/customers';
 import { collectionsAPI } from '@/lib/api/loans';
-import { Customer, CollectionContact, PaginatedResponse } from '@/types';
+import { CollectionContact, PaginatedResponse } from '@/types';
+import type { CustomerListItem } from '@/lib/api/customers';
 import { formatDisplayIDNumber } from '@/lib/utils/id-formatter';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -17,7 +18,7 @@ export default function ClientesReportPage() {
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive' | 'blacklisted'>('all');
-  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [customers, setCustomers] = useState<CustomerListItem[]>([]);
   const [contacts, setContacts] = useState<CollectionContact[]>([]);
   const [escalated, setEscalated] = useState<CollectionContact[]>([]);
 
@@ -39,7 +40,7 @@ export default function ClientesReportPage() {
         collectionsAPI.getRequiringEscalation(),
       ]);
 
-      setCustomers((customersResponse as PaginatedResponse<Customer>).results || []);
+      setCustomers(customersResponse.results || []);
       setContacts((contactsResponse as PaginatedResponse<CollectionContact>).results || []);
       setEscalated(escalatedResponse || []);
     } catch (err) {
@@ -50,7 +51,7 @@ export default function ClientesReportPage() {
     }
   };
 
-  const formatCurrency = (amount: number | string | undefined) =>
+  const formatCurrency = (amount: number | string | null | undefined) =>
     new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' }).format(Number(amount || 0));
 
   const filteredCustomers = useMemo(() => {

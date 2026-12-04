@@ -229,13 +229,16 @@ class CustomerListSerializer(SignedFilesModelSerializer):
     total_balance = serializers.SerializerMethodField()
     last_payment_date = serializers.SerializerMethodField()
     in_arrears = serializers.SerializerMethodField()
+    monthly_income = MoneyAmountField(
+        max_digits=14, decimal_places=2, coerce_to_string=False, allow_null=True, read_only=True,
+    )
 
     class Meta:
         model = Customer
         fields = [
             'id', 'customer_id', 'first_name', 'last_name', 'full_name', 'nickname',
             'email', 'phone', 'id_type', 'id_number', 'address_line1', 'address_line2',
-            'city', 'state', 'country', 'postal_code',
+            'city', 'state', 'country', 'postal_code', 'monthly_income',
             'status', 'total_loans', 'active_loans',
             'total_balance', 'last_payment_date', 'in_arrears', 'created_at'
         ]

@@ -1,598 +1,474 @@
-import { useState, useEffect } from 'react';
-import { useRouter, useParams } from '@/lib/navigation';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import type { ColumnDef } from '@tanstack/react-table';
+import { AlertTriangle, ArrowLeft, Loader2 } from 'lucide-react';
+import { toast } from 'sonner';
+import { useParams, useRouter } from '@/lib/navigation';
 import Link from '@/lib/navigation/link';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import * as z from 'zod';
-import { EMPLOYMENT_STATUSES, ID_TYPES } from '@/types';
-import { useAuth } from '@/lib/contexts/AuthContext';
+import { DataTable } from '@/components/ui/data-table';
 import { customersAPI } from '@/lib/api/customers';
-import { formatIDNumber, cleanIDNumber, getIDPlaceholder } from '@/lib/utils/id-formatter';
-import { Button } from '@/components/ui/button';
+import { cedulaAPI } from '@/lib/api/cedula';
+import { apiFieldErrors } from '@/lib/api/errors';
+import { formatDisplayIDNumber } from '@/lib/utils/id-formatter';
+import type { Customer } from '@/types';
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { NativeSelect as Select } from '@/components/ui/native-select';
-import { Textarea } from '@/components/ui/textarea';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import { ArrowLeft, Loader2, Save, UserCog } from 'lucide-react';
+  CUSTOMER_LABELS,
+  EMPLOYMENT_OPTIONS,
+  GENDER_OPTIONS,
+  HOUSING_OPTIONS,
+  ID_TYPE_OPTIONS,
+  MARITAL_OPTIONS,
+  PROVINCIAS_RD,
+} from '../../new/schema';
+import { Field, Prefixed, fieldA11y } from '../../new/steps/ui';
+import { fecha, iniciales } from '../../format';
+import {
+  EDIT_LABELS,
+  SECTIONS,
+  buildPatch,
+  changedFields,
+  compareWithPadron,
+  formFromCustomer,
+  previousText,
+  validateEdit,
+  type EditField,
+  type EditForm,
+  type PadronRow,
+} from './form';
 
-const customerSchema = z.object({
-  first_name: z.string().min(2, 'Nombre requerido'),
-  last_name: z.string().min(2, 'Apellido requerido'),
-  date_of_birth: z.string().min(1, 'Fecha de nacimiento requerida'),
-  gender: z.enum(['M', 'F', 'O']).optional(),
-  email: z.string().email('Email inválido'),
-  phone: z.string().min(10, 'Teléfono debe tener al menos 10 caracteres'),
-  id_type: z.enum(ID_TYPES, { message: 'Tipo de identificación requerido' }),
-  id_number: z.string().min(5, 'Número de identificación requerido'),
-  address_line1: z.string().min(5, 'Dirección requerida'),
-  address_line2: z.string().optional(),
-  city: z.string().min(2, 'Ciudad requerida'),
-  state: z.string().min(2, 'Estado/Provincia requerido'),
-  postal_code: z.string().min(2, 'Código postal requerido'),
-  country: z.string().min(2, 'País requerido'),
-  employment_status: z.union([z.enum(EMPLOYMENT_STATUSES), z.literal('')]).optional(),
-  employer_name: z.string().optional(),
-  occupation: z.string().optional(),
-  monthly_income: z.string().optional(),
-  notes: z.string().optional(),
-});
+type PadronState =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'error' }
+  | { status: 'notfound'; at: Date }
+  | { status: 'found'; at: Date; data: Parameters<typeof compareWithPadron>[1] };
 
-type CustomerFormData = z.infer<typeof customerSchema>;
+function Section({ id, n, title, desc, children, last }: { id: string; n: string; title: string; desc?: string; children: ReactNode; last?: boolean }) {
+  return (
+    <section id={id} className="cf-sec scroll-mt-20" style={last ? { borderBottom: 0 } : undefined} aria-labelledby={`${id}-t`}>
+      <div className="cf-sec__head">
+        <div className="cf-sec__eyebrow">{n}</div>
+        <h2 id={`${id}-t`} className="cf-sec__title">
+          {title}
+        </h2>
+        {desc ? <p className="cf-sec__desc">{desc}</p> : null}
+      </div>
+      {children}
+    </section>
+  );
+}
 
 export default function EditCustomerPage() {
   const router = useRouter();
   const params = useParams();
-  const customerId = params.id as string;
-  const { isAuthenticated, isLoading: authLoading } = useAuth();
-  const [error, setError] = useState<string>('');
-  const [isLoading, setIsLoading] = useState(false);
-  const [isFetchingCustomer, setIsFetchingCustomer] = useState(true);
+  const id = params.id as string;
 
-  // ID number formatted value (with dashes)
-  const [formattedIdNumber, setFormattedIdNumber] = useState<string>('');
-  const [idType, setIdType] = useState<string>('');
+  const [customer, setCustomer] = useState<Customer | null>(null);
+  const [original, setOriginal] = useState<EditForm | null>(null);
+  const [form, setForm] = useState<EditForm | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<Partial<Record<EditField, string>>>({});
+  const [banner, setBanner] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [padron, setPadron] = useState<PadronState>({ status: 'idle' });
 
-  const {
-    register,
-    handleSubmit,
-    setValue,
-    watch,
-    formState: { errors },
-  } = useForm<CustomerFormData>({
-    resolver: zodResolver(customerSchema),
-  });
-
-  const watchedIdType = watch('id_type');
-  const watchedIdNumber = watch('id_number');
-
-  // Fetch customer data
   useEffect(() => {
-    const fetchCustomer = async () => {
-      try {
-        setIsFetchingCustomer(true);
-        const customer = await customersAPI.getCustomer(customerId);
-
-        // Populate form with existing data
-        setValue('first_name', customer.first_name);
-        setValue('last_name', customer.last_name);
-        setValue('date_of_birth', customer.date_of_birth);
-        if (customer.gender) setValue('gender', customer.gender as 'M' | 'F' | 'O');
-        setValue('email', customer.email);
-        setValue('phone', customer.phone);
-        setValue('id_type', customer.id_type);
-        setValue('id_number', customer.id_number);
-
-        // Format ID number for display
-        setIdType(customer.id_type);
-        if (customer.id_number && customer.id_type) {
-          const formatted = formatIDNumber(customer.id_number, customer.id_type as any);
-          setFormattedIdNumber(formatted);
-        }
-
-        setValue('address_line1', customer.address_line1);
-        if (customer.address_line2) setValue('address_line2', customer.address_line2);
-        setValue('city', customer.city);
-        setValue('state', customer.state);
-        setValue('postal_code', customer.postal_code);
-        setValue('country', customer.country);
-        if (customer.employment_status) setValue('employment_status', customer.employment_status);
-        if (customer.employer_name) setValue('employer_name', customer.employer_name);
-        if (customer.occupation) setValue('occupation', customer.occupation);
-        if (customer.monthly_income) setValue('monthly_income', customer.monthly_income.toString());
-        if (customer.notes) setValue('notes', customer.notes);
-      } catch (err: any) {
-        console.error('Error fetching customer:', err);
-        setError('Error al cargar los datos del cliente');
-      } finally {
-        setIsFetchingCustomer(false);
-      }
+    let vivo = true;
+    customersAPI
+      .getCustomer(id)
+      .then((c) => {
+        if (!vivo) return;
+        const f = formFromCustomer(c);
+        setCustomer(c);
+        setOriginal(f);
+        setForm(f);
+      })
+      .catch((err) => vivo && setLoadError(apiFieldErrors(err, {}).summary ?? 'No se pudo cargar el cliente.'));
+    return () => {
+      vivo = false;
     };
+  }, [id]);
 
-    if (customerId && isAuthenticated) {
-      fetchCustomer();
+  const changed = useMemo(() => (original && form ? changedFields(original, form) : []), [original, form]);
+  const changedSet = useMemo(() => new Set<EditField>(changed), [changed]);
+
+  const set = (f: EditField, v: string) => {
+    setForm((prev) => (prev ? { ...prev, [f]: v } : prev));
+    setErrors((e) => {
+      if (!(f in e)) return e;
+      const n = { ...e };
+      delete n[f];
+      return n;
+    });
+  };
+
+  const consultarPadron = async () => {
+    if (!customer) return;
+    setPadron({ status: 'loading' });
+    try {
+      const p = await cedulaAPI.validate(customer.id_number);
+      setPadron(p.found ? { status: 'found', at: new Date(), data: p } : { status: 'notfound', at: new Date() });
+    } catch {
+      setPadron({ status: 'error' });
     }
-  }, [customerId, isAuthenticated, setValue]);
+  };
 
-  // Redirect to login if not authenticated
-  useEffect(() => {
-    if (!authLoading && !isAuthenticated) {
-      router.push('/login');
-    }
-  }, [authLoading, isAuthenticated, router]);
-
-  // Handle ID number change with automatic formatting
-  const handleIdNumberChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const inputValue = e.target.value;
-
-    if (!idType) {
-      setFormattedIdNumber(inputValue);
-      setValue('id_number', inputValue);
+  const guardar = async () => {
+    if (!form || !original || !changed.length) return;
+    const e = validateEdit(form);
+    setErrors(e);
+    if (Object.keys(e).length) {
+      setBanner('Revise los datos marcados.');
+      const first = Object.keys(e)[0];
+      requestAnimationFrame(() => document.getElementById(first)?.focus());
       return;
     }
-
-    // Format the value with dashes
-    const formatted = formatIDNumber(inputValue, idType as any);
-    setFormattedIdNumber(formatted);
-
-    // Store cleaned value (without dashes) in form
-    const cleaned = cleanIDNumber(formatted);
-    setValue('id_number', cleaned);
-  };
-
-  // Update formatted value when ID type changes
-  useEffect(() => {
-    if (watchedIdType && watchedIdType !== idType) {
-      setIdType(watchedIdType);
-      if (watchedIdNumber) {
-        const formatted = formatIDNumber(watchedIdNumber, watchedIdType as any);
-        setFormattedIdNumber(formatted);
-      }
-    }
-  }, [watchedIdType, watchedIdNumber, idType]);
-
-  const onSubmit = async (data: CustomerFormData) => {
+    setSaving(true);
+    setBanner(null);
     try {
-      setIsLoading(true);
-      setError('');
-
-      // Convert monthly_income to number if provided
-      const submitData = {
-        ...data,
-        monthly_income: data.monthly_income ? parseFloat(data.monthly_income) : undefined,
-        employment_status: data.employment_status || undefined,
-      };
-
-      await customersAPI.updateCustomer(customerId, submitData);
-
-      // Redirect to customer detail page
-      router.push(`/customers/${customerId}`);
-    } catch (err: any) {
-      console.error('Error updating customer:', err);
-
-      if (err.response?.data) {
-        const errorData = err.response.data;
-
-        // Handle field-specific errors
-        const fieldErrors = [];
-        if (errorData.id_number) fieldErrors.push(`RNC: ${errorData.id_number[0]}`);
-        if (errorData.email) fieldErrors.push(`Email: ${errorData.email[0]}`);
-        if (errorData.phone) fieldErrors.push(`Teléfono: ${errorData.phone[0]}`);
-        if (errorData.date_of_birth) fieldErrors.push(`Fecha de nacimiento: ${errorData.date_of_birth[0]}`);
-        if (errorData.address_line1) fieldErrors.push(`Dirección: ${errorData.address_line1[0]}`);
-
-        if (fieldErrors.length > 0) {
-          setError(fieldErrors.join(', '));
-        } else if (errorData.detail) {
-          setError(errorData.detail);
-        } else {
-          setError('Error al actualizar el cliente. Por favor verifica los datos.');
-        }
-      } else {
-        setError('Error al conectar con el servidor');
+      await customersAPI.patchCustomer(id, buildPatch(original, form));
+      toast.success('Cliente actualizado');
+      router.push(`/customers/${id}`);
+    } catch (err) {
+      const r = apiFieldErrors(err, CUSTOMER_LABELS);
+      const porCampo: Partial<Record<EditField, string>> = {};
+      for (const [k, msg] of Object.entries(r.fields)) {
+        if (k in EDIT_LABELS) porCampo[k as EditField] = msg;
       }
-    } finally {
-      setIsLoading(false);
+      setErrors(porCampo);
+      setBanner(r.summary);
+      setSaving(false);
     }
   };
 
-  // Show loading state while checking authentication or fetching customer
-  if (authLoading || isFetchingCustomer) {
+  if (loadError) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-      </div>
+      <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8">
+        <div role="alert" className="cf-empty">
+          <p className="cf-empty__title">No se pudo abrir el cliente</p>
+          <p className="cf-empty__text">{loadError}</p>
+          <div className="cf-empty__actions">
+            <Link href="/customers" className="cf-btn cf-btn--secondary">
+              Volver a clientes
+            </Link>
+          </div>
+        </div>
+      </main>
+    );
+  }
+  if (!customer || !form || !original) {
+    return (
+      <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8" aria-busy="true">
+        <p className="py-16 text-center text-[13px] text-sage-600">Cargando cliente…</p>
+      </main>
     );
   }
 
+  const nombre = customer.full_name || `${customer.first_name} ${customer.last_name}`.trim();
+  const idLabel = ID_TYPE_OPTIONS.find((o) => o.value === customer.id_type)?.label ?? 'Documento';
+  const esCedula = customer.id_type === 'cedula';
+
+  /** Props comunes de un campo: error, marca de cambio y «Antes: …». */
+  const meta = (f: EditField) => ({
+    id: f,
+    label: EDIT_LABELS[f],
+    error: errors[f],
+    hint: changedSet.has(f) ? `Antes: ${previousText(f, original[f])}` : undefined,
+    className: changedSet.has(f) ? 'cf-changed' : undefined,
+  });
+
+  const text = (f: EditField, opts: { type?: string; mono?: boolean; placeholder?: string; className?: string; autoComplete?: string } = {}) => {
+    const m = meta(f);
+    return (
+      <Field {...m} className={[m.className, opts.className].filter(Boolean).join(' ')}>
+        <input
+          {...fieldA11y(f, m.error, m.hint)}
+          type={opts.type ?? 'text'}
+          className={`cf-input${opts.mono ? ' cf-input--mono' : ''}`}
+          placeholder={opts.placeholder}
+          autoComplete={opts.autoComplete}
+          value={form[f]}
+          disabled={saving}
+          onChange={(e) => set(f, e.target.value)}
+        />
+      </Field>
+    );
+  };
+
+  const phone = (f: EditField, placeholder: string) => {
+    const m = meta(f);
+    return (
+      <Field {...m}>
+        <Prefixed prefix="+1">
+          <input
+            {...fieldA11y(f, m.error, m.hint)}
+            type="tel"
+            inputMode="tel"
+            className="cf-input cf-input--mono"
+            placeholder={placeholder}
+            value={form[f]}
+            disabled={saving}
+            onChange={(e) => set(f, e.target.value)}
+          />
+        </Prefixed>
+      </Field>
+    );
+  };
+
+  const select = (f: EditField, options: readonly { value: string; label: string }[]) => {
+    const m = meta(f);
+    return (
+      <Field {...m}>
+        <select {...fieldA11y(f, m.error, m.hint)} className="cf-select-line" value={form[f]} disabled={saving} onChange={(e) => set(f, e.target.value)}>
+          <option value="">Seleccionar…</option>
+          {options.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </Field>
+    );
+  };
+
+  const padronRows = padron.status === 'found' ? compareWithPadron(form, padron.data) : [];
+  const padronColumns: ColumnDef<PadronRow, any>[] = [
+    { id: 'dato', header: 'Dato', accessorKey: 'label' },
+    { id: 'nuestro', header: 'En CrediFlux', accessorFn: (r) => r.ours || '—' },
+    { id: 'padron', header: 'En el padrón', accessorKey: 'padron' },
+    {
+      id: 'estado',
+      header: 'Estado',
+      accessorFn: (r) => (r.matches ? 'Coincide' : 'Difiere'),
+      cell: ({ row }) =>
+        row.original.matches ? (
+          <span className="cf-badge cf-badge--activo">Coincide</span>
+        ) : (
+          <span className="inline-flex flex-wrap items-center gap-2">
+            <span className="cf-badge cf-badge--vencido">Difiere</span>
+            <button
+              type="button"
+              className="cf-link-btn"
+              onClick={() => setForm((prev) => (prev ? { ...prev, ...row.original.apply } : prev))}
+            >
+              Usar el del padrón
+            </button>
+          </span>
+        ),
+    },
+  ];
+
+  const resumen = changed.map((f) => EDIT_LABELS[f].toLowerCase());
+
   return (
-    <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 p-4 py-8">
-      <div className="container mx-auto max-w-4xl">
-        {/* Header */}
-        <div className="mb-6 flex items-center justify-between">
-          <div>
-            <h1 className="text-3xl font-bold text-gray-900 flex items-center gap-2">
-              <UserCog className="h-8 w-8 text-blue-600" />
-              Editar Cliente
-            </h1>
-            <p className="text-gray-600 mt-1">Actualiza la información del cliente</p>
-          </div>
-          <Link href={`/customers/${customerId}`}>
-            <Button variant="outline">
-              <ArrowLeft className="mr-2 h-4 w-4" />
-              Volver
-            </Button>
-          </Link>
-        </div>
+    <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 pt-8 sm:px-8">
+      <div className="mx-auto max-w-[1400px] min-w-0 pb-16">
+        <Link href={`/customers/${id}`} className="inline-flex items-center gap-1.5 text-[12px] text-sage-600 hover:text-forest-900 transition-colors mb-5">
+          <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
+          {nombre}
+        </Link>
 
-        <form onSubmit={handleSubmit(onSubmit)}>
-          <div className="space-y-6">
-            {/* Error Message */}
-            {error && (
-              <Alert variant="destructive">
-                <AlertDescription>{error}</AlertDescription>
-              </Alert>
-            )}
-
-            {/* Personal Information */}
-            <Card>
-              <CardHeader>
-                <CardTitle>Datos Personales</CardTitle>
-                <CardDescription>
-                  Información personal del cliente
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="first_name">
-                      Nombre <span className="text-red-500">*</span>
-                    </Label>
-                    <Input
-                      id="first_name"
-                      placeholder="Juan"
-                      {...register('first_name')}
-                      disabled={isLoading}
-                    />
-                    {errors.first_name && (
-                      <p className="text-sm text-red-500">{errors.first_name.message}</p>
-                    )}
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="last_name">
-                      Apellido <span className="text-red-500">*</span>
-                    </Label>
-                    <Input
-                      id="last_name"
-                      placeholder="Pérez"
-                      {...register('last_name')}
-                      disabled={isLoading}
-                    />
-                    {errors.last_name && (
-                      <p className="text-sm text-red-500">{errors.last_name.message}</p>
-                    )}
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="date_of_birth">
-                      Fecha de Nacimiento <span className="text-red-500">*</span>
-                    </Label>
-                    <Input
-                      id="date_of_birth"
-                      type="date"
-                      {...register('date_of_birth')}
-                      disabled={isLoading}
-                    />
-                    {errors.date_of_birth && (
-                      <p className="text-sm text-red-500">{errors.date_of_birth.message}</p>
-                    )}
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="gender">Género</Label>
-                    <Select id="gender" {...register('gender')} disabled={isLoading}>
-                      <option value="">Seleccionar...</option>
-                      <option value="M">Masculino</option>
-                      <option value="F">Femenino</option>
-                      <option value="O">Otro</option>
-                    </Select>
-                    {errors.gender && (
-                      <p className="text-sm text-red-500">{errors.gender.message}</p>
-                    )}
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* Contact Information */}
-            <Card>
-              <CardHeader>
-                <CardTitle>Información de Contacto</CardTitle>
-                <CardDescription>
-                  Datos de contacto del cliente
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="email">
-                      Email <span className="text-red-500">*</span>
-                    </Label>
-                    <Input
-                      id="email"
-                      type="email"
-                      placeholder="cliente@ejemplo.com"
-                      {...register('email')}
-                      disabled={isLoading}
-                    />
-                    {errors.email && (
-                      <p className="text-sm text-red-500">{errors.email.message}</p>
-                    )}
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="phone">
-                      Teléfono <span className="text-red-500">*</span>
-                    </Label>
-                    <Input
-                      id="phone"
-                      placeholder="+1 (809) 555-1234"
-                      {...register('phone')}
-                      disabled={isLoading}
-                    />
-                    {errors.phone && (
-                      <p className="text-sm text-red-500">{errors.phone.message}</p>
-                    )}
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* Identification */}
-            <Card>
-              <CardHeader>
-                <CardTitle>Identificación</CardTitle>
-                <CardDescription>
-                  Documentos de identidad del cliente
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="id_type">
-                      Tipo de ID <span className="text-red-500">*</span>
-                    </Label>
-                    <Select id="id_type" {...register('id_type')} disabled={isLoading}>
-                      <option value="">Seleccionar...</option>
-                      <option value="cedula">Cédula (11 dígitos)</option>
-                      <option value="rnc">RNC (9 dígitos)</option>
-                      <option value="passport">Pasaporte</option>
-                    </Select>
-                    {errors.id_type && (
-                      <p className="text-sm text-red-500">{errors.id_type.message}</p>
-                    )}
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="id_number">
-                      Número de ID <span className="text-red-500">*</span>
-                    </Label>
-                    <Input
-                      id="id_number"
-                      placeholder={idType ? getIDPlaceholder(idType as any) : '000-0000000-0'}
-                      value={formattedIdNumber}
-                      onChange={handleIdNumberChange}
-                      disabled={isLoading}
-                    />
-                    {errors.id_number && (
-                      <p className="text-sm text-red-500">{errors.id_number.message}</p>
-                    )}
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* Address */}
-            <Card>
-              <CardHeader>
-                <CardTitle>Dirección</CardTitle>
-                <CardDescription>
-                  Domicilio del cliente
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="address_line1">
-                    Dirección Línea 1 <span className="text-red-500">*</span>
-                  </Label>
-                  <Input
-                    id="address_line1"
-                    placeholder="Calle Principal #123"
-                    {...register('address_line1')}
-                    disabled={isLoading}
-                  />
-                  {errors.address_line1 && (
-                    <p className="text-sm text-red-500">{errors.address_line1.message}</p>
-                  )}
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="address_line2">Dirección Línea 2</Label>
-                  <Input
-                    id="address_line2"
-                    placeholder="Apto/Suite (opcional)"
-                    {...register('address_line2')}
-                    disabled={isLoading}
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="city">
-                      Ciudad <span className="text-red-500">*</span>
-                    </Label>
-                    <Input
-                      id="city"
-                      placeholder="Santo Domingo"
-                      {...register('city')}
-                      disabled={isLoading}
-                    />
-                    {errors.city && (
-                      <p className="text-sm text-red-500">{errors.city.message}</p>
-                    )}
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="state">
-                      Estado/Provincia <span className="text-red-500">*</span>
-                    </Label>
-                    <Input
-                      id="state"
-                      placeholder="Distrito Nacional"
-                      {...register('state')}
-                      disabled={isLoading}
-                    />
-                    {errors.state && (
-                      <p className="text-sm text-red-500">{errors.state.message}</p>
-                    )}
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="postal_code">
-                      Código Postal <span className="text-red-500">*</span>
-                    </Label>
-                    <Input
-                      id="postal_code"
-                      placeholder="10100"
-                      {...register('postal_code')}
-                      disabled={isLoading}
-                    />
-                    {errors.postal_code && (
-                      <p className="text-sm text-red-500">{errors.postal_code.message}</p>
-                    )}
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="country">
-                      País <span className="text-red-500">*</span>
-                    </Label>
-                    <Input
-                      id="country"
-                      placeholder="República Dominicana"
-                      {...register('country')}
-                      disabled={isLoading}
-                    />
-                    {errors.country && (
-                      <p className="text-sm text-red-500">{errors.country.message}</p>
-                    )}
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* Employment Information */}
-            <Card>
-              <CardHeader>
-                <CardTitle>Información Laboral</CardTitle>
-                <CardDescription>
-                  Datos de empleo e ingresos (opcional)
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="employment_status">Estado Laboral</Label>
-                    <Select
-                      id="employment_status"
-                      {...register('employment_status')}
-                      disabled={isLoading}
-                    >
-                      <option value="">Seleccionar...</option>
-                      <option value="employed">Empleado</option>
-                      <option value="self_employed">Trabajador Independiente</option>
-                      <option value="unemployed">Desempleado</option>
-                      <option value="retired">Retirado</option>
-                    </Select>
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="employer_name">Nombre del Empleador</Label>
-                    <Input
-                      id="employer_name"
-                      placeholder="Empresa XYZ"
-                      {...register('employer_name')}
-                      disabled={isLoading}
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="occupation">Ocupación</Label>
-                    <Input
-                      id="occupation"
-                      placeholder="Ingeniero, Contador, etc."
-                      {...register('occupation')}
-                      disabled={isLoading}
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="monthly_income">Ingreso mensual (RD$)</Label>
-                    <Input
-                      id="monthly_income"
-                      type="number"
-                      step="0.01"
-                      placeholder="0.00"
-                      {...register('monthly_income')}
-                      disabled={isLoading}
-                    />
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* Notes */}
-            <Card>
-              <CardHeader>
-                <CardTitle>Notas Adicionales</CardTitle>
-                <CardDescription>
-                  Información adicional sobre el cliente (opcional)
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <Textarea
-                  id="notes"
-                  placeholder="Notas, comentarios o información relevante..."
-                  rows={4}
-                  {...register('notes')}
-                  disabled={isLoading}
-                />
-              </CardContent>
-            </Card>
-
-            {/* Actions */}
-            <div className="flex justify-end gap-3">
-              <Link href={`/customers/${customerId}`}>
-                <Button type="button" variant="outline" disabled={isLoading}>
-                  Cancelar
-                </Button>
-              </Link>
-              <Button type="submit" disabled={isLoading}>
-                {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                <Save className="mr-2 h-4 w-4" />
-                Guardar Cambios
-              </Button>
+        <header className="cf-page-header">
+          <div className="flex items-start gap-5 min-w-0">
+            <span className="cf-avatar cf-avatar--lg cf-avatar--sage" aria-hidden="true">
+              {iniciales(nombre)}
+            </span>
+            <div className="min-w-0">
+              <div className="cf-page-header__eyebrow">
+                {customer.customer_id} — cliente desde {fecha(customer.created_at)}
+              </div>
+              <h1 className="cf-page-header__title">Editar cliente</h1>
+              <p className="cf-page-header__desc">
+                {nombre} · <span className="cf-mono">{formatDisplayIDNumber(customer.id_number, customer.id_type)}</span>. Cada cambio queda en la
+                bitácora con el valor anterior.
+              </p>
             </div>
           </div>
-        </form>
+          <div className="cf-page-header__actions">
+            <Link href={`/customers/${id}`} className="cf-btn cf-btn--secondary">
+              Cancelar
+            </Link>
+            <button type="button" className="cf-btn cf-btn--primary" disabled={!changed.length || saving} onClick={() => void guardar()}>
+              {saving ? <Loader2 aria-hidden="true" className="animate-spin" /> : null}
+              Guardar cambios
+            </button>
+          </div>
+        </header>
+
+        {banner ? (
+          <div role="alert" className="cf-alert-flame mb-6">
+            <AlertTriangle aria-hidden="true" className="h-4 w-4 mt-0.5 shrink-0" />
+            <div className="min-w-0 break-words">
+              <strong className="font-display font-semibold">No se guardaron los cambios.</strong> {banner}
+            </div>
+          </div>
+        ) : null}
+
+        <div className="grid grid-cols-12 gap-x-12">
+          <nav className="col-span-12 lg:col-span-3 hidden lg:block" aria-label="Secciones">
+            <ol className="sticky top-20 space-y-1 text-[13px]">
+              {SECTIONS.map((s) => {
+                const conCambios = (s.fields as readonly EditField[]).some((f) => changedSet.has(f));
+                return (
+                  <li key={s.id}>
+                    <a href={`#${s.id}`} className="cf-sec-nav">
+                      <span>{s.label}</span>
+                      {conCambios ? <span className="cf-sec-nav__dot" aria-label="con cambios" /> : null}
+                    </a>
+                  </li>
+                );
+              })}
+            </ol>
+          </nav>
+
+          <div className="col-span-12 lg:col-span-9 min-w-0">
+            <Section
+              id="ce-id"
+              n="01"
+              title="Identidad y JCE"
+              desc={`La ${idLabel.toLowerCase()} identifica al cliente y no se edita aquí.${esCedula ? ' Puede volver a consultarla en el padrón para comparar los datos.' : ''}`}
+            >
+              <div className="cf-edit-grid">
+                <div className="cf-field">
+                  <span className="cf-label">Tipo de documento</span>
+                  <span className="cf-input cf-input--readonly">{idLabel}</span>
+                </div>
+                <div className="cf-field">
+                  <span className="cf-label">Número</span>
+                  <span className="cf-input cf-input--readonly cf-mono">{formatDisplayIDNumber(customer.id_number, customer.id_type)}</span>
+                </div>
+                {text('id_expiry_date', { type: 'date', mono: true })}
+              </div>
+
+              {esCedula ? (
+                <div className="cf-padron">
+                  <div className="cf-padron__head">
+                    <span className="cf-padron__status">
+                      <span className={`cf-padron__dot${padron.status === 'error' ? ' cf-padron__dot--off' : ''}`} aria-hidden="true" />
+                      {padron.status === 'found' || padron.status === 'notfound'
+                        ? `Padrón JCE · consultado ${fecha(padron.at.toISOString())} ${padron.at.toLocaleTimeString('es-DO', { hour: '2-digit', minute: '2-digit', hour12: false })}`
+                        : padron.status === 'error'
+                          ? 'Padrón JCE · no respondió'
+                          : 'Padrón JCE'}
+                    </span>
+                    <button type="button" className="cf-link-btn" disabled={padron.status === 'loading'} onClick={() => void consultarPadron()}>
+                      {padron.status === 'loading' ? 'Consultando…' : padron.status === 'idle' ? 'Consultar el padrón' : 'Consultar de nuevo'}
+                    </button>
+                  </div>
+                  {padron.status === 'found' ? (
+                    padronRows.length ? (
+                      <div className="cf-table-scroll">
+                        <DataTable className="cf-table--dense" columns={padronColumns} data={padronRows} />
+                      </div>
+                    ) : (
+                      <p className="px-5 py-4 text-[12px] text-sage-600">El padrón no trae datos para comparar.</p>
+                    )
+                  ) : padron.status === 'notfound' ? (
+                    <p className="px-5 py-4 text-[12px] text-sage-600">La cédula no aparece en el padrón.</p>
+                  ) : padron.status === 'error' ? (
+                    <p className="px-5 py-4 text-[12px] text-sage-600">No se pudo consultar el padrón. Intente de nuevo en un momento.</p>
+                  ) : (
+                    <p className="px-5 py-4 text-[12px] text-sage-600">Compare nombre, apellidos, nacimiento y sexo con lo que dice la JCE.</p>
+                  )}
+                </div>
+              ) : null}
+            </Section>
+
+            <Section id="ce-per" n="02" title="Datos personales">
+              <div className="cf-edit-grid">
+                {text('first_name', { autoComplete: 'given-name' })}
+                {text('middle_name')}
+                {text('last_name', { autoComplete: 'family-name' })}
+                {text('nickname', { placeholder: 'Ej: Anita, Doña Ana…' })}
+                {text('date_of_birth', { type: 'date', mono: true })}
+                {select('gender', GENDER_OPTIONS)}
+                {select('marital_status', MARITAL_OPTIONS)}
+                {text('birth_place')}
+              </div>
+            </Section>
+
+            <Section id="ce-con" n="03" title="Contacto">
+              <div className="cf-edit-grid">
+                {phone('phone', '809-000-0000')}
+                {phone('alternate_phone', '829-000-0000')}
+                {text('email', { type: 'email', placeholder: 'correo@ejemplo.com', autoComplete: 'email' })}
+              </div>
+            </Section>
+
+            <Section id="ce-dir" n="04" title="Dirección">
+              <div className="cf-edit-grid">
+                {text('address_line1', { className: 'cf-edit-grid__wide', placeholder: 'Calle, número, referencia…' })}
+                {text('sector')}
+                {text('city')}
+                {text('municipality')}
+                {select('state', PROVINCIAS_RD.map((p) => ({ value: p, label: p })))}
+                {text('postal_code', { mono: true })}
+              </div>
+            </Section>
+
+            <Section
+              id="ce-lab"
+              n="05"
+              title="Laboral y supervisor"
+              desc="El supervisor inmediato es una referencia para cobranza: a quién llamar en el trabajo si el cliente no aparece."
+            >
+              <div className="cf-edit-grid">
+                {select('employment_status', EMPLOYMENT_OPTIONS)}
+                {text('employer_name')}
+                {text('occupation')}
+                {text('employment_start_date', { type: 'date', mono: true })}
+                <Field {...meta('monthly_income')}>
+                  <Prefixed prefix="RD$">
+                    <input
+                      {...fieldA11y('monthly_income', errors.monthly_income, meta('monthly_income').hint)}
+                      inputMode="decimal"
+                      className="cf-input cf-input--mono"
+                      placeholder="0.00"
+                      value={form.monthly_income}
+                      disabled={saving}
+                      onChange={(e) => set('monthly_income', e.target.value)}
+                    />
+                  </Prefixed>
+                </Field>
+                {select('housing_type', HOUSING_OPTIONS)}
+                {text('supervisor_name')}
+                {phone('supervisor_phone', '809-000-0000')}
+              </div>
+            </Section>
+
+            <Section id="ce-not" n="06" title="Notas" last>
+              <Field {...meta('notes')}>
+                <textarea
+                  {...fieldA11y('notes', errors.notes, meta('notes').hint)}
+                  className="cf-input"
+                  rows={3}
+                  value={form.notes}
+                  disabled={saving}
+                  onChange={(e) => set('notes', e.target.value)}
+                />
+              </Field>
+            </Section>
+          </div>
+        </div>
       </div>
-    </div>
+
+      {changed.length ? (
+        <div className="cf-save-bar cf-edit-savebar" role="region" aria-label="Cambios sin guardar">
+          <span className="cf-save-bar__status">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-sun-500" aria-hidden="true" />
+            <span className="truncate">
+              {changed.length} {changed.length === 1 ? 'cambio sin guardar' : 'cambios sin guardar'} · {resumen.join(', ')}
+            </span>
+          </span>
+          <span className="cf-save-bar__actions">
+            <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" disabled={saving} onClick={() => { setForm(original); setErrors({}); setBanner(null); }}>
+              Descartar
+            </button>
+            <button type="button" className="cf-btn cf-btn--sun cf-btn--sm" disabled={saving} onClick={() => void guardar()}>
+              Guardar cambios
+            </button>
+          </span>
+        </div>
+      ) : null}
+    </main>
   );
 }

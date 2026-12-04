@@ -101,6 +101,8 @@ def test_lista_trae_prestamos_balance_ultimo_pago_y_mora(auth_client, escenario)
     assert moroso["in_arrears"] is True
     assert moroso["last_payment_date"] is None
 
+    assert moroso["monthly_income"] is None  # el reporte de cobranza lo lee de la lista
+
     inactivo = filas[str(escenario["inactivo"].id)]
     assert inactivo["total_loans"] == 0
     assert Decimal(str(inactivo["total_balance"])) == Decimal("0")

@@ -157,7 +157,10 @@ export const paymentsAPI = {
     search?: string;
     status?: string;
     loan?: string;
+    /** Pagos de todos los préstamos de un cliente. */
+    loan__customer?: string;
     payment_method?: string;
+    page_size?: number;
   }): Promise<PaginatedResponse<LoanPayment>> {
     const queryParams = new URLSearchParams();
     if (params) {
@@ -259,6 +262,7 @@ export const schedulesAPI = {
   // Get all schedules
   async getSchedules(params?: {
     page?: number;
+    page_size?: number;
     loan?: string;
     status?: string;
   }): Promise<PaginatedResponse<LoanSchedule>> {

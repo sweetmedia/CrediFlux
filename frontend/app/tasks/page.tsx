@@ -4,7 +4,8 @@ import { useRouter } from '@/lib/navigation';
 import { useTasks } from '@/hooks/useTasks';
 import { useTeam } from '@/hooks/useTeam';
 import { customersAPI } from '@/lib/api/customers';
-import { Task, TaskCreate, TaskStatus, TaskPriority, Customer } from '@/types';
+import { Task, TaskCreate, TaskStatus, TaskPriority } from '@/types';
+import type { CustomerListItem } from '@/lib/api/customers';
 import {
   DndContext,
   DragEndEvent,
@@ -339,7 +340,7 @@ export default function TasksPage() {
     tags: [],
   });
   const [tagsInput, setTagsInput] = useState('');
-  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [customers, setCustomers] = useState<CustomerListItem[]>([]);
   const [isLoadingCustomers, setIsLoadingCustomers] = useState(false);
   const [customerSearch, setCustomerSearch] = useState('');
 

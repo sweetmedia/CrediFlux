@@ -26,3 +26,98 @@
   .cf-steps .cf-step__label{position: absolute;width: 1px;height: 1px;padding: 0;margin: -1px;overflow: hidden;clip: rect(0,0,0,0);white-space: nowrap;border: 0}
   .cf-steps .cf-step__line{width: 16px}
 }
+
+/* ===== Clientes (lista, ficha, edición) ===== */
+/* Fondo de pantalla con la trama del papel, pero con los tokens del tema
+   (.cf-paper fuerza el modo claro dentro de .dark). */
+.cf-screen{background-color: rgb(var(--bg-cream));background-image: radial-gradient(circle at 1px 1px,rgb(var(--bg-forest-900) / 0.035) 1px,transparent 0);background-size: 28px 28px;color: rgb(var(--fg-forest-900))}
+
+/* Tablas anchas: se desplazan dentro de su caja, nunca la página. */
+.cf-table-scroll{max-width: 100%;overflow-x: auto}
+.cf-table-scroll .cf-table td.cf-num,.cf-table-scroll .cf-table td .cf-mono{white-space: nowrap}
+
+/* Lista: búsqueda + pestañas de estado. */
+.cf-customers-toolbar{display: flex;flex-wrap: wrap;align-items: center;justify-content: space-between;gap: var(--space-4);padding: var(--space-5) 0}
+.cf-customers-search{position: relative;display: block;width: 320px;max-width: 100%}
+.cf-customers-search svg{position: absolute;left: 0;top: 50%;transform: translateY(-50%);width: 14px;height: 14px;color: rgb(var(--fg-sage-400));pointer-events: none}
+.cf-customers-search .cf-input{padding-left: 22px}
+@media (max-width: 640px){.cf-customers-search{width: 100%}}
+
+/* Ficha: cabecera. */
+.cf-client-head{display: flex;flex-wrap: wrap;align-items: flex-end;justify-content: space-between;gap: var(--space-6);padding-bottom: var(--space-8)}
+.cf-client-head__avatar{width: 72px;height: 72px;font-size: 18px}
+.cf-client-head__name{margin: 0;font-family: var(--font-display);font-size: 38px;font-weight: 900;line-height: 1;letter-spacing: -.02em;color: rgb(var(--fg-forest-900));overflow-wrap: anywhere}
+@media (max-width: 640px){
+  .cf-client-head__avatar{width: 48px;height: 48px;font-size: 14px}
+  .cf-client-head__name{font-size: 28px}
+}
+.cf-kpi__of{font-family: var(--font-mono);font-size: 14px;color: rgb(var(--fg-sage-400))}
+.cf-score{display: block;position: relative;height: 3px;margin-top: 6px;background: var(--hairline)}
+.cf-score > span{position: absolute;inset: 0 auto 0 0;width: var(--cf-score);background: rgb(var(--bg-forest-500))}
+
+/* Ficha: préstamos. */
+.cf-loan{padding-bottom: 28px;margin-bottom: 20px;border-bottom: 1px solid var(--hairline)}
+.cf-loan--closed{padding: 0 0 20px}
+.cf-loan__facts{display: grid;grid-template-columns: repeat(4,minmax(0,1fr));margin-top: var(--space-5);border-top: 1px solid var(--hairline)}
+.cf-loan__fact{padding: 12px 16px 0;min-width: 0}
+.cf-loan__fact:first-child{padding-left: 0}
+.cf-loan__fact + .cf-loan__fact{border-left: 1px solid var(--hairline)}
+@media (max-width: 640px){
+  .cf-loan__facts{grid-template-columns: repeat(2,minmax(0,1fr))}
+  .cf-loan__fact:nth-child(3){padding-left: 0;border-left: 0}
+}
+.cf-cuotas{display: grid;gap: 3px}
+.cf-cuota{height: 10px;background: rgb(var(--bg-forest-900) / 0.07)}
+.cf-cuota--paid{background: rgb(var(--bg-forest-500))}
+.cf-cuota--next{background: rgb(var(--bg-forest-900));box-shadow: inset 0 -3px 0 rgb(var(--bg-sun-500))}
+.cf-meter{position: relative;height: 6px;background: var(--hairline)}
+.cf-meter > span{position: absolute;inset: 0 auto 0 0;background: rgb(var(--bg-forest-500))}
+
+/* Ficha: documentos, contratos, notas. */
+.cf-doc-row{display: flex;align-items: center;gap: 14px;padding: 12px 0;border-bottom: 1px solid var(--hairline)}
+.cf-doc-row__ico{width: 34px;height: 40px;flex-shrink: 0;display: grid;place-content: center;border: 1px solid var(--hairline-control);background: rgb(var(--bg-white));font-family: var(--font-mono);font-size: 9px;color: rgb(var(--fg-sage-600))}
+.cf-upload{margin-bottom: var(--space-5);padding: var(--space-5);border: 1px solid var(--hairline-control);background: rgb(var(--bg-white) / 0.6)}
+.cf-note-box{padding: 12px;border: 1px solid var(--hairline-control);background: rgb(var(--bg-white) / 0.6)}
+.cf-note-box__input{width: 100%;resize: vertical;background: transparent;border: 0;outline: none;font-size: 13px;color: rgb(var(--fg-forest-900))}
+.cf-note-box__input::placeholder{color: rgb(var(--fg-sage-400))}
+.cf-note-box:focus-within{border-color: rgb(var(--bd-forest-900) / 0.3)}
+
+/* Ficha: columna derecha. */
+.cf-rail-h{display: flex;justify-content: space-between;align-items: baseline;padding-bottom: 8px;border-bottom: 1px solid var(--hairline-strong);font-family: var(--font-mono);font-size: 10px;text-transform: uppercase;letter-spacing: .14em;color: rgb(var(--fg-sage-600))}
+.cf-rail-h a{font-family: var(--font-body);text-transform: none;letter-spacing: 0;font-size: 12px;color: rgb(var(--fg-sage-600))}
+.cf-rail-h a:hover{color: rgb(var(--fg-forest-900))}
+.cf-dl{margin: 0}
+.cf-dl > div{display: flex;justify-content: space-between;gap: 16px;padding: 8px 0;border-bottom: 1px solid var(--hairline);font-size: 13px}
+.cf-dl dt{color: rgb(var(--fg-sage-600));flex-shrink: 0}
+.cf-dl dd{margin: 0;color: rgb(var(--fg-forest-900));text-align: right;min-width: 0;overflow-wrap: anywhere}
+.cf-guarantee{display: flex;align-items: center;gap: 12px;padding: 12px 0;border-bottom: 1px solid var(--hairline)}
+.cf-guarantee:hover{background: var(--tint-hover)}
+
+/* Edición: rejilla, navegación por secciones, campo cambiado, padrón y barra de guardar. */
+.cf-edit-grid{display: grid;grid-template-columns: repeat(3,minmax(0,1fr));gap: 28px 32px}
+.cf-edit-grid__wide{grid-column: span 2}
+@media (max-width: 1024px){.cf-edit-grid{grid-template-columns: repeat(2,minmax(0,1fr))}}
+@media (max-width: 640px){.cf-edit-grid{grid-template-columns: minmax(0,1fr)}.cf-edit-grid__wide{grid-column: auto}}
+.cf-sec-nav{display: flex;align-items: center;justify-content: space-between;gap: 8px;padding: 8px 12px;border-radius: var(--radius-sm);color: rgb(var(--fg-sage-600))}
+.cf-sec-nav:hover{color: rgb(var(--fg-forest-900));background: var(--tint-hover)}
+.cf-sec-nav__dot{width: 6px;height: 6px;border-radius: 50%;background: rgb(var(--bg-sun-500))}
+.cf-changed{position: relative}
+.cf-changed::before{content: '';position: absolute;left: -12px;top: 5px;width: 6px;height: 6px;border-radius: 50%;background: rgb(var(--bg-sun-500))}
+.cf-changed :is(.cf-input,.cf-select-line){border-bottom-color: rgb(var(--bd-sun-500))}
+@media (max-width: 640px){.cf-changed::before{left: auto;right: 0}}
+.cf-padron{margin-top: 28px;border: 1px solid var(--hairline-strong);background: rgb(var(--bg-white))}
+.cf-padron__head{display: flex;flex-wrap: wrap;align-items: center;justify-content: space-between;gap: 8px;padding: 12px 20px;border-bottom: 1px solid var(--hairline)}
+.cf-padron__status{display: flex;align-items: center;gap: 8px;font-family: var(--font-mono);font-size: 10px;text-transform: uppercase;letter-spacing: .14em;color: rgb(var(--fg-sage-600))}
+.cf-padron__dot{width: 8px;height: 8px;border-radius: 50%;background: rgb(var(--bg-forest-500))}
+.cf-padron__dot--off{background: rgb(var(--bg-flame-500))}
+.cf-padron .cf-table td,.cf-padron .cf-table th{padding-left: 20px}
+.cf-link-btn{font-size: 12px;color: rgb(var(--fg-forest-900));text-decoration: underline;text-decoration-color: rgb(var(--bd-forest-900) / 0.25);text-underline-offset: 4px;background: none;border: 0;padding: 0;cursor: pointer}
+.cf-link-btn:disabled{opacity: .5;cursor: default}
+.cf-edit-savebar{margin: 0 -16px}
+@media (min-width: 640px){.cf-edit-savebar{margin: 0 -32px}}
+@media (max-width: 640px){
+  .cf-edit-savebar{flex-wrap: wrap;padding: var(--space-3) var(--space-4)}
+  .cf-edit-savebar .cf-save-bar__status{flex-basis: 100%}
+}
+.cf-alert-flame{display: flex;align-items: flex-start;gap: 8px;padding: 16px;border: 1px solid rgb(var(--bd-flame-500) / 0.3);background: rgb(var(--bg-flame-100));font-size: 12px;color: rgb(var(--fg-forest-900))}
+.cf-alert-flame svg{color: rgb(var(--fg-flame-600))}
