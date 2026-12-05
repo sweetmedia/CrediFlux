@@ -45,6 +45,8 @@ export interface DataTableProps<T> {
   onSortChange?: (sort: DataTableSort) => void;
   /** id del título que nombra la tabla (`aria-labelledby`). */
   labelledBy?: string;
+  /** Atributos extra de cada fila (p. ej. `aria-selected` y `onClick` en una fila elegible). */
+  rowProps?: (row: T) => React.HTMLAttributes<HTMLTableRowElement>;
 }
 
 const ICONO = (
@@ -60,7 +62,7 @@ function valorDeOrden(v: unknown, type: SortType): SortValue {
   return parseSortValue(String(v), type);
 }
 
-export function DataTable<T>({ columns, data, footer, initialSort, className, empty, sort: sortProp, onSortChange, labelledBy }: DataTableProps<T>) {
+export function DataTable<T>({ columns, data, footer, initialSort, className, empty, sort: sortProp, onSortChange, labelledBy, rowProps }: DataTableProps<T>) {
   const servidor = onSortChange !== undefined;
   const [sortLocal, setSortLocal] = React.useState<DataTableSort | undefined>(initialSort);
   const sort = servidor ? sortProp : sortLocal;
@@ -123,7 +125,7 @@ export function DataTable<T>({ columns, data, footer, initialSort, className, em
           </tr>
         ) : (
           filas.map((row) => (
-            <tr key={row.id}>
+            <tr key={row.id} {...rowProps?.(row.original)}>
               {row.getVisibleCells().map((cell) => (
                 <td key={cell.id} className={cn(cell.column.columnDef.meta?.type === 'num' && 'cf-num')}>
                   {flexRender(cell.column.columnDef.cell, cell.getContext())}

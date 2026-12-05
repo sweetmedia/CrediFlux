@@ -1,0 +1,219 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const calculateLoan = vi.fn();
+vi.mock('@/lib/api/loans', () => ({
+  loansAPI: { calculateLoan: (...a: unknown[]) => calculateLoan(...a) },
+}));
+
+vi.mock('@/lib/contexts/AuthContext', () => ({
+  useAuth: () => ({ isAuthenticated: true, isLoading: false, user: { id: 7, first_name: 'Ramón' }, tenant: { id: 3 } }),
+}));
+
+const permisos = vi.hoisted(() => ({ negar: new Set<string>() }));
+vi.mock('@/lib/permissions', () => ({ useCan: () => (code: string) => !permisos.negar.has(code) }));
+
+import CalculatorPage from '@/app/calculator/page';
+import { todayISO } from '@/app/loans/new/schema';
+
+type Args = {
+  principal_amount: string;
+  interest_rate: string;
+  term: number;
+  payment_frequency: string;
+  amortization_method: string;
+  legal_fees: string;
+  legal_fees_condition: string;
+  start_date: string;
+};
+
+/** Cuotas de prueba: la primera y la última fijas, las del medio iguales a la primera. */
+function cronograma(n: number, primera: number, ultima: number) {
+  return Array.from({ length: n }, (_, i) => {
+    const pago = i === n - 1 ? ultima : primera;
+    return {
+      installment_number: i + 1,
+      due_date: `2027-${String((i % 12) + 1).padStart(2, '0')}-05`,
+      payment: pago.toFixed(2),
+      principal: (pago * 0.8).toFixed(2),
+      interest: (pago * 0.2).toFixed(2),
+      balance: Math.max(0, 100000 - (i + 1) * 8333.33).toFixed(2),
+    };
+  });
+}
+
+const RESULTADOS: Record<string, { first: number; last: number; interest: number }> = {
+  saldo_insoluto: { first: 11833.33, last: 8625.04, interest: 22750 },
+  french: { first: 10348.08, last: 10348.08, interest: 24176.96 },
+  flat: { first: 11833.33, last: 11833.33, interest: 42000 },
+};
+
+function responder(args: Args) {
+  const r = RESULTADOS[args.amortization_method];
+  const financiado = args.legal_fees_condition === 'financed';
+  return Promise.resolve({
+    payment_amount: r.first.toFixed(2),
+    total_interest: r.interest.toFixed(2),
+    total_loan: (100000 + r.interest).toFixed(2),
+    total_disbursed: financiado ? '100000.00' : '97000.00',
+    schedule: cronograma(args.term, r.first, r.last),
+  });
+}
+
+function renderPage() {
+  const router = createMemoryRouter([{ path: '/calculator', element: <CalculatorPage /> }], {
+    initialEntries: ['/calculator'],
+  });
+  return render(<RouterProvider router={router} />);
+}
+
+const kpi = (label: string) => screen.getByText(label, { selector: '.cf-kpi__label' }).closest('.cf-kpi') as HTMLElement;
+
+async function listo() {
+  await waitFor(() => expect(within(kpi('Total a pagar')).getByText('122,750.00')).toBeInTheDocument());
+}
+
+beforeEach(() => {
+  calculateLoan.mockReset();
+  calculateLoan.mockImplementation(responder);
+  permisos.negar.clear();
+});
+
+describe('Calculadora', () => {
+  it('con los valores por defecto calcula los métodos distintos en paralelo con 12 cuotas y gastos deducidos', async () => {
+    renderPage();
+    expect(screen.getByRole('heading', { name: 'Calculadora' })).toBeInTheDocument();
+    expect(screen.getByText('Herramienta — simulación, no crea nada')).toBeInTheDocument();
+    expect(screen.getByLabelText('Monto del préstamo')).toHaveValue('100,000.00');
+    expect(screen.getByLabelText('Fecha de inicio')).toHaveAttribute('type', 'date');
+    expect(screen.getByRole('radio', { name: 'Mensual' })).toBeChecked();
+
+    await listo();
+    // Saldo insoluto y alemán son el mismo cálculo en el servidor: se piden 3 métodos.
+    expect(calculateLoan).toHaveBeenCalledTimes(3);
+    const metodos = calculateLoan.mock.calls.map(([a]) => (a as Args).amortization_method).sort();
+    expect(metodos).toEqual(['flat', 'french', 'saldo_insoluto']);
+    for (const [a] of calculateLoan.mock.calls) {
+      expect(a).toMatchObject({
+        principal_amount: '100000.00',
+        interest_rate: '3.5',
+        term: 12,
+        payment_frequency: 'monthly',
+        legal_fees: '3000.00',
+        legal_fees_condition: 'deducted',
+        start_date: todayISO(),
+      });
+    }
+  });
+
+  it('los KPI muestran el método elegido (saldo insoluto: la cuota baja)', async () => {
+    renderPage();
+    await listo();
+    const cuota = kpi('Primera cuota');
+    expect(within(cuota).getByText('11,833.33')).toBeInTheDocument();
+    expect(cuota).toHaveTextContent('baja hasta RD$ 8,625.04');
+    expect(kpi('Total interés')).toHaveTextContent('22,750.00');
+    expect(kpi('Total interés')).toHaveTextContent('22.8 % del capital');
+    expect(kpi('Desembolso neto')).toHaveTextContent('97,000.00');
+    expect(kpi('Desembolso neto')).toHaveTextContent('menos RD$ 3,000.00 de gastos');
+  });
+
+  it('la tabla de métodos se ordena por interés y tocar «Francés» cambia los KPI y la amortización', async () => {
+    renderPage();
+    await listo();
+    const tabla = screen.getByRole('table', { name: /Mismo préstamo/ });
+    const filas = within(tabla).getAllByRole('row').slice(1);
+    expect(filas.map((f) => within(f).getAllByRole('cell')[0].textContent)).toEqual(['Saldo insoluto', 'Francés', 'Flat']);
+    expect(filas[0]).toHaveAttribute('aria-selected', 'true');
+    expect(within(tabla).getByRole('columnheader', { name: /Interés/ })).toHaveAttribute('aria-sort', 'ascending');
+
+    await userEvent.click(within(filas[1]).getByRole('button', { name: 'Francés' }));
+
+    const cuota = kpi('Cuota');
+    expect(within(cuota).getByText('10,348.08')).toBeInTheDocument();
+    expect(cuota).toHaveTextContent('12 cuotas iguales');
+    expect(kpi('Total a pagar')).toHaveTextContent('124,176.96');
+    expect(screen.getByLabelText('Método')).toHaveValue('french');
+    const nuevas = within(screen.getByRole('table', { name: /Mismo préstamo/ })).getAllByRole('row').slice(1);
+    expect(nuevas[1]).toHaveAttribute('aria-selected', 'true');
+    expect(nuevas[0]).toHaveAttribute('aria-selected', 'false');
+
+    const amort = screen.getByRole('table', { name: /Tabla de amortización/ });
+    const primera = within(amort).getAllByRole('row')[1];
+    expect(primera).toHaveTextContent('10,348.08');
+    expect(within(amort).getAllByRole('row')).toHaveLength(1 + 12 + 1);
+    expect(within(amort).getByText('Totales')).toBeInTheDocument();
+    // Ningún cálculo nuevo: los tres métodos ya estaban calculados.
+    expect(calculateLoan).toHaveBeenCalledTimes(3);
+  });
+
+  it('con gastos financiados el desembolso neto dice «gastos financiados»', async () => {
+    renderPage();
+    await listo();
+    await userEvent.selectOptions(screen.getByLabelText('Gastos'), 'financed');
+    await waitFor(() => expect(kpi('Desembolso neto')).toHaveTextContent('100,000.00'));
+    expect(kpi('Desembolso neto')).toHaveTextContent('gastos financiados');
+    expect(kpi('Total a pagar')).toHaveTextContent('incluye RD$ 3,000.00 de gastos');
+    expect(calculateLoan).toHaveBeenLastCalledWith(expect.objectContaining({ legal_fees_condition: 'financed' }));
+  });
+
+  it('cambiar la frecuencia vuelve a calcular con esa frecuencia', async () => {
+    renderPage();
+    await listo();
+    calculateLoan.mockClear();
+    await userEvent.click(screen.getByRole('radio', { name: 'Quincenal' }));
+    await waitFor(() => expect(calculateLoan).toHaveBeenCalledTimes(3));
+    expect(calculateLoan).toHaveBeenLastCalledWith(expect.objectContaining({ payment_frequency: 'biweekly', term: 12 }));
+  });
+
+  it('monto 0: error junto al campo y ninguna llamada', async () => {
+    renderPage();
+    await listo();
+    calculateLoan.mockClear();
+    const monto = screen.getByLabelText('Monto del préstamo');
+    await userEvent.clear(monto);
+    await userEvent.type(monto, '0');
+    expect(await screen.findByText('Escribe un monto mayor que cero.')).toBeInTheDocument();
+    expect(monto).toHaveAttribute('aria-invalid', 'true');
+    await new Promise((r) => setTimeout(r, 450));
+    expect(calculateLoan).not.toHaveBeenCalled();
+  });
+
+  it('tasa vacía: «Escribe la tasa mensual.»', async () => {
+    renderPage();
+    await listo();
+    await userEvent.clear(screen.getByLabelText('Tasa mensual'));
+    expect(await screen.findByText('Escribe la tasa mensual.')).toBeInTheDocument();
+  });
+
+  it('601 cuotas: «Entre 1 y 600 cuotas.» y ninguna llamada', async () => {
+    renderPage();
+    await listo();
+    calculateLoan.mockClear();
+    const cuotas = screen.getByLabelText('Cuotas');
+    await userEvent.clear(cuotas);
+    await userEvent.type(cuotas, '601');
+    expect(await screen.findByText('Entre 1 y 600 cuotas.')).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 450));
+    expect(calculateLoan).not.toHaveBeenCalled();
+  });
+
+  it('si falla el cálculo ofrece reintentar', async () => {
+    calculateLoan.mockImplementation(() => Promise.reject(new Error('boom')));
+    renderPage();
+    const reintentar = await screen.findByRole('button', { name: 'Reintentar' });
+    calculateLoan.mockImplementation(responder);
+    await userEvent.click(reintentar);
+    await listo();
+  });
+
+  it('sin el permiso de calculadora no calcula', async () => {
+    permisos.negar.add('loans.calculator');
+    renderPage();
+    expect(screen.getByText(/No tienes permiso para usar la calculadora/)).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 450));
+    expect(calculateLoan).not.toHaveBeenCalled();
+  });
+});

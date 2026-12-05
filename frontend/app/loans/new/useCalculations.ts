@@ -5,22 +5,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { loansAPI } from '@/lib/api/loans';
 import { parseMoney } from '@/app/customers/new/schema';
+import { toResult, type CalcResult } from '../calc';
 import { MAX_PAYMENTS, METHODS, numberOfPayments, todayISO, type Frequency, type Method } from './schema';
 
-export interface CalcRow {
-  installment_number: number;
-  payment: number;
-  principal: number;
-  interest: number;
-  balance: number;
-}
-
-export interface CalcResult {
-  payment_amount: number;
-  total_interest: number;
-  total_loan: number;
-  schedule: CalcRow[];
-}
+export type { CalcRow, CalcResult } from '../calc';
 
 export type CalcStatus = 'idle' | 'loading' | 'ok' | 'error';
 
@@ -39,27 +27,6 @@ interface Inputs {
   term_months: string;
   payment_frequency: Frequency;
   disbursement_date: string;
-}
-
-const n = (v: unknown) => {
-  const x = typeof v === 'number' ? v : Number(v);
-  return Number.isFinite(x) ? x : 0;
-};
-
-function toResult(raw: Record<string, unknown>): CalcResult {
-  const schedule = Array.isArray(raw.schedule) ? (raw.schedule as Record<string, unknown>[]) : [];
-  return {
-    payment_amount: n(raw.payment_amount),
-    total_interest: n(raw.total_interest),
-    total_loan: n(raw.total_loan),
-    schedule: schedule.map((r) => ({
-      installment_number: n(r.installment_number),
-      payment: n(r.payment),
-      principal: n(r.principal),
-      interest: n(r.interest),
-      balance: n(r.balance),
-    })),
-  };
 }
 
 export const DEBOUNCE_MS = 300;

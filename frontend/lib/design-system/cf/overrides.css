@@ -526,3 +526,72 @@
   .db-page .db-queue .cf-table__sub.cf-mono{word-break: normal}
   .db-page .db-queue .cf-table :is(th,td):first-child{padding-left: 8px;padding-right: 4px}
 }
+
+/* ===== Calculadora ===== */
+.calc-page .cf-label,.calc-page .calc-title{font-size: 11px;color: rgb(var(--fg-sage-700))}
+.calc-page .calc-title{margin: 0 0 var(--space-2)}
+.calc-page .calc-layout{display: grid;grid-template-columns: minmax(0,1fr);gap: var(--space-10);padding-top: var(--space-8)}
+@media (min-width: 1024px){
+  .calc-page .calc-layout{grid-template-columns: 340px minmax(0,1fr);gap: var(--space-12)}
+  .calc-page .calc-inputs{position: sticky;top: 80px;align-self: start}
+}
+.calc-page .calc-inputs{display: flex;flex-direction: column;gap: 28px;min-width: 0}
+.calc-page .calc-pair{display: grid;grid-template-columns: repeat(2,minmax(0,1fr));gap: var(--space-6)}
+.calc-page .calc-fieldset{margin: 0;padding: 0;border: 0}
+.calc-page .calc-fieldset legend{padding: 0}
+/* Frecuencia: radios nativos con aspecto de pestaña. */
+.calc-page .calc-freq .cf-tab{padding-left: 10px;padding-right: 10px}
+.calc-page .calc-freq input{position: absolute;opacity: 0;width: 1px;height: 1px;margin: 0;pointer-events: none}
+.calc-page .calc-freq .cf-tab:has(input:focus-visible){outline: 2px solid rgb(var(--bd-forest-900));outline-offset: -2px;border-radius: 2px}
+.calc-page .calc-results{min-width: 0}
+.calc-page .calc-status:empty{display: none}
+.calc-page .calc-status{margin-bottom: var(--space-3);font-size: 12px;color: rgb(var(--fg-sage-700))}
+.calc-page .calc-error{display: flex;flex-wrap: wrap;align-items: center;gap: var(--space-3);margin-bottom: var(--space-4);padding: 10px 12px;border: 1px solid var(--hairline-strong);border-radius: var(--radius-sm);background: rgb(var(--bg-white));font-size: 13px;color: var(--danger)}
+.calc-page .calc-stale{opacity: .55;transition: opacity var(--duration-fast)}
+.calc-page .calc-kpis .cf-kpi{padding-top: 0}
+.calc-page .calc-grid{display: grid;grid-template-columns: minmax(0,1fr);gap: var(--space-10);padding-top: var(--space-8)}
+@media (min-width: 1760px){
+  .calc-page .calc-grid{grid-template-columns: repeat(2,minmax(0,1fr))}
+}
+/* KPI: la columna de resultados es angosta (el panel de entradas ocupa 340 px), así que
+   los montos con centavos piden 2 columnas hasta pantallas muy anchas. */
+@media (min-width: 1280px) and (max-width: 1759px){
+  .cf-kpi-strip.db-kpis.calc-kpis{grid-template-columns: repeat(2,minmax(0,1fr))}
+  .calc-page .calc-kpis .cf-kpi:nth-child(odd){padding-left: 0;border-left: 0}
+  .calc-page .calc-kpis .cf-kpi:nth-child(even){padding-left: var(--space-6);padding-right: 0;border-right: 0}
+  .calc-page .calc-kpis .cf-kpi:nth-child(odd):not(:last-child){border-right: 1px solid var(--hairline)}
+  .calc-page .calc-kpis .cf-kpi:nth-child(n+3){border-top: 1px solid var(--hairline);padding-top: 26px}
+}
+@media (max-width: 1279px){
+  .calc-page .calc-kpis .cf-kpi:nth-child(n+3){padding-top: 26px}
+}
+/* 390 px: la comparación cabe sin desplazar (Interés es la columna que ordena). */
+@media (max-width: 640px){
+  .calc-page .cf-table.calc-cmp thead th,.calc-page .cf-table.calc-cmp tbody td,.calc-page .cf-table.calc-cmp th[aria-sort] .cf-sort{padding-left: 4px;padding-right: 4px}
+  .calc-page .cf-table.calc-cmp thead th{letter-spacing: .04em}
+  .calc-page .cf-table.calc-cmp tbody td,.calc-page .cf-table.calc-cmp .cf-amount{font-size: 12px}
+  .calc-page .cf-table.calc-cmp tbody td:first-child{padding-left: 6px}
+  .calc-page .cf-table.calc-cmp th[aria-sort]:last-child .cf-sort,.calc-page .cf-table.calc-cmp tbody td:last-child{padding-right: 0}
+  .calc-page .calc-pick{white-space: normal}
+}
+.calc-page .calc-cmp tbody tr{cursor: pointer}
+.calc-page .calc-cmp tbody tr:hover{background: var(--tint-hover)}
+.calc-page .calc-cmp tbody tr[aria-selected="true"]{background: rgb(var(--bg-sun-100) / 0.6);box-shadow: inset 2px 0 0 rgb(var(--bg-sun-500))}
+.calc-page .calc-pick{padding: 0;border: 0;background: none;font: inherit;color: rgb(var(--fg-forest-900));cursor: pointer;white-space: nowrap;text-align: left}
+.calc-page .calc-cmp tbody tr[aria-selected="true"] .calc-pick{font-weight: 600}
+.calc-page .calc-cmp tbody td:first-child{padding-left: 8px}
+.calc-page .calc-pick:focus-visible{outline: 2px solid rgb(var(--bd-forest-900));outline-offset: 2px;border-radius: 2px}
+.calc-page .calc-note{margin-top: var(--space-2);font-size: 12px;line-height: 1.45;color: rgb(var(--fg-sage-700))}
+/* Muchas cuotas: las marcas del eje que quedan vacías dejan a la vecina desbordar. */
+.calc-page .db-chart__x span{overflow: visible;text-overflow: clip}
+/* Con muchas cuotas las barras miden menos de un píxel: el borde, del mismo color que el
+   relleno, las vuelve un área continua (el borde oscuro del interés taparía el relleno). */
+.calc-page .calc-dense .db-bar--sage{fill: rgb(var(--bg-sage-300));stroke: rgb(var(--bg-sage-300))}
+.calc-page .calc-dense .db-bar--forest{stroke: rgb(var(--fg-forest-700));stroke-width: 1}
+.calc-page .calc-dense .db-sw--sage{background: rgb(var(--bg-sage-300));box-shadow: none}
+/* La última marca desborda hacia adentro, no fuera de la página. */
+.calc-page .db-chart__x span:last-child{direction: rtl;text-align: right}
+.calc-page .calc-amort{padding-top: var(--space-10)}
+.calc-page .calc-amort__head{display: flex;flex-wrap: wrap;align-items: baseline;justify-content: space-between;gap: var(--space-2) var(--space-4)}
+.calc-page .calc-meta{font-family: var(--font-mono);font-size: 11px;color: rgb(var(--fg-sage-700))}
+.calc-page .calc-foot{display: flex;justify-content: flex-end;margin-top: var(--space-16);padding-top: var(--space-5);border-top: 1px solid var(--hairline);font-family: var(--font-mono);font-size: 11px;letter-spacing: .14em;text-transform: uppercase;color: rgb(var(--fg-sage-700))}
