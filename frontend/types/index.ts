@@ -787,3 +787,206 @@ export interface TaskStatistics {
   };
   overdue: number;
 }
+
+// ===== Dashboard de Gerencia y de Cobranza (GET /api/loans/dashboard/{manager,collections}/) =====
+// Dinero: string con 2 decimales («12345.00»); porcentajes: string con 1 decimal («52.1») o null
+// sin base; fechas ISO; horas «HH:MM:SS»; ids de préstamo como string. Un bloque sin permiso no viene.
+
+/** Monto como string con 2 decimales («12345.00»). */
+export type DashboardMoney = string;
+/** Porcentaje con 1 decimal («52.1»); null cuando no hay base. */
+export type DashboardPct = string | null;
+
+export type ManagerPeriod = 'today' | 'month' | 'quarter';
+export type CollectionsPeriod = 'today' | 'week' | 'month';
+
+export interface DashboardPeriodo<P extends string = string> {
+  clave: P;
+  inicio: string;
+  fin: string;
+}
+
+export interface DashboardEficiencia {
+  exigible: DashboardMoney;
+  cobrado: DashboardMoney;
+  pct: DashboardPct;
+}
+
+export interface DashboardCuotaHoy {
+  loan_id: string;
+  numero: string;
+  cliente: string;
+  monto: DashboardMoney;
+  /** Hora en que se cobró («HH:MM:SS») o null si sigue pendiente. */
+  cobrada_a: string | null;
+}
+
+export interface DashboardCuotasHoy {
+  total: DashboardMoney;
+  cobrado: DashboardMoney;
+  cuotas: number;
+  cobradas: number;
+  filas: DashboardCuotaHoy[];
+}
+
+export type DashboardTramo = 'al_dia' | '1_30' | '31_60' | '61_90' | '90_mas';
+
+export interface DashboardAntiguedad {
+  tramo: DashboardTramo;
+  prestamos: number;
+  saldo: DashboardMoney;
+  pct: DashboardPct;
+}
+
+export interface DashboardPar {
+  pct: DashboardPct;
+  saldo: DashboardMoney;
+  prestamos: number;
+  clientes: number;
+}
+
+export interface DashboardPorTipo {
+  tipo: string;
+  etiqueta: string;
+  prestamos: number;
+  saldo: DashboardMoney;
+}
+
+export interface DashboardProgramadoMes {
+  /** «YYYY-MM». */
+  mes: string;
+  programado: DashboardMoney;
+  cobrado: DashboardMoney;
+  pct: DashboardPct;
+  /** El mes en curso. */
+  parcial: boolean;
+}
+
+export interface DashboardSolicitud {
+  loan_id: string;
+  numero: string;
+  /** Etiqueta del tipo de préstamo. */
+  tipo: string;
+  cliente: string;
+  oficial: string | null;
+  monto: DashboardMoney;
+  /** Días desde que se creó. */
+  espera: number;
+}
+
+export interface DashboardPeorMora {
+  loan_id: string;
+  numero: string;
+  cliente: string;
+  dias_atraso: number;
+  vencido: DashboardMoney;
+}
+
+export interface ManagerDashboard {
+  periodo: DashboardPeriodo<ManagerPeriod>;
+  generado: string;
+  // loans.view
+  cartera?: { bruta: DashboardMoney; prestamos: number; clientes: number };
+  antiguedad?: DashboardAntiguedad[];
+  par?: Record<'30' | '60' | '90', DashboardPar>;
+  clientes?: { activos: number; nuevos_mes: number };
+  por_tipo?: DashboardPorTipo[];
+  // loans.view + payments.view
+  eficiencia?: DashboardEficiencia;
+  programado_vs_cobrado?: DashboardProgramadoMes[];
+  recaudado_vs_desembolsado?: {
+    recaudado: DashboardMoney;
+    desembolsado: DashboardMoney;
+    prestamos_nuevos: number;
+    neto: DashboardMoney;
+  };
+  cuotas_hoy?: DashboardCuotasHoy;
+  // loans.approve
+  solicitudes?: {
+    cantidad: number;
+    monto: DashboardMoney;
+    mas_antigua_dias: number | null;
+    /** ≤5, la más antigua primero. */
+    filas: DashboardSolicitud[];
+  };
+  // collections.view
+  /** Más de 30 días de atraso y 7 o más sin gestión; `peor` = el de más días de atraso. */
+  mora_sin_gestion?: { cantidad: number; de_clientes: number; peor: DashboardPeorMora | null };
+  promesas?: { hoy: number; rotas_ayer: number };
+}
+
+export interface DashboardAlertaFila {
+  loan_id: string;
+  numero: string;
+  cliente: string;
+  vencido: DashboardMoney;
+}
+
+export interface DashboardSinGestionFila extends DashboardAlertaFila {
+  dias_atraso: number;
+}
+
+export interface DashboardEscaladoFila extends DashboardAlertaFila {
+  contacto_id: string;
+  fecha: string;
+  dias_atraso: number;
+  visita_fallida: { fecha: string; resultado: string } | null;
+}
+
+export interface DashboardAlerta<F> {
+  cantidad: number;
+  /** Σ del vencido de todas (no sólo de las filas). */
+  vencido: DashboardMoney;
+  /** ≤5. */
+  filas: F[];
+}
+
+export type DashboardAccion = 'llamar' | 'whatsapp' | 'visitar' | 'reprogramar' | 'registrar_pago';
+
+export interface DashboardColaFila {
+  prioridad: number;
+  loan_id: string;
+  numero: string;
+  cliente: string;
+  motivo: string;
+  detalle: string;
+  vencido: DashboardMoney;
+  accion: DashboardAccion;
+  telefono: string | null;
+}
+
+export interface CollectionsDashboard {
+  periodo: DashboardPeriodo<CollectionsPeriod>;
+  generado: string;
+  vencido: { monto: DashboardMoney; cuotas: number; prestamos: number; prestamos_30: number };
+  eficiencia: DashboardEficiencia;
+  /** Sin cartera por cobrador es la misma cifra que `eficiencia` («vs la financiera»). */
+  eficiencia_financiera: DashboardEficiencia;
+  /** Últimos 30 días hasta ayer. */
+  promesas_cumplidas: { cumplidas: number; vencidas: number; pct: DashboardPct; rotas_ayer: number };
+  prestamos_en_gestion: { prestamos: number; clientes: number };
+  alertas: {
+    sin_gestion: DashboardAlerta<DashboardSinGestionFila>;
+    escalados: DashboardAlerta<DashboardEscaladoFila>;
+    promesas_hoy: DashboardAlerta<DashboardAlertaFila>;
+    rotas_ayer: DashboardAlerta<DashboardAlertaFila>;
+  };
+  /** `total` y `en_juego` (Σ vencido) cuentan toda la cola; `filas`, las primeras 20. */
+  cola: { total: number; en_juego: DashboardMoney; filas: DashboardColaFila[] };
+  cuotas_hoy: DashboardCuotasHoy;
+  mora_por_tramo: { tramo: Exclude<DashboardTramo, 'al_dia'>; cuotas: number; monto: DashboardMoney; pct: DashboardPct }[];
+  gestiones_semana: {
+    /** Lunes a viernes. */
+    dias: { dia: string; gestiones: number; contactados: number }[];
+    gestiones: number;
+    contactados: number;
+    tasa_contacto: DashboardPct;
+  };
+  promesas_por_semana: {
+    /** 4 semanas, la más antigua primero. */
+    semanas: { desde: string; hasta: string; vencidas: number; cumplidas: number }[];
+    vencidas: number;
+    cumplidas: number;
+    cumplimiento: DashboardPct;
+  };
+}

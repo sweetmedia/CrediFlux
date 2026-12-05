@@ -12,6 +12,10 @@ import {
   CollectionReminderCreate,
   CollectionContact,
   CollectionContactCreate,
+  ManagerDashboard,
+  ManagerPeriod,
+  CollectionsDashboard,
+  CollectionsPeriod,
 } from '@/types';
 
 /** Fila de GET /api/loans/ (LoanListSerializer). */
@@ -721,5 +725,16 @@ export const collectionsAPI = {
     start_date: string;
   }): Promise<any> {
     return apiClient.post<any>('/api/loans/calculate/', data);
+  },
+};
+
+/** Dashboards por rol: cada bloque llega según los permisos del usuario. */
+export const dashboardAPI = {
+  async getManager(period: ManagerPeriod = 'month'): Promise<ManagerDashboard> {
+    return apiClient.get<ManagerDashboard>(`/api/loans/dashboard/manager/?period=${period}`);
+  },
+
+  async getCollections(period: CollectionsPeriod = 'today'): Promise<CollectionsDashboard> {
+    return apiClient.get<CollectionsDashboard>(`/api/loans/dashboard/collections/?period=${period}`);
   },
 };

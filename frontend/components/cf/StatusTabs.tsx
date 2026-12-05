@@ -11,9 +11,12 @@ interface StatusTabsProps {
   value: string;
   onChange: (id: string) => void;
   label?: string;
+  /** `segmented`: selector compacto (`db-seg`), p. ej. el periodo del dashboard. */
+  variant?: 'tabs' | 'segmented';
 }
 
-export function StatusTabs({ tabs, value, onChange, label = 'Estado' }: StatusTabsProps) {
+export function StatusTabs({ tabs, value, onChange, label = 'Estado', variant = 'tabs' }: StatusTabsProps) {
+  const segmented = variant === 'segmented';
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
     e.preventDefault();
@@ -23,7 +26,7 @@ export function StatusTabs({ tabs, value, onChange, label = 'Estado' }: StatusTa
   };
 
   return (
-    <div className="cf-tabs" role="tablist" aria-label={label}>
+    <div className={segmented ? 'db-seg' : 'cf-tabs'} role="tablist" aria-label={label}>
       {tabs.map((tab, i) => {
         const selected = tab.id === value;
         return (
@@ -33,7 +36,7 @@ export function StatusTabs({ tabs, value, onChange, label = 'Estado' }: StatusTa
             role="tab"
             aria-selected={selected}
             tabIndex={selected ? 0 : -1}
-            className={`cf-tab${selected ? ' active' : ''}`}
+            className={segmented ? undefined : `cf-tab${selected ? ' active' : ''}`}
             onClick={() => onChange(tab.id)}
             onKeyDown={(e) => onKeyDown(e, i)}
           >
