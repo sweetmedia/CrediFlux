@@ -21,6 +21,8 @@ vi.mock('@/lib/api/loans', () => ({
 }));
 
 const permisos = vi.hoisted(() => ({ negar: new Set<string>() }));
+const sesion = vi.hoisted(() => ({ user: { is_tenant_owner: true } as { is_tenant_owner: boolean } | null }));
+vi.mock('@/lib/contexts/AuthContext', () => ({ useAuth: () => ({ user: sesion.user }) }));
 vi.mock('@/lib/permissions', () => ({ useCan: () => (code: string) => !permisos.negar.has(code) }));
 
 import { VoidLateFeeWaiverDialog, WaiveLateFeeDialog, cuotasConMora } from '@/components/loans/WaiveLateFeeDialog';
@@ -50,6 +52,7 @@ async function autorizar(usuario: ReturnType<typeof userEvent.setup>, motivo = '
 const boton = () => screen.getByRole('button', { name: /autorizar y condonar/i });
 
 beforeEach(() => {
+  sesion.user = { is_tenant_owner: true };
   permisos.negar.clear();
   waiveLateFee.mockReset();
   voidLateFeeWaiver.mockReset();

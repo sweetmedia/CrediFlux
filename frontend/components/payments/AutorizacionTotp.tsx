@@ -11,6 +11,7 @@ import { OtpInput } from '@/components/auth/OtpInput';
 import { getApiErrorMessage } from '@/lib/api/client';
 import { paymentsAPI, type ReverseAuthorizer } from '@/lib/api/loans';
 import Link from '@/lib/navigation/link';
+import { useAuth } from '@/lib/contexts/AuthContext';
 import { useCan } from '@/lib/permissions';
 
 /** Primer mensaje de un campo de error de DRF (`{"code": ["..."]}`). */
@@ -112,6 +113,7 @@ interface AutorizacionTotpProps {
 /** Bloque `cf-pay-auth` del prototipo. El error «other» lo pinta el diálogo, fuera del bloque. */
 export function AutorizacionTotp({ auth, idPrefix, disabled, children }: AutorizacionTotpProps) {
   const can = useCan();
+  const { user } = useAuth();
   const { authorizers, authorizerId, code, error } = auth;
   const codeErrorId = `${idPrefix}-code-error`;
   const lockId = `${idPrefix}-lock`;
@@ -149,13 +151,19 @@ export function AutorizacionTotp({ auth, idPrefix, disabled, children }: Autoriz
         </select>
         {sinAutorizadores ? (
           <p className="cf-hint">
-            Ningún dueño o administrador tiene la verificación en dos pasos activa.{' '}
-            {can('team.view') ? (
-              <Link href="/users" className="cf-pay-auth__link">
-                Actívala desde Equipo
-              </Link>
+            {user && !user.is_tenant_owner ? (
+              'Pide el código al dueño o a otro administrador con 2FA activa.'
             ) : (
-              'Pídele al dueño que la active.'
+              <>
+                Ningún dueño o administrador tiene la verificación en dos pasos activa.{' '}
+                {can('team.view') ? (
+                  <Link href="/users" className="cf-pay-auth__link">
+                    Actívala desde Equipo
+                  </Link>
+                ) : (
+                  'Pídele al dueño que la active.'
+                )}
+              </>
             )}
           </p>
         ) : null}

@@ -20,6 +20,8 @@ vi.mock('@/lib/api/loans', () => ({
 }));
 
 const permisos = vi.hoisted(() => ({ negar: new Set<string>() }));
+const sesion = vi.hoisted(() => ({ user: { is_tenant_owner: true } as { is_tenant_owner: boolean } | null }));
+vi.mock('@/lib/contexts/AuthContext', () => ({ useAuth: () => ({ user: sesion.user }) }));
 vi.mock('@/lib/permissions', () => ({ useCan: () => (code: string) => !permisos.negar.has(code) }));
 
 import { ReversePaymentDialog } from '@/components/payments/ReversePaymentDialog';
@@ -49,6 +51,7 @@ async function llenar(usuario: ReturnType<typeof userEvent.setup>, code = '12345
 }
 
 beforeEach(() => {
+  sesion.user = { is_tenant_owner: true };
   permisos.negar.clear();
   reversePayment.mockReset();
   getReverseAuthorizers.mockReset().mockResolvedValue([
@@ -177,5 +180,15 @@ describe('diálogo de reverso con autorización TOTP', () => {
     renderDialog();
     await screen.findByText(/ningún dueño o administrador/i);
     expect(screen.queryByRole('link', { name: /equipo/i })).not.toBeInTheDocument();
+  });
+
+  it('sin autorizadores, a quien no es dueño le dice que pida el código al dueño o a otro administrador', async () => {
+    sesion.user = { is_tenant_owner: false };
+    getReverseAuthorizers.mockResolvedValue([]);
+    renderDialog();
+    expect(
+      await screen.findByText('Pide el código al dueño o a otro administrador con 2FA activa.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/ningún dueño o administrador/i)).not.toBeInTheDocument();
   });
 });
