@@ -13,12 +13,17 @@ def authorizers_queryset(request):
     tenant = getattr(request, 'tenant', None)
     if tenant is None or getattr(tenant, 'schema_name', 'public') == 'public':
         return User.objects.none()
-    return (
+    qs = (
         User.objects.filter(tenant_id=tenant.pk, is_active=True, is_2fa_enabled=True)
         .filter(Q(is_tenant_owner=True) | Q(role='admin'))
         .exclude(totp_secret__isnull=True)
         .exclude(totp_secret='')
     )
+    # Nadie autoriza su propia solicitud, salvo el dueño.
+    solicitante = getattr(request, 'user', None)
+    if solicitante is not None and getattr(solicitante, 'pk', None) and not solicitante.is_tenant_owner:
+        qs = qs.exclude(pk=solicitante.pk)
+    return qs
 
 
 def authorizer_or_none(request, authorizer_id):
@@ -34,13 +39,16 @@ def role_label(user):
     return 'Dueño' if user.is_tenant_owner else user.get_role_display()
 
 
+AUTORIZACION_PROPIA = (
+    'No puedes autorizar tu propia solicitud. Pide el código al dueño o a otro administrador.'
+)
 AUTORIZADOR_INVALIDO = 'Elige un autorizador válido: el dueño o un administrador con 2FA activa.'
 
 
 def autorizar_con_totp(request, al_fallar):
     """Valida `authorizer_id` + `code` del cuerpo. Devuelve (autorizador, None) o (None, Response).
 
-    Orden: autorizador válido (si no, 400 en `authorizer_id` SIN contar fallo) → bloqueado (429)
+    Orden: no es el propio solicitante (salvo el dueño; 400 sin contar) → autorizador válido (si no, 400 en `authorizer_id` SIN contar fallo) → bloqueado (429)
     → formato del código (400 sin contar) → intento contado por autorizador (bloqueado → 429
     aunque el código sea bueno) → `verify_totp_once` (fallo → `al_fallar(autorizador, intentos)`
     para la traza y 400 con los intentos que quedan; acierto → se borran los fallos).
@@ -61,6 +69,19 @@ def autorizar_con_totp(request, al_fallar):
         reset_authorizer,
     )
     from .totp import verify_totp_once
+
+    # Autorizarse a uno mismo (salvo el dueño) se rechaza antes de todo: sin contar fallo ni
+    # consumir el código.
+    solicitante = getattr(request, 'user', None)
+    if (
+        solicitante is not None
+        and getattr(solicitante, 'pk', None)
+        and not solicitante.is_tenant_owner
+        and str(request.data.get('authorizer_id') or '').strip() == str(solicitante.pk)
+    ):
+        return None, Response(
+            {'authorizer_id': [AUTORIZACION_PROPIA]}, status=status.HTTP_400_BAD_REQUEST,
+        )
 
     authorizer = authorizer_or_none(request, request.data.get('authorizer_id'))
     if authorizer is None:

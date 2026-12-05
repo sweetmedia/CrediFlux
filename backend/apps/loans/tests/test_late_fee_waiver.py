@@ -228,6 +228,42 @@ def test_sin_autorizador_con_2fa_da_el_mensaje_del_reverso(cliente, user_factory
     ]}
 
 
+PROPIA = ['No puedes autorizar tu propia solicitud. Pide el código al dueño o a otro administrador.']
+
+
+def test_un_admin_no_autoriza_su_propia_condonacion(api_client, user_factory, prototipo, reloj):
+    admin = user_factory(role='admin', is_2fa_enabled=True, totp_secret=pyotp.random_base32())
+    api_client.force_authenticate(user=admin)
+
+    resp = _condonar(api_client, prototipo, admin, reloj)
+
+    assert resp.status_code == 400
+    assert resp.json() == {'authorizer_id': PROPIA}
+    assert _fallos(admin) is None
+
+
+def test_un_admin_no_autoriza_anular_su_propia_condonacion(
+    cliente, api_client, user_factory, admin_user, prototipo, reloj,
+):
+    admin = user_factory(role='admin', is_2fa_enabled=True, totp_secret=pyotp.random_base32())
+    waiver_id = _condonada(cliente, admin_user, prototipo, reloj)
+    api_client.force_authenticate(user=admin)
+
+    resp = _anular(api_client, prototipo, waiver_id, admin, reloj)
+
+    assert resp.status_code == 400
+    assert resp.json() == {'authorizer_id': PROPIA}
+    assert _fallos(admin) is None
+
+
+def test_el_dueno_puede_autorizar_su_propia_condonacion(api_client, admin_user, prototipo, reloj):
+    api_client.force_authenticate(user=admin_user)
+
+    resp = _condonar(api_client, prototipo, admin_user, reloj)
+
+    assert resp.status_code == 201, resp.content
+
+
 def test_condonar_exige_late_fees_waive(api_client, user_factory, admin_user, prototipo, reloj):
     api_client.force_authenticate(user=user_factory(role='cashier'))
 
