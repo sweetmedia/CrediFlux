@@ -145,14 +145,14 @@ def test_porcentaje_en_letras(percentage, expected):
 def test_clausula_porcentaje_diario_como_el_modelo_de_juan(loan, tenant):
     _politica(tenant)
     assert _clausula(loan, tenant) == (
-        "una suma adicional equivalente al DOS PUNTO CINCO POR CIENTO (2.5 %) del valor de "
-        "dicha cuota por cada día de retraso, a título de interés indemnizatorio o mora, así como"
+        "una suma adicional equivalente al DOS PUNTO CINCO POR CIENTO (2.5 %) del saldo "
+        "pendiente de dicha cuota por cada día de retraso, a título de interés indemnizatorio o mora, así como"
     )
 
 
 def test_clausula_porcentaje_mensual(loan, tenant):
     _politica(tenant, late_fee_percentage=Decimal("5.00"), late_fee_frequency="monthly")
-    assert "al CINCO POR CIENTO (5 %) del valor de dicha cuota por cada mes de retraso" in _clausula(loan, tenant)
+    assert "al CINCO POR CIENTO (5 %) del saldo pendiente de dicha cuota por cada mes de retraso" in _clausula(loan, tenant)
 
 
 def test_clausula_monto_fijo_unico(loan, tenant):
@@ -172,6 +172,32 @@ def test_clausula_con_dias_de_gracia(loan, tenant):
     assert "por cada día de retraso, después de TRES (3) días de gracia, a título de" in texto
     _politica(tenant, grace_period_days=1)
     assert "después de UN (1) día de gracia" in _clausula(loan, tenant)
+
+
+def test_clausula_monto_fijo_con_gracia_unica_vez_no_se_contradice(loan, tenant):
+    from djmoney.money import Money
+
+    _politica(tenant, late_fee_type="fixed", late_fee_fixed_amount=Money(500, "DOP"),
+              late_fee_frequency="one_time", grace_period_days=3)
+    texto = _clausula(loan, tenant)
+    assert "por única vez cuando la cuota tenga más de TRES (3) días de retraso, a título de" in texto
+    assert "al vencer la cuota" not in texto and "de gracia" not in texto
+    _politica(tenant, late_fee_type="fixed", late_fee_fixed_amount=Money(500, "DOP"),
+              late_fee_frequency="one_time", grace_period_days=1)
+    assert "más de UN (1) día de retraso" in _clausula(loan, tenant)
+
+
+def test_clausula_monto_fijo_cero_dice_el_monto_de_constance(loan, tenant):
+    from constance.test import override_config
+    from djmoney.money import Money
+
+    _politica(tenant, late_fee_type="fixed", late_fee_fixed_amount=Money(0, "DOP"),
+              late_fee_frequency="one_time")
+    with override_config(LATE_PAYMENT_FEE=750):
+        texto = _clausula(loan, tenant)
+        etiqueta = replace_contract_variables("{{mora_porcentaje}}", loan, tenant)
+    assert "SETECIENTOS CINCUENTA PESOS DOMINICANOS CON 00/100 (RD$ 750.00)" in texto
+    assert etiqueta == "RD$ 750.00"
 
 
 def test_clausula_sin_mora_conserva_costas(loan, tenant):
@@ -276,3 +302,26 @@ def test_migracion_informa_actualizadas_y_editadas_y_revierte(tenant_schema, cap
 
     assert migracion.volver_a_la_anterior(django_apps, None) == (1, 1)
     assert ContractTemplate.objects.filter(content=migracion.ANTERIOR["contrato_prestamo.txt"]).count() == 1
+
+
+# --- La coma de «sin recargo» sólo se pega a «pagar», no recorre el cuerpo ----------------------
+
+def test_plantilla_propia_con_la_variable_al_inicio_de_linea_no_pierde_saltos(loan, tenant):
+    _politica(tenant, late_fee_type="none")
+    fuente = "PRIMERO: texto previo.\n\n{{mora_clausula}} todas las costas.\n\nSEGUNDO: fin."
+    texto = replace_contract_variables(fuente, loan, tenant)
+    assert texto.startswith("PRIMERO: texto previo.\n\n")
+    assert "\n\n, sin recargo alguno" in texto or "\n\nsin recargo alguno" in texto
+    assert "SEGUNDO: fin." in texto and "\n\nSEGUNDO" in texto
+
+
+def test_coma_sin_mora_no_se_pega_a_un_salto_de_linea_anterior(loan, tenant):
+    _politica(tenant, late_fee_type="none")
+    texto = replace_contract_variables("a pagar\n{{mora_clausula}} costas", loan, tenant)
+    assert texto == "a pagar\n, sin recargo alguno por concepto de interés indemnizatorio o mora, costas"
+
+
+def test_coma_sin_mora_se_pega_a_la_palabra_anterior_en_la_misma_linea(loan, tenant):
+    _politica(tenant, late_fee_type="none")
+    texto = replace_contract_variables("a pagar {{mora_clausula}} costas", loan, tenant)
+    assert texto == "a pagar, sin recargo alguno por concepto de interés indemnizatorio o mora, costas"

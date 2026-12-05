@@ -166,32 +166,43 @@ def late_fee_clause(tenant):
     """
     if tenant is None:
         return BLANK
-    late_fee_type = getattr(tenant, 'late_fee_type', 'percentage')
-    if late_fee_type == 'none':
+    from .late_fees import policy_for
+
+    policy = policy_for(tenant)  # la misma que usa el cálculo (monto fijo 0 -> Constance)
+    if policy.fee_type == 'none':
         return ', sin recargo alguno por concepto de interés indemnizatorio o mora,'
-    frequency = LATE_FEE_FREQUENCY_ES.get(tenant.late_fee_frequency, '')
-    if late_fee_type == 'fixed':
-        amount = tenant.late_fee_fixed_amount
+    grace = policy.grace_days
+    if policy.fee_type == 'fixed':
+        amount = policy.fixed_amount
         currency_symbol = getattr(tenant, 'currency_symbol', 'RD$')
         clause = (f"una suma adicional de {amount_to_words_es(amount, 'PESOS DOMINICANOS')} "
                   f"({_money_str(amount, currency_symbol)})")
     else:
-        clause = f"una suma adicional equivalente al {percentage_to_words_es(tenant.late_fee_percentage)} del valor de dicha cuota"
-    if frequency:
-        clause += f" {frequency}"
-    grace = tenant.grace_period_days or 0
-    if grace > 0:
-        clause += f", después de {_days_to_words(grace)} {'día' if grace == 1 else 'días'} de gracia"
+        clause = (f"una suma adicional equivalente al {percentage_to_words_es(policy.percentage)} "
+                  f"del saldo pendiente de dicha cuota")
+    day_word = 'día' if grace == 1 else 'días'
+    if policy.frequency == 'one_time' and grace > 0:
+        # Un solo cargo cuando pasa la gracia: «al vencer la cuota» contradiría los días de gracia.
+        clause += f" por única vez cuando la cuota tenga más de {_days_to_words(grace)} {day_word} de retraso"
+    else:
+        frequency = LATE_FEE_FREQUENCY_ES.get(policy.frequency, '')
+        if frequency:
+            clause += f" {frequency}"
+        if grace > 0:
+            clause += f", después de {_days_to_words(grace)} {day_word} de gracia"
     return f"{clause}, a título de interés indemnizatorio o mora, así como"
 
 
 def _late_fee_label(tenant):
     """`{{mora_porcentaje}}`: el porcentaje, o el monto si la mora es fija (nunca «0%» con mora fija)."""
-    if getattr(tenant, 'late_fee_type', 'percentage') == 'fixed':
-        return _money_str(tenant.late_fee_fixed_amount, getattr(tenant, 'currency_symbol', 'RD$'))
-    if getattr(tenant, 'late_fee_type', 'percentage') == 'none':
+    from .late_fees import policy_for
+
+    policy = policy_for(tenant)
+    if policy.fee_type == 'fixed':
+        return _money_str(policy.fixed_amount, getattr(tenant, 'currency_symbol', 'RD$'))
+    if policy.fee_type == 'none':
         return '0%'
-    return f"{tenant.late_fee_percentage}%"
+    return f"{policy.percentage}%"
 
 
 def replace_contract_variables(template_content, loan, tenant=None):
@@ -400,7 +411,7 @@ def replace_contract_variables(template_content, loan, tenant=None):
         content = re.sub(r'\{\{\s*' + re.escape(key) + r'\s*\}\}', str(value), content)
 
     # «pagar , sin recargo alguno…» (política sin mora) -> «pagar, sin recargo alguno…»
-    content = re.sub(r'\s+(, sin recargo alguno por concepto)', r'\1', content)
+    content = re.sub(r'[ \t]+(, sin recargo alguno por concepto)', r'\1', content)
 
     return content
 
