@@ -354,7 +354,7 @@ function CarteraCobro({ data, horaDatos }: { data: CollectionsDashboard; horaDat
       value: gestion.prestamos.toLocaleString('es-DO'),
       hint: (
         <span>
-          {cuenta(gestion.clientes, 'cliente', 'clientes')} · {vencido.prestamos_30.toLocaleString('es-DO')} con más de 30 días de atraso
+          {cuenta(gestion.clientes, 'cliente', 'clientes')} · {cuenta(vencido.prestamos_30, 'préstamo', 'préstamos')} con más de 30 días de atraso
         </span>
       ),
       how: (

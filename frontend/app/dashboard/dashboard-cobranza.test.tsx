@@ -282,7 +282,7 @@ describe('Dashboard de Cobranza', () => {
     // 01
     expect(screen.getByText('Préstamos en gestión')).toBeInTheDocument();
     expect(screen.getByText('64')).toBeInTheDocument();
-    expect(screen.getByText(porTexto('58 clientes · 18 con más de 30 días de atraso'))).toBeInTheDocument();
+    expect(screen.getByText(porTexto('58 clientes · 18 préstamos con más de 30 días de atraso'))).toBeInTheDocument();
     expect(screen.getByText('Saldo vencido')).toBeInTheDocument();
     expect(screen.getByText('214,800.00')).toBeInTheDocument();
     expect(screen.getByText('Eficiencia de cobro · hoy')).toBeInTheDocument();
