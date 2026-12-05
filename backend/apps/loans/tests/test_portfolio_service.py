@@ -232,7 +232,7 @@ def test_eficiencia_mes(cobro_escenario):
     # cuota 2 (vence el día inicio) = 1,240; cuota 3 vence después de hoy: fuera. = 2,080.
     # Cobrado: líneas del pago de 1,000 hecho el día inicio = 840 + 160 = 1,000.
     # Eficiencia = 1,000 / 2,080 = 48.08 % → 48.1.
-    assert eficiencia(cobro_escenario['inicio'], cobro_escenario['fin']) == {
+    assert eficiencia(cobro_escenario['inicio'], cobro_escenario['fin'], cobro_escenario['hoy']) == {
         'exigible': D('2080.00'),
         'cobrado': D('1000.00'),
         'pct': D('48.1'),
@@ -243,7 +243,9 @@ def test_eficiencia_fin_no_pasa_de_hoy(cobro_escenario):
     from apps.loans.services.portfolio import eficiencia
 
     # Con fin dentro de 3 meses la cuota 3 (vence el mes que viene) sigue fuera: fin = hoy.
-    assert eficiencia(cobro_escenario['inicio'], cobro_escenario['inicio'] + relativedelta(months=3)) == {
+    assert eficiencia(
+        cobro_escenario['inicio'], cobro_escenario['inicio'] + relativedelta(months=3), cobro_escenario['hoy'],
+    ) == {
         'exigible': D('2080.00'),
         'cobrado': D('1000.00'),
         'pct': D('48.1'),
@@ -257,7 +259,7 @@ def test_pago_revertido_no_cuenta(cobro_escenario):
 
     # El exigible no cambia (sale de lo pagado antes del inicio): 2,080. El pago revertido
     # sale del cobrado: 0 → 0.0 %.
-    assert eficiencia(cobro_escenario['inicio'], cobro_escenario['fin']) == {
+    assert eficiencia(cobro_escenario['inicio'], cobro_escenario['fin'], cobro_escenario['hoy']) == {
         'exigible': D('2080.00'),
         'cobrado': D('0.00'),
         'pct': D('0.0'),
@@ -266,7 +268,7 @@ def test_pago_revertido_no_cuenta(cobro_escenario):
     _revertir(cobro_escenario['antes'])
 
     # Revertido también el de antes: cuota 1 = 1,340 entera + cuota 2 1,240 = 2,580.
-    assert eficiencia(cobro_escenario['inicio'], cobro_escenario['fin'])['exigible'] == D('2580.00')
+    assert eficiencia(cobro_escenario['inicio'], cobro_escenario['fin'], cobro_escenario['hoy'])['exigible'] == D('2580.00')
 
 
 def test_castigadas_y_condonadas_no_cuentan(prestamo, auth_client, policy):
@@ -286,14 +288,14 @@ def test_castigadas_y_condonadas_no_cuentan(prestamo, auth_client, policy):
 
     # Exigible: W cuota 1 = 1,240 + 300 mora − 300 condonada = 1,240; cuota 2 castigada: 0;
     # Y: 0. Cobrado 0 → 0.0 %.
-    assert eficiencia(inicio, fin) == {'exigible': D('1240.00'), 'cobrado': D('0.00'), 'pct': D('0.0')}
+    assert eficiencia(inicio, fin, hoy) == {'exigible': D('1240.00'), 'cobrado': D('0.00'), 'pct': D('0.0')}
     # Cartera: W 12,000 − cuota 2 castigada 1,000 = 11,000; Y fuera. Sin la mora.
     assert cartera(hoy) == {'bruta': D('11000.00'), 'prestamos': 1, 'clientes': 1, 'nuevos_clientes_mes': 0}
 
     # Pago de 1,240 el día inicio: la cuota 1 queda saldada (su mora está condonada) →
     # cobrado 1,240 / exigible 1,240 = 100.0 %.
     _pago(auth_client, w, '1240.00', inicio)
-    assert eficiencia(inicio, fin) == {'exigible': D('1240.00'), 'cobrado': D('1240.00'), 'pct': D('100.0')}
+    assert eficiencia(inicio, fin, hoy) == {'exigible': D('1240.00'), 'cobrado': D('1240.00'), 'pct': D('100.0')}
     assert _cuota(w, 1).status == 'paid' and _cuota(w, 2).status == 'written_off'
 
 
@@ -374,7 +376,7 @@ def test_sin_prestamos_todo_en_cero(tenant_schema):
     ]
     vacio = {'pct': None, 'saldo': D('0.00'), 'prestamos': 0, 'clientes': 0}
     assert par(hoy) == {30: vacio, 60: vacio, 90: vacio}
-    assert eficiencia(inicio, fin) == {'exigible': D('0.00'), 'cobrado': D('0.00'), 'pct': None}
+    assert eficiencia(inicio, fin, hoy) == {'exigible': D('0.00'), 'cobrado': D('0.00'), 'pct': None}
     assert recaudado_vs_desembolsado(inicio, fin) == {
         'recaudado': D('0.00'), 'desembolsado': D('0.00'), 'prestamos_nuevos': 0, 'neto': D('0.00'),
     }
@@ -382,3 +384,64 @@ def test_sin_prestamos_todo_en_cero(tenant_schema):
     assert len(filas) == 12
     assert all((f['programado'], f['cobrado'], f['pct']) == (D('0.00'), D('0.00'), None) for f in filas)
     assert por_tipo(hoy) == []
+
+
+def test_programado_resta_condonado(cobro_escenario):
+    from apps.loans.services.portfolio import programado_vs_cobrado
+
+    z = cobro_escenario['Z']
+    z.payment_schedules.filter(installment_number=2).update(late_fee_amount=Money(D('200.00'), 'DOP'))
+    _condonar_mora(z, 2, '200.00')
+
+    # Mes actual: cuota 2 = 1,240 + 200 mora − 200 condonada = 1,240 (sin restar serían
+    # 1,440); cobrado 1,000 → 80.6 %.
+    actual = programado_vs_cobrado(cobro_escenario['hoy'])[-1]
+    assert (actual['programado'], actual['cobrado'], actual['pct']) == (D('1240.00'), D('1000.00'), D('80.6'))
+
+
+def test_prestamo_saldado_en_el_periodo_cuenta(loan_factory, auth_client, policy):
+    from apps.loans.services.portfolio import eficiencia, periodo, recaudado_vs_desembolsado
+    from apps.loans.views import LoanViewSet
+
+    hoy = timezone.localdate()
+    inicio, fin = periodo('month', hoy)
+    # Una sola cuota de 1,000 + 20 (flat 2 %) que venció el mes pasado; pagada entera el
+    # día inicio → el préstamo queda `paid`.
+    loan = loan_factory(
+        principal_amount=Money(D('1000.00'), 'DOP'), interest_rate=D('2.00'), interest_type='flat',
+        term_months=1, disbursement_date=inicio - relativedelta(months=2),
+        first_payment_date=inicio - relativedelta(months=1),
+    )
+    loan.status = 'active'
+    loan.save()
+    LoanViewSet()._generate_payment_schedule(loan)
+    _pago(auth_client, loan, '1020.00', inicio)
+    loan.refresh_from_db()
+    assert loan.status == 'paid'
+
+    # Exigible = 1,020 (debido al inicio); cobrado = 1,020 → 100.0 %; recaudado 1,020.
+    assert eficiencia(inicio, fin, hoy) == {'exigible': D('1020.00'), 'cobrado': D('1020.00'), 'pct': D('100.0')}
+    assert recaudado_vs_desembolsado(inicio, fin)['recaudado'] == D('1020.00')
+
+
+def test_exigible_resta_interes_condonado(prestamo, auth_client, policy):
+    from apps.loans.services.portfolio import eficiencia, periodo
+
+    hoy = timezone.localdate()
+    inicio, _ = periodo('month', hoy)
+    # Cuota 1 vence inicio − 1 mes, cuota 2 el día inicio, la 12 a los 10 meses de inicio.
+    # Pago de 3,480 el día inicio − 5: cubre las cuotas 1 y 2 (2,480) y abona 1,000 a la
+    # cuota 12 (la última, fuera de las 6 protegidas), que salda su capital y condona su
+    # interés (240).
+    z = prestamo(inicio - relativedelta(months=1))
+    _pago(auth_client, z, '3480.00', inicio - timedelta(days=5))
+    doce = _cuota(z, 12)
+    assert (doce.principal_amount.amount, doce.paid_amount.amount, doce.interest_waived.amount) == (
+        D('1000.00'), D('1000.00'), D('240.00'),
+    )
+
+    # Con hoy = vencimiento de la cuota 12, todo el cronograma entra en el periodo:
+    # cuotas 1–2: 0 (pagadas antes del inicio); 3–11: 9 × 1,240 = 11,160;
+    # cuota 12: 1,240 − 1,000 pagado − 240 condonado = 0 (sin restar lo condonado, 240).
+    fin = doce.due_date
+    assert eficiencia(inicio, fin, hoy=fin) == {'exigible': D('11160.00'), 'cobrado': D('0.00'), 'pct': D('0.0')}

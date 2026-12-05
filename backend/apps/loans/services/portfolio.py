@@ -11,11 +11,17 @@ Reglas (plan F3b-2, «Reglas de cifras»):
   `completed`. Sin interés ni mora.
 - Días de atraso de un préstamo: desde el vencimiento de su cuota sin saldar más antigua
   (`arrears.arrears_since_expr`); 0 si no tiene. Antigüedad y PAR usan el capital
-  pendiente completo del préstamo.
+  pendiente completo del préstamo. Un préstamo `defaulted` sin cuotas vencidas sin saldar
+  tiene 0 días: cae en «al_dia».
 - Exigible de `[inicio, fin]` (fin ≤ hoy): por cuota no castigada que vence a más tardar
   en `fin`, lo que se debía al `inicio` (capital + interés + mora − líneas de pagos
   `completed` anteriores al inicio − interés y mora condonados), nunca negativo. Cobrado:
   líneas de pagos `completed` con fecha en `[inicio, fin]` aplicadas a esas cuotas.
+  Una cuota que vence dentro del periodo cuenta lo que se debía al `inicio`, no «al
+  vencer»: lo pagado dentro del periodo antes de su vencimiento (un adelanto) es cobrado
+  y no resta del exigible. Así un adelanto no lleva la eficiencia por encima de 100 %.
+- Programado del mes: Σ total + mora generada − interés y mora condonados de las cuotas
+  que vencen en el mes (el mes en curso, hasta hoy).
 
 «Castigada» = cuota `written_off` o cuota de un préstamo `written_off`: no cuenta en
 nada. El exigible y el cobrado miran préstamos `active`, `defaulted` y `paid` (un préstamo
@@ -249,9 +255,14 @@ def par(hoy: date) -> dict:
     }
 
 
-def eficiencia(inicio: date, fin: date) -> dict:
-    """Exigible y cobrado de `[inicio, fin]` (fin ≤ hoy) y la eficiencia de cobro."""
-    fin = min(fin, timezone.localdate())
+def eficiencia(inicio: date, fin: date, hoy: date | None = None) -> dict:
+    """Exigible y cobrado de `[inicio, fin]` y la eficiencia de cobro (cobrado ÷ exigible).
+
+    `fin` no pasa de `hoy` (por defecto, la fecha local de la financiera). Una cuota que
+    vence dentro del periodo cuenta lo que se debía al `inicio`; los pagos hechos dentro
+    del periodo antes de su vencimiento cuentan como cobrado (ver el docstring del módulo).
+    """
+    fin = min(fin, hoy or timezone.localdate())
     if fin < inicio:
         return {'exigible': CERO, 'cobrado': CERO, 'pct': None}
 
@@ -294,7 +305,8 @@ def recaudado_vs_desembolsado(inicio: date, fin: date) -> dict:
 
 
 def programado_vs_cobrado(hoy: date, meses: int = 12) -> list[dict]:
-    """Por mes (el actual hasta `hoy`): cuotas que vencen (total + mora generada) y lo cobrado.
+    """Por mes (el actual hasta `hoy`): cuotas que vencen (total + mora generada − interés y
+    mora condonados, como el exigible) y lo cobrado.
 
     Dos consultas agrupadas por mes, no una por mes.
     """
@@ -305,7 +317,10 @@ def programado_vs_cobrado(hoy: date, meses: int = 12) -> list[dict]:
         fila['mes']: fila['t']
         for fila in _cuotas_con_cobro().filter(due_date__gte=desde, due_date__lte=hoy)
         .annotate(mes=TruncMonth('due_date')).order_by().values('mes')
-        .annotate(t=Sum(ExpressionWrapper(F('total_amount') + F('late_fee_amount'), output_field=_DEC)))
+        .annotate(t=Sum(ExpressionWrapper(
+            F('total_amount') + F('late_fee_amount') - F('interest_waived') - F('late_fee_waived'),
+            output_field=_DEC,
+        )))
     }
     cobrado = {
         fila['mes']: fila['t']
