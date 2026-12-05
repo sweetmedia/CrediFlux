@@ -145,6 +145,22 @@ def _suma_lineas_de_cuota(expresion, **filtro):
     )
 
 
+def monto_cuota_expr():
+    """Para anotar cuotas: lo que vale la cuota (capital + interés + mora − interés y mora
+    condonados), sin restar pagos."""
+    return ExpressionWrapper(
+        F('principal_amount') + F('interest_amount') + F('late_fee_amount')
+        - F('interest_waived') - F('late_fee_waived'),
+        output_field=_DEC,
+    )
+
+
+def pendiente_cuota_expr():
+    """Para anotar cuotas: lo que falta hoy (`monto_cuota_expr` − líneas de pagos `completed`),
+    nunca negativo. La mesa de cobranza suma esto para el vencido."""
+    return Greatest(monto_cuota_expr() - _suma_lineas_de_cuota(_total_linea()), _CERO)
+
+
 def _capital_pendiente_expr():
     """Para anotar préstamos: capital de sus cuotas no castigadas − capital pagado con líneas."""
     from apps.loans.models import LoanSchedule
@@ -270,14 +286,7 @@ def eficiencia(inicio: date, fin: date, hoy: date | None = None) -> dict:
     cobrado = _suma_lineas_de_cuota(
         _total_linea(), payment__payment_date__gte=inicio, payment__payment_date__lte=fin,
     )
-    debido = Greatest(
-        ExpressionWrapper(
-            F('principal_amount') + F('interest_amount') + F('late_fee_amount')
-            - F('interest_waived') - F('late_fee_waived'),
-            output_field=_DEC,
-        ) - pagado_antes,
-        _CERO,
-    )
+    debido = Greatest(monto_cuota_expr() - pagado_antes, _CERO)
     totales = (
         _cuotas_con_cobro().filter(due_date__lte=fin)
         .annotate(_debido=debido, _cobrado=cobrado)
