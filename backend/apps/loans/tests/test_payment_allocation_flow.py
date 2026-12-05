@@ -342,3 +342,30 @@ def test_prestamo_con_mora_pendiente_no_queda_saldado(auth_client, prototipo):
 
     assert _cuota(prototipo, 12).status != 'paid'
     assert prototipo.status == 'active'
+
+
+def test_borrar_prestamo_con_pagos_repartidos(auth_client, prototipo):
+    """Las líneas no estorban al borrar: lo que impide borrar un préstamo con pagos es
+    `LoanPayment.loan` (PROTECT, de siempre); borrados los pagos (como hace
+    `seed_demo_data --reset`) sus líneas se van con ellos y el préstamo se borra."""
+    from django.db.models import ProtectedError
+
+    from apps.loans.models import Loan, LoanPayment, LoanSchedule, PaymentAllocation
+
+    assert PaymentAllocation.objects.filter(payment__loan=prototipo).exists()
+
+    with pytest.raises(ProtectedError) as exc:
+        prototipo.delete()
+    assert {type(o) for o in exc.value.protected_objects} == {LoanPayment}
+
+    LoanPayment.objects.filter(loan=prototipo).delete()
+    prototipo.delete()
+    assert not Loan.objects.filter(pk=prototipo.pk).exists()
+    assert not LoanSchedule.objects.filter(loan_id=prototipo.pk).exists()
+
+
+def test_no_se_borra_una_cuota_con_lineas(auth_client, prototipo):
+    from django.db.models import RestrictedError
+
+    with pytest.raises(RestrictedError):
+        _cuota(prototipo, 1).delete()

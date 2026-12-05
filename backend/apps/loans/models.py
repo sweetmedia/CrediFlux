@@ -771,9 +771,11 @@ class PaymentAllocation(UUIDModel, TimeStampedModel):
         on_delete=models.CASCADE,
         related_name='allocations'
     )
+    # RESTRICT: una cuota con líneas no se borra sola, pero no estorba a la cascada del
+    # préstamo cuando sus pagos (y con ellos las líneas) se borran en la misma operación.
     schedule = models.ForeignKey(
         LoanSchedule,
-        on_delete=models.PROTECT,
+        on_delete=models.RESTRICT,
         related_name='allocations'
     )
     kind = models.CharField(max_length=10, choices=KIND_CHOICES, default='cuota')
