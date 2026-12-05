@@ -14,6 +14,14 @@ paso corre con el reloj de Django (`timezone.now`) puesto en su fecha: el prést
 hace 95 días y sus cuotas se pagan el día que vencían. Al final la mora se calcula con el mismo
 comando diario (`calculate_late_fees`).
 
+Cada pago se registra con el alta de la API, así que sale con su reparto por cuota
+(`PaymentAllocation`) y no hace falta correr `backfill_payment_allocations` después.
+
+En el tenant `demo` (o con `--no-es-produccion`) la mora de la financiera queda como en el
+prototipo de «Registrar pago»: RD$ 500 fijos por cuota vencida, una sola vez, tras 5 días de gracia.
+Con eso el préstamo de Carlos Díaz (45,000 flat 3 %, cuotas 1–2 pagadas, 3–4 vencidas) da
+al día 11,200, cuota más vieja 5,600 y saldar 42,550. En otra financiera no se toca su política.
+
 Así los números cuadran: lo pagado de cada préstamo es la suma de sus pagos, ninguna cuota está
 pagada sin un pago que la cubra y ningún préstamo saldado conserva balance.
 """
@@ -144,9 +152,29 @@ DEMO_CUSTOMERS = [
         'employment_status': 'employed', 'employer_name': 'Banco Popular',
         'occupation': 'Analista financiero', 'monthly_income': 85000,
     },
+    {
+        'first_name': 'Carlos', 'last_name': 'Díaz Mora',
+        'email': 'carlos.diaz@demo.com', 'phone': '+18095550089',
+        'id_type': 'cedula', 'id_number': '001-9876543-2',
+        'date_of_birth': '1980-10-14', 'gender': 'M',
+        'address_line1': 'Calle Respaldo Los Robles #9', 'city': 'Santo Domingo Oeste',
+        'state': 'Santo Domingo', 'postal_code': '10901',
+        'employment_status': 'self_employed', 'employer_name': 'Repuestos Díaz',
+        'occupation': 'Comerciante', 'monthly_income': 42000,
+    },
 ]
 
-# Cartera del demo. `hace` = días desde el desembolso (None: no se desembolsa).
+# Mora del prototipo de «Registrar pago» (sólo en el demo o con --no-es-produccion).
+MORA_DEMO = {
+    'late_fee_type': 'fixed',
+    'late_fee_fixed_amount': Decimal('500.00'),
+    'late_fee_fixed_amount_currency': 'DOP',
+    'late_fee_frequency': 'one_time',
+    'grace_period_days': 5,
+}
+
+# Cartera del demo. `hace` = días desde el desembolso (None: no se desembolsa); `atraso` = en vez
+# de `hace`, días de atraso de la primera cuota sin pagar (el desembolso se calcula para eso).
 # `cuotas_pagadas` = cuotas que se pagan completas el día que vencen; `abono` = pago parcial
 # adelantado (días antes de hoy, monto) sobre la cuota siguiente.
 DEMO_LOANS = [
@@ -191,6 +219,11 @@ DEMO_LOANS = [
         'cliente': 6, 'loan_type': 'personal', 'principal': '30000', 'rate': '5.00',
         'interest_type': 'french', 'term': 12, 'hace': 10, 'cuotas_pagadas': 0,
         'purpose': 'Equipo de oficina', 'method': 'cash',
+    },
+    {   # El de «Registrar pago»: cuotas 1–2 pagadas, 3–4 vencidas con mora (la 3, 54 días).
+        'cliente': 10, 'loan_type': 'personal', 'principal': '45000', 'rate': '3.00',
+        'interest_type': 'flat', 'term': 12, 'atraso': 54, 'cuotas_pagadas': 2,
+        'purpose': 'Mercancía para el negocio', 'method': 'cash',
     },
 ]
 
@@ -291,6 +324,8 @@ class Command(BaseCommand):
         with use_tenant_timezone(tenant), transaction.atomic():
             if options['reset']:
                 self._borrar()
+            if tenant.schema_name == DEMO_SCHEMA or options['no_es_produccion']:
+                self._mora_demo(tenant)
             self._sembrar(api, tenant)
 
     # ------------------------------------------------------------------ helpers
@@ -304,6 +339,12 @@ class Command(BaseCommand):
         if user is None:
             raise CommandError('No hay un usuario activo (dueño o admin) del tenant para operar; usa --usuario.')
         return user
+
+    def _mora_demo(self, tenant):
+        # Por queryset: `calculate_late_fees` lee el tenant de la BD y el objeto en memoria
+        # (el de la conexión) no cambia.
+        type(tenant).objects.filter(pk=tenant.pk).update(**MORA_DEMO)
+        self.stdout.write('Mora del demo: RD$ 500 por cuota vencida, tras 5 días de gracia.')
 
     def _borrar(self):
         try:
@@ -353,7 +394,13 @@ class Command(BaseCommand):
     def _prestamo(self, api, cfg, cliente, hoy):
         from apps.loans.views import ContractViewSet, GuarantorViewSet, LoanPaymentViewSet, LoanViewSet
 
-        desembolso = hoy - timedelta(days=cfg['hace']) if cfg['hace'] is not None else hoy
+        if cfg.get('atraso') is not None:
+            # La primera cuota sin pagar (la n.º cuotas_pagadas + 1) vence hace `atraso` días.
+            desembolso = hoy - timedelta(days=cfg['atraso']) - relativedelta(months=cfg['cuotas_pagadas'] + 1)
+        elif cfg['hace'] is not None:
+            desembolso = hoy - timedelta(days=cfg['hace'])
+        else:
+            desembolso = hoy
         solicitud = desembolso - timedelta(days=3)
         payload = {
             'customer': cliente['id'],

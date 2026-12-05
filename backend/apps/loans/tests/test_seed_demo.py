@@ -4,16 +4,19 @@ from decimal import Decimal
 
 import pytest
 from django.core.management import call_command
-
 from django.core.management.base import CommandError
+from django.utils import timezone
 
 from apps.audit.models import AuditLog
 from apps.loans.management.commands.seed_demo_data import DEMO_CUSTOMERS, DEMO_LOANS
 from apps.loans.models import Customer, Loan, LoanPayment
 from apps.loans.models_contracts import Contract
+from apps.loans.services.payment_allocation import PoliticaReparto, atajos, open_installments
+from apps.tenants.models import Tenant
+from apps.tenants.timezones import use_tenant_timezone
 
 # Préstamos de muestra que se desembolsan y cuántos pagos lleva la cartera sembrada.
-PAGOS_SEMBRADOS = 15
+PAGOS_SEMBRADOS = 17
 
 CERO = Decimal('0.00')
 
@@ -123,3 +126,63 @@ def test_bitacora_de_la_siembra_lleva_al_dueno(tenant_schema, admin_user, media_
     assert filas.exists()
     assert not filas.filter(user__isnull=True).exists()
     assert set(filas.values_list('user_id', flat=True)) == {admin_user.pk}
+
+
+@pytest.mark.django_db
+def test_seed_demo_pagos_con_lineas(tenant_schema, admin_user, media_tmp):
+    """Todo pago del demo pasa por el reparto: tiene líneas y suman su monto (sin backfill)."""
+    _sembrar()
+    pagos = LoanPayment.objects.filter(status='completed')
+    assert pagos.count() == PAGOS_SEMBRADOS
+    for p in pagos:
+        lineas = list(p.allocations.all())
+        assert lineas, p.payment_number
+        total = sum(
+            (ln.late_fee_paid.amount + ln.interest_paid.amount + ln.principal_paid.amount for ln in lineas),
+            CERO,
+        )
+        assert total == p.amount.amount, p.payment_number
+
+
+@pytest.mark.django_db
+def test_seed_demo_prestamo_en_mora_como_el_prototipo(tenant_schema, admin_user, media_tmp):
+    """El préstamo de «Registrar pago»: 45,000 flat 3 %, cuotas 1–2 pagadas, 3–4 vencidas con
+    mora de 500 → al día 11,200, cuota más vieja 5,600, saldar 42,550."""
+    _sembrar(no_es_produccion=True)  # el tenant de pruebas no es «demo»
+
+    tenant = Tenant.objects.get(pk=tenant_schema.pk)
+    assert (tenant.late_fee_type, tenant.late_fee_frequency, tenant.grace_period_days) == ('fixed', 'one_time', 5)
+    assert tenant.late_fee_fixed_amount.amount == Decimal('500.00')
+
+    loan = Loan.objects.get(customer__email='carlos.diaz@demo.com')
+    assert loan.status == 'active'
+    cuotas = list(loan.payment_schedules.order_by('installment_number'))
+    assert len(cuotas) == 12
+    assert {(c.principal_amount.amount, c.interest_amount.amount) for c in cuotas} == {
+        (Decimal('3750.00'), Decimal('1350.00'))
+    }
+    assert [c.status for c in cuotas[:4]] == ['paid', 'paid', 'overdue', 'overdue']
+
+    with use_tenant_timezone(tenant):
+        abiertas = open_installments(loan, timezone.localdate())
+    assert [c.numero for c in abiertas if c.vencida] == [3, 4]
+    assert [c.mora for c in abiertas if c.vencida] == [Decimal('500.00')] * 2
+    assert atajos(abiertas, PoliticaReparto.de_tenant(tenant)) == {
+        'al_dia': Decimal('11200.00'),
+        'cuota_mas_vieja': Decimal('5600.00'),
+        'saldar': Decimal('42550.00'),
+    }
+    assert_cuadra()
+
+
+@pytest.mark.django_db
+def test_seed_demo_no_toca_la_mora_de_otra_financiera(tenant_schema, admin_user, media_tmp):
+    """Sin --no-es-produccion (y fuera del demo) la política de mora de la financiera no cambia."""
+    antes = Tenant.objects.values_list('late_fee_type', 'late_fee_frequency', 'grace_period_days').get(
+        pk=tenant_schema.pk
+    )
+    _sembrar()
+    despues = Tenant.objects.values_list('late_fee_type', 'late_fee_frequency', 'grace_period_days').get(
+        pk=tenant_schema.pk
+    )
+    assert despues == antes
