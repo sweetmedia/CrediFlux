@@ -239,27 +239,128 @@ export interface ReverseAuthorizer {
   role_label: string;
 }
 
+/** Filtros de GET /api/loans/payments/ (y de su exportación). */
+export interface PaymentFilters {
+  /** Recibo, referencia, número de préstamo, nombre o cédula (con o sin guiones). */
+  search?: string;
+  status?: string;
+  payment_method?: string;
+  loan?: string;
+  /** Pagos de todos los préstamos de un cliente. */
+  loan__customer?: string;
+  /** Id (entero) del usuario que registró el pago. */
+  created_by?: number | string;
+  /** «AAAA-MM» sobre la fecha del pago. */
+  month?: string;
+  date_from?: string;
+  date_to?: string;
+  /** payment_date, created_at, amount, payment_number, payment_method, status, loan__customer__first_name (con «-»). */
+  ordering?: string;
+}
+
+/** GET /api/loans/payments/stats/?month=AAAA-MM. Montos string con 2 decimales. */
+export interface PaymentStats {
+  today: { amount: string; count: number; field_count: number };
+  month: { amount: string; count: number; late_fee_amount: string; late_fee_installments: number };
+  /** Completados del mes por método, de mayor a menor monto. */
+  methods: { method: string; amount: string; pct: string }[];
+  reversed_month: { amount: string; count: number };
+  by_status: { completed: number; pending: number; failed: number; reversed: number; cancelled: number };
+}
+
+/** Cuota abierta en la vista previa del reparto. */
+export interface PaymentPreviewCuota {
+  schedule_id: string;
+  numero: number;
+  vence: string;
+  mora: string;
+  interes: string;
+  capital: string;
+  debe: string;
+  vencida: boolean;
+  dias_atraso: number;
+}
+
+/** Línea del reparto propuesto (tipo «cuota» o «abono»). */
+export interface PaymentPreviewLinea {
+  schedule_id: string | null;
+  numero: number | null;
+  tipo: 'cuota' | 'abono' | string;
+  mora: string;
+  interes: string;
+  capital: string;
+  interes_condonado: string;
+  completa: boolean;
+  falta: string;
+}
+
+/** POST /api/loans/payments/preview/ (no escribe nada). */
+export interface PaymentPreview {
+  cuotas: PaymentPreviewCuota[];
+  atajos: { al_dia: string; cuota_mas_vieja: string; saldar: string };
+  /** null sin monto, con monto mayor que «saldar» o sin cronograma. */
+  reparto: { lineas: PaymentPreviewLinea[]; total: string } | null;
+  /** Texto en español listo para mostrar (p. ej. «El monto supera lo que se debe para saldar: RD$ X.»). */
+  error: string | null;
+  despues: { balance_capital: string; vencido_pendiente: string; pagadas: number; parcial: number | null; al_dia: boolean };
+  mora_regla: {
+    tipo: 'percentage' | 'fixed' | 'none' | string;
+    monto: string | null;
+    porcentaje: string | null;
+    frecuencia: 'daily' | 'monthly' | 'one_time' | string;
+    dias_gracia: number;
+  };
+  politica: {
+    orden: ('late_fee' | 'interest' | 'principal')[];
+    modo: 'por_cuota' | 'por_concepto';
+    sobrante: 'abono_ultimas' | 'adelantar_cuotas';
+  };
+}
+
+function paymentQuery(params?: object): string {
+  const q = new URLSearchParams();
+  Object.entries(params ?? {}).forEach(([key, value]) => {
+    if (value !== undefined && value !== null && value !== '') q.append(key, String(value));
+  });
+  return q.toString();
+}
+
+function hoyLocal(d = new Date()): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 export const paymentsAPI = {
-  // Get all payments
-  async getPayments(params?: {
-    page?: number;
-    search?: string;
-    status?: string;
-    loan?: string;
-    /** Pagos de todos los préstamos de un cliente. */
-    loan__customer?: string;
-    payment_method?: string;
-    page_size?: number;
-  }): Promise<PaginatedResponse<LoanPayment>> {
-    const queryParams = new URLSearchParams();
-    if (params) {
-      Object.entries(params).forEach(([key, value]) => {
-        if (value) queryParams.append(key, String(value));
-      });
-    }
-    return apiClient.get<PaginatedResponse<LoanPayment>>(
-      `/api/loans/payments/?${queryParams.toString()}`
-    );
+  // Lista paginada (20 por página) con filtros, búsqueda y orden del servidor
+  async getPayments(
+    params?: PaymentFilters & { page?: number; page_size?: number }
+  ): Promise<PaginatedResponse<LoanPayment>> {
+    return apiClient.get<PaginatedResponse<LoanPayment>>(`/api/loans/payments/?${paymentQuery(params)}`);
+  },
+
+  // KPIs y conteos por estado del mes (por defecto, el actual)
+  async getStats(month?: string): Promise<PaymentStats> {
+    const q = paymentQuery({ month });
+    return apiClient.get<PaymentStats>(`/api/loans/payments/stats/${q ? `?${q}` : ''}`);
+  },
+
+  // Descarga el CSV con los mismos filtros, búsqueda y orden que la lista (sin paginar)
+  async exportCsv(filters: PaymentFilters = {}): Promise<void> {
+    const blob = await apiClient.get<Blob>(`/api/loans/payments/export/?${paymentQuery(filters)}`, {
+      responseType: 'blob',
+    });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `pagos-${hoyLocal()}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    window.URL.revokeObjectURL(url);
+    document.body.removeChild(a);
+  },
+
+  // Vista previa del reparto (no registra nada); sin monto describe el estado actual
+  async preview(body: { loan: string; amount?: string | null; payment_date?: string | null }): Promise<PaymentPreview> {
+    return apiClient.post<PaymentPreview>('/api/loans/payments/preview/', body);
   },
 
   // Create payment

@@ -167,3 +167,22 @@
 .cf-reparto__opt input{margin-top: 2px;accent-color: rgb(var(--bg-forest-900))}
 .cf-reparto__note{padding: var(--space-4);border: 1px solid var(--hairline);border-radius: var(--radius-sm);background: rgb(var(--bg-neutral-50));font-size: 13px}
 .cf-reparto__note p{margin: 0}
+
+/* ===== Pagos (lista): barra del reparto mora · interés · capital (sólo tokens, claro y oscuro). ===== */
+.pay-bar{display: flex;width: 120px;height: 6px;border-radius: 3px;overflow: hidden;background: rgb(var(--bg-forest-900) / 0.06)}
+.pay-bar i{display: block;height: 100%}
+.pay-bar__mora{background: rgb(var(--bg-flame-500))}
+.pay-bar__int{background: rgb(var(--bg-sage-300))}
+.pay-bar__cap{background: rgb(var(--bg-forest-900))}
+.pay-dot{display: inline-block;width: 8px;height: 8px;border-radius: 2px}
+.pay-struck{text-decoration: line-through;text-decoration-color: rgb(var(--fg-forest-900) / 0.4);color: rgb(var(--fg-sage-600))}
+.cf-pay-filters{display: flex;flex-wrap: wrap;align-items: center;gap: var(--space-2);margin-left: auto}
+.cf-pay-month{min-width: 150px;padding-right: 10px;background-image: none}
+.cf-pay-legend{display: flex;flex-wrap: wrap;align-items: center;gap: var(--space-4);font-size: 12px;color: rgb(var(--fg-sage-600))}
+.cf-pay-legend>span{display: inline-flex;align-items: center;gap: 6px}
+.cf-pay-table{min-width: 1040px}
+.cf-pay-table td .cf-mono,.cf-pay-table td.cf-num{white-space: nowrap}
+@media (max-width: 640px){
+  .cf-pay-filters{margin-left: 0;width: 100%}
+  .cf-pay-filters>*{flex: 1 1 140px}
+}

@@ -279,11 +279,51 @@ export interface LoanPayment {
   late_fee_paid: number;
   payment_method: 'cash' | 'check' | 'bank_transfer' | 'card' | 'mobile_payment';
   reference_number?: string;
-  status: 'pending' | 'completed' | 'failed' | 'reversed';
+  status: 'pending' | 'completed' | 'failed' | 'reversed' | 'cancelled';
   notes?: string;
   receipt?: string;
+  /** Cliente del préstamo (uuid) y su cédula. */
+  customer_id?: string | null;
+  customer_id_number?: string | null;
+  /** Quien registró el pago (nombre completo o correo); null sin creador. */
+  created_by_name?: string | null;
+  /** «cuota 3», «cuotas 3–4», «abono a capital», «cuota 6 + abono»; null sin cuotas. */
+  cuotas_label?: string | null;
+  loan_status?: string;
+  loan_principal_amount?: number;
+  loan_outstanding_balance?: number;
+  loan_total_paid?: number;
+  reversed_at?: string | null;
+  reversed_by?: number | null;
+  reversal_reason?: string | null;
+  /** Sólo en el detalle (GET /api/loans/payments/{id}/). */
+  allocations?: PaymentAllocation[];
+  efecto?: PaymentEffect;
   created_at: string;
   updated_at: string;
+}
+
+/** Línea del reparto de un pago a una cuota (detalle del pago). Montos como string con 2 decimales. */
+export interface PaymentAllocation {
+  schedule: string | null;
+  numero: number | null;
+  vence: string | null;
+  kind: 'cuota' | 'abono' | string;
+  late_fee_paid: string;
+  interest_paid: string;
+  principal_paid: string;
+  interest_waived: string;
+  completa: boolean;
+  falta: string;
+}
+
+/** Cómo quedó el préstamo justo después de este pago (detalle del pago). */
+export interface PaymentEffect {
+  balance_antes: string;
+  balance_despues: string;
+  vencido_pendiente: string;
+  pagadas: number;
+  parcial: number | null;
 }
 
 // Collateral Types
