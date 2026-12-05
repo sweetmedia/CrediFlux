@@ -6,7 +6,9 @@ import { useRouter, useSearchParams } from '@/lib/navigation';
 import Link from '@/lib/navigation/link';
 import { PageHeader } from '@/components/cf/PageHeader';
 import { DataTable } from '@/components/ui/data-table';
+import { WaiveLateFeeDialog, type CuotaConMora } from '@/components/loans/WaiveLateFeeDialog';
 import { useAuth } from '@/lib/contexts/AuthContext';
+import { useCan } from '@/lib/permissions';
 import { loansAPI, paymentsAPI, schedulesAPI, type LoanListItem, type PaymentPreview, type PaymentPreviewCuota } from '@/lib/api/loans';
 import { cashboxAPI, type CashSession } from '@/lib/api/cashbox';
 import { apiFieldErrors } from '@/lib/api/errors';
@@ -220,6 +222,7 @@ export default function NewPaymentPage() {
   const router = useRouter();
   const params = useSearchParams();
   const { user } = useAuth();
+  const can = useCan();
   const loanParam = params.get('loan');
   const scheduleParam = params.get('schedule');
 
@@ -238,6 +241,7 @@ export default function NewPaymentPage() {
   const [banner, setBanner] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [caja, setCaja] = useState<CashSession | null>(null);
+  const [condonar, setCondonar] = useState(false);
 
   // ---------------------------------------------------------------- préstamo del URL
   useEffect(() => {
@@ -332,6 +336,26 @@ export default function NewPaymentPage() {
   const lineas = p && !pv.error ? lineasDe(p) : [];
   const balanceAntes = p ? p.cuotas.reduce((s, c) => s + num(c.capital), 0) : num(loan?.outstanding_balance);
   const conReparto = !!p?.reparto && montoValido;
+  // Mora pendiente por cuota (la vista previa ya descuenta lo pagado y lo condonado).
+  const conMora = useMemo<CuotaConMora[]>(
+    () => (p?.cuotas ?? []).filter((c) => num(c.mora) > 0).map((c) => ({ schedule: c.schedule_id, numero: c.numero, vence: c.vence, pendiente: c.mora })),
+    [p?.cuotas],
+  );
+  const moraPendiente = conMora.reduce((s, c) => s + num(c.pendiente), 0);
+
+  /** Tras condonar: la ficha del préstamo (mora, balance) y una vista previa nueva. */
+  const trasCondonar = async () => {
+    toast.success('Mora condonada');
+    pv.retry();
+    if (!loan) return;
+    const id = loan.id;
+    try {
+      const full = await loansAPI.getLoan(id);
+      setLoan((cur) => (cur?.id === id ? { ...cur, ...elegidoDe(full as unknown as Record<string, any>), id } : cur));
+    } catch {
+      // La vista previa ya se recalcula; la ficha se actualiza en la próxima carga.
+    }
+  };
 
   // ---------------------------------------------------------------- edición
   const set = <K extends keyof Datos>(k: K, v: Datos[K]) => {
@@ -581,6 +605,14 @@ export default function NewPaymentPage() {
                     {restantes > 0 ? (
                       <p className="mt-2 text-[12px] text-sage-600">
                         Y {restantes} {restantes === 1 ? 'cuota' : 'cuotas'} más por vencer.
+                      </p>
+                    ) : null}
+                    {moraPendiente > 0 && can('late_fees.waive') ? (
+                      <p className="mt-2 text-[12px] text-sage-600">
+                        Mora pendiente <span className="cf-mono">{money(moraPendiente)}</span> ·{' '}
+                        <button type="button" className="cf-link-btn" disabled={saving} onClick={() => setCondonar(true)}>
+                          Condonar mora
+                        </button>
                       </p>
                     ) : null}
                   </>
@@ -842,6 +874,16 @@ export default function NewPaymentPage() {
           </aside>
         </div>
       </div>
+      {loan ? (
+        <WaiveLateFeeDialog
+          open={condonar}
+          onOpenChange={setCondonar}
+          loanId={loan.id}
+          loanNumber={loan.loan_number}
+          cuotas={conMora}
+          onDone={trasCondonar}
+        />
+      ) : null}
     </main>
   );
 }

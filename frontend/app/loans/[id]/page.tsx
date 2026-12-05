@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ArrowLeft, Check, FileText, Receipt, Send, X } from 'lucide-react';
+import { ArrowLeft, BadgePercent, Check, FileText, Receipt, Send, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { useParams } from '@/lib/navigation';
 import Link from '@/lib/navigation/link';
 import { KpiStrip, type KpiItem } from '@/components/cf/KpiStrip';
 import { StatusTabs } from '@/components/cf/StatusTabs';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { VoidLateFeeWaiverDialog, WaiveLateFeeDialog, cuotasConMora } from '@/components/loans/WaiveLateFeeDialog';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { guarantorsAPI, loansAPI, type LoanGuarantor } from '@/lib/api/loans';
@@ -13,12 +14,12 @@ import { auditAPI, type AuditLog } from '@/lib/api/audit';
 import { apiFieldErrors } from '@/lib/api/errors';
 import { useCan } from '@/lib/permissions';
 import { formatDisplayIDNumber } from '@/lib/utils/id-formatter';
-import type { Loan, LoanPayment } from '@/types';
+import type { LateFeeWaiver, Loan, LoanPayment } from '@/types';
 import { useSource } from '../../customers/[id]/use-source';
 import { SourceGate } from '../../customers/[id]/tabs';
 import { LOAN_LABELS } from '../new/schema';
 import { FREQUENCY_LABEL, LOAN_TYPE_LABEL, METHOD_DESC, amount, cuandoVence, diasHasta, fecha, loanBadge, money, tasa } from '../format';
-import { ActivityPanel, AmortizationPanel, DocumentsPanel, GuaranteesPanel, PaymentsPanel, type LoanContract } from './tabs';
+import { ActivityPanel, AmortizationPanel, DocumentsPanel, GuaranteesPanel, PaymentsPanel, WaiversPanel, type LoanContract } from './tabs';
 
 type Tab = 'amort' | 'pays' | 'guar' | 'docs' | 'act';
 type Accion = 'approve' | 'reject' | 'disburse';
@@ -72,6 +73,8 @@ export default function LoanDetailPage() {
   const [motivo, setMotivo] = useState('');
   const [accionError, setAccionError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
+  const [condonar, setCondonar] = useState(false);
+  const [anular, setAnular] = useState<LateFeeWaiver | null>(null);
 
   const cargar = useCallback(async () => {
     try {
@@ -96,6 +99,9 @@ export default function LoanDetailPage() {
   );
 
   const schedules = useMemo(() => loan?.payment_schedules ?? [], [loan]);
+  // Condonaciones (vigentes y anuladas): sólo hay desde que existen cuotas.
+  const waiversSrc = useSource<LateFeeWaiver[]>(schedules.length ? async () => (await loansAPI.getLateFeeWaivers(id)) ?? [] : null, [], key);
+  const conMora = useMemo(() => cuotasConMora(schedules), [schedules]);
   const cuotaDe = useMemo(() => Object.fromEntries(schedules.map((s) => [s.id, s.installment_number])), [schedules]);
 
   const ejecutar = async (tipo: Accion): Promise<boolean> => {
@@ -118,6 +124,12 @@ export default function LoanDetailPage() {
       setAccionError(mensajeDe(err, textos[tipo][1]));
     }
     return true;
+  };
+
+  /** Tras condonar o anular: préstamo (KPI y cronograma), condonaciones y actividad. */
+  const refrescar = async () => {
+    await cargar();
+    setVersion((v) => v + 1);
   };
 
   const descargarTabla = async () => {
@@ -327,6 +339,12 @@ export default function LoanDetailPage() {
                 Desembolsar
               </button>
             ) : null}
+            {conMora.length > 0 && can('late_fees.waive') ? (
+              <button type="button" className="cf-btn cf-btn--secondary" onClick={() => setCondonar(true)}>
+                <BadgePercent aria-hidden="true" />
+                Condonar mora
+              </button>
+            ) : null}
             {ABIERTO.includes(loan.status) && can('payments.create') ? (
               <Link href={`/payments/new?loan=${loan.id}`} className="cf-btn cf-btn--primary">
                 <Receipt aria-hidden="true" />
@@ -369,6 +387,14 @@ export default function LoanDetailPage() {
                   interestType={loan.interest_type}
                   status={loan.status}
                 />
+              ) : null}
+              {tab === 'amort' && waiversSrc.status === 'ok' && waiversSrc.data.length ? (
+                <WaiversPanel waivers={waiversSrc.data} canVoid={can('late_fees.waive')} onVoid={setAnular} />
+              ) : null}
+              {tab === 'amort' && waiversSrc.status === 'error' ? (
+                <div className="mt-8">
+                  <SourceGate compact status="error" what="las condonaciones de mora" onRetry={waiversSrc.retry} denied="" />
+                </div>
               ) : null}
               {tab === 'pays'
                 ? paymentsSrc.status !== 'ok' ? (
@@ -473,6 +499,28 @@ export default function LoanDetailPage() {
         </div>
       </div>
 
+      <WaiveLateFeeDialog
+        open={condonar}
+        onOpenChange={setCondonar}
+        loanId={loan.id}
+        loanNumber={loan.loan_number}
+        cuotas={conMora}
+        onDone={async (r) => {
+          const total = r.waivers.reduce((sum, w) => sum + Number(w.amount || 0), 0);
+          toast.success(`Mora condonada · ${money(total)}`);
+          await refrescar();
+        }}
+      />
+      <VoidLateFeeWaiverDialog
+        open={anular !== null}
+        onOpenChange={(open) => !open && setAnular(null)}
+        loanId={loan.id}
+        waiver={anular}
+        onDone={async () => {
+          toast.success('Condonación anulada');
+          await refrescar();
+        }}
+      />
       <ConfirmDialog
         open={accion === 'approve'}
         onOpenChange={(open) => !open && setAccion(null)}

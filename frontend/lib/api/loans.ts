@@ -3,6 +3,7 @@ import {
   Loan,
   LoanPayment,
   LoanSchedule,
+  LateFeeWaiver,
   Collateral,
   PaginatedResponse,
   LoanStatistics,
@@ -177,6 +178,28 @@ export const loansAPI = {
     return apiClient.get<LoanSchedule[]>(`/api/loans/${id}/schedule/`);
   },
 
+  /** Condonaciones de mora del préstamo (incluye anuladas; la más reciente primero). */
+  async getLateFeeWaivers(id: string): Promise<LateFeeWaiver[]> {
+    return apiClient.get<LateFeeWaiver[]>(`/api/loans/${id}/late-fee-waivers/`);
+  },
+
+  /**
+   * Condonar mora (permiso `late_fees.waive`): motivo y el código TOTP del dueño o un
+   * administrador. Sin `items` el servidor condona toda la mora pendiente.
+   */
+  async waiveLateFee(id: string, body: WaiveLateFeeBody): Promise<WaiveLateFeeResponse> {
+    return apiClient.post<WaiveLateFeeResponse>(`/api/loans/${id}/waive-late-fee/`, body);
+  },
+
+  /** Anular una condonación, con la misma autorización. */
+  async voidLateFeeWaiver(
+    loanId: string,
+    waiverId: string,
+    body: { reason: string; authorizer_id: number; code: string },
+  ): Promise<{ waiver: LateFeeWaiver; loan: { outstanding_balance: string; mora_pendiente: string } }> {
+    return apiClient.post(`/api/loans/${loanId}/late-fee-waivers/${waiverId}/void/`, body);
+  },
+
   // Get loan payments
   async getLoanPayments(id: string): Promise<LoanPayment[]> {
     return apiClient.get<LoanPayment[]>(`/api/loans/${id}/payments/`);
@@ -232,7 +255,19 @@ export const loansAPI = {
   },
 };
 
-/** Autorizador de reversos (GET /api/users/authorizers/). */
+export interface WaiveLateFeeBody {
+  items?: { schedule: string; amount: string }[];
+  reason: string;
+  authorizer_id: number;
+  code: string;
+}
+
+export interface WaiveLateFeeResponse {
+  waivers: LateFeeWaiver[];
+  loan: { outstanding_balance: string; mora_pendiente: string };
+}
+
+/** Autorizador de reversos y condonaciones (GET /api/users/authorizers/). */
 export interface ReverseAuthorizer {
   id: number;
   full_name: string;

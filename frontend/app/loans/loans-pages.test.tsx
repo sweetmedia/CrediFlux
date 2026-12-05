@@ -22,6 +22,7 @@ vi.mock('@/lib/api/loans', () => ({
     disburseLoan: (...a: unknown[]) => disburseLoan(...a),
     getLoanPayments: (...a: unknown[]) => getLoanPayments(...a),
     downloadBalanceReport: (...a: unknown[]) => downloadBalanceReport(...a),
+    getLateFeeWaivers: async () => [],
   },
   guarantorsAPI: { list: (...a: unknown[]) => listGuarantors(...a) },
 }));

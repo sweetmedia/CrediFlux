@@ -220,6 +220,21 @@
 .cf-pay-auth__link{color: rgb(var(--fg-forest-900));text-decoration: underline;text-decoration-color: rgb(var(--fg-forest-900) / 0.25);text-underline-offset: 4px}
 .cf-pay-otp{max-width: 360px}
 .cf-pay-otp .cf-input[aria-invalid="true"]{border-bottom-color: rgb(var(--bd-flame-500));color: rgb(var(--fg-flame-600))}
+/* Condonar mora (F3b-1b): cuotas con casilla y monto, total y lista de condonaciones del préstamo. */
+.cf-waive-list{border-top: 1px solid var(--hairline)}
+.cf-waive-row{display: grid;grid-template-columns: minmax(0,1fr) 136px;column-gap: var(--space-4);row-gap: 2px;align-items: center;padding: 12px 0;border-bottom: 1px solid var(--hairline)}
+.cf-waive-row__cuota{grid-column: 1;font-weight: 500}
+.cf-waive-row__meta{grid-column: 1;font-family: var(--font-mono);font-size: 11px;color: rgb(var(--fg-sage-600));overflow-wrap: anywhere}
+.cf-waive-row__amount{grid-column: 2;grid-row: 1 / span 2}
+.cf-waive-row__amount .cf-input{min-width: 0;text-align: right}
+.cf-waive-row__error{grid-column: 1 / -1;margin-top: 6px}
+.cf-waive-total{display: flex;justify-content: space-between;gap: var(--space-4);padding: 12px 0;font-size: 13px;border-bottom: 1px solid var(--hairline)}
+.cf-waivers{margin-top: var(--space-8)}
+.cf-waiver{display: flex;flex-wrap: wrap;align-items: flex-start;gap: var(--space-2) var(--space-4);padding: 12px 0;border-bottom: 1px solid var(--hairline)}
+.cf-waiver__main{flex: 1 1 220px;min-width: 0}
+.cf-waiver__title{font-size: 13px;font-weight: 500}
+.cf-waiver__meta{margin-top: 2px;font-size: 11px;color: rgb(var(--fg-sage-600));overflow-wrap: anywhere}
+.cf-waiver--voided .cf-waiver__title .cf-mono{text-decoration: line-through;color: rgb(var(--fg-sage-600))}
 @media (max-width: 640px){
   .cf-pay-modal__head{padding: 20px 20px 0}
   .cf-pay-modal__body{padding: 20px}

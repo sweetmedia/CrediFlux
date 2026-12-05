@@ -1,12 +1,8 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
-import { Lock } from 'lucide-react';
 
-import { OtpInput } from '@/components/auth/OtpInput';
-import { getApiErrorMessage } from '@/lib/api/client';
-import { paymentsAPI, type ReverseAuthorizer } from '@/lib/api/loans';
-import Link from '@/lib/navigation/link';
-import { useCan } from '@/lib/permissions';
+import { AutorizacionTotp, authError, useAutorizacionTotp } from '@/components/payments/AutorizacionTotp';
+import { paymentsAPI } from '@/lib/api/loans';
 import { formatMoney } from '@/lib/utils/currency';
 
 interface ReversePaymentDialogProps {
@@ -24,38 +20,6 @@ interface ReversePaymentDialogProps {
   balanceDespues?: number | string | null;
   /** «cuotas 3–4», «abono a capital»…: lo que vuelve a quedar pendiente. */
   cuotasLabel?: string | null;
-}
-
-const CODE_ERROR_ID = 'reverse-code-error';
-const LOCK_ID = 'reverse-lock';
-
-/** Primer mensaje de un campo de error de DRF (`{"code": ["..."]}`). */
-function fieldMessage(data: unknown, field: string): string | null {
-  if (!data || typeof data !== 'object') return null;
-  const value = (data as Record<string, unknown>)[field];
-  if (Array.isArray(value) && value.length) return String(value[0]);
-  if (typeof value === 'string' && value) return value;
-  return null;
-}
-
-type ReverseError = { kind: 'code' | 'lock' | 'other'; message: string };
-
-/**
- * Error del reverso: el código rechazado (400 `code`, con los intentos que quedan) va bajo
- * las cajas; el 429 es el bloqueo de 15 minutos del autorizador; el resto (`authorizer_id`,
- * `error`, red, 5xx) lo resuelve y traduce `getApiErrorMessage`.
- */
-function reverseError(err: unknown): ReverseError {
-  const response = (err as { response?: { status?: number; data?: unknown } } | null)?.response;
-  if (response?.status === 429) {
-    return { kind: 'lock', message: getApiErrorMessage(err, 'La autorización está bloqueada por intentos fallidos.') };
-  }
-  const code = fieldMessage(response?.data, 'code');
-  if (code) return { kind: 'code', message: code };
-  return {
-    kind: 'other',
-    message: fieldMessage(response?.data, 'authorizer_id') || getApiErrorMessage(err, 'No se pudo revertir el pago.'),
-  };
 }
 
 function Fila({ label, children }: { label: ReactNode; children: ReactNode }) {
@@ -88,40 +52,13 @@ export function ReversePaymentDialog({
   balanceDespues,
   cuotasLabel,
 }: ReversePaymentDialogProps) {
-  const can = useCan();
   const [reason, setReason] = useState('');
-  const [authorizerId, setAuthorizerId] = useState('');
-  const [code, setCode] = useState('');
-  const [error, setError] = useState<ReverseError | null>(null);
-  const [authorizers, setAuthorizers] = useState<ReverseAuthorizer[] | null>(null);
   const [enviando, setEnviando] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    let active = true;
-    setAuthorizers(null);
-    paymentsAPI
-      .getReverseAuthorizers()
-      .then((list) => {
-        if (!active) return;
-        setAuthorizers(list);
-        if (list.length === 1) setAuthorizerId(String(list[0].id));
-      })
-      .catch((err) => {
-        if (!active) return;
-        setAuthorizers([]);
-        setError({ kind: 'other', message: getApiErrorMessage(err, 'No se pudieron cargar los autorizadores.') });
-      });
-    return () => {
-      active = false;
-    };
-  }, [open]);
+  const auth = useAutorizacionTotp(open);
 
   const reset = () => {
     setReason('');
-    setAuthorizerId('');
-    setCode('');
-    setError(null);
+    auth.reset();
   };
 
   const cambiarAbierto = (next: boolean) => {
@@ -130,18 +67,17 @@ export function ReversePaymentDialog({
     if (!next) reset();
   };
 
-  const ready = !!reason.trim() && !!authorizerId && /^\d{6}$/.test(code) && !enviando;
-  const sinAutorizadores = authorizers !== null && authorizers.length === 0 && !error;
+  const ready = !!reason.trim() && auth.completa && !enviando;
 
   const confirmar = async () => {
     if (!ready) return;
-    setError(null);
+    auth.setError(null);
     setEnviando(true);
     try {
-      await paymentsAPI.reversePayment(paymentId, reason.trim(), Number(authorizerId), code);
+      await paymentsAPI.reversePayment(paymentId, reason.trim(), Number(auth.authorizerId), auth.code);
     } catch (err) {
-      setError(reverseError(err));
-      setCode('');
+      auth.setError(authError(err, 'No se pudo revertir el pago.'));
+      auth.setCode('');
       setEnviando(false);
       return; // sigue abierto para reintentar
     }
@@ -151,7 +87,6 @@ export function ReversePaymentDialog({
     await onReversed();
   };
 
-  const nombreAutoriza = authorizers?.find((a) => String(a.id) === authorizerId)?.full_name;
   const hayBalance = balanceAntes != null && balanceDespues != null;
   const hayMonto = amount !== undefined && amount !== null && amount !== '';
 
@@ -215,85 +150,14 @@ export function ReversePaymentDialog({
                 </div>
               </div>
 
-              <div className="cf-pay-auth">
-                <div className="cf-pay-auth__title">
-                  <Lock aria-hidden="true" />
-                  Autorización del dueño o un administrador
-                </div>
-                <p className="cf-pay-auth__text">
-                  Revertir siempre pide su código, aunque quien revierte sea administrador. Lo escribe la persona que
-                  autoriza, desde su app autenticadora.
-                </p>
+              <AutorizacionTotp auth={auth} idPrefix="reverse" disabled={enviando}>
+                Revertir siempre pide su código, aunque quien revierte sea administrador. Lo escribe la persona que
+                autoriza, desde su app autenticadora.
+              </AutorizacionTotp>
 
-                <div className="cf-field mt-5">
-                  <label className="cf-label" htmlFor="reverse-authorizer">
-                    Autoriza
-                  </label>
-                  <select
-                    id="reverse-authorizer"
-                    className="cf-select-line"
-                    value={authorizerId}
-                    onChange={(e) => {
-                      setAuthorizerId(e.target.value);
-                      if (error?.kind === 'lock') setError(null);
-                    }}
-                    disabled={!authorizers || authorizers.length === 0}
-                  >
-                    <option value="">{authorizers === null ? 'Cargando…' : 'Elige quién autoriza'}</option>
-                    {(authorizers || []).map((a) => (
-                      <option key={a.id} value={a.id}>
-                        {a.full_name} · {a.role_label}
-                      </option>
-                    ))}
-                  </select>
-                  {sinAutorizadores ? (
-                    <p className="cf-hint">
-                      Ningún dueño o administrador tiene la verificación en dos pasos activa.{' '}
-                      {can('team.view') ? (
-                        <Link href="/users" className="cf-pay-auth__link">
-                          Actívala desde Equipo
-                        </Link>
-                      ) : (
-                        'Pídele al dueño que la active.'
-                      )}
-                    </p>
-                  ) : null}
-                </div>
-
-                <div className="cf-field cf-pay-otp mt-5">
-                  <span className="cf-label" id="reverse-code-label">
-                    Código de 6 dígitos
-                  </span>
-                  <div
-                    role="group"
-                    aria-labelledby="reverse-code-label"
-                    aria-describedby={error?.kind === 'code' ? CODE_ERROR_ID : error?.kind === 'lock' ? LOCK_ID : undefined}
-                  >
-                    <OtpInput value={code} onChange={setCode} disabled={enviando} invalid={error?.kind === 'code'} />
-                  </div>
-                </div>
-
-                {error?.kind === 'code' ? (
-                  <p id={CODE_ERROR_ID} role="alert" className="cf-alert-flame mt-4">
-                    <span>
-                      {error.message}
-                      {nombreAutoriza ? ` Si se acaban, la autorización de ${nombreAutoriza} se bloquea 15 minutos.` : ''}
-                    </span>
-                  </p>
-                ) : null}
-                {error?.kind === 'lock' ? (
-                  <div id={LOCK_ID} role="alert" className="cf-alert-flame mt-4">
-                    <Lock aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    <span>
-                      <strong className="font-medium">Autorización bloqueada.</strong> {error.message}
-                    </span>
-                  </div>
-                ) : null}
-              </div>
-
-              {error?.kind === 'other' ? (
+              {auth.error?.kind === 'other' ? (
                 <p role="alert" className="cf-error">
-                  {error.message}
+                  {auth.error.message}
                 </p>
               ) : null}
             </div>

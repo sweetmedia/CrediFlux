@@ -7,7 +7,7 @@ import { DataTable } from '@/components/ui/data-table';
 import type { AuditLog } from '@/lib/api/audit';
 import type { LoanGuarantor } from '@/lib/api/loans';
 import { formatDisplayIDNumber } from '@/lib/utils/id-formatter';
-import type { Collateral, LoanPayment, LoanSchedule } from '@/types';
+import type { Collateral, LateFeeWaiver, LoanPayment, LoanSchedule } from '@/types';
 import { PAYMENT_METHOD } from '../../customers/format';
 import { Empty } from '../../customers/[id]/tabs';
 import { COLLATERAL_TYPES } from '../new/schema';
@@ -74,12 +74,24 @@ const CUOTA_COLUMNS: ColumnDef<FilaCuota, any>[] = [
     id: 'estado',
     header: 'Estado',
     accessorFn: (s) => (s.proxima ? 'Próxima' : SCHEDULE_STATUS[s.status]?.label ?? s.status),
-    cell: ({ row, getValue }) =>
-      row.original.proxima ? (
-        <span className="cf-pill cf-pill--soon">Próxima</span>
-      ) : (
-        <span className={SCHEDULE_STATUS[row.original.status]?.cls ?? 'cf-badge'}>{getValue()}</span>
-      ),
+    cell: ({ row, getValue }) => {
+      const condonada = Number(row.original.late_fee_waived) || 0;
+      return (
+        <>
+          {row.original.proxima ? (
+            <span className="cf-pill cf-pill--soon">Próxima</span>
+          ) : (
+            <span className={SCHEDULE_STATUS[row.original.status]?.cls ?? 'cf-badge'}>{getValue()}</span>
+          )}
+          {/* Sin columna nueva (la tabla densa cabe a 1440 px): segunda línea bajo el estado. */}
+          {condonada > 0 ? (
+            <span className="cf-pay-waived whitespace-nowrap">
+              Mora condonada <span className="cf-mono">{amount(condonada, 2)}</span>
+            </span>
+          ) : null}
+        </>
+      );
+    },
   },
 ];
 
@@ -218,6 +230,53 @@ export function PaymentsPanel({ payments, cuotaDe }: { payments: LoanPayment[]; 
     <div className="cf-table-scroll">
       <DataTable columns={columns} data={payments} initialSort={{ id: 'fecha', desc: true }} />
     </div>
+  );
+}
+
+// -------------------------------------------------- condonaciones de mora
+
+/** Condonaciones del préstamo (vigentes y anuladas), con «Anular» para quien puede condonar. */
+export function WaiversPanel({ waivers, canVoid, onVoid }: { waivers: LateFeeWaiver[]; canVoid: boolean; onVoid: (w: LateFeeWaiver) => void }) {
+  return (
+    <section className="cf-waivers" aria-label="Condonaciones de mora">
+      <div className="cf-rail-h">
+        <span>Condonaciones de mora</span>
+      </div>
+      <ul>
+        {waivers.map((w) => {
+          const anulada = !!w.voided_at;
+          const meta = [
+            w.reason,
+            w.authorized_by ? `autorizó ${w.authorized_by.name}` : null,
+            w.created_by ? `registró ${w.created_by.name}` : null,
+            fecha(w.created_at),
+          ].filter(Boolean);
+          return (
+            <li key={w.id} className={`cf-waiver${anulada ? ' cf-waiver--voided' : ''}`}>
+              <div className="cf-waiver__main">
+                <div className="cf-waiver__title">
+                  Cuota {w.installment_number} · <span className="cf-mono">{money(w.amount)}</span>
+                </div>
+                <div className="cf-waiver__meta">{meta.join(' · ')}</div>
+                {anulada ? (
+                  <div className="cf-waiver__meta">
+                    Anulada{w.voided_by ? ` por ${w.voided_by.name}` : ''} el {fecha(w.voided_at)}
+                    {w.void_reason ? ` · ${w.void_reason}` : ''}
+                  </div>
+                ) : null}
+              </div>
+              {anulada ? (
+                <span className="cf-badge cf-badge--inactivo">Anulada</span>
+              ) : canVoid ? (
+                <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" onClick={() => onVoid(w)}>
+                  Anular
+                </button>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
 
@@ -420,7 +479,29 @@ function hora(iso: string): string {
   return d.toLocaleTimeString('es-DO', { hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
+const CONDONACION: Record<string, string> = {
+  late_fee_waive: 'Mora condonada',
+  late_fee_waive_void: 'Condonación anulada',
+  late_fee_waive_auth_failed: 'Código de autorización rechazado',
+};
+
+/** «Cuota 3 · RD$ 200.00 · autorizó Ana» del `extra_data` de una condonación o su anulación. */
+function detalleCondonacion(l: AuditLog): string | null {
+  if (!(l.action in CONDONACION)) return null;
+  const x = (l.extra_data ?? {}) as Record<string, any>;
+  if (l.action === 'late_fee_waive_auth_failed') return x.authorizer_name ? `autorizador ${x.authorizer_name}` : null;
+  return [
+    x.installment_number != null ? `Cuota ${x.installment_number}` : null,
+    x.amount ? money(x.amount) : null,
+    x.authorized_by?.name ? `autorizó ${x.authorized_by.name}` : null,
+    x.reason ? String(x.reason) : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 function titulo(l: AuditLog): { title: string; ok: boolean } {
+  if (l.action in CONDONACION) return { title: CONDONACION[l.action], ok: false };
   if (l.action === 'create') return { title: 'Solicitud creada', ok: false };
   const estado = l.changes?.status;
   if (estado?.new) {
@@ -433,7 +514,7 @@ function titulo(l: AuditLog): { title: string; ok: boolean } {
 }
 
 export function ActivityPanel({ logs }: { logs: AuditLog[] }) {
-  if (!logs.length) return <Empty title="Sin actividad" text="La solicitud, la aprobación, el desembolso y los cambios del préstamo aparecerán aquí." />;
+  if (!logs.length) return <Empty title="Sin actividad" text="La solicitud, la aprobación, el desembolso, las condonaciones de mora y los cambios del préstamo aparecerán aquí." />;
   return (
     <ol className="cf-tl mt-2">
       {logs.map((l) => {
@@ -448,7 +529,9 @@ export function ActivityPanel({ logs }: { logs: AuditLog[] }) {
               {fecha(l.timestamp)} · {hora(l.timestamp)}
             </div>
             <div className="cf-tl__title">{title}</div>
-            <div className="cf-tl__meta">{[l.user_name || l.user_email, campos.length ? campos.join(', ') : null].filter(Boolean).join(' · ')}</div>
+            <div className="cf-tl__meta">
+              {[l.user_name || l.user_email, detalleCondonacion(l), campos.length ? campos.join(', ') : null].filter(Boolean).join(' · ')}
+            </div>
           </li>
         );
       })}

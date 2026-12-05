@@ -258,10 +258,28 @@ export interface LoanSchedule {
   days_overdue: number;
   late_fee_amount: number;
   late_fee_paid: number;
+  /** Mora condonada (vigente) de la cuota. Pendiente = amount − paid − waived. */
+  late_fee_waived?: number | string;
   status: 'pending' | 'paid' | 'overdue' | 'partial' | 'written_off';
   balance: number;
   created_at: string;
   updated_at: string;
+}
+
+/** Condonación de mora (GET /api/loans/{id}/late-fee-waivers/). Montos en texto, RD$. */
+export interface LateFeeWaiver {
+  id: string;
+  loan: string;
+  schedule: string;
+  installment_number: number;
+  amount: string;
+  reason: string;
+  authorized_by: { id: number; name: string } | null;
+  created_by: { id: number; name: string } | null;
+  created_at: string;
+  voided_at: string | null;
+  voided_by: { id: number; name: string } | null;
+  void_reason: string;
 }
 
 // Loan Payment Types
