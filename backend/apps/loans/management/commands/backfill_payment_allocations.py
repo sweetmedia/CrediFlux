@@ -59,7 +59,7 @@ class Command(BaseCommand):
             with schema_context(tenant.schema_name):
                 cuenta = self._tenant(tenant, dry_run)
             self.stdout.write(f'{tenant.schema_name}: {self._resumen(*cuenta)}')
-            total = [a + b for a, b in zip(total, cuenta)]
+            total = [a + b for a, b in zip(total, cuenta, strict=True)]
 
         prefijo = '[dry-run] ' if dry_run else ''
         self.stdout.write(self.style.SUCCESS(f'{prefijo}{self._resumen(*total)}'))
