@@ -17,8 +17,8 @@ del canvas. El objetivo es que lo que la app imprime y envía sea lo diseñado.
   descarga, adjunto de WhatsApp/correo e impresión.
 - Membrete por tenant: nombre, RNC, dirección, teléfono, `logo` y `primary_color`
   (`apps.tenants` → `Tenant`), como en el membrete `.lh` del prototipo.
-- Fuentes del diseño: ABC Whyte, ABC Whyte Mono, EB Garamond (contrato), Dancing Script
-  (firma dibujada), incrustadas en el PDF.
+- Fuentes del diseño: ABC Whyte, ABC Whyte Mono y EB Garamond (contrato), incrustadas
+  en el PDF. Dancing Script no se usa (ver Firmas).
 - Montos siempre en RD$ (regla del proyecto).
 
 ## No-metas
@@ -113,9 +113,9 @@ párrafo que empieza con ordinal («PRIMERO:», «1.», «PRIMERA:») → cláus
 ordinal en `<b>`; montos «RD$ …» → negrita. Lo que no encaja queda como párrafo `.legal`.
 Un editor con marcado queda como trabajo aparte.
 
-**Pagaré (decisión del diseñador).** Sale de su propia plantilla, como hoy
-(`contract_templates/pagare_notarial_codeudor.txt`), en página aparte
-(`page-break-before`). No se inventa texto legal.
+**Pagaré (decisión del diseñador).** Es un `Contract` de su propia plantilla
+(`contract_templates/pagare_notarial_codeudor.txt`, `includes_signatures=True`): sale como
+documento propio con sus líneas de firma y sin el bloque genérico. No se inventa texto legal.
 
 **Firmas (decisión del diseñador).** Firmado → imágenes guardadas
 (`customer_signature`, `officer_signature`). Sin firmar → línea en blanco, nombre impreso
