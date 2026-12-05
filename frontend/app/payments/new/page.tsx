@@ -1,686 +1,846 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertTriangle, ArrowLeft, RotateCw } from 'lucide-react';
+import type { ColumnDef } from '@tanstack/react-table';
+import { toast } from 'sonner';
 import { useRouter, useSearchParams } from '@/lib/navigation';
 import Link from '@/lib/navigation/link';
-import { Controller, useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import * as z from 'zod';
+import { PageHeader } from '@/components/cf/PageHeader';
+import { DataTable } from '@/components/ui/data-table';
 import { useAuth } from '@/lib/contexts/AuthContext';
-import { useConfig } from '@/lib/contexts/ConfigContext';
-import { loansAPI, paymentsAPI } from '@/lib/api/loans';
-import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Field } from '@/components/ui/field';
-import { MoneyInput } from '@/components/ui/money-input';
-import { getApiErrorMessage } from '@/lib/api/client';
-import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import { NativeSelect as Select } from '@/components/ui/native-select';
-import {
-  ArrowLeft,
-  Loader2,
-  Save,
-  Search,
-  X,
-  FileText,
-  AlertCircle,
-  Landmark,
-  Receipt,
-  Wallet,
-  Calendar,
-  BadgeDollarSign,
-  CircleDollarSign,
-  User,
-  CheckCircle,
-} from 'lucide-react';
+import { loansAPI, paymentsAPI, schedulesAPI, type LoanListItem, type PaymentPreview, type PaymentPreviewCuota } from '@/lib/api/loans';
+import { cashboxAPI, type CashSession } from '@/lib/api/cashbox';
+import { apiFieldErrors } from '@/lib/api/errors';
+import { parseMoney } from '@/app/customers/new/schema';
+import { amount, diasHasta, fechaCelda, iniciales, money, telRD } from '@/app/customers/format';
+import { usePreview } from './usePreview';
 
-const paymentSchema = z.object({
-  loan: z.string().min(1, 'Préstamo requerido'),
-  amount: z.string().min(1, 'Monto requerido'),
-  payment_date: z.string().min(1, 'Fecha de pago requerida'),
-  payment_method: z.enum(['cash', 'check', 'bank_transfer', 'card', 'mobile_payment']),
-  reference_number: z.string().optional(),
-  notes: z.string().optional(),
-});
+// ----------------------------------------------------------------------------- tipos
 
-type PaymentFormData = z.infer<typeof paymentSchema>;
+/** Lo que la pantalla necesita del préstamo elegido (de la lista o de la ficha). */
+interface Elegido {
+  id: string;
+  loan_number: string;
+  customer_name: string;
+  id_number: string;
+  phone: string;
+  interest_rate: string;
+  payment_amount: string;
+  total_installments: number | null;
+  outstanding_balance: string;
+  in_arrears: boolean;
+  days_overdue: number;
+}
+
+type Metodo = 'cash' | 'bank_transfer' | 'check' | 'card' | 'mobile_payment';
+
+interface Datos {
+  amount: string;
+  payment_date: string;
+  payment_method: Metodo;
+  reference_number: string;
+  notes: string;
+  send_whatsapp: boolean;
+}
+
+const LABELS: Record<string, string> = {
+  loan: 'Préstamo',
+  amount: 'Monto recibido',
+  payment_date: 'Fecha del pago',
+  payment_method: 'Método',
+  reference_number: 'Referencia',
+  notes: 'Notas',
+  schedule: 'Cuota',
+};
+
+/** Campos con lugar en la pantalla: su error va debajo de ellos. */
+const CAMPOS = ['loan', 'amount', 'payment_date', 'payment_method', 'reference_number', 'notes'];
+
+const CONCEPTO: Record<string, { art: string; nombre: string }> = {
+  late_fee: { art: 'la', nombre: 'mora' },
+  interest: { art: 'el', nombre: 'interés' },
+  principal: { art: 'el', nombre: 'capital' },
+};
+
+// --------------------------------------------------------------------------- helpers
+
+function hoyISO(d = new Date()): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function omit(obj: Record<string, string>, key: string): Record<string, string> {
+  const out = { ...obj };
+  delete out[key];
+  return out;
+}
+
+const str = (v: unknown) => (v === null || v === undefined ? '' : String(v));
+const num = (v: unknown) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+};
+
+function elegidoDe(l: Record<string, any>): Elegido {
+  const c = (l.customer_details ?? {}) as Record<string, unknown>;
+  return {
+    id: str(l.id),
+    loan_number: str(l.loan_number),
+    customer_name: str(l.customer_name || c.full_name),
+    id_number: str(l.customer_id_number || c.id_number),
+    phone: str(c.phone || l.customer_phone),
+    interest_rate: str(l.interest_rate),
+    payment_amount: str(l.payment_amount),
+    total_installments: l.total_installments ?? null,
+    outstanding_balance: str(l.outstanding_balance),
+    in_arrears: !!(l.in_arrears ?? l.is_overdue),
+    days_overdue: num(l.days_overdue),
+  };
+}
+
+/** «El pago se aplica …» según el orden, el modo y el sobrante de la financiera. */
+export function descripcionPolitica(p: PaymentPreview['politica'] | undefined): string {
+  if (!p) return 'Elige el préstamo para ver cómo se aplica el pago.';
+  const [a, b, c] = p.orden.map((k) => CONCEPTO[k] ?? { art: '', nombre: k });
+  const base =
+    p.modo === 'por_concepto'
+      ? `El pago se aplica por concepto: primero ${a.art} ${a.nombre} de todas las cuotas, de la más vieja a la más nueva; luego ${b.nombre} y después ${c.nombre}.`
+      : `El pago se aplica de la cuota más vieja a la más nueva: primero ${a.art} ${a.nombre} de cada cuota, luego ${b.nombre} y ${c.nombre}.`;
+  const sobra =
+    p.sobrante === 'adelantar_cuotas' ? ' Lo que sobra adelanta las cuotas siguientes.' : ' Lo que sobra es abono a capital y reduce las últimas cuotas.';
+  return base + sobra;
+}
+
+function descripcionMora(m: PaymentPreview['mora_regla'] | undefined): string {
+  if (!m) return 'Cuotas vencidas y la siguiente por vencer.';
+  if (m.tipo === 'none') return 'La financiera no cobra mora.';
+  const cada = m.frecuencia === 'daily' ? ' por día' : m.frecuencia === 'monthly' ? ' por mes' : '';
+  const cuanto = m.tipo === 'fixed' ? `Mora de ${money(m.monto)}${cada}` : `Mora del ${num(m.porcentaje)}%${cada}`;
+  const gracia = m.dias_gracia > 0 ? ` después de ${m.dias_gracia} ${m.dias_gracia === 1 ? 'día' : 'días'} de gracia` : '';
+  return `${cuanto} por cuota vencida${gracia}.`;
+}
+
+/** Cuotas a cubrir: las vencidas y la siguiente por vencer (una sola). */
+function aCubrir(cuotas: PaymentPreviewCuota[]): PaymentPreviewCuota[] {
+  const out: PaymentPreviewCuota[] = [];
+  for (const c of cuotas) {
+    out.push(c);
+    if (!c.vencida) break;
+  }
+  return out;
+}
+
+// --------------------------------------------------------------------------- tabla
+
+function columnas(fechaPago: string): ColumnDef<PaymentPreviewCuota, any>[] {
+  const ref = /^\d{4}-\d{2}-\d{2}$/.test(fechaPago) ? new Date(`${fechaPago}T12:00:00`) : new Date();
+  return [
+    { id: 'cuota', header: 'Cuota', accessorKey: 'numero', meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-mono">{getValue()}</span> },
+    { id: 'vence', header: 'Vence', accessorKey: 'vence', meta: { type: 'date' }, cell: ({ getValue }) => <span className="cf-mono">{fechaCelda(getValue())}</span> },
+    {
+      id: 'atraso',
+      header: 'Atraso',
+      accessorFn: (c) => (c.vencida ? c.dias_atraso : -diasHasta(c.vence, ref)),
+      meta: { type: 'num' },
+      cell: ({ row }) => {
+        const c = row.original;
+        if (c.vencida) return <span className="cf-mono">{c.dias_atraso} d</span>;
+        const d = diasHasta(c.vence, ref);
+        return <span className="cf-mono">{d > 0 ? `en ${d} d` : 'hoy'}</span>;
+      },
+    },
+    {
+      id: 'cuota_monto',
+      header: 'Cuota RD$',
+      accessorFn: (c) => num(c.interes) + num(c.capital),
+      meta: { type: 'num' },
+      cell: ({ getValue }) => <span className="cf-mono">{amount(getValue(), 2)}</span>,
+    },
+    { id: 'mora', header: 'Mora RD$', accessorFn: (c) => num(c.mora), meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-mono">{amount(getValue(), 2)}</span> },
+    { id: 'debe', header: 'Debe RD$', accessorFn: (c) => num(c.debe), meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-amount">{amount(getValue(), 2)}</span> },
+    {
+      id: 'estado',
+      header: 'Estado',
+      accessorFn: (c) => (c.vencida ? 'Vencida' : 'Próxima'),
+      cell: ({ row }) =>
+        row.original.vencida ? <span className="cf-badge cf-badge--mora">Vencida</span> : <span className="cf-pill cf-pill--soon">Próxima</span>,
+    },
+  ];
+}
+
+// ------------------------------------------------------------------------- rail
+
+interface LineaVista {
+  key: string;
+  que: string;
+  monto: number;
+  sub: string;
+}
+
+function lineasDe(p: PaymentPreview): LineaVista[] {
+  const lineas = p.reparto?.lineas ?? [];
+  const vencida = new Map(p.cuotas.map((c) => [c.schedule_id, c.vencida]));
+  const out: LineaVista[] = [];
+  for (const l of lineas) {
+    if (l.tipo === 'abono') continue;
+    const mora = num(l.mora);
+    const condonado = num(l.interes_condonado);
+    const partes = [l.completa ? 'completa' : `parcial · faltan ${amount(l.falta, 2)}`];
+    if (mora > 0) partes.push(`incluye mora ${amount(mora, 2)}`);
+    if (condonado > 0) partes.push(`interés condonado ${amount(condonado, 2)}`);
+    out.push({
+      key: `${l.schedule_id}-${l.numero}`,
+      que: `Cuota ${l.numero}${vencida.get(l.schedule_id ?? '') ? '' : ' · adelanto'}`,
+      monto: num(l.mora) + num(l.interes) + num(l.capital),
+      sub: partes.join(' · '),
+    });
+  }
+  const abonos = lineas.filter((l) => l.tipo === 'abono');
+  if (abonos.length) {
+    const condonado = abonos.reduce((s, l) => s + num(l.interes_condonado), 0);
+    out.push({
+      key: 'abono',
+      que: 'Abono a capital',
+      monto: abonos.reduce((s, l) => s + num(l.mora) + num(l.interes) + num(l.capital), 0),
+      sub: `reduce las últimas cuotas${condonado > 0 ? ` · interés condonado ${amount(condonado, 2)}` : ''}`,
+    });
+  }
+  return out;
+}
+
+// --------------------------------------------------------------------------- página
+
+const METODOS: { value: Metodo; title: string; desc: (caja: CashSession | null) => string }[] = [
+  { value: 'cash', title: 'Efectivo', desc: (caja) => (caja ? `Entra a ${caja.register_name}` : 'Entra a la caja') },
+  { value: 'bank_transfer', title: 'Transferencia', desc: () => 'Con referencia' },
+  { value: 'check', title: 'Cheque', desc: () => 'Número y banco' },
+  { value: 'card', title: 'Tarjeta', desc: () => 'Últimos 4' },
+  { value: 'mobile_payment', title: 'Pago móvil', desc: () => 'tPago, Popular' },
+];
 
 export default function NewPaymentPage() {
   const router = useRouter();
-  const searchParams = useSearchParams();
-  const { isAuthenticated, isLoading: authLoading } = useAuth();
-  const { config } = useConfig();
-  const [error, setError] = useState<string>('');
-  const [isLoading, setIsLoading] = useState(false);
-  const [loans, setLoans] = useState<any[]>([]);
-  const [filteredLoans, setFilteredLoans] = useState<any[]>([]);
-  const [loadingLoans, setLoadingLoans] = useState(true);
-  const [selectedLoan, setSelectedLoan] = useState<any>(null);
-  const [searchTerm, setSearchTerm] = useState('');
-  const [showDropdown, setShowDropdown] = useState(false);
+  const params = useSearchParams();
+  const { user } = useAuth();
+  const loanParam = params.get('loan');
+  const scheduleParam = params.get('schedule');
 
-  const preselectedLoanId = searchParams.get('loan');
-
-  useEffect(() => {
-    if (!authLoading && !isAuthenticated) {
-      router.push('/login');
-    }
-  }, [authLoading, isAuthenticated, router]);
-
-  const {
-    register,
-    control,
-    handleSubmit,
-    setValue,
-    watch,
-    formState: { errors },
-  } = useForm<PaymentFormData>({
-    resolver: zodResolver(paymentSchema),
-    defaultValues: {
-      payment_method: 'cash',
-      payment_date: new Date().toISOString().split('T')[0],
-      loan: preselectedLoanId || '',
-      amount: '',
-    },
+  const [loan, setLoan] = useState<Elegido | null>(null);
+  const [loanStatus, setLoanStatus] = useState<'idle' | 'loading' | 'error'>(loanParam || scheduleParam ? 'loading' : 'idle');
+  const [intentoLoan, setIntentoLoan] = useState(0);
+  const [datos, setDatos] = useState<Datos>({
+    amount: '',
+    payment_date: hoyISO(),
+    payment_method: 'cash',
+    reference_number: '',
+    notes: '',
+    send_whatsapp: true,
   });
+  const [errores, setErrores] = useState<Record<string, string>>({});
+  const [banner, setBanner] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [caja, setCaja] = useState<CashSession | null>(null);
 
-  const watchedAmount = Number(watch('amount') || 0);
-  const watchedMethod = watch('payment_method');
-
+  // ---------------------------------------------------------------- préstamo del URL
   useEffect(() => {
-    const loadLoans = async () => {
-      if (!isAuthenticated) {
-        setLoadingLoans(false);
-        return;
+    if (!loanParam && !scheduleParam) return;
+    let vivo = true;
+    setLoanStatus('loading');
+    (async () => {
+      const id = loanParam || str((await schedulesAPI.getSchedule(scheduleParam!)).loan);
+      const l = await loansAPI.getLoan(id);
+      if (vivo) {
+        setLoan(elegidoDe(l as unknown as Record<string, any>));
+        setLoanStatus('idle');
       }
-
-      try {
-        const response = await loansAPI.getLoans({});
-        const allLoans = response.results || [];
-        const loansList = allLoans.filter((loan: any) => !['paid', 'rejected', 'written_off'].includes(loan.status));
-
-        setLoans(loansList);
-        setFilteredLoans(loansList);
-
-        if (preselectedLoanId) {
-          const preSelectedLoan = loansList.find((l: any) => l.id === preselectedLoanId);
-          if (preSelectedLoan) {
-            setSelectedLoan(preSelectedLoan);
-            setValue('loan', preSelectedLoan.id);
-            setSearchTerm(`${preSelectedLoan.loan_number} - ${preSelectedLoan.customer_name}`);
-          } else {
-            try {
-              const loanData = await loansAPI.getLoan(preselectedLoanId);
-              setSelectedLoan(loanData);
-              setValue('loan', loanData.id);
-              setSearchTerm(`${loanData.loan_number} - ${loanData.customer_name}`);
-            } catch (err) {
-              console.error('Error loading pre-selected loan:', err);
-            }
-          }
-        }
-      } catch (err) {
-        console.error('Error loading loans:', err);
-      } finally {
-        setLoadingLoans(false);
-      }
+    })().catch(() => vivo && setLoanStatus('error'));
+    return () => {
+      vivo = false;
     };
+  }, [loanParam, scheduleParam, intentoLoan]);
 
-    loadLoans();
-  }, [isAuthenticated, preselectedLoanId, setValue]);
+  // ---------------------------------------------------------------- caja abierta
+  useEffect(() => {
+    let vivo = true;
+    cashboxAPI.getActiveSessions().then(
+      (sesiones) => {
+        if (!vivo || !Array.isArray(sesiones)) return;
+        // La misma que usará el alta: la del usuario o, si no, la única abierta.
+        const propia = sesiones.find((s) => user?.id != null && String(s.cashier) === String(user.id));
+        setCaja(propia ?? (sesiones.length === 1 ? sesiones[0] : null));
+      },
+      () => undefined, // sin permiso de caja o sin conexión: no se muestra la línea
+    );
+    return () => {
+      vivo = false;
+    };
+  }, [user?.id]);
+
+  // ---------------------------------------------------------------- búsqueda
+  const [q, setQ] = useState('');
+  const [resultados, setResultados] = useState<LoanListItem[]>([]);
+  const [buscando, setBuscando] = useState<'idle' | 'loading' | 'ok' | 'error'>('idle');
+  const [intentoBusqueda, setIntentoBusqueda] = useState(0);
+  const seqBusqueda = useRef(0);
 
   useEffect(() => {
-    if (!searchTerm || selectedLoan) {
-      setFilteredLoans(loans);
+    const term = q.trim();
+    const mine = ++seqBusqueda.current;
+    if (term.length < 2) {
+      setResultados([]);
+      setBuscando('idle');
       return;
     }
+    setBuscando('loading');
+    const t = window.setTimeout(() => {
+      loansAPI.getLoans<LoanListItem>({ search: term, status: 'active', page_size: 8 }).then(
+        (r) => {
+          if (mine !== seqBusqueda.current) return;
+          setResultados(r.results ?? []);
+          setBuscando('ok');
+        },
+        () => mine === seqBusqueda.current && setBuscando('error'),
+      );
+    }, 300);
+    return () => window.clearTimeout(t);
+  }, [q, intentoBusqueda]);
 
-    const term = searchTerm.toLowerCase().trim();
-    const filtered = loans.filter((loan: any) => {
-      const loanNumber = loan.loan_number || '';
-      const customerName = loan.customer_name || '';
-      return loanNumber.toLowerCase().includes(term) || customerName.toLowerCase().includes(term);
-    });
-
-    setFilteredLoans(filtered);
-  }, [searchTerm, loans, selectedLoan]);
-
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      const target = event.target as HTMLElement;
-      if (!target.closest('#loan-search') && !target.closest('.loan-dropdown')) {
-        setShowDropdown(false);
-      }
-    };
-
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
-  const handleSelectLoan = (loan: any) => {
-    setSelectedLoan(loan);
-    setValue('loan', loan.id);
-    setSearchTerm(`${loan.loan_number} - ${loan.customer_name}`);
-    setShowDropdown(false);
-
-    if (loan.payment_amount && !isNaN(loan.payment_amount)) {
-      setValue('amount', String(loan.payment_amount));
-    } else if (loan.outstanding_balance && !isNaN(loan.outstanding_balance)) {
-      setValue('amount', String(loan.outstanding_balance));
-    }
-  };
-
-  const handleClearLoan = () => {
-    setSelectedLoan(null);
-    setValue('loan', '');
-    setValue('amount', '');
-    setSearchTerm('');
-    setShowDropdown(false);
-  };
-
-  const handleSearchChange = (value: string) => {
-    setSearchTerm(value);
-    setShowDropdown(true);
-    if (!value) {
-      setSelectedLoan(null);
-      setValue('loan', '');
-      setValue('amount', '');
-    }
-  };
-
-  const onSubmit = async (data: PaymentFormData) => {
-    try {
-      setIsLoading(true);
-      setError('');
-
-      await paymentsAPI.createPayment({
-        loan: data.loan,
-        amount: parseFloat(data.amount),
-        payment_date: data.payment_date,
-        payment_method: data.payment_method,
-        reference_number: data.reference_number,
-        notes: data.notes,
-      });
-
-      window.location.href = `/loans/${data.loan}`;
-    } catch (err: any) {
-      console.error('Error creating payment:', err);
-
-      setError(getApiErrorMessage(err, 'Error al registrar el pago. Verifica los datos e inténtalo otra vez.'));
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const formatCurrency = (amount: number | undefined | null) => {
-    if (amount === undefined || amount === null || isNaN(amount)) {
-      return `${config.currency_symbol}0.00`;
-    }
-    return `${config.currency_symbol}${amount.toLocaleString('en-US', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })}`;
-  };
-
-  const formatDate = (dateString?: string) => {
-    if (!dateString) return 'N/A';
-    return new Date(dateString).toLocaleDateString('es-DO', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-    });
-  };
-
-  const getPaymentMethodLabel = (method: string) => {
-    const methods: Record<string, string> = {
-      cash: 'Efectivo',
-      check: 'Cheque',
-      bank_transfer: 'Transferencia bancaria',
-      card: 'Tarjeta',
-      mobile_payment: 'Pago móvil',
-    };
-    return methods[method] || method;
-  };
-
-  const loanProgress = useMemo(() => {
-    if (!selectedLoan?.payment_schedules?.length) return { paid: 0, total: 0, pct: 0 };
-    const total = selectedLoan.payment_schedules.length;
-    const paid = selectedLoan.payment_schedules.filter((s: any) => s.status === 'paid').length;
-    return {
-      paid,
-      total,
-      pct: total > 0 ? Math.round((paid / total) * 100) : 0,
-    };
-  }, [selectedLoan]);
-
-  const projectedRemaining = useMemo(() => {
-    if (!selectedLoan) return 0;
-    const outstanding = Number(selectedLoan.outstanding_balance || 0);
-    if (!watchedAmount || watchedAmount <= 0) return outstanding;
-    return Math.max(outstanding - watchedAmount, 0);
-  }, [selectedLoan, watchedAmount]);
-
-  if (authLoading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-[#163300]" />
-      </div>
+  const elegir = (l: LoanListItem) => {
+    setLoan(elegidoDe(l as unknown as Record<string, any>));
+    setQ('');
+    setErrores((e) => omit(e, 'loan'));
+    // La lista no trae el teléfono del cliente: lo completa la ficha.
+    loansAPI.getLoan(l.id).then(
+      (full) => setLoan((cur) => (cur?.id === l.id ? { ...cur, ...elegidoDe(full as unknown as Record<string, any>), id: cur.id } : cur)),
+      () => undefined,
     );
-  }
+  };
+
+  const cambiar = () => {
+    setLoan(null);
+    setDatos((d) => ({ ...d, amount: '' }));
+  };
+
+  // ---------------------------------------------------------------- vista previa
+  const pv = usePreview(loan?.id ?? null, datos.amount, datos.payment_date);
+  const p = pv.data;
+  const montoN = parseMoney(datos.amount);
+  const montoValido = montoN !== undefined && montoN > 0;
+  // Sin cronograma el aviso es informativo (el alta lo reparte a interés y capital).
+  const bloqueo = p?.error && p.cuotas.length > 0 ? p.error : null;
+  const cubrir = useMemo(() => aCubrir(p?.cuotas ?? []), [p?.cuotas]);
+  const restantes = (p?.cuotas.length ?? 0) - cubrir.length;
+  const cols = useMemo(() => columnas(datos.payment_date), [datos.payment_date]);
+  const lineas = p && !pv.error ? lineasDe(p) : [];
+  const balanceAntes = p ? p.cuotas.reduce((s, c) => s + num(c.capital), 0) : num(loan?.outstanding_balance);
+  const conReparto = !!p?.reparto && montoValido;
+
+  // ---------------------------------------------------------------- edición
+  const set = <K extends keyof Datos>(k: K, v: Datos[K]) => {
+    setDatos((d) => ({ ...d, [k]: v }));
+    setErrores((e) => (k in e ? omit(e, k) : e));
+  };
+
+  const atajo = (valor: string) => set('amount', amount(valor, 2));
+
+  const validar = (): Record<string, string> => {
+    const e: Record<string, string> = {};
+    if (!loan) e.loan = 'Elige el préstamo.';
+    if (!datos.amount.trim()) e.amount = 'Escribe el monto recibido.';
+    else if (!montoValido) e.amount = 'Escribe un monto válido, mayor que 0.';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(datos.payment_date)) e.payment_date = 'Elige la fecha del pago.';
+    if (datos.payment_method === 'bank_transfer' && !datos.reference_number.trim()) e.reference_number = 'Escribe la referencia de la transferencia.';
+    return e;
+  };
+
+  const registrar = async () => {
+    const e = validar();
+    setErrores(e);
+    if (Object.keys(e).length) {
+      requestAnimationFrame(() => document.getElementById(Object.keys(e)[0] === 'loan' ? 'q' : Object.keys(e)[0])?.focus());
+      return;
+    }
+    if (!loan || bloqueo) return;
+    setSaving(true);
+    setBanner(null);
+    try {
+      const enviar = datos.send_whatsapp && !!loan.phone;
+      const pago = (await paymentsAPI.createPayment({
+        loan: loan.id,
+        amount: montoN!.toFixed(2),
+        payment_date: datos.payment_date,
+        payment_method: datos.payment_method,
+        reference_number: datos.reference_number.trim(),
+        notes: datos.notes.trim(),
+        send_whatsapp: enviar,
+      } as never)) as unknown as { id: string; payment_number?: string; whatsapp?: { sent: boolean; error: string | null } };
+      const recibo = pago.payment_number ? ` · recibo ${pago.payment_number}` : '';
+      if (enviar && pago.whatsapp?.sent) {
+        toast.success(`Pago registrado${recibo} · enviado por WhatsApp`);
+      } else {
+        toast.success(`Pago registrado${recibo}`);
+        if (enviar) {
+          toast.warning('El pago quedó registrado, pero no se envió el recibo por WhatsApp.', {
+            description: pago.whatsapp?.error ?? 'Puedes reenviarlo desde el detalle del pago.',
+          });
+        }
+      }
+      router.push(`/payments/${pago.id}`);
+    } catch (err) {
+      const r = apiFieldErrors(err, LABELS);
+      const porCampo: Record<string, string> = {};
+      for (const [k, msg] of Object.entries(r.fields)) if (CAMPOS.includes(k)) porCampo[k] = msg;
+      setErrores(porCampo);
+      const sinLugar = Object.keys(r.fields).some((k) => !CAMPOS.includes(k)) || Object.keys(r.fields).length === 0;
+      setBanner(sinLugar ? r.summary : null);
+      setSaving(false);
+    }
+  };
+
+  const listo = !!loan && montoValido && !bloqueo && !pv.loading && !saving;
+  const textoBoton = saving ? 'Registrando…' : montoValido ? `Registrar ${money(montoN)}` : 'Registrar pago';
+  const metodo = METODOS.find((m) => m.value === datos.payment_method)!;
+  const fieldA11y = (id: string, extra?: string) => {
+    const ids = [errores[id] ? `${id}-error` : null, extra].filter(Boolean).join(' ');
+    return { id, 'aria-invalid': errores[id] ? true : undefined, 'aria-describedby': ids || undefined } as const;
+  };
+  const avisoMonto = bloqueo ? 'amount-preview' : undefined;
 
   return (
-    <div className="min-h-screen bg-[#f6f8f7] p-4 py-8 md:p-6">
-      <div className="mx-auto max-w-7xl space-y-6">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-          <div>
-            <div className="mb-3 flex items-center gap-3">
-              <Link href={selectedLoan ? `/loans/${selectedLoan.id}` : '/payments'}>
-                <Button variant="outline" size="sm" className="bg-white">
-                  <ArrowLeft className="mr-2 h-4 w-4" />
-                  Volver
-                </Button>
-              </Link>
-              <div className="inline-flex items-center gap-2 rounded-full border border-[#d7e2db] bg-white px-3 py-1 text-xs font-medium text-[#486152]">
-                <Landmark className="h-3.5 w-3.5" />
-                Estación de cobro
-              </div>
+    <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8">
+      <div className="mx-auto max-w-[1400px] min-w-0">
+        <Link href="/payments" className="inline-flex items-center gap-1.5 text-[12px] text-sage-600 hover:text-forest-900 transition-colors mb-5">
+          <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
+          Pagos
+        </Link>
+        <PageHeader
+          eyebrow={caja ? `Caja abierta · ${caja.register_name}` : undefined}
+          title="Registrar pago"
+          subtitle={descripcionPolitica(p?.politica)}
+          actions={
+            <Link href={loanParam ? `/loans/${loanParam}` : '/payments'} className="cf-btn cf-btn--secondary">
+              Cancelar
+            </Link>
+          }
+        />
+
+        {banner ? (
+          <div role="alert" className="rounded border border-flame-500/30 bg-flame-100 p-4 mt-6 flex items-start gap-2 text-[12px] text-forest-900">
+            <AlertTriangle aria-hidden="true" className="h-4 w-4 mt-0.5 shrink-0 text-flame-600" />
+            <div className="min-w-0 break-words">
+              <strong className="font-display font-semibold">No se pudo registrar el pago.</strong> <span>{banner}</span>
             </div>
-            <h1 className="text-3xl font-semibold tracking-tight text-[#163300]">Registrar pago</h1>
-            <p className="mt-2 max-w-2xl text-sm text-slate-600">
-              Registra el cobro con contexto del préstamo, lectura rápida del balance y una vista clara del impacto operativo.
-            </p>
           </div>
-        </div>
+        ) : null}
 
-        <Card className="overflow-hidden border-[#d7e2db] shadow-none">
-          <CardContent className="p-0">
-            <div className="border-b border-[#d7e2db] bg-gradient-to-r from-[#163300] via-[#244508] to-[#325c10] px-6 py-6 text-white">
-              <div className="flex flex-col gap-6 xl:flex-row xl:items-start xl:justify-between">
-                <div>
-                  <p className="text-sm text-white/70">Cobro en proceso</p>
-                  <h2 className="mt-1 text-3xl font-semibold">
-                    {selectedLoan ? formatCurrency(selectedLoan.outstanding_balance) : 'Selecciona un préstamo'}
-                  </h2>
-                  <p className="mt-3 max-w-2xl text-sm text-white/80">
-                    {selectedLoan
-                      ? `Cliente: ${selectedLoan.customer_name} • Préstamo ${selectedLoan.loan_number}`
-                      : 'Busca un préstamo para ver balance pendiente, progreso y registrar el pago con mejor contexto.'}
-                  </p>
-                </div>
-
-                <div className="grid gap-3 sm:grid-cols-2 xl:min-w-[420px] xl:grid-cols-4">
-                  <div className="rounded-2xl border border-white/10 bg-white/10 p-4">
-                    <p className="text-xs uppercase tracking-wide text-white/65">Balance</p>
-                    <p className="mt-2 text-2xl font-semibold">{selectedLoan ? formatCurrency(selectedLoan.outstanding_balance) : '--'}</p>
-                  </div>
-                  <div className="rounded-2xl border border-white/10 bg-white/10 p-4">
-                    <p className="text-xs uppercase tracking-wide text-white/65">Monto sugerido</p>
-                    <p className="mt-2 text-2xl font-semibold">{selectedLoan ? formatCurrency(selectedLoan.payment_amount) : '--'}</p>
-                  </div>
-                  <div className="rounded-2xl border border-white/10 bg-white/10 p-4">
-                    <p className="text-xs uppercase tracking-wide text-white/65">Pagado</p>
-                    <p className="mt-2 text-2xl font-semibold">{selectedLoan ? formatCurrency(selectedLoan.total_paid || 0) : '--'}</p>
-                  </div>
-                  <div className="rounded-2xl border border-white/10 bg-white/10 p-4">
-                    <p className="text-xs uppercase tracking-wide text-white/65">Método</p>
-                    <p className="mt-2 text-lg font-semibold">{getPaymentMethodLabel(watchedMethod)}</p>
-                  </div>
-                </div>
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-10 pt-8">
+          <section className="lg:col-span-2 min-w-0 space-y-12">
+            {/* 01 · Préstamo */}
+            <div>
+              <div className="cf-sec__head" style={{ marginBottom: 20 }}>
+                <div className="cf-sec__eyebrow">01</div>
+                <h2 className="cf-sec__title">Préstamo</h2>
               </div>
-            </div>
 
-            <div className="grid gap-4 bg-white px-6 py-5 md:grid-cols-2 xl:grid-cols-4">
-              <div className="rounded-2xl border border-[#e7ece8] bg-[#fbfcfb] p-4">
-                <p className="text-xs uppercase tracking-wide text-slate-500">Cliente</p>
-                <p className="mt-2 text-sm font-medium text-slate-900">{selectedLoan?.customer_name || 'Pendiente de selección'}</p>
-              </div>
-              <div className="rounded-2xl border border-[#e7ece8] bg-[#fbfcfb] p-4">
-                <p className="text-xs uppercase tracking-wide text-slate-500">Préstamo</p>
-                <p className="mt-2 text-sm font-medium text-slate-900">{selectedLoan?.loan_number || 'Sin seleccionar'}</p>
-              </div>
-              <div className="rounded-2xl border border-[#e7ece8] bg-[#fbfcfb] p-4">
-                <p className="text-xs uppercase tracking-wide text-slate-500">Fecha propuesta</p>
-                <p className="mt-2 text-sm font-medium text-slate-900">{formatDate(watch('payment_date'))}</p>
-              </div>
-              <div className="rounded-2xl border border-[#e7ece8] bg-[#fbfcfb] p-4">
-                <p className="text-xs uppercase tracking-wide text-slate-500">Monto digitado</p>
-                <p className="mt-2 text-sm font-medium text-slate-900">{formatCurrency(watchedAmount)}</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+              {loanStatus === 'loading' ? (
+                <p className="text-[12px] text-sage-600" aria-live="polite">
+                  Cargando el préstamo…
+                </p>
+              ) : loanStatus === 'error' && !loan ? (
+                <p role="alert" className="mb-4 text-[12px] text-sage-700 flex flex-wrap items-center gap-2">
+                  No se pudo cargar el préstamo.
+                  <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" onClick={() => setIntentoLoan((n) => n + 1)}>
+                    <RotateCw aria-hidden="true" /> Reintentar
+                  </button>
+                </p>
+              ) : null}
 
-        {error && (
-          <Alert variant="destructive">
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
-
-        <form onSubmit={handleSubmit(onSubmit)}>
-          <div className="grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
-            <div className="space-y-6">
-              <Card className="border-[#d7e2db] shadow-none">
-                <CardHeader>
-                  <CardTitle className="text-base text-[#163300]">Seleccionar préstamo</CardTitle>
-                  <CardDescription>
-                    Busca por número de préstamo o nombre del cliente.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="loan-search">Préstamo</Label>
-                    {loadingLoans ? (
-                      <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-500">
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                        Cargando préstamos...
-                      </div>
-                    ) : (
-                      <div className="relative">
-                        <div className="relative">
-                          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                          <Input
-                            id="loan-search"
-                            type="text"
-                            placeholder="Buscar por número o nombre del cliente..."
-                            value={searchTerm}
-                            onChange={(e) => handleSearchChange(e.target.value)}
-                            onFocus={() => setShowDropdown(true)}
-                            className="border-slate-200 bg-white pl-10 pr-10 shadow-none"
-                            disabled={isLoading}
-                          />
-                          {selectedLoan && (
-                            <button
-                              type="button"
-                              onClick={handleClearLoan}
-                              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 transition hover:text-slate-600"
-                            >
-                              <X className="h-4 w-4" />
-                            </button>
-                          )}
-                        </div>
-
-                        {showDropdown && searchTerm && !selectedLoan && (
-                          <div className="loan-dropdown absolute z-50 mt-1 max-h-80 w-full overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-lg">
-                            {filteredLoans.length > 0 ? (
-                              <div className="py-1">
-                                {filteredLoans.map((loan) => (
-                                  <button
-                                    key={loan.id}
-                                    type="button"
-                                    onClick={() => handleSelectLoan(loan)}
-                                    className="w-full border-b border-slate-100 px-4 py-3 text-left transition-colors hover:bg-slate-50 focus:bg-slate-50 focus:outline-none last:border-b-0"
-                                  >
-                                    <div className="flex items-start justify-between gap-3">
-                                      <div className="min-w-0 flex-1">
-                                        <div className="mb-1 flex items-center gap-2">
-                                          <FileText className="h-4 w-4 flex-shrink-0 text-[#163300]" />
-                                          <p className="font-medium text-slate-900">{loan.loan_number}</p>
-                                        </div>
-                                        <div className="flex flex-wrap items-center gap-2 text-sm text-slate-600">
-                                          <span>{loan.customer_name || 'N/A'}</span>
-                                          <span>•</span>
-                                          <span>Balance: {formatCurrency(loan.outstanding_balance)}</span>
-                                          {(loan.days_overdue || 0) > 0 && (
-                                            <span className="font-medium text-red-600">{loan.days_overdue} días mora</span>
-                                          )}
-                                        </div>
-                                      </div>
-                                    </div>
-                                  </button>
-                                ))}
-                              </div>
-                            ) : (
-                              <div className="px-4 py-8 text-center">
-                                <p className="text-sm text-slate-600">No se encontraron préstamos</p>
-                              </div>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                    <input type="hidden" {...register('loan')} />
-                    {errors.loan && <p className="text-xs text-red-600">{errors.loan.message}</p>}
-                  </div>
-                </CardContent>
-              </Card>
-
-              <Card className="border-[#d7e2db] shadow-none">
-                <CardHeader>
-                  <CardTitle className="text-base text-[#163300]">Datos del pago</CardTitle>
-                  <CardDescription>
-                    Completa monto, fecha, método y referencia del cobro.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <div className="grid gap-4 md:grid-cols-2">
-                    <Field
-                      id="amount"
-                      label="Monto del pago"
-                      required
-                      error={errors.amount?.message}
-                      hint={selectedLoan ? `Balance actual: ${formatCurrency(selectedLoan.outstanding_balance)}` : undefined}
-                    >
-                      {(a11y) => (
-                        <Controller
-                          name="amount"
-                          control={control}
-                          render={({ field }) => (
-                            <MoneyInput
-                              {...a11y}
-                              ref={field.ref}
-                              name={field.name}
-                              value={field.value}
-                              onValueChange={field.onChange}
-                              onBlur={field.onBlur}
-                              currencySymbol={config.currency_symbol}
-                              placeholder="0.00"
-                              disabled={isLoading}
-                              className="border-slate-200 bg-white shadow-none"
-                            />
-                          )}
-                        />
+              {loan ? (
+                <div className="opt" style={{ cursor: 'default' }} role="group" aria-label="Préstamo elegido">
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+                  <span className="cf-avatar cf-avatar--md cf-avatar--sage">{iniciales(loan.customer_name || '?')}</span>
+                  <div className="flex-1 min-w-0 basis-[200px]">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <span className="text-[15px] font-medium">{loan.customer_name}</span>
+                      {loan.in_arrears ? (
+                        <span className="cf-badge cf-badge--mora">Mora{loan.days_overdue ? ` ${loan.days_overdue}d` : ''}</span>
+                      ) : (
+                        <span className="cf-badge cf-badge--activo">Al día</span>
                       )}
-                    </Field>
-
-                    <div className="space-y-2">
-                      <Label htmlFor="payment_date">Fecha de pago</Label>
-                      <Input
-                        id="payment_date"
-                        type="date"
-                        {...register('payment_date')}
-                        disabled={isLoading}
-                        className="border-slate-200 bg-white shadow-none"
-                      />
-                      {errors.payment_date && <p className="text-xs text-red-600">{errors.payment_date.message}</p>}
                     </div>
-
-                    <div className="space-y-2">
-                      <Label htmlFor="payment_method">Método de pago</Label>
-                      <Select id="payment_method" {...register('payment_method')} disabled={isLoading}>
-                        <option value="cash">Efectivo</option>
-                        <option value="check">Cheque</option>
-                        <option value="bank_transfer">Transferencia bancaria</option>
-                        <option value="card">Tarjeta</option>
-                        <option value="mobile_payment">Pago móvil</option>
-                      </Select>
-                      {errors.payment_method && <p className="text-xs text-red-600">{errors.payment_method.message}</p>}
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label htmlFor="reference_number">Número de referencia</Label>
-                      <Input
-                        id="reference_number"
-                        placeholder="Ej: TRX-12345"
-                        {...register('reference_number')}
-                        disabled={isLoading}
-                        className="border-slate-200 bg-white shadow-none"
-                      />
-                      <p className="text-xs text-slate-500">Cheque, confirmación bancaria o identificador interno.</p>
+                    <div className="font-mono text-[11px] text-sage-600 mt-0.5 break-words">
+                      {[
+                        loan.loan_number,
+                        loan.interest_rate ? `${num(loan.interest_rate)}%` : null,
+                        loan.payment_amount ? `${loan.total_installments ? `${loan.total_installments} × ` : ''}${money(loan.payment_amount)}` : null,
+                        loan.id_number || null,
+                        loan.phone ? telRD(loan.phone) : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
                     </div>
                   </div>
+                  <div className="text-right">
+                    <div className="cf-eyebrow">Balance de capital</div>
+                    <div className="font-mono text-[20px] font-medium">{money(balanceAntes)}</div>
+                  </div>
+                  <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" onClick={cambiar} disabled={saving}>
+                    Cambiar
+                  </button>
+                  </div>
+                </div>
+              ) : loanStatus !== 'loading' ? (
+                <>
+                  <div className="cf-field">
+                    <label className="cf-label" htmlFor="q">
+                      Buscar por número, cliente o cédula
+                    </label>
+                    <input
+                      id="q"
+                      className="cf-input"
+                      autoComplete="off"
+                      value={q}
+                      placeholder="LN-2025-0089, nombre o cédula"
+                      aria-invalid={errores.loan ? true : undefined}
+                      aria-describedby={errores.loan ? 'loan-error' : undefined}
+                      onChange={(e) => setQ(e.target.value)}
+                    />
+                    {errores.loan ? (
+                      <p id="loan-error" className="cf-error">
+                        {errores.loan}
+                      </p>
+                    ) : null}
+                  </div>
+                  <div className="mt-4 space-y-2" role="radiogroup" aria-label="Préstamos encontrados">
+                    {buscando === 'loading' ? (
+                      <p className="text-[12px] text-sage-600" aria-live="polite">
+                        Buscando…
+                      </p>
+                    ) : null}
+                    {buscando === 'error' ? (
+                      <p role="alert" className="text-[12px] text-sage-700">
+                        No se pudo buscar.{' '}
+                        <button type="button" className="underline" onClick={() => setIntentoBusqueda((n) => n + 1)}>
+                          Reintentar
+                        </button>
+                      </p>
+                    ) : null}
+                    {buscando === 'ok' && resultados.length === 0 ? (
+                      <p className="text-[12px] text-sage-600">Ningún préstamo activo coincide con «{q.trim()}».</p>
+                    ) : null}
+                    {resultados.map((l) => (
+                      <label key={l.id} className="opt">
+                        <input type="radio" name="loan" value={l.id} onChange={() => elegir(l)} />
+                        <div className="flex items-center gap-4">
+                          <span className="cf-avatar cf-avatar--md">{iniciales(l.customer_name)}</span>
+                          <div className="flex-1 min-w-0">
+                            <div className="opt__title truncate">{l.customer_name}</div>
+                            <div className="opt__desc cf-mono truncate">
+                              {[l.loan_number, l.customer_id_number, money(l.outstanding_balance)].filter(Boolean).join(' · ')}
+                            </div>
+                          </div>
+                          {l.in_arrears ? <span className="cf-badge cf-badge--mora">Mora</span> : null}
+                        </div>
+                      </label>
+                    ))}
+                  </div>
+                </>
+              ) : null}
+            </div>
 
-                  <div className="space-y-2">
-                    <Label htmlFor="notes">Notas</Label>
-                    <Textarea
-                      id="notes"
-                      placeholder="Detalle adicional sobre el pago..."
-                      rows={4}
-                      {...register('notes')}
-                      disabled={isLoading}
-                      className="border-slate-200 bg-white shadow-none"
+            {/* 02 · Qué está pagando */}
+            {loan ? (
+              <div>
+                <div className="cf-sec__head" style={{ marginBottom: 20 }}>
+                  <div className="cf-sec__eyebrow">02</div>
+                  <h2 className="cf-sec__title">Qué está pagando</h2>
+                  <p className="cf-sec__desc">{descripcionMora(p?.mora_regla)}</p>
+                </div>
+                {p && p.cuotas.length > 0 ? (
+                  <>
+                    <div className="flex flex-wrap gap-2 mb-4">
+                      {[
+                        { label: 'Ponerse al día', v: p.atajos.al_dia },
+                        { label: 'Cuota más vieja', v: p.atajos.cuota_mas_vieja },
+                        { label: 'Saldar préstamo', v: p.atajos.saldar },
+                      ].map((a) => (
+                        <button
+                          key={a.label}
+                          type="button"
+                          className="cf-filter"
+                          aria-pressed={montoValido && montoN!.toFixed(2) === num(a.v).toFixed(2)}
+                          disabled={num(a.v) <= 0 || saving}
+                          onClick={() => atajo(a.v)}
+                        >
+                          {a.label} <span className="cf-filter__count">{amount(a.v, 2)}</span>
+                        </button>
+                      ))}
+                    </div>
+                    <div className="cf-table-scroll">
+                      <DataTable columns={cols} data={cubrir} initialSort={{ id: 'cuota', desc: false }} />
+                    </div>
+                    {restantes > 0 ? (
+                      <p className="mt-2 text-[12px] text-sage-600">
+                        Y {restantes} {restantes === 1 ? 'cuota' : 'cuotas'} más por vencer.
+                      </p>
+                    ) : null}
+                  </>
+                ) : p && p.error ? (
+                  <p className="text-[12px] text-sage-700">{p.error}</p>
+                ) : pv.error ? (
+                  <p role="alert" className="text-[12px] text-sage-700 flex flex-wrap items-center gap-2">
+                    {pv.error}
+                    <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" onClick={pv.retry}>
+                      <RotateCw aria-hidden="true" /> Reintentar
+                    </button>
+                  </p>
+                ) : (
+                  <p className="text-[12px] text-sage-600" aria-live="polite">
+                    Cargando las cuotas…
+                  </p>
+                )}
+              </div>
+            ) : null}
+
+            {/* 03 · Datos del pago */}
+            <div>
+              <div className="cf-sec__head" style={{ marginBottom: 20 }}>
+                <div className="cf-sec__eyebrow">{loan ? '03' : '02'}</div>
+                <h2 className="cf-sec__title">Datos del pago</h2>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-8">
+                <div className="cf-field">
+                  <label className="cf-label" htmlFor="amount">
+                    Monto recibido
+                  </label>
+                  <div className="cf-input-group">
+                    <span className="cf-prefix" aria-hidden="true">
+                      RD$
+                    </span>
+                    <input
+                      {...fieldA11y('amount', avisoMonto ?? (conReparto ? 'amount-hint' : undefined))}
+                      aria-invalid={errores.amount || bloqueo ? true : undefined}
+                      className="cf-input cf-input--large"
+                      inputMode="decimal"
+                      autoComplete="off"
+                      placeholder="0.00"
+                      value={datos.amount}
+                      disabled={saving}
+                      onChange={(e) => set('amount', e.target.value)}
                     />
                   </div>
-                </CardContent>
-              </Card>
-
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <Link href={selectedLoan ? `/loans/${selectedLoan.id}` : '/payments'}>
-                  <Button type="button" variant="outline" className="bg-white" disabled={isLoading}>
-                    Cancelar
-                  </Button>
-                </Link>
-                <Button type="submit" disabled={isLoading || !selectedLoan} className="bg-[#163300] hover:bg-[#0f2400]">
-                  {isLoading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
-                  Registrar pago
-                </Button>
+                  {errores.amount ? (
+                    <p id="amount-error" className="cf-error">
+                      {errores.amount}
+                    </p>
+                  ) : null}
+                  {bloqueo ? (
+                    <p id="amount-preview" className="cf-error">
+                      {bloqueo}
+                    </p>
+                  ) : conReparto && p ? (
+                    <p id="amount-hint" className="cf-hint">
+                      {p.despues.al_dia ? 'Queda al día' : `Faltan ${money(p.despues.vencido_pendiente)} para quedar al día`}
+                    </p>
+                  ) : null}
+                </div>
+                <div className="cf-field">
+                  <label className="cf-label" htmlFor="payment_date">
+                    Fecha del pago
+                  </label>
+                  <input
+                    {...fieldA11y('payment_date')}
+                    type="date"
+                    className="cf-input cf-input--mono"
+                    max={hoyISO()}
+                    value={datos.payment_date}
+                    disabled={saving}
+                    onChange={(e) => set('payment_date', e.target.value)}
+                  />
+                  {errores.payment_date ? (
+                    <p id="payment_date-error" className="cf-error">
+                      {errores.payment_date}
+                    </p>
+                  ) : null}
+                </div>
               </div>
+
+              <div className="cf-label mt-8" id="lbl-metodo">
+                Método
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mt-1" role="radiogroup" aria-labelledby="lbl-metodo">
+                {METODOS.map((m) => (
+                  <label key={m.value} className="opt">
+                    <input
+                      type="radio"
+                      name="payment_method"
+                      value={m.value}
+                      checked={datos.payment_method === m.value}
+                      disabled={saving}
+                      onChange={() => set('payment_method', m.value)}
+                    />
+                    <div className="opt__title">{m.title}</div>
+                    <div className="opt__desc">{m.desc(caja)}</div>
+                  </label>
+                ))}
+              </div>
+              {errores.payment_method ? (
+                <p id="payment_method-error" className="cf-error mt-2">
+                  {errores.payment_method}
+                </p>
+              ) : null}
+
+              <div className="grid sm:grid-cols-2 gap-8 mt-8">
+                <div className="cf-field">
+                  <label className="cf-label" htmlFor="reference_number">
+                    Referencia{' '}
+                    <span className="text-sage-500 normal-case tracking-normal">
+                      {datos.payment_method === 'bank_transfer' ? 'obligatoria en transferencia' : `opcional en ${metodo.title.toLowerCase()}`}
+                    </span>
+                  </label>
+                  <input
+                    {...fieldA11y('reference_number')}
+                    className="cf-input cf-input--mono"
+                    placeholder="ej: TRX-12345"
+                    autoComplete="off"
+                    value={datos.reference_number}
+                    disabled={saving}
+                    onChange={(e) => set('reference_number', e.target.value)}
+                  />
+                  {errores.reference_number ? (
+                    <p id="reference_number-error" className="cf-error">
+                      {errores.reference_number}
+                    </p>
+                  ) : null}
+                </div>
+                <div className="cf-field">
+                  <label className="cf-label" htmlFor="notes">
+                    Notas
+                  </label>
+                  <input
+                    {...fieldA11y('notes')}
+                    className="cf-input"
+                    value={datos.notes}
+                    disabled={saving}
+                    onChange={(e) => set('notes', e.target.value)}
+                  />
+                  {errores.notes ? (
+                    <p id="notes-error" className="cf-error">
+                      {errores.notes}
+                    </p>
+                  ) : null}
+                </div>
+              </div>
+
+              {loan?.phone ? (
+                <div className="flex flex-wrap gap-x-8 gap-y-2 mt-6">
+                  <label className="cf-check-label">
+                    <input
+                      type="checkbox"
+                      className="cf-checkbox"
+                      checked={datos.send_whatsapp}
+                      disabled={saving}
+                      onChange={(e) => set('send_whatsapp', e.target.checked)}
+                    />{' '}
+                    Enviar recibo por WhatsApp a {telRD(loan.phone)}
+                  </label>
+                </div>
+              ) : null}
             </div>
+          </section>
 
-            <div className="space-y-6">
-              <Card className="border-[#d7e2db] shadow-none">
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2 text-[#163300]">
-                    <User className="h-5 w-5" />
-                    Contexto del préstamo
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  {selectedLoan ? (
-                    <div className="space-y-4">
-                      <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                        <p className="text-xs text-slate-500">Cliente</p>
-                        <p className="mt-1 font-medium text-slate-900">{selectedLoan.customer_name}</p>
-                        <p className="mt-2 text-xs font-medium text-[#163300]">{selectedLoan.loan_number}</p>
-                      </div>
-
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                          <p className="text-xs text-slate-500">Balance pendiente</p>
-                          <p className="mt-1 font-semibold text-slate-900">{formatCurrency(selectedLoan.outstanding_balance)}</p>
-                        </div>
-                        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                          <p className="text-xs text-slate-500">Cuota de referencia</p>
-                          <p className="mt-1 font-semibold text-slate-900">{formatCurrency(selectedLoan.payment_amount)}</p>
-                        </div>
-                        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                          <p className="text-xs text-slate-500">Pagado acumulado</p>
-                          <p className="mt-1 font-semibold text-emerald-700">{formatCurrency(selectedLoan.total_paid || 0)}</p>
-                        </div>
-                        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                          <p className="text-xs text-slate-500">Tasa</p>
-                          <p className="mt-1 font-semibold text-slate-900">{selectedLoan.interest_rate || 0}% mensual</p>
-                        </div>
-                      </div>
-
-                      <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                        <div className="mb-2 flex items-center justify-between text-sm">
-                          <span className="text-slate-600">Progreso</span>
-                          <span className="font-medium text-slate-900">{loanProgress.paid} / {loanProgress.total || 0}</span>
-                        </div>
-                        <div className="h-2.5 w-full rounded-full bg-slate-200">
-                          <div className="h-2.5 rounded-full bg-gradient-to-r from-[#163300] to-[#3d6a16]" style={{ width: `${loanProgress.pct}%` }} />
-                        </div>
-                        <p className="mt-2 text-right text-xs text-slate-500">{loanProgress.pct}% completado</p>
-                      </div>
-
-                      {(selectedLoan.days_overdue || 0) > 0 && (
-                        <Alert variant="destructive">
-                          <AlertCircle className="h-4 w-4" />
-                          <AlertDescription>
-                            Este préstamo tiene {selectedLoan.days_overdue} días de mora.
-                          </AlertDescription>
-                        </Alert>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-6 text-center text-sm text-slate-500">
-                      Selecciona un préstamo para ver su contexto operativo.
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-
-              <Card className="border-[#d7e2db] shadow-none">
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2 text-[#163300]">
-                    <BadgeDollarSign className="h-5 w-5" />
-                    Impacto estimado
-                  </CardTitle>
-                  <CardDescription>
-                    Vista rápida de cómo se vería el balance luego de registrar este pago.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <div className="space-y-3">
-                    <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-                      <span className="text-sm text-slate-600">Monto digitado</span>
-                      <span className="font-medium text-slate-900">{formatCurrency(watchedAmount)}</span>
-                    </div>
-                    <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-                      <span className="text-sm text-slate-600">Balance actual</span>
-                      <span className="font-medium text-slate-900">{selectedLoan ? formatCurrency(selectedLoan.outstanding_balance) : '--'}</span>
-                    </div>
-                    <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-                      <span className="text-sm text-slate-600">Balance proyectado</span>
-                      <span className="font-semibold text-[#163300]">{selectedLoan ? formatCurrency(projectedRemaining) : '--'}</span>
-                    </div>
-                    <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
-                      <span className="text-sm text-slate-600">Método</span>
-                      <span className="font-medium text-slate-900">{getPaymentMethodLabel(watchedMethod)}</span>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-
-              <Card className="border-[#d7e2db] shadow-none">
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2 text-[#163300]">
-                    <CircleDollarSign className="h-5 w-5" />
-                    Checklist operativo
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <div className="space-y-3 text-sm text-slate-700">
-                    <div className="flex items-start gap-3">
-                      <CheckCircle className="mt-0.5 h-4 w-4 text-emerald-600" />
-                      <p>Confirma que el préstamo seleccionado sea el correcto antes de registrar el cobro.</p>
-                    </div>
-                    <div className="flex items-start gap-3">
-                      <Calendar className="mt-0.5 h-4 w-4 text-slate-500" />
-                      <p>Usa la fecha real del pago para no distorsionar mora, cronograma y reportes.</p>
-                    </div>
-                    <div className="flex items-start gap-3">
-                      <Wallet className="mt-0.5 h-4 w-4 text-slate-500" />
-                      <p>Si tienes referencia bancaria o de caja, guárdala aquí para trazabilidad.</p>
-                    </div>
-                    <div className="flex items-start gap-3">
-                      <Receipt className="mt-0.5 h-4 w-4 text-slate-500" />
-                      <p>Después del registro podrás revisar el detalle del pago y descargar su recibo.</p>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            </div>
-          </div>
-        </form>
+          {/* Rail */}
+          <aside className="lg:sticky lg:top-20 self-start space-y-8 min-w-0">
+            <section aria-label="Cómo se aplica">
+              <div className="rail-h">
+                <span>Cómo se aplica</span>
+                <span className="cf-mono">{montoValido ? money(montoN) : ''}</span>
+              </div>
+              {lineas.length && conReparto ? (
+                <ol className="mt-1" aria-busy={pv.loading || undefined}>
+                  {lineas.map((l) => (
+                    <li key={l.key} className="cf-dist">
+                      <span className="cf-dist__what">{l.que}</span>
+                      <span className="cf-mono">{amount(l.monto, 2)}</span>
+                      <span className="cf-dist__sub">{l.sub}</span>
+                    </li>
+                  ))}
+                </ol>
+              ) : bloqueo ? (
+                <p className="mt-3 text-[12px] text-flame-700">{bloqueo}</p>
+              ) : pv.error && loan ? (
+                <p role="alert" className="mt-3 text-[12px] text-sage-700 flex flex-wrap items-center gap-2">
+                  {pv.error}
+                  <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" onClick={pv.retry}>
+                    <RotateCw aria-hidden="true" /> Reintentar
+                  </button>
+                </p>
+              ) : (
+                <p className="mt-3 text-[12px] text-sage-600">
+                  {!loan ? 'Elige el préstamo.' : pv.loading && montoValido ? 'Calculando…' : 'Escribe el monto recibido para ver el reparto.'}
+                </p>
+              )}
+            </section>
+            <section aria-label="Después del pago">
+              <div className="rail-h">
+                <span>Después del pago</span>
+              </div>
+              <dl className="dl">
+                <div>
+                  <dt>Balance de capital</dt>
+                  <dd className="cf-mono">
+                    {p && conReparto ? (
+                      <>
+                        <s className="text-sage-500 mr-2">{amount(balanceAntes, 2)}</s>
+                        {amount(p.despues.balance_capital, 2)}
+                      </>
+                    ) : loan ? (
+                      amount(balanceAntes, 2)
+                    ) : (
+                      '—'
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Vencido pendiente</dt>
+                  <dd className="cf-mono">{p ? money(p.despues.vencido_pendiente) : '—'}</dd>
+                </div>
+                <div>
+                  <dt>Estado</dt>
+                  <dd>
+                    {p ? (
+                      p.despues.al_dia ? (
+                        <span className="cf-badge cf-badge--activo">Al día</span>
+                      ) : (
+                        <span className="cf-badge cf-badge--vencido">Vencido</span>
+                      )
+                    ) : (
+                      '—'
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Cuotas</dt>
+                  <dd className="cf-mono">
+                    {p ? `${p.despues.pagadas} pagadas${p.despues.parcial ? ` · ${p.despues.parcial} parcial` : ''}` : '—'}
+                  </dd>
+                </div>
+              </dl>
+            </section>
+            <button
+              type="button"
+              className="cf-btn cf-btn--sun cf-btn--lg w-full"
+              disabled={!listo}
+              aria-describedby={bloqueo ? 'amount-preview' : undefined}
+              onClick={registrar}
+            >
+              {textoBoton}
+            </button>
+            <p className="text-[12px] text-sage-600">
+              Se genera el recibo del pago
+              {datos.payment_method === 'cash' && caja ? ` y la entrada queda en la bitácora de ${caja.register_name}` : ''}.
+            </p>
+          </aside>
+        </div>
       </div>
-    </div>
+    </main>
   );
 }

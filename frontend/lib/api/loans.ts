@@ -444,6 +444,11 @@ export const paymentsAPI = {
 };
 
 export const schedulesAPI = {
+  /** Una cuota (p. ej. para saber de qué préstamo es). */
+  async getSchedule(id: string): Promise<LoanSchedule> {
+    return apiClient.get<LoanSchedule>(`/api/loans/schedules/${id}/`);
+  },
+
   // Get overdue schedules
   async getOverdueSchedules(): Promise<LoanSchedule[]> {
     return apiClient.get<LoanSchedule[]>('/api/loans/schedules/overdue/');

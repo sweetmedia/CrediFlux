@@ -186,3 +186,7 @@
   .cf-pay-filters{margin-left: 0;width: 100%}
   .cf-pay-filters>*{flex: 1 1 140px}
 }
+/* Registrar pago: líneas de «Cómo se aplica» */
+.cf-dist{display: grid;grid-template-columns: minmax(0, 1fr) auto;gap: 2px 12px;padding: 10px 0;border-bottom: 1px solid rgb(var(--bd-forest-900) / 0.059);font-size: 13px}
+.cf-dist__what{color: rgb(var(--fg-forest-900));min-width: 0}
+.cf-dist__sub{grid-column: 1 / -1;font-family: var(--font-mono);font-size: 10px;letter-spacing: .08em;text-transform: uppercase;color: rgb(var(--fg-sage-600))}
