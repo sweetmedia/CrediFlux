@@ -151,7 +151,7 @@ function ejemploReparto(orden: Concepto[], modo: string | undefined): string {
   const [a, b, c] = orden;
   const inicio = 'Un pago de RD$ 1,000 con mora pendiente va primero';
   if (modo === 'por_concepto') {
-    return `${inicio} ${CONCEPTO_A[a]} de todas las cuotas vencidas, luego ${CONCEPTO_A_SU[b]} y luego ${CONCEPTO_A_SU[c]}, de la más vieja a la más nueva.`;
+    return `${inicio} ${CONCEPTO_A[a]} de las cuotas vencidas y la siguiente, luego ${CONCEPTO_A_SU[b]} y luego ${CONCEPTO_A_SU[c]}, de la más vieja a la más nueva.`;
   }
   return `${inicio} ${CONCEPTO_A[a]}, luego ${CONCEPTO_A[b]} y luego ${CONCEPTO_A[c]} de la cuota más vieja.`;
 }

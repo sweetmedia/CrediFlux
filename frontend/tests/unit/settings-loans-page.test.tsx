@@ -150,7 +150,7 @@ describe('política de préstamos (/settings/loans)', () => {
       expect(screen.getByRole('radio', { name: /por concepto/i })).toBeChecked();
       expect(screen.getByRole('radio', { name: /primero toda la mora, luego todo el interés y luego todo el capital/i })).toBeInTheDocument();
       expect(screen.getByTestId('ejemplo-reparto').textContent).toBe(
-        'Un pago de RD$ 1,000 con mora pendiente va primero a la mora de todas las cuotas vencidas, luego a su interés y luego a su capital, de la más vieja a la más nueva.',
+        'Un pago de RD$ 1,000 con mora pendiente va primero a la mora de las cuotas vencidas y la siguiente, luego a su interés y luego a su capital, de la más vieja a la más nueva.',
       );
     });
 
