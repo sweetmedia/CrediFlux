@@ -588,10 +588,14 @@ function Analisis({ data, hoy }: { data: ManagerDashboard; hoy: string }) {
               <div className="db-sum__v">{programado > 0 ? pct((cobrado / programado) * 100) : '—'}</div>
             </div>
           </div>
+          <p className="db-note">
+            El programado de cada mes son sus cuotas (con la mora generada y sin lo condonado); el cobrado, todos los pagos que
+            entraron ese mes, también los adelantos y los saldos anticipados. Por eso un mes puede pasar del 100 % y no coincide con
+            la «Eficiencia de cobro».
+          </p>
           {ultimo?.parcial ? (
             <p className="db-note">
-              * {capital(mesNombre(`${ultimo.mes}-01`))} al día {partes(hoy).d}: cuotas que vencen hasta hoy y lo cobrado hasta hoy. El
-              programado de cada mes son sus cuotas (con la mora generada y sin lo condonado); el cobrado, lo que entró ese mes.
+              * {capital(mesNombre(`${ultimo.mes}-01`))} al día {partes(hoy).d}: cuotas que vencen hasta hoy y lo cobrado hasta hoy.
             </p>
           ) : null}
         </section>

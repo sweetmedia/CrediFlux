@@ -157,6 +157,11 @@ describe('Dashboard de Gerencia', () => {
     expect(screen.getByText('Programado 12 meses')).toBeInTheDocument();
     expect(screen.getByText('Cobrado 12 meses')).toBeInTheDocument();
     expect(screen.getByText('Eficiencia 12 meses')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /el cobrado, todos los pagos que entraron ese mes, también los adelantos y los saldos anticipados\. Por eso un mes puede pasar del 100 % y no coincide con la «Eficiencia de cobro»\./,
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 3, name: 'Composición de cartera' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 3, name: 'Cartera en riesgo' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 3, name: 'Recaudado vs desembolsado' })).toBeInTheDocument();
