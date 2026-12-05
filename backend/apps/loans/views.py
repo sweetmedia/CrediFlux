@@ -844,6 +844,13 @@ class LoanViewSet(viewsets.ModelViewSet):
 
         return autorizar_con_totp(request, al_fallar)
 
+    LATE_FEE_WAIVER_STATUSES = ('active', 'defaulted')
+
+    def _require_open_loan_for_waiver(self, loan):
+        """Sólo se condona mora en un préstamo vigente (activo o en mora)."""
+        if loan.status not in self.LATE_FEE_WAIVER_STATUSES:
+            raise ValidationError({'detail': 'Este préstamo no admite condonar mora en su estado actual.'})
+
     def _late_fee_waiver_items(self, loan, items):
         """Cuotas y montos a condonar; lanza ValidationError con los errores por ítem.
 
@@ -917,6 +924,7 @@ class LoanViewSet(viewsets.ModelViewSet):
         serializer.is_valid(raise_exception=True)
         reason = serializer.validated_data['reason']
         items = serializer.validated_data.get('items') or []
+        self._require_open_loan_for_waiver(loan)
         self._late_fee_waiver_items(loan, items)
 
         authorizer, error = self._authorize_late_fee(request, loan)
@@ -925,6 +933,7 @@ class LoanViewSet(viewsets.ModelViewSet):
 
         with transaction.atomic():
             loan = self._lock_loan_and_schedules(loan.pk)
+            self._require_open_loan_for_waiver(loan)
             waivers = [
                 LateFeeWaiver.objects.create(
                     loan=loan,

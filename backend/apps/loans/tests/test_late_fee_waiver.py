@@ -602,3 +602,89 @@ def test_la_migracion_da_condonar_mora_a_los_roles_con_payments_void(tenant_sche
     sin_void.refresh_from_db()
     assert con_void.permissions == ['late_fees.waive', 'payments.void']
     assert sin_void.permissions == ['loans.view']
+
+
+# ---------------------------------------------------------------------------
+# Estado del préstamo, reverso de pagos y cuotas castigadas
+# ---------------------------------------------------------------------------
+
+MENSAJE_ESTADO = 'Este préstamo no admite condonar mora en su estado actual.'
+
+
+@pytest.mark.parametrize('estado', ['pending', 'approved', 'paid', 'written_off', 'rejected'])
+def test_no_se_condona_mora_en_un_prestamo_cerrado_o_sin_desembolsar(
+    cliente, admin_user, prototipo, reloj, estado,
+):
+    from apps.loans.models import LateFeeWaiver, Loan
+
+    Loan.objects.filter(pk=prototipo.pk).update(status=estado)
+
+    resp = _condonar(cliente, prototipo, admin_user, reloj)
+
+    assert resp.status_code == 400, resp.content
+    assert resp.json()['detail'] == MENSAJE_ESTADO
+    assert not LateFeeWaiver.objects.exists()
+    assert _fallos(admin_user) is None  # no gastó el código ni contó fallo
+
+
+def test_se_condona_en_un_prestamo_en_mora_defaulted(cliente, admin_user, prototipo, reloj):
+    from apps.loans.models import Loan
+
+    Loan.objects.filter(pk=prototipo.pk).update(status='defaulted')
+
+    resp = _condonar(cliente, prototipo, admin_user, reloj, items=[_item(prototipo, 3, '100.00')])
+
+    assert resp.status_code == 201, resp.content
+
+
+def test_anular_en_un_prestamo_saldado_sigue_funcionando(cliente, auth_client, admin_user, prototipo, reloj):
+    _saldado_salvo_la_mora(auth_client, prototipo)
+    resp = _condonar(cliente, prototipo, admin_user, reloj)
+    assert resp.status_code == 201
+    prototipo.refresh_from_db()
+    assert prototipo.status == 'paid'
+    reloj.avanzar(30)
+
+    anulada = _anular(cliente, prototipo, resp.json()['waivers'][0]['id'], admin_user, reloj)
+
+    assert anulada.status_code == 200, anulada.content
+    prototipo.refresh_from_db()
+    assert prototipo.status == 'active'
+
+
+def test_revertir_un_pago_despues_de_condonar_deja_la_condonacion(cliente, admin_user, prototipo, reloj):
+    from apps.loans.models import LateFeeWaiver
+
+    assert _condonar(cliente, prototipo, admin_user, reloj, items=[_item(prototipo, 3, '200.00')]).status_code == 201
+    reloj.avanzar(30)
+    pago = _pago_ok(cliente, prototipo, '5400.00')  # 300 de mora + 1,350 + 3,750 de la cuota 3 y 0 a la 4
+    tres = _cuota(prototipo, 3)
+    assert (tres.status, tres.late_fee_paid) == ('paid', Money(D('300.00'), 'DOP'))
+
+    resp = cliente.post(
+        f'/api/loans/payments/{pago.id}/reverse/',
+        {'reason': 'Error de digitación', 'authorizer_id': admin_user.id, 'code': _codigo(admin_user, reloj)},
+        format='json',
+    )
+
+    assert resp.status_code == 200, resp.content
+    waiver = LateFeeWaiver.objects.get()
+    assert waiver.voided_at is None
+    tres = _cuota(prototipo, 3)
+    assert tres.late_fee_waived == Money(D('200.00'), 'DOP')
+    assert tres.late_fee_paid == Money(D('0.00'), 'DOP')
+    assert tres.status == 'overdue'
+    detalle = cliente.get(f'/api/loans/{prototipo.id}/').json()
+    assert D(str(detalle['late_fees'])) == D('800.00')  # 300 de la cuota 3 + 500 de la 4
+
+
+def test_cuota_castigada_no_se_condona(cliente, admin_user, prototipo, reloj):
+    from apps.loans.models import LateFeeWaiver
+
+    prototipo.payment_schedules.filter(installment_number=4).update(status='written_off')
+
+    resp = _condonar(cliente, prototipo, admin_user, reloj, items=[_item(prototipo, 4, '100.00')])
+
+    assert resp.status_code == 400, resp.content
+    assert resp.json()['items'][0]['amount'] == ['La mora pendiente de la cuota 4 es RD$ 0.00.']
+    assert not LateFeeWaiver.objects.exists()
