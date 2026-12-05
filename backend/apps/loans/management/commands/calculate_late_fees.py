@@ -74,6 +74,10 @@ class Command(BaseCommand):
             days_overdue = (today - schedule.due_date).days
             if days_overdue <= 0:
                 continue
+            # Capital e interés cubiertos y sólo mora pendiente: la mora queda congelada
+            # (recalcularla sobre un saldo 0 la borraría, y la fija seguiría creciendo).
+            if schedule.balance.amount <= 0:
+                continue
 
             late_fee = calculate_late_fee(schedule.balance, days_overdue, policy)
 

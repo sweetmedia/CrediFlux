@@ -38,7 +38,7 @@ def recalculate_schedules_from_payments(loan):
 
     - `paid_amount` = Σ (interés + capital); `late_fee_paid` = Σ mora;
       `interest_waived` = Σ interés condonado.
-    - `paid` cuando capital e interés (pagado + condonado) están cubiertos; `partial`
+    - `paid` cuando capital, interés (pagado + condonado) y mora están cubiertos; `partial`
       con algo pagado; `overdue` si venció sin quedar pagada. Una cuota castigada
       (`written_off`) conserva su estado.
 
@@ -84,9 +84,12 @@ def recalculate_schedules_from_payments(loan):
         schedule.interest_waived = Money(condonado, currency)
         schedule.actual_payment_date = fila.get('primera')
 
+        # La mora también cuenta: una cuota con mora pendiente no está pagada aunque su
+        # capital e interés lo estén (con la mora al final del orden de conceptos).
         cubierta = (
             capital >= schedule.principal_amount.amount
             and interes + condonado >= schedule.interest_amount.amount
+            and mora >= _decimal(schedule.late_fee_amount)
         )
         vencida = schedule.due_date < today
         schedule.paid_date = fila.get('ultima') if cubierta else None
@@ -95,7 +98,7 @@ def recalculate_schedules_from_payments(loan):
                 schedule.status = 'paid'
             elif vencida:
                 schedule.status = 'overdue'
-            elif interes + capital > 0:
+            elif mora + interes + capital > 0:
                 schedule.status = 'partial'
             else:
                 schedule.status = 'pending'
@@ -158,7 +161,18 @@ def reconcile_loan_state(loan):
 
     if loan.status not in ['pending', 'approved', 'rejected', 'written_off']:
         unpaid_exists = any(schedule.status in ['pending', 'partial', 'overdue'] for schedule in schedules)
-        loan.status = 'paid' if not unpaid_exists and loan.outstanding_balance.amount <= Decimal('0.00') else 'active'
+        # Con mora pendiente el préstamo no se salda aunque capital e interés estén cubiertos.
+        mora_pendiente = any(
+            _decimal(schedule.late_fee_amount) > _decimal(schedule.late_fee_paid)
+            for schedule in schedules
+            if schedule.status != 'written_off'
+        )
+        saldado = (
+            not unpaid_exists
+            and not mora_pendiente
+            and loan.outstanding_balance.amount <= Decimal('0.00')
+        )
+        loan.status = 'paid' if saldado else 'active'
 
     loan.save(update_fields=['total_paid', 'total_interest_paid', 'outstanding_balance', 'status', 'updated_at'])
 

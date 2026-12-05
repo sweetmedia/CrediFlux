@@ -308,3 +308,37 @@ def test_saldo_de_cuota_con_abono_parcial(auth_client, prototipo):
     doce = _cuota(prototipo, 12)
     assert doce.interest_waived == Money(D('0.00'), 'DOP')
     assert doce.balance == Money(D('5000.00'), 'DOP')
+
+
+def test_cuota_con_mora_pendiente_no_queda_pagada(auth_client, prototipo, politica):
+    # Con la mora al final, 5,100 cubren interés y capital de la 3 y dejan su mora.
+    politica(payment_concept_order='interest,principal,late_fee')
+    pago = _pago_ok(auth_client, prototipo, '5100.00')
+
+    assert _lineas(pago) == [(3, 'cuota', D('0.00'), D('1350.00'), D('3750.00'), D('0.00'))]
+    cuota = _cuota(prototipo, 3)
+    assert cuota.late_fee_paid == Money(D('0.00'), 'DOP')
+    assert cuota.status == 'overdue'
+    assert cuota.paid_date is None
+
+    # La mora que falta se cobra primero en el siguiente pago y entonces sí queda pagada.
+    _pago_ok(auth_client, prototipo, '500.00')
+    assert _cuota(prototipo, 3).status == 'paid'
+
+
+def test_prestamo_con_mora_pendiente_no_queda_saldado(auth_client, prototipo):
+    from apps.loans.signals import reconcile_loan_from_payments
+
+    _pago_ok(auth_client, prototipo, '42550.00')
+    prototipo.refresh_from_db()
+    assert prototipo.status == 'paid'
+
+    # Una mora cargada después sobre una cuota ya cubierta reabre la cuota y el préstamo.
+    prototipo.payment_schedules.filter(installment_number=12).update(
+        late_fee_amount=Money(D('200.00'), 'DOP')
+    )
+    reconcile_loan_from_payments(prototipo)
+    prototipo.refresh_from_db()
+
+    assert _cuota(prototipo, 12).status != 'paid'
+    assert prototipo.status == 'active'

@@ -123,3 +123,29 @@ def test_comando_actualiza_cuotas_vencidas_y_parciales(tenant, active_loan):
     expected_second = ((second.total_amount.amount - Decimal("100")) * Decimal("0.03")).quantize(Decimal("0.01"))
     assert second.late_fee_amount == Money(expected_second, "DOP")
     assert second.status == "overdue"  # igual que reconcile_loan_from_payments
+
+
+def test_comando_no_recalcula_la_mora_de_una_cuota_con_solo_mora_pendiente(tenant, active_loan):
+    """Capital e interés cubiertos y mora pendiente: la cuota sigue «overdue», pero su
+    mora ya no crece ni se borra (el saldo sobre el que se calcula es 0)."""
+    from apps.loans.models import LoanSchedule
+
+    tenant = Tenant.objects.get(pk=tenant.pk)
+    tenant.late_fee_type = "percentage"
+    tenant.late_fee_percentage = Decimal("1.00")
+    tenant.late_fee_frequency = "daily"
+    tenant.grace_period_days = 0
+    tenant.save()
+
+    first = active_loan.payment_schedules.order_by("installment_number").first()
+    LoanSchedule.objects.filter(pk=first.pk).update(
+        due_date=date.today() - timedelta(days=10),
+        status="overdue",
+        paid_amount=first.total_amount,
+        late_fee_amount=Money(Decimal("250.00"), "DOP"),
+    )
+
+    call_command("calculate_late_fees", tenant=tenant.schema_name, stdout=StringIO())
+
+    first.refresh_from_db()
+    assert first.late_fee_amount == Money(Decimal("250.00"), "DOP")
