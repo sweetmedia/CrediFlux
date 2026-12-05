@@ -21,7 +21,7 @@ def _pay(client, loan, amount):
             "amount": amount,
             "amount_currency": "DOP",
             "payment_method": "bank_transfer",
-            "payment_date": str(timezone.now().date()),
+            "payment_date": str(timezone.localdate()),
         },
         format="json",
     )
