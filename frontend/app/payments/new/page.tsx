@@ -332,6 +332,8 @@ export default function NewPaymentPage() {
   const bloqueo = p?.error && p.cuotas.length > 0 ? p.error : null;
   const cubrir = useMemo(() => aCubrir(p?.cuotas ?? []), [p?.cuotas]);
   const restantes = (p?.cuotas.length ?? 0) - cubrir.length;
+  // Cuotas restantes que «Saldar» cobra completas por la cláusula de saldo anticipado del pagaré.
+  const saldarMinimo = p?.saldar_minimo_cuotas ?? 0;
   const cols = useMemo(() => columnas(datos.payment_date), [datos.payment_date]);
   const lineas = p && !pv.error ? lineasDe(p) : [];
   const balanceAntes = p ? p.cuotas.reduce((s, c) => s + num(c.capital), 0) : num(loan?.outstanding_balance);
@@ -581,17 +583,18 @@ export default function NewPaymentPage() {
                 </div>
                 {p && p.cuotas.length > 0 ? (
                   <>
-                    <div className="flex flex-wrap gap-2 mb-4">
+                    <div className={`flex flex-wrap gap-2 ${saldarMinimo > 0 ? '' : 'mb-4'}`}>
                       {[
                         { label: 'Ponerse al día', v: p.atajos.al_dia },
                         { label: 'Cuota más vieja', v: p.atajos.cuota_mas_vieja },
-                        { label: 'Saldar préstamo', v: p.atajos.saldar },
+                        { label: 'Saldar préstamo', v: p.atajos.saldar, nota: saldarMinimo > 0 },
                       ].map((a) => (
                         <button
                           key={a.label}
                           type="button"
                           className="cf-filter"
                           aria-pressed={montoValido && montoN!.toFixed(2) === num(a.v).toFixed(2)}
+                          aria-describedby={a.nota ? 'saldar-minimo' : undefined}
                           disabled={num(a.v) <= 0 || saving}
                           onClick={() => atajo(a.v)}
                         >
@@ -599,6 +602,11 @@ export default function NewPaymentPage() {
                         </button>
                       ))}
                     </div>
+                    {saldarMinimo > 0 ? (
+                      <p id="saldar-minimo" className="cf-hint mb-4">
+                        Incluye el interés de {saldarMinimo} {saldarMinimo === 1 ? 'cuota' : 'cuotas'} por saldo anticipado.
+                      </p>
+                    ) : null}
                     <div className="cf-table-scroll">
                       <DataTable columns={cols} data={cubrir} initialSort={{ id: 'cuota', desc: false }} />
                     </div>

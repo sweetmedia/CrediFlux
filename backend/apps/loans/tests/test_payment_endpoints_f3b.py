@@ -12,7 +12,7 @@ from decimal import Decimal
 
 from django.utils import timezone
 
-from apps.loans.tests.test_payment_allocation_flow import _pago_ok, prototipo  # noqa: F401
+from apps.loans.tests.test_payment_allocation_flow import _pago_ok, politica, prototipo  # noqa: F401
 
 D = Decimal
 PREVIEW = '/api/loans/payments/preview/'
@@ -43,7 +43,9 @@ def test_preview_atajos_y_reparto(auth_client, prototipo):  # noqa: F811
     assert response.status_code == 200, response.content
     data = response.data
 
-    assert data['atajos'] == {'al_dia': '11200.00', 'cuota_mas_vieja': '5600.00', 'saldar': '42550.00'}
+    # Saldar cobra completas 3–8 (mínimo de 6 cuotas) y el capital de 9–12.
+    assert data['atajos'] == {'al_dia': '11200.00', 'cuota_mas_vieja': '5600.00', 'saldar': '46600.00'}
+    assert data['saldar_minimo_cuotas'] == 3
     assert data['reparto'] is None
     assert data['error'] is None
     assert [c['numero'] for c in data['cuotas']] == list(range(3, 13))
@@ -99,13 +101,20 @@ def test_preview_monto_excedido_trae_error(auth_client, prototipo):  # noqa: F81
     response = _preview(auth_client, prototipo, amount='50000.00')
     assert response.status_code == 200, response.content
     assert response.data['reparto'] is None
-    assert response.data['error'] == 'El monto supera lo que se debe para saldar: RD$ 42,550.00.'
+    assert response.data['error'] == 'El monto supera lo que se debe para saldar: RD$ 46,600.00.'
 
     # Una vista previa válida tampoco escribe nada.
-    assert _preview(auth_client, prototipo, amount='42550.00').data['error'] is None
+    assert _preview(auth_client, prototipo, amount='46600.00').data['error'] is None
     assert (LoanPayment.objects.count(), PaymentAllocation.objects.count(), CashMovement.objects.count()) == antes
     prototipo.refresh_from_db()
     assert prototipo.payment_schedules.get(installment_number=3).status != 'paid'
+
+
+def test_preview_sin_minimo_de_cuotas_al_saldar(auth_client, prototipo, politica):  # noqa: F811
+    politica(early_payoff_min_installments=0)
+    data = _preview(auth_client, prototipo).data
+    assert data['atajos']['saldar'] == '42550.00'
+    assert data['saldar_minimo_cuotas'] == 0
 
 
 def test_preview_juzga_el_atraso_a_la_fecha_del_pago(auth_client, prototipo):  # noqa: F811

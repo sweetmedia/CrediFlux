@@ -328,8 +328,13 @@ def test_condonar_despues_de_pagar_capital_e_interes_cierra_la_cuota(
     assert _cuota(prototipo, 3).status == 'paid'
 
 
-def _saldado_salvo_la_mora(auth_client, loan):
-    """Préstamo con todo pagado salvo 500 de mora de la cuota 3 (la mora le llegó después)."""
+def _saldado_salvo_la_mora(auth_client, loan, politica):
+    """Préstamo con todo pagado salvo 500 de mora de la cuota 3 (la mora le llegó después).
+
+    Sin el mínimo de cuotas al saldar (la financiera lo pone en 0): estas pruebas son de la
+    condonación, no del saldo anticipado.
+    """
+    politica(early_payoff_min_installments=0)
     from apps.loans.signals import reconcile_loan_from_payments
 
     loan.payment_schedules.update(late_fee_amount=Money(D('0.00'), 'DOP'))
@@ -341,8 +346,10 @@ def _saldado_salvo_la_mora(auth_client, loan):
     assert _cuota(loan, 3).status == 'overdue'
 
 
-def test_ultimo_pago_mas_condonacion_cierran_el_prestamo(cliente, auth_client, admin_user, prototipo, reloj):
-    _saldado_salvo_la_mora(auth_client, prototipo)
+def test_ultimo_pago_mas_condonacion_cierran_el_prestamo(
+    cliente, auth_client, admin_user, prototipo, reloj, politica,
+):
+    _saldado_salvo_la_mora(auth_client, prototipo, politica)
 
     resp = _condonar(cliente, prototipo, admin_user, reloj)
 
@@ -353,7 +360,10 @@ def test_ultimo_pago_mas_condonacion_cierran_el_prestamo(cliente, auth_client, a
     assert resp.json()['loan'] == {'outstanding_balance': '0.00', 'mora_pendiente': '0.00'}
 
 
-def test_condonar_y_luego_saldar_cierra_el_prestamo(cliente, auth_client, admin_user, prototipo, reloj):
+def test_condonar_y_luego_saldar_cierra_el_prestamo(
+    cliente, auth_client, admin_user, prototipo, reloj, politica,
+):
+    politica(early_payoff_min_installments=0)  # la prueba es de la condonación
     assert _condonar(cliente, prototipo, admin_user, reloj).status_code == 201
 
     _pago_ok(auth_client, prototipo, '41550.00')  # saldar ya no incluye la mora condonada
@@ -491,8 +501,8 @@ def test_anular_reabre_la_cuota_y_audita(cliente, auth_client, admin_user, proto
     assert log.extra_data['authorized_by']['id'] == admin_user.id
 
 
-def test_anular_reabre_el_prestamo_saldado(cliente, auth_client, admin_user, prototipo, reloj):
-    _saldado_salvo_la_mora(auth_client, prototipo)
+def test_anular_reabre_el_prestamo_saldado(cliente, auth_client, admin_user, prototipo, reloj, politica):
+    _saldado_salvo_la_mora(auth_client, prototipo, politica)
     resp = _condonar(cliente, prototipo, admin_user, reloj)
     assert resp.status_code == 201
     prototipo.refresh_from_db()
@@ -673,8 +683,10 @@ def test_se_condona_en_un_prestamo_en_mora_defaulted(cliente, admin_user, protot
     assert resp.status_code == 201, resp.content
 
 
-def test_anular_en_un_prestamo_saldado_sigue_funcionando(cliente, auth_client, admin_user, prototipo, reloj):
-    _saldado_salvo_la_mora(auth_client, prototipo)
+def test_anular_en_un_prestamo_saldado_sigue_funcionando(
+    cliente, auth_client, admin_user, prototipo, reloj, politica,
+):
+    _saldado_salvo_la_mora(auth_client, prototipo, politica)
     resp = _condonar(cliente, prototipo, admin_user, reloj)
     assert resp.status_code == 201
     prototipo.refresh_from_db()

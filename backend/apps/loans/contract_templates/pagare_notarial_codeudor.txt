@@ -12,7 +12,7 @@ CUARTO: Que en caso de no efectuarse el pago de cualquiera de las cuotas en la f
 
 QUINTO: Que la falta de pago de una de las cuotas constituye una violación al compromiso contraído; en consecuencia, reconocen que bajo esa circunstancia pierden ipso facto el beneficio del término, y se hará exigible de pleno derecho el pago total del saldo adeudado a esa fecha, quedando afectados todos sus bienes, muebles e inmuebles, habidos y por haber;
 
-SEXTO: En caso de que EL DEUDOR y EL CO-DEUDOR pretendan saldar dicha deuda antes del plazo establecido en este contrato, se comprometen con LA ACREEDORA a un pago mínimo de seis (6) cuotas a título de indemnización;
+SEXTO: En caso de que EL DEUDOR y EL CO-DEUDOR pretendan saldar dicha deuda antes del plazo establecido en este contrato, {{clausula_saldo_anticipado}};
 
 SÉPTIMO: EL DEUDOR y EL CO-DEUDOR autorizan expresa y formalmente a LA ACREEDORA a suministrar a los Centros de Información Crediticia la información patrimonial y extrapatrimonial necesaria a los fines de evaluación del crédito por parte de otras instituciones suscriptoras de dichos Centros de Información, reconociendo y garantizando que la revelación de dichas informaciones por parte de LA ACREEDORA, y/o por los Centros de Información Crediticia y/o sus respectivos empleados, funcionarios y accionistas, no conllevará violación de secreto profesional ni generará responsabilidad alguna, al tiempo de renunciar expresa y formalmente al ejercicio de cualesquiera acciones o demandas a los fines de reclamación de daños y perjuicios por dicha causa o motivo, o por el suministro de información inexacta, y prometiendo sumisión de sus representantes, accionistas y demás causahabientes a lo pactado;
 

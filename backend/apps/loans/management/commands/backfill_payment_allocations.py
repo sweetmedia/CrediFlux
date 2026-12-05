@@ -4,7 +4,8 @@ Los pagos anteriores al reparto por cuota (F3b) no tienen `PaymentAllocation`, y
 como el estado de las cuotas se reconstruye sólo con las líneas, dejarían de contar.
 Este comando los reproduce, por préstamo y en orden (`payment_date, created_at`),
 con la política de cada financiera y la fecha de cada pago como «hoy»; guarda sus
-líneas, deja sus tres montos = Σ líneas y reconcilia el préstamo.
+líneas, deja sus tres montos = Σ líneas y reconcilia el préstamo. El mínimo de
+cuotas al saldar antes del plazo no se aplica (los pagos viejos son anteriores).
 
 Es idempotente: sólo toca pagos completados sin líneas. Debe correr justo después de
 `migrate_schemas` y antes de que la app reciba pagos.
@@ -14,6 +15,8 @@ pago se reparte sin líneas. Un pago que a su fecha ya no encuentra cuotas abier
 (préstamo saldado) tampoco se toca: conserva sus montos y su cuota y se cuenta
 aparte como «sin cuotas abiertas» para revisarlo a mano.
 """
+from dataclasses import replace
+
 from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.db.models import Exists, OuterRef
@@ -72,7 +75,9 @@ class Command(BaseCommand):
         )
 
     def _tenant(self, tenant, dry_run):
-        politica = PoliticaReparto.de_tenant(tenant)
+        # Los pagos viejos son anteriores a la cláusula del mínimo de cuotas al saldar:
+        # se repiten sin ella, para que un saldo de entonces siga saldando.
+        politica = replace(PoliticaReparto.de_tenant(tenant), minimo_saldar=0)
         # Sin cuotas vigentes (sin cronograma o todas castigadas) el pago no lleva líneas.
         vigentes = LoanSchedule.objects.filter(loan=OuterRef('pk')).exclude(status='written_off')
         ids = (

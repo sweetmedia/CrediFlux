@@ -44,6 +44,8 @@ export interface Tenant {
   payment_concept_order?: string;
   payment_allocation_mode?: 'por_cuota' | 'por_concepto';
   payment_excess_mode?: 'abono_ultimas' | 'adelantar_cuotas';
+  /** Cláusula del pagaré: al saldar antes del plazo, las primeras N cuotas pendientes se cobran completas (0–60). */
+  early_payoff_min_installments?: number;
   require_disbursement_approval?: boolean;
   allow_partial_disbursement?: boolean;
 
@@ -154,6 +156,8 @@ export interface TenantUpdateData {
   payment_concept_order?: string;
   payment_allocation_mode?: 'por_cuota' | 'por_concepto';
   payment_excess_mode?: 'abono_ultimas' | 'adelantar_cuotas';
+  /** Cláusula del pagaré: al saldar antes del plazo, las primeras N cuotas pendientes se cobran completas (0–60). */
+  early_payoff_min_installments?: number;
   require_disbursement_approval?: boolean;
   allow_partial_disbursement?: boolean;
 

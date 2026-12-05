@@ -48,6 +48,8 @@ import {
 } from 'lucide-react';
 import Link from '@/lib/navigation/link';
 
+const MINIMO_SALDAR_ERROR = 'Entre 0 y 60 cuotas.';
+
 const loanSettingsSchema = z.object({
   // Interest Rates
   default_interest_rate: z.number().min(0).max(100).optional(),
@@ -72,6 +74,12 @@ const loanSettingsSchema = z.object({
   payment_concept_order: z.string().optional(),
   payment_allocation_mode: z.enum(['por_cuota', 'por_concepto']).optional(),
   payment_excess_mode: z.enum(['abono_ultimas', 'adelantar_cuotas']).optional(),
+  early_payoff_min_installments: z
+    .number({ error: MINIMO_SALDAR_ERROR })
+    .int(MINIMO_SALDAR_ERROR)
+    .min(0, MINIMO_SALDAR_ERROR)
+    .max(60, MINIMO_SALDAR_ERROR)
+    .optional(),
 
   // Auto-Approval
   enable_auto_approval: z.boolean().optional(),
@@ -236,6 +244,7 @@ export default function LoanSettingsPage() {
         payment_concept_order: ordenDe(data.payment_concept_order).join(','),
         payment_allocation_mode: data.payment_allocation_mode === 'por_concepto' ? 'por_concepto' : 'por_cuota',
         payment_excess_mode: data.payment_excess_mode === 'adelantar_cuotas' ? 'adelantar_cuotas' : 'abono_ultimas',
+        early_payoff_min_installments: data.early_payoff_min_installments ?? 6,
         enable_auto_approval: data.enable_auto_approval || false,
         auto_approval_max_amount: data.auto_approval_max_amount || 1000,
         require_collateral_default: data.require_collateral_default || false,
@@ -981,6 +990,33 @@ export default function LoanSettingsPage() {
                     <span>Adelantar las cuotas siguientes</span>
                   </label>
                 </fieldset>
+
+                <div className="cf-field">
+                  <label className="cf-label" htmlFor="early_payoff_min_installments">
+                    Cuotas mínimas al saldar antes del plazo
+                  </label>
+                  <input
+                    id="early_payoff_min_installments"
+                    type="number"
+                    inputMode="numeric"
+                    className="cf-input cf-input--mono cf-reparto__num"
+                    aria-describedby="early_payoff_min_installments-ayuda"
+                    aria-invalid={errors.early_payoff_min_installments ? 'true' : undefined}
+                    aria-errormessage={
+                      errors.early_payoff_min_installments ? 'early_payoff_min_installments-error' : undefined
+                    }
+                    {...register('early_payoff_min_installments', { valueAsNumber: true })}
+                  />
+                  <p id="early_payoff_min_installments-ayuda" className="cf-hint">
+                    Al saldar antes del plazo, las primeras N cuotas pendientes se cobran completas, con su interés (0 = sólo
+                    el capital de las restantes).
+                  </p>
+                  {errors.early_payoff_min_installments && (
+                    <p id="early_payoff_min_installments-error" className="cf-error" role="alert">
+                      {MINIMO_SALDAR_ERROR}
+                    </p>
+                  )}
+                </div>
 
                 <div className="cf-reparto__note">
                   <p data-testid="ejemplo-reparto" aria-live="polite">{ejemploReparto(ordenPagos, modoPagos)}</p>

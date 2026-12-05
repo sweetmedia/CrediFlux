@@ -18,6 +18,7 @@ from apps.loans.services.payment_allocation import (
     PoliticaReparto,
     allocate,
     atajos,
+    minimo_saldar_cuotas,
     open_installments,
 )
 
@@ -291,3 +292,99 @@ def test_open_installments_omite_las_cuotas_castigadas(active_loan):
     cuotas = open_installments(active_loan, schedules[0].due_date + timedelta(days=1))
 
     assert [c.numero for c in cuotas] == [s.installment_number for s in schedules[1:]]
+
+
+# ---------------------------------------------------------------------------
+# Saldo anticipado con mínimo de cuotas (cláusula SEXTO del pagaré)
+# ---------------------------------------------------------------------------
+
+SEIS = PoliticaReparto(minimo_saldar=6)
+
+
+def _al_dia(desde=3, hasta=12):
+    """Cuotas `desde`..`hasta` de 3,750 + 1,350, ninguna vencida (1–2 ya pagadas)."""
+    return [_cuota(n, 0, 1350, 3750, False) for n in range(desde, hasta + 1)]
+
+
+def test_politica_por_defecto_no_tiene_minimo():
+    assert PoliticaReparto().minimo_saldar == 0
+
+
+def test_saldar_con_minimo_cobra_completas_las_primeras_seis():
+    # Cubre la 3 (siguiente) y protege 4–8: total de 3–8 + capital de 9–12.
+    assert atajos(_al_dia(), SEIS)["saldar"] == 6 * D("5100") + 4 * D("3750")
+    assert minimo_saldar_cuotas(_al_dia(), SEIS) == 5
+
+
+def test_saldar_sin_minimo_es_el_de_hoy():
+    assert atajos(_al_dia(), PoliticaReparto(minimo_saldar=0))["saldar"] == D("5100") + 9 * D("3750")
+    assert minimo_saldar_cuotas(_al_dia(), PoliticaReparto()) == 0
+
+
+def test_quedan_menos_cuotas_que_el_minimo_se_cobran_todas():
+    cuotas = _al_dia(9, 12)
+    assert atajos(cuotas, SEIS)["saldar"] == 4 * D("5100")
+    assert minimo_saldar_cuotas(cuotas, SEIS) == 3
+
+
+def test_vencidas_y_siguiente_cuentan_dentro_del_minimo():
+    # proto(): cubre 3, 4 (vencidas) y 5; protege 6, 7 y 8.
+    assert atajos(proto(), SEIS)["saldar"] == D("42550") + 3 * D("1350")
+    assert minimo_saldar_cuotas(proto(), SEIS) == 3
+
+
+def test_pagar_saldar_con_minimo_no_condona_las_protegidas():
+    saldar = atajos(proto(), SEIS)["saldar"]
+    reparto = allocate(proto(), saldar, SEIS)
+
+    assert all(ln.completa and ln.falta == D("0") for ln in reparto.lineas)
+    por_numero = {ln.numero: ln for ln in reparto.lineas}
+    assert sorted(por_numero) == list(range(3, 13))
+    for n in (6, 7, 8):
+        assert por_numero[n].tipo == "cuota"
+        assert _partes(por_numero[n]) == (D("0"), D("1350"), D("3750"))
+        assert por_numero[n].interes_condonado == D("0")
+    for n in (9, 10, 11, 12):
+        assert por_numero[n].tipo == "abono"
+        assert por_numero[n].capital == D("3750")
+        assert por_numero[n].interes_condonado == D("1350")
+    assert sum(ln.total for ln in reparto.lineas) == saldar
+
+
+def test_abonar_todo_el_capital_no_esquiva_la_clausula():
+    # 42,550 = lo que hoy salda el préstamo; con el mínimo no alcanza.
+    reparto = allocate(proto(), D("42550"), SEIS)
+    por_numero = {ln.numero: ln for ln in reparto.lineas}
+
+    for n in (6, 7, 8):
+        assert por_numero[n].interes_condonado == D("0")
+    # Abono hacia atrás: 12–9 se saldan; luego 8 y 7 completas y 6 sólo interés.
+    assert _partes(por_numero[8]) == (D("0"), D("1350"), D("3750"))
+    assert _partes(por_numero[7]) == (D("0"), D("1350"), D("3750"))
+    assert _partes(por_numero[6]) == (D("0"), D("1050"), D("0"))
+    assert por_numero[6].completa is False
+    assert por_numero[6].falta == D("4050")
+    assert sum(ln.interes_condonado for ln in reparto.lineas) == 4 * D("1350")
+
+
+def test_minimo_con_adelantar_cuotas_no_cambia_nada():
+    politica = PoliticaReparto(sobrante="adelantar_cuotas", minimo_saldar=6)
+    sin = PoliticaReparto(sobrante="adelantar_cuotas")
+    assert atajos(proto(), politica) == atajos(proto(), sin)
+    assert allocate(proto(), D("20000"), politica) == allocate(proto(), D("20000"), sin)
+    assert minimo_saldar_cuotas(proto(), politica) == 0
+
+
+def test_politica_de_tenant_lee_el_minimo():
+    class Tenant:
+        early_payoff_min_installments = 6
+
+    assert PoliticaReparto.de_tenant(Tenant()).minimo_saldar == 6
+
+
+@pytest.mark.parametrize("valor", [None, -1, "6", 6.5, 61, True])
+def test_politica_de_tenant_con_minimo_invalido_es_cero(valor):
+    class Tenant:
+        early_payoff_min_installments = valor
+
+    assert PoliticaReparto.de_tenant(Tenant()).minimo_saldar == 0

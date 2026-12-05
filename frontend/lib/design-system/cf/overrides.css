@@ -167,6 +167,7 @@
 .cf-reparto__opt input{margin-top: 2px;accent-color: rgb(var(--bg-forest-900))}
 .cf-reparto__note{padding: var(--space-4);border: 1px solid var(--hairline);border-radius: var(--radius-sm);background: rgb(var(--bg-neutral-50));font-size: 13px}
 .cf-reparto__note p{margin: 0}
+.cf-reparto__num{max-width: 8rem}
 
 /* ===== Pagos (lista): barra del reparto mora · interés · capital (sólo tokens, claro y oscuro). ===== */
 .pay-bar{display: flex;width: 120px;height: 6px;border-radius: 3px;overflow: hidden;background: rgb(var(--bg-forest-900) / 0.06)}

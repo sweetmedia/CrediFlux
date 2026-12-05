@@ -14,6 +14,7 @@ from decimal import Decimal
 from zoneinfo import available_timezones
 
 from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator
 
 from apps.core.storage import tenant_upload_to
 
@@ -653,6 +654,16 @@ class Tenant(TenantMixin):
     payment_excess_mode = models.CharField(
         max_length=20, choices=EXCESS_MODE_CHOICES, default='abono_ultimas',
         help_text='Qué hacer con lo que sobra después de cubrir las cuotas a cubrir',
+    )
+    # Cláusula SEXTO del pagaré: indemnización mínima al saldar antes del plazo.
+    early_payoff_min_installments = models.PositiveSmallIntegerField(
+        'Cuotas mínimas al saldar antes del plazo',
+        default=6,
+        validators=[MaxValueValidator(60)],
+        help_text=(
+            'Al saldar antes del plazo, las primeras N cuotas pendientes se cobran completas, '
+            'con su interés (0 = sólo el capital de las restantes).'
+        ),
     )
 
     # Disbursement Settings (Configuración de Desembolso)

@@ -264,7 +264,6 @@ def test_migracion_actualiza_solo_copias_de_fabrica(tenant_schema):
     import importlib
     from django.apps import apps as django_apps
     from apps.loans.models_contracts import ContractTemplate
-    from apps.loans.services.contracts import TEMPLATES_DIR
 
     migracion = importlib.import_module("apps.loans.migrations.0033_clausula_mora_plantillas")
     ContractTemplate.objects.all().delete()
@@ -279,7 +278,7 @@ def test_migracion_actualiza_solo_copias_de_fabrica(tenant_schema):
 
     for plantilla, archivo in ((intacta, "contrato_prestamo.txt"), (pagare, "pagare_notarial_codeudor.txt")):
         plantilla.refresh_from_db()
-        assert plantilla.content == (TEMPLATES_DIR / archivo).read_text(encoding="utf-8")
+        assert plantilla.content == migracion.NUEVO[archivo]
     editada.refresh_from_db()
     assert editada.content == migracion.ANTERIOR["contrato_prestamo.txt"] + "\nCláusula propia."
 
@@ -325,3 +324,95 @@ def test_coma_sin_mora_se_pega_a_la_palabra_anterior_en_la_misma_linea(loan, ten
     _politica(tenant, late_fee_type="none")
     texto = replace_contract_variables("a pagar {{mora_clausula}} costas", loan, tenant)
     assert texto == "a pagar, sin recargo alguno por concepto de interés indemnizatorio o mora, costas"
+
+
+# --- Cláusula de saldo anticipado (SEXTO del pagaré): el mínimo de cuotas de la financiera -----
+
+@pytest.fixture
+def minimo(tenant, monkeypatch):
+    """Fija el mínimo de cuotas en el tenant de la sesión y lo restaura al terminar."""
+    return lambda n: monkeypatch.setattr(tenant, "early_payoff_min_installments", n)
+
+
+def _saldo(loan, tenant, minimo, n):
+    minimo(n)
+    return replace_contract_variables("{{clausula_saldo_anticipado}}", loan, tenant)
+
+
+def test_clausula_saldo_anticipado_con_seis(loan, tenant, minimo):
+    assert _saldo(loan, tenant, minimo, 6) == (
+        "se comprometen con LA ACREEDORA a un pago mínimo de SEIS (6) cuotas a título de indemnización"
+    )
+
+
+@pytest.mark.parametrize("n, letras", [(1, "UNA (1) cuota"), (21, "VEINTIUNA (21) cuotas"), (12, "DOCE (12) cuotas")])
+def test_clausula_saldo_anticipado_en_femenino(loan, tenant, minimo, n, letras):
+    assert f"pago mínimo de {letras} a título" in _saldo(loan, tenant, minimo, n)
+
+
+def test_clausula_saldo_anticipado_con_cero(loan, tenant, minimo):
+    assert _saldo(loan, tenant, minimo, 0) == "sólo pagarán el capital pendiente, sin indemnización alguna"
+
+
+def test_clausula_saldo_anticipado_sin_financiera(loan):
+    from apps.loans.utils_contracts import BLANK
+
+    assert replace_contract_variables("{{clausula_saldo_anticipado}}", loan, None) == BLANK
+
+
+def test_clausula_saldo_anticipado_en_la_lista_de_variables():
+    from apps.loans.utils_contracts import get_available_variables
+
+    variables = get_available_variables()
+    planas = variables if isinstance(variables, list) else [v for g in variables.values() for v in g]
+    assert any(v["variable"] == "{{clausula_saldo_anticipado}}" for v in planas)
+
+
+@pytest.mark.parametrize("n", [6, 0])
+def test_pagare_usa_la_clausula_de_saldo_anticipado(loan, tenant, minimo, n):
+    import re
+    from apps.loans.services.contracts import TEMPLATES_DIR
+
+    fuente = (TEMPLATES_DIR / "pagare_notarial_codeudor.txt").read_text(encoding="utf-8")
+    assert "{{clausula_saldo_anticipado}}" in fuente
+    assert "seis (6) cuotas" not in fuente
+    minimo(n)
+    texto = replace_contract_variables(fuente, loan, tenant)
+    assert not re.findall(r"\{\{.*?\}\}", texto)
+    sexto = next(linea for linea in texto.splitlines() if linea.startswith("SEXTO:"))
+    assert sexto.startswith(
+        "SEXTO: En caso de que EL DEUDOR y EL CO-DEUDOR pretendan saldar dicha deuda antes del plazo "
+        "establecido en este contrato, "
+    )
+    assert sexto.endswith(";")
+    if n:
+        assert "pago mínimo de SEIS (6) cuotas a título de indemnización;" in sexto
+    else:
+        assert "sólo pagarán el capital pendiente, sin indemnización alguna;" in sexto
+
+
+def test_migracion_saldo_anticipado_solo_copias_sin_editar(tenant_schema, capsys):
+    import importlib
+    from django.apps import apps as django_apps
+    from apps.loans.models_contracts import ContractTemplate
+    from apps.loans.services.contracts import TEMPLATES_DIR
+
+    migracion = importlib.import_module("apps.loans.migrations.0034_clausula_saldo_anticipado")
+    anterior = migracion.ANTERIOR["pagare_notarial_codeudor.txt"]
+    assert "seis (6) cuotas a título de indemnización" in anterior
+    ContractTemplate.objects.all().delete()
+    intacta = ContractTemplate.objects.create(name="Pagaré notarial con co-deudor", content=anterior)
+    editada = ContractTemplate.objects.create(name="Pagaré notarial con co-deudor", content=anterior + "\nPropia.")
+
+    assert migracion.poner_clausula(django_apps, None) == (1, 1)
+    salida = capsys.readouterr().out
+    assert "1 copia(s) actualizada(s)" in salida and "1 editada(s)" in salida
+
+    intacta.refresh_from_db()
+    editada.refresh_from_db()
+    assert intacta.content == (TEMPLATES_DIR / "pagare_notarial_codeudor.txt").read_text(encoding="utf-8")
+    assert editada.content == anterior + "\nPropia."
+
+    assert migracion.volver_a_la_anterior(django_apps, None) == (1, 1)
+    intacta.refresh_from_db()
+    assert intacta.content == anterior

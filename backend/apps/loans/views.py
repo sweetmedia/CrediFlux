@@ -1420,10 +1420,12 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
         de la financiera por defecto), la política de la financiera (`politica_actual`) y
         `allocate`. Un monto mayor que «saldar» no es un 400: vuelve con `error` (el mismo
         texto del alta) y `reparto: null`, para que la pantalla desactive el botón.
+        `saldar_minimo_cuotas` dice cuántas cuotas restantes «saldar» cobra completas por
+        el mínimo de cuotas al saldar antes del plazo (0 si no aplica).
         """
         from .serializers import PaymentPreviewSerializer
         from .services.payment_allocation import (
-            MontoExcedido, allocate, atajos, open_installments, politica_actual,
+            MontoExcedido, allocate, atajos, minimo_saldar_cuotas, open_installments, politica_actual,
         )
         from .services.payment_summary import (
             cuota_json, despues_del_reparto, dinero, linea_json, mora_regla_json, politica_json,
@@ -1453,6 +1455,7 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
         return Response({
             'cuotas': [cuota_json(c, hoy) for c in cuotas],
             'atajos': {k: dinero(v) for k, v in atajos(cuotas, politica).items()},
+            'saldar_minimo_cuotas': minimo_saldar_cuotas(cuotas, politica),
             'reparto': (
                 {'lineas': [linea_json(ln) for ln in reparto.lineas], 'total': dinero(reparto.total)}
                 if reparto else None

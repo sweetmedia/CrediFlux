@@ -193,6 +193,28 @@ def late_fee_clause(tenant):
     return f"{clause}, a título de interés indemnizatorio o mora, así como"
 
 
+def _femenino(words):
+    """'UNO' delante de un sustantivo femenino (cuotas): UNA, VEINTIUNA, TREINTA Y UNA."""
+    return words[:-1] + 'A' if words.endswith('UNO') else words
+
+
+def early_payoff_clause(tenant):
+    """Cláusula de saldo anticipado (SEXTO del pagaré), para `{{clausula_saldo_anticipado}}`.
+
+    Sigue a «pretendan saldar dicha deuda antes del plazo establecido en este contrato,» y la
+    plantilla pone el «;». Con N cuotas mínimas (`early_payoff_min_installments`) dice la
+    indemnización de N cuotas, con el número en letras y cifra; con 0, que sólo se paga el capital.
+    """
+    if tenant is None:
+        return BLANK
+    n = getattr(tenant, 'early_payoff_min_installments', 0) or 0
+    if n <= 0:
+        return 'sólo pagarán el capital pendiente, sin indemnización alguna'
+    cuotas = 'cuota' if n == 1 else 'cuotas'
+    return (f"se comprometen con LA ACREEDORA a un pago mínimo de "
+            f"{_femenino(number_to_words_es(n))} ({n}) {cuotas} a título de indemnización")
+
+
 def _late_fee_label(tenant):
     """`{{mora_porcentaje}}`: el porcentaje, o el monto si la mora es fija (nunca «0%» con mora fija)."""
     from .late_fees import policy_for
@@ -349,6 +371,7 @@ def replace_contract_variables(template_content, loan, tenant=None):
             '{{mora_porcentaje}}': _late_fee_label(tenant),
             '{{mora_frecuencia}}': LATE_FEE_FREQUENCY_ES.get(tenant.late_fee_frequency, ''),
             '{{mora_clausula}}': late_fee_clause(tenant),
+            '{{clausula_saldo_anticipado}}': early_payoff_clause(tenant),
             '{{ciudad}}': tenant.city or BLANK,
             '{{municipio}}': tenant.city or BLANK,  # Using city as municipality
             '{{provincia}}': tenant.state or BLANK,
@@ -365,6 +388,7 @@ def replace_contract_variables(template_content, loan, tenant=None):
             '{{mora_porcentaje}}': 'N/A',
             '{{mora_frecuencia}}': '',
             '{{mora_clausula}}': BLANK,
+            '{{clausula_saldo_anticipado}}': BLANK,
             '{{ciudad}}': 'N/A',
             '{{municipio}}': 'N/A',
             '{{provincia}}': 'N/A',
@@ -529,6 +553,7 @@ def get_available_variables():
         {'variable': '{{company_tax_id}}', 'description': 'RNC/Cédula de la empresa'},
         {'variable': '{{company_rnc}}', 'description': 'RNC de la empresa'},
         {'variable': '{{mora_clausula}}', 'description': "Cláusula de mora según la política: porcentaje en letras y cifra o monto fijo, frecuencia y días de gracia (va tras «se obligan a pagar» y antes de «todas las costas y gastos»)"},
+        {'variable': '{{clausula_saldo_anticipado}}', 'description': "Cláusula de saldo anticipado: el pago mínimo de cuotas a título de indemnización que fija la financiera, en letras y cifra, o que sólo se paga el capital si es 0 (va tras «antes del plazo establecido en este contrato,»)"},
         {'variable': '{{mora_porcentaje}}', 'description': 'Porcentaje de mora configurado (el monto si la mora es fija)'},
         {'variable': '{{mora_frecuencia}}', 'description': "Frecuencia de la mora ('por cada día de retraso'…)"},
         {'variable': '{{ciudad}}', 'description': 'Ciudad de la empresa'},

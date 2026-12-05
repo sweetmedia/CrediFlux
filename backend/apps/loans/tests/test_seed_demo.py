@@ -147,7 +147,8 @@ def test_seed_demo_pagos_con_lineas(tenant_schema, admin_user, media_tmp):
 @pytest.mark.django_db
 def test_seed_demo_prestamo_en_mora_como_el_prototipo(tenant_schema, admin_user, media_tmp):
     """El préstamo de «Registrar pago»: 45,000 flat 3 %, cuotas 1–2 pagadas, 3–4 vencidas con
-    mora de 500 → al día 11,200, cuota más vieja 5,600, saldar 42,550."""
+    mora de 500 → al día 11,200, cuota más vieja 5,600, saldar 46,600
+    (42,550 + el interés de 6–8 por el mínimo de 6 cuotas al saldar)."""
     _sembrar(no_es_produccion=True)  # el tenant de pruebas no es «demo»
 
     tenant = Tenant.objects.get(pk=tenant_schema.pk)
@@ -170,7 +171,7 @@ def test_seed_demo_prestamo_en_mora_como_el_prototipo(tenant_schema, admin_user,
     assert atajos(abiertas, PoliticaReparto.de_tenant(tenant)) == {
         'al_dia': Decimal('11200.00'),
         'cuota_mas_vieja': Decimal('5600.00'),
-        'saldar': Decimal('42550.00'),
+        'saldar': Decimal('46600.00'),  # 42,550 + interés de 6–8 (mínimo de 6 cuotas al saldar)
     }
     assert_cuadra()
 

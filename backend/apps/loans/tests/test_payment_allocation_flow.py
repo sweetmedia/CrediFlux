@@ -2,7 +2,9 @@
 
 Préstamo del prototipo (`payments-new.html`): 45,000 flat 3 %, 12 × (3,750 + 1,350);
 cuotas 1–2 pagadas por la API, 3–4 vencidas con 500 de mora cada una, la 5 es la
-siguiente. Atajos: ponerse al día 11,200, cuota más vieja 5,600, saldar 42,550.
+siguiente. Atajos: ponerse al día 11,200, cuota más vieja 5,600, saldar 46,600 (con el
+mínimo de 6 cuotas al saldar: 3, 4 y 5 a cubrir + 6, 7 y 8 completas + capital de 9–12;
+sin el mínimo serían 42,550).
 """
 
 from datetime import timedelta
@@ -67,7 +69,10 @@ def _pendiente_de_cuotas(loan):
 @pytest.fixture
 def politica(tenant_schema):
     """Restaura la política de reparto de la financiera al terminar."""
-    campos = ('payment_concept_order', 'payment_allocation_mode', 'payment_excess_mode')
+    campos = (
+        'payment_concept_order', 'payment_allocation_mode', 'payment_excess_mode',
+        'early_payoff_min_installments',
+    )
     antes = {c: getattr(tenant_schema, c) for c in campos}
 
     def cambiar(**valores):
@@ -141,26 +146,53 @@ def test_alta_mayor_que_saldar_da_400(auth_client, prototipo):
     response = _pagar(auth_client, prototipo, '50000.00')
 
     assert response.status_code == 400, response.content
-    assert 'RD$ 42,550.00' in str(response.data['amount'][0])
-    assert str(response.data['amount'][0]) == 'El monto supera lo que se debe para saldar: RD$ 42,550.00.'
+    assert str(response.data['amount'][0]) == 'El monto supera lo que se debe para saldar: RD$ 46,600.00.'
     assert LoanPayment.objects.count() == pagos
     assert CashMovement.objects.count() == movimientos
 
 
 def test_saldar_deja_el_prestamo_pagado(auth_client, prototipo):
-    pago = _pago_ok(auth_client, prototipo, '42550.00')
+    pago = _pago_ok(auth_client, prototipo, '46600.00')
     prototipo.refresh_from_db()
 
     assert prototipo.status == 'paid'
     assert prototipo.outstanding_balance == Money(D('0.00'), 'DOP')
-    for numero in range(6, 13):
+    # 6, 7 y 8 completan el mínimo de 6 cuotas al saldar: se cobran con su interés.
+    for numero in range(5, 9):
+        cuota = _cuota(prototipo, numero)
+        assert cuota.status == 'paid', numero
+        assert cuota.interest_waived == Money(D('0.00'), 'DOP')
+        assert cuota.paid_amount == Money(D('5100.00'), 'DOP')
+    for numero in range(9, 13):
         cuota = _cuota(prototipo, numero)
         assert cuota.status == 'paid', numero
         assert cuota.interest_waived == Money(D('1350.00'), 'DOP')
         assert cuota.paid_amount == Money(D('3750.00'), 'DOP')
-    assert _cuota(prototipo, 5).interest_waived == Money(D('0.00'), 'DOP')
     assert pago.principal_paid == Money(D('3750.00') * 10, 'DOP')
+    assert pago.interest_paid == Money(D('1350.00') * 6, 'DOP')
+
+
+def test_saldar_sin_minimo_condona_desde_la_6(auth_client, prototipo, politica):
+    politica(early_payoff_min_installments=0)
+    pago = _pago_ok(auth_client, prototipo, '42550.00')
+    prototipo.refresh_from_db()
+
+    assert prototipo.status == 'paid'
+    for numero in range(6, 13):
+        assert _cuota(prototipo, numero).interest_waived == Money(D('1350.00'), 'DOP')
     assert pago.interest_paid == Money(D('1350.00') * 3, 'DOP')
+
+
+def test_abonar_todo_el_capital_no_condona_las_protegidas(auth_client, prototipo):
+    # 42,550 saldaba antes del mínimo; ahora deja la 6 con interés pendiente y no condona 6–8.
+    _pago_ok(auth_client, prototipo, '42550.00')
+    prototipo.refresh_from_db()
+
+    assert prototipo.status == 'active'
+    for numero in (6, 7, 8):
+        assert _cuota(prototipo, numero).interest_waived == Money(D('0.00'), 'DOP')
+    assert _cuota(prototipo, 6).status != 'paid'
+    assert _cuota(prototipo, 8).status == 'paid'
 
 
 def test_revertir_pago_intermedio(auth_client, prototipo, autorizacion_reverso):
@@ -276,20 +308,21 @@ def test_pago_pendiente_se_reparte_al_confirmar(auth_client, prototipo):
 
 
 def test_confirmar_un_pendiente_que_ya_excede_da_400(auth_client, prototipo):
-    pendiente = _pago_ok(auth_client, prototipo, '42550.00', status='pending')
+    pendiente = _pago_ok(auth_client, prototipo, '46600.00', status='pending')
     _pago_ok(auth_client, prototipo, '5600.00')
 
     response = auth_client.post(f'/api/loans/payments/{pendiente.id}/confirm/', {}, format='json')
 
     assert response.status_code == 400, response.content
-    assert response.data['amount'] == ['El monto supera lo que se debe para saldar: RD$ 36,950.00.']
+    # Pagada la 3: cubre 4 y 5, protege 6–9 y suma el capital de 10–12.
+    assert response.data['amount'] == ['El monto supera lo que se debe para saldar: RD$ 42,350.00.']
     pendiente.refresh_from_db()
     assert pendiente.status == 'pending'
     assert list(pendiente.allocations.all()) == []
 
 
 def test_cuota_pagada_con_interes_condonado_no_tiene_saldo(auth_client, prototipo):
-    _pago_ok(auth_client, prototipo, '42550.00')
+    _pago_ok(auth_client, prototipo, '46600.00')
 
     doce = _cuota(prototipo, 12)
     assert doce.status == 'paid'
@@ -329,7 +362,7 @@ def test_cuota_con_mora_pendiente_no_queda_pagada(auth_client, prototipo, politi
 def test_prestamo_con_mora_pendiente_no_queda_saldado(auth_client, prototipo):
     from apps.loans.signals import reconcile_loan_from_payments
 
-    _pago_ok(auth_client, prototipo, '42550.00')
+    _pago_ok(auth_client, prototipo, '46600.00')
     prototipo.refresh_from_db()
     assert prototipo.status == 'paid'
 

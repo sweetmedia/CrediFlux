@@ -67,7 +67,7 @@ const cuota = (numero: number, vence: string, mora: string, vencida: boolean, di
   dias_atraso: dias,
 });
 
-function respuesta(body: { amount?: string | null }, politica = POLITICA) {
+function respuesta(body: { amount?: string | null }, politica = POLITICA, saldarMinimo = 0) {
   const monto = body.amount ? Number(body.amount) : 0;
   const excede = monto > 42550;
   return {
@@ -78,6 +78,7 @@ function respuesta(body: { amount?: string | null }, politica = POLITICA) {
       cuota(6, '2026-05-15', '0.00', false, 0),
     ],
     atajos: { al_dia: '11200.00', cuota_mas_vieja: '5600.00', saldar: '42550.00' },
+    saldar_minimo_cuotas: saldarMinimo,
     reparto:
       monto && !excede
         ? {
@@ -177,6 +178,28 @@ describe('Registrar pago', () => {
     await user.click(screen.getByRole('button', { name: /Saldar préstamo/ }));
     expect(montoInput().value).toBe('42,550.00');
     await waitFor(() => expect(preview).toHaveBeenLastCalledWith(expect.objectContaining({ loan: 'l-1', amount: '42550.00' })));
+  });
+
+  it('con mínimo de cuotas al saldar, el atajo «Saldar» dice cuántas cuotas lleva su interés', async () => {
+    preview.mockImplementation(async (body: { amount?: string | null }) => respuesta(body, POLITICA, 3));
+    await conPrestamo();
+    const nota = await screen.findByText('Incluye el interés de 3 cuotas por saldo anticipado.');
+    expect(nota).toHaveClass('cf-hint');
+    expect(screen.getByRole('button', { name: /Saldar préstamo/ })).toHaveAccessibleDescription(
+      'Incluye el interés de 3 cuotas por saldo anticipado.',
+    );
+  });
+
+  it('con una sola cuota protegida, la nota va en singular', async () => {
+    preview.mockImplementation(async (body: { amount?: string | null }) => respuesta(body, POLITICA, 1));
+    await conPrestamo();
+    expect(await screen.findByText('Incluye el interés de 1 cuota por saldo anticipado.')).toBeInTheDocument();
+  });
+
+  it('sin mínimo de cuotas al saldar no hay nota', async () => {
+    await conPrestamo();
+    await screen.findByRole('button', { name: /Saldar préstamo/ });
+    expect(screen.queryByText(/por saldo anticipado/)).not.toBeInTheDocument();
   });
 
   it('«Cómo se aplica» lista las líneas de la vista previa y la cabecera dice el orden de la política', async () => {

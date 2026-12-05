@@ -333,6 +333,8 @@ export interface PaymentPreviewLinea {
 export interface PaymentPreview {
   cuotas: PaymentPreviewCuota[];
   atajos: { al_dia: string; cuota_mas_vieja: string; saldar: string };
+  /** Cuotas restantes que «saldar» cobra completas, con su interés, por el mínimo de cuotas al saldar antes del plazo (0 si no aplica). */
+  saldar_minimo_cuotas: number;
   /** null sin monto, con monto mayor que «saldar» o sin cronograma. */
   reparto: { lineas: PaymentPreviewLinea[]; total: string } | null;
   /** Texto en español listo para mostrar (p. ej. «El monto supera lo que se debe para saldar: RD$ X.»). */

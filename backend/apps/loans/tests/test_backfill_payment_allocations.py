@@ -174,3 +174,23 @@ def test_pago_de_mas_en_prestamo_saldado_no_se_pone_en_cero(tenant_schema, prest
     prestamo.refresh_from_db()
     assert prestamo.status == 'paid'
     assert prestamo.outstanding_balance == Money(D('0.00'), 'DOP')
+
+
+def test_saldo_viejo_no_aplica_el_minimo_de_cuotas(tenant_schema, prestamo):
+    """Un saldo anterior a la cláusula del mínimo se repite como entonces: salda y condona."""
+    from apps.loans.services.payment_allocation import PoliticaReparto, atajos, open_installments
+    from apps.tenants.models import Tenant
+
+    assert Tenant.objects.get(pk=tenant_schema.pk).early_payoff_min_installments == 6
+    fecha = timezone.localdate() - timedelta(days=1)
+    saldar_de_entonces = atajos(open_installments(prestamo, fecha), PoliticaReparto())['saldar']
+    pago = _viejo(prestamo, saldar_de_entonces, 1)
+
+    salida = _correr(tenant_schema)
+
+    assert '1 pagos, 1 préstamos' in salida
+    pago.refresh_from_db()
+    assert sum(ln.interest_waived.amount for ln in pago.allocations.all()) > D('0')
+    prestamo.refresh_from_db()
+    assert prestamo.status == 'paid'
+    assert prestamo.outstanding_balance == Money(D('0.00'), 'DOP')

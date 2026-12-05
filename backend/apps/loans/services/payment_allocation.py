@@ -17,6 +17,14 @@ Regla con los valores por defecto (prototipo `payments-new.html`):
    con el mismo orden de conceptos, sin condonar nada.
 4. Saldar = pendiente de las cuotas a cubrir + capital de las restantes (con
    `adelantar_cuotas`, también su mora e interés). Un monto mayor se rechaza.
+5. Saldo anticipado con mínimo de cuotas (cláusula SEXTO del pagaré,
+   `minimo_saldar` = N, de `Tenant.early_payoff_min_installments`): con
+   `abono_ultimas`, las primeras `max(0, N − cuotas a cubrir)` cuotas restantes
+   quedan «protegidas». Saldar cuenta su total (mora, interés y capital) y no sólo
+   su capital, y el abono hacia atrás no les condona el interés: al llegar a una
+   protegida la paga en el orden de conceptos de la política, como una cuota más.
+   Así abonar todo el capital no esquiva la cláusula. Con N = 0 (la política por
+   defecto) o con `adelantar_cuotas` no cambia nada.
 """
 from __future__ import annotations
 
@@ -31,6 +39,7 @@ ZERO = Decimal('0.00')
 CONCEPTOS = ('late_fee', 'interest', 'principal')
 MODOS = ('por_cuota', 'por_concepto')
 SOBRANTES = ('abono_ultimas', 'adelantar_cuotas')
+MINIMO_MAXIMO = 60  # tope de `Tenant.early_payoff_min_installments`
 
 # Concepto de la política → atributo de `CuotaAbierta` / `Linea`.
 _ATRIBUTO = {'late_fee': 'mora', 'interest': 'interes', 'principal': 'capital'}
@@ -99,6 +108,7 @@ class PoliticaReparto:
     orden: tuple[str, str, str] = CONCEPTOS
     modo: Literal['por_cuota', 'por_concepto'] = 'por_cuota'
     sobrante: Literal['abono_ultimas', 'adelantar_cuotas'] = 'abono_ultimas'
+    minimo_saldar: int = 0
 
     @classmethod
     def de_tenant(cls, tenant) -> PoliticaReparto:
@@ -120,7 +130,11 @@ class PoliticaReparto:
         if sobrante not in SOBRANTES:
             sobrante = defecto.sobrante
 
-        return cls(orden=orden, modo=modo, sobrante=sobrante)
+        minimo = getattr(tenant, 'early_payoff_min_installments', None)
+        if not isinstance(minimo, int) or isinstance(minimo, bool) or not 0 <= minimo <= MINIMO_MAXIMO:
+            minimo = defecto.minimo_saldar
+
+        return cls(orden=orden, modo=modo, sobrante=sobrante, minimo_saldar=minimo)
 
 
 POLITICA_POR_DEFECTO = PoliticaReparto()
@@ -145,16 +159,33 @@ def _a_cubrir(cuotas: list[CuotaAbierta]) -> tuple[list[int], list[int]]:
     return cubrir, resto
 
 
+def _protegidas(cubrir: list[int], resto: list[int], politica: PoliticaReparto) -> set[int]:
+    """Índices de las restantes que se cobran completas al saldar (regla 5)."""
+    if politica.sobrante != 'abono_ultimas':
+        return set()
+    return set(resto[: max(0, politica.minimo_saldar - len(cubrir))])
+
+
+def minimo_saldar_cuotas(
+    cuotas: list[CuotaAbierta], politica: PoliticaReparto = POLITICA_POR_DEFECTO
+) -> int:
+    """Cuántas cuotas restantes se cobran completas al saldar por la cláusula del mínimo."""
+    return len(_protegidas(*_a_cubrir(cuotas), politica))
+
+
 def atajos(cuotas: list[CuotaAbierta], politica: PoliticaReparto = POLITICA_POR_DEFECTO) -> dict:
     """Montos de los atajos de la pantalla: al día, cuota más vieja y saldar."""
     cubrir, resto = _a_cubrir(cuotas)
+    protegidas = _protegidas(cubrir, resto, politica)
     al_dia = sum((c.total for c in cuotas if c.vencida), ZERO)
     mas_vieja = cuotas[0].total if cuotas else ZERO
     saldar = sum((cuotas[i].total for i in cubrir), ZERO)
     if politica.sobrante == 'adelantar_cuotas':
         saldar += sum((cuotas[i].total for i in resto), ZERO)
     else:
-        saldar += sum((cuotas[i].capital for i in resto), ZERO)
+        saldar += sum(
+            (cuotas[i].total if i in protegidas else cuotas[i].capital for i in resto), ZERO
+        )
     return {'al_dia': _q(al_dia), 'cuota_mas_vieja': _q(mas_vieja), 'saldar': _q(saldar)}
 
 
@@ -185,6 +216,7 @@ def allocate(
             resta -= monto
 
     cubrir, resto = _a_cubrir(cuotas)
+    protegidas = _protegidas(cubrir, resto, politica)
 
     if politica.modo == 'por_concepto':
         for concepto in politica.orden:
@@ -205,11 +237,21 @@ def allocate(
         # queda cubierto se da por pagada y su interés se condona; el recorrido se
         # detiene en la primera que queda con capital (abono parcial). Una cuota a la
         # que ya no le queda capital (sólo interés) se salda igual al llegarle el abono.
+        # Una protegida (regla 5) se paga entera, en el orden de la política, sin
+        # condonar; queda como línea «cuota».
         def condonar(i: int) -> None:
             condonado[i] = pendiente[i]['interest']
             pendiente[i]['interest'] = ZERO
 
         for i in reversed(resto):
+            if i in protegidas:
+                if resta <= ZERO:
+                    break
+                for concepto in politica.orden:
+                    aplicar(i, concepto)
+                if any(v > ZERO for v in pendiente[i].values()):
+                    break
+                continue
             if pendiente[i]['principal'] == ZERO:
                 if pendiente[i]['interest'] > ZERO:
                     condonar(i)

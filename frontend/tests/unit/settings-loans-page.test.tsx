@@ -191,6 +191,40 @@ describe('política de préstamos (/settings/loans)', () => {
       expect(body.payment_concept_order).toBe('late_fee,interest,principal');
       expect(body.payment_allocation_mode).toBe('por_cuota');
       expect(body.payment_excess_mode).toBe('abono_ultimas');
+      expect(body.early_payoff_min_installments).toBe(6);
+    });
+
+    describe('cuotas mínimas al saldar antes del plazo', () => {
+      const campo = () => screen.getByRole('spinbutton', { name: /cuotas mínimas al saldar antes del plazo/i });
+
+      it('muestra el valor guardado con su ayuda, en la sección cf-root', async () => {
+        await abrirPagos({ early_payoff_min_installments: 4 });
+        expect(campo()).toHaveValue(4);
+        expect(campo()).toHaveClass('cf-input');
+        expect(campo()).toHaveAccessibleDescription(
+          'Al saldar antes del plazo, las primeras N cuotas pendientes se cobran completas, con su interés (0 = sólo el capital de las restantes).',
+        );
+        expect(screen.getByRole('region', { name: /cómo se aplican los pagos/i })).toContainElement(campo());
+      });
+
+      it('guardar manda el número, también 0', async () => {
+        const usuario = await abrirPagos({ early_payoff_min_installments: 6 });
+        await usuario.clear(campo());
+        await usuario.type(campo(), '0');
+        await usuario.click(screen.getByRole('button', { name: /guardar cambios/i }));
+        await waitFor(() => expect(updateSettings).toHaveBeenCalled());
+        expect(updateSettings.mock.calls[0][0].early_payoff_min_installments).toBe(0);
+      });
+
+      it('fuera de 0–60 no guarda y lo dice en el campo', async () => {
+        const usuario = await abrirPagos({ early_payoff_min_installments: 6 });
+        await usuario.clear(campo());
+        await usuario.type(campo(), '61');
+        await usuario.click(screen.getByRole('button', { name: /guardar cambios/i }));
+        expect(await screen.findByText('Entre 0 y 60 cuotas.')).toBeInTheDocument();
+        expect(campo()).toHaveAttribute('aria-invalid', 'true');
+        expect(updateSettings).not.toHaveBeenCalled();
+      });
     });
   });
 });
