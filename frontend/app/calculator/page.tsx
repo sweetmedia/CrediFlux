@@ -164,13 +164,28 @@ export default function CalculatorPage() {
   const principal = parseMoney(monto);
   const rate = tasa.trim() === '' || !/^\d+(\.\d+)?$/.test(tasa.trim()) ? undefined : Number(tasa);
   const payments = /^\d+$/.test(cuotas.trim()) ? Number(cuotas) : undefined;
+  // «-500»: número válido con signo menos (parseMoney no acepta el signo).
+  const gastosNegativos = /^-/.test(gastos.trim()) && (parseMoney(gastos.trim().slice(1)) ?? 0) > 0;
   const legalFees = gastos.trim() === '' ? 0 : parseMoney(gastos);
+  // El servidor guarda la tasa con 7 dígitos y 4 decimales: menor que 1000.
+  const tasaFuera = rate !== undefined && (rate >= 1000 || (tasa.trim().split('.')[1] ?? '').length > 4);
 
   const errores = {
     monto: principal === undefined || principal <= 0 ? 'Escribe un monto mayor que cero.' : null,
-    tasa: rate === undefined ? 'Escribe la tasa mensual.' : null,
+    tasa:
+      rate === undefined
+        ? 'Escribe la tasa mensual.'
+        : tasaFuera
+          ? 'Usa una tasa menor que 1000 con hasta 4 decimales.'
+          : null,
     cuotas: payments === undefined || payments < 1 || payments > MAX_PAYMENTS ? `Entre 1 y ${MAX_PAYMENTS} cuotas.` : null,
-    gastos: legalFees === undefined ? 'Escribe los gastos en números, o déjalos vacíos.' : null,
+    gastos: gastosNegativos
+      ? 'Los gastos no pueden ser negativos.'
+      : legalFees === undefined
+        ? 'Escribe los gastos en números, o déjalos vacíos.'
+        : condicion === 'deducted' && principal !== undefined && principal > 0 && legalFees >= principal
+          ? 'Los gastos deducidos no pueden ser iguales o mayores que el monto.'
+          : null,
     inicio: /^\d{4}-\d{2}-\d{2}$/.test(inicio) ? null : 'Elige la fecha de inicio.',
   };
   const hayError = Object.values(errores).some(Boolean);
@@ -184,8 +199,8 @@ export default function CalculatorPage() {
     feesCondition: condicion,
     startDate: inicio,
   };
-  // Sin permiso no se llama al servidor: el cálculo queda inválido.
-  const calc = useCalculator({ ...entrada, principal: permitido ? principal : undefined });
+  // Sin permiso o con algún error no se llama al servidor: el cálculo queda inválido.
+  const calc = useCalculator({ ...entrada, principal: permitido && !hayError ? principal : undefined });
   const [descargando, setDescargando] = useState(false);
 
   const info = CALC_METHODS.find((m) => m.value === metodo)!;

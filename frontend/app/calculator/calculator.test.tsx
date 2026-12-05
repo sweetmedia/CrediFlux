@@ -206,6 +206,69 @@ describe('Calculadora', () => {
     expect(calculateLoan).not.toHaveBeenCalled();
   });
 
+  async function escribir(etiqueta: string, valor: string) {
+    const campo = screen.getByLabelText(etiqueta);
+    await userEvent.clear(campo);
+    await userEvent.type(campo, valor);
+    return campo;
+  }
+
+  async function sinLlamadas() {
+    await new Promise((r) => setTimeout(r, 450));
+    expect(calculateLoan).not.toHaveBeenCalled();
+  }
+
+  it.each(['3.12345', '1000', '1500.5'])('tasa %s: «Usa una tasa menor que 1000 con hasta 4 decimales.» y ninguna llamada', async (valor) => {
+    renderPage();
+    await listo();
+    calculateLoan.mockClear();
+    const tasa = await escribir('Tasa mensual', valor);
+    expect(await screen.findByText('Usa una tasa menor que 1000 con hasta 4 decimales.')).toBeInTheDocument();
+    expect(tasa).toHaveAttribute('aria-invalid', 'true');
+    await sinLlamadas();
+  });
+
+  it('tasa 999.9999 es válida', async () => {
+    renderPage();
+    await listo();
+    calculateLoan.mockClear();
+    await escribir('Tasa mensual', '999.9999');
+    await waitFor(() => expect(calculateLoan).toHaveBeenLastCalledWith(expect.objectContaining({ interest_rate: '999.9999' })));
+    expect(screen.queryByText('Usa una tasa menor que 1000 con hasta 4 decimales.')).not.toBeInTheDocument();
+  });
+
+  it('gastos negativos: «Los gastos no pueden ser negativos.» y ninguna llamada', async () => {
+    renderPage();
+    await listo();
+    calculateLoan.mockClear();
+    const gastos = await escribir('Gastos legales', '-500');
+    expect(await screen.findByText('Los gastos no pueden ser negativos.')).toBeInTheDocument();
+    expect(gastos).toHaveAttribute('aria-invalid', 'true');
+    await sinLlamadas();
+  });
+
+  it('gastos deducidos iguales o mayores que el monto: error y ninguna llamada', async () => {
+    renderPage();
+    await listo();
+    calculateLoan.mockClear();
+    const gastos = await escribir('Gastos legales', '100000');
+    expect(
+      await screen.findByText('Los gastos deducidos no pueden ser iguales o mayores que el monto.'),
+    ).toBeInTheDocument();
+    expect(gastos).toHaveAttribute('aria-invalid', 'true');
+    await sinLlamadas();
+  });
+
+  it('los mismos gastos financiados sí se calculan', async () => {
+    renderPage();
+    await listo();
+    await userEvent.selectOptions(screen.getByLabelText('Gastos'), 'financed');
+    calculateLoan.mockClear();
+    await escribir('Gastos legales', '100000');
+    await waitFor(() => expect(calculateLoan).toHaveBeenCalled());
+    expect(screen.queryByText('Los gastos deducidos no pueden ser iguales o mayores que el monto.')).not.toBeInTheDocument();
+  });
+
   it('si falla el cálculo ofrece reintentar', async () => {
     calculateLoan.mockImplementation(() => Promise.reject(new Error('boom')));
     renderPage();

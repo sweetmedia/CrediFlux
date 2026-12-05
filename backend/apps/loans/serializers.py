@@ -1265,6 +1265,22 @@ class LoanCalculatorInputSerializer(serializers.Serializer):
             raise serializers.ValidationError("La tasa de interés no puede ser negativa.")
         return value
 
+    def validate_legal_fees(self, value):
+        if value < 0:
+            raise serializers.ValidationError("Los gastos no pueden ser negativos.")
+        return value
+
+    def validate(self, attrs):
+        # Deducidos del desembolso: con gastos ≥ monto no queda nada que entregar.
+        if (
+            attrs.get('legal_fees_condition', 'deducted') == 'deducted'
+            and attrs.get('legal_fees', 0) >= attrs['principal_amount']
+        ):
+            raise serializers.ValidationError({
+                'legal_fees': ["Los gastos deducidos no pueden ser iguales o mayores que el monto."],
+            })
+        return attrs
+
 
 class LoanCalculatorScheduleItemSerializer(serializers.Serializer):
     """A single row in the amortization schedule"""

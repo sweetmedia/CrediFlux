@@ -98,3 +98,28 @@ def test_pdf_requiere_permiso(api_client, user_factory, tenant_schema):
 
 def test_pdf_requiere_sesion(api_client):
     assert api_client.post(URL, CUERPO, format='json').status_code in (401, 403)
+
+
+@pytest.mark.parametrize('url', ['/api/loans/calculate/', URL])
+@pytest.mark.parametrize('cambios,campo,mensaje', [
+    ({'legal_fees': '-1.00'}, 'legal_fees', 'Los gastos no pueden ser negativos.'),
+    (
+        {'legal_fees': '100000.00', 'legal_fees_condition': 'deducted'},
+        'legal_fees',
+        'Los gastos deducidos no pueden ser iguales o mayores que el monto.',
+    ),
+    (
+        {'legal_fees': '150000.00', 'legal_fees_condition': 'deducted'},
+        'legal_fees',
+        'Los gastos deducidos no pueden ser iguales o mayores que el monto.',
+    ),
+])
+def test_gastos_invalidos_400_en_el_campo(auth_client, url, cambios, campo, mensaje):
+    response = auth_client.post(url, {**CUERPO, **cambios}, format='json')
+    assert response.status_code == 400, response.content
+    assert response.json()[campo] == [mensaje]
+
+
+def test_gastos_financiados_mayores_que_el_monto_se_aceptan(auth_client):
+    cuerpo = {**CUERPO, 'legal_fees': '150000.00', 'legal_fees_condition': 'financed'}
+    assert auth_client.post('/api/loans/calculate/', cuerpo, format='json').status_code == 200
