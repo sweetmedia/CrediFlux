@@ -1,5 +1,6 @@
 """La siembra del demo cuadra: pagos, cuotas y saldos salen de los servicios reales."""
 import io
+from datetime import date
 from decimal import Decimal
 
 import pytest
@@ -16,7 +17,7 @@ from apps.tenants.models import Tenant
 from apps.tenants.timezones import use_tenant_timezone
 
 # Préstamos de muestra que se desembolsan y cuántos pagos lleva la cartera sembrada.
-PAGOS_SEMBRADOS = 17
+PAGOS_SEMBRADOS = 28
 
 CERO = Decimal('0.00')
 
@@ -187,3 +188,44 @@ def test_seed_demo_no_toca_la_mora_de_otra_financiera(tenant_schema, admin_user,
         pk=tenant_schema.pk
     )
     assert despues == antes
+
+
+@pytest.mark.django_db
+def test_seed_demo_dashboard_con_datos(tenant_schema, auth_client, media_tmp):
+    """Con el demo sembrado, los dos dashboards tienen qué mostrar: cola de gestiones, PAR30,
+    promesas de hoy y rotas de ayer, mora sin gestión, una solicitud y seis meses cobrados."""
+    _sembrar(no_es_produccion=True)
+
+    gerencia = auth_client.get('/api/loans/dashboard/manager/')
+    assert gerencia.status_code == 200, gerencia.data
+    g = gerencia.json()
+    assert Decimal(g['par']['30']['pct']) > 0
+    assert g['solicitudes']['cantidad'] >= 1
+    assert g['mora_sin_gestion']['cantidad'] >= 1
+    assert g['promesas'] == {'hoy': 2, 'rotas_ayer': 1}
+    # Los seis meses anteriores al actual tienen cobros (el gráfico tiene barras).
+    meses = g['programado_vs_cobrado']
+    assert len(meses) == 12 and meses[-1]['parcial']
+    assert all(Decimal(m['cobrado']) > 0 for m in meses[-7:-1]), [m['cobrado'] for m in meses]
+
+    cobranza = auth_client.get('/api/loans/dashboard/collections/')
+    assert cobranza.status_code == 200, cobranza.data
+    c = cobranza.json()
+    assert c['cola']['total'] > 0 and c['cola']['filas']
+    motivos = [f['motivo'] for f in c['cola']['filas']]
+    assert motivos[:2] == ['Promesa vence hoy'] * 2
+    assert 'Promesa rota ayer' in motivos
+    # Una cuota mensual vence hoy; del 29 al 31 puede haber caído en el último día de un mes corto.
+    hoy = date.fromisoformat(c['periodo']['inicio'])
+    assert ('Cuota de hoy' in motivos and c['cuotas_hoy']['cuotas'] >= 1) or hoy.day > 28
+    assert c['alertas']['promesas_hoy']['cantidad'] == 2
+    assert c['alertas']['rotas_ayer']['cantidad'] == 1
+    assert c['alertas']['sin_gestion']['cantidad'] >= 1
+    assert c['alertas']['escalados']['cantidad'] >= 1
+
+    # Gestiones con resultados variados, hechas por un usuario de la financiera.
+    from apps.loans.models import CollectionContact
+    gestiones = CollectionContact.objects.all()
+    assert len(set(gestiones.values_list('outcome', flat=True))) >= 4
+    assert not gestiones.filter(contacted_by__isnull=True).exists()
+    assert set(gestiones.values_list('contacted_by__tenant', flat=True)) == {tenant_schema.pk}

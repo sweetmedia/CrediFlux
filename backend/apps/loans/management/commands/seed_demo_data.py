@@ -20,7 +20,15 @@ Cada pago se registra con el alta de la API, así que sale con su reparto por cu
 En el tenant `demo` (o con `--no-es-produccion`) la mora de la financiera queda como en el
 prototipo de «Registrar pago»: RD$ 500 fijos por cuota vencida, una sola vez, tras 5 días de gracia.
 Con eso el préstamo de Carlos Díaz (45,000 flat 3 %, cuotas 1–2 pagadas, 3–4 vencidas) da
-al día 11,200, cuota más vieja 5,600 y saldar 42,550. En otra financiera no se toca su política.
+al día 11,200, cuota más vieja 5,600 y saldar 46,600 (42,550 más el interés de las cuotas 6–8,
+porque saldar antes cobra completas al menos las primeras 6 cuotas). En otra financiera no se
+toca su política.
+
+Para los dashboards de Gerencia y Cobranza hay gestiones de cobro con resultados variados (por
+la API, a nombre del usuario que opera): dos promesas que vencen hoy, una rota ayer, una
+escalada con una visita fallida después, un préstamo con más de 30 días de atraso y más de 7
+sin gestión (el de Carlos Díaz), una cuota que vence hoy, una solicitud por aprobar y pagos en
+cada uno de los últimos 6 meses.
 
 Así los números cuadran: lo pagado de cada préstamo es la suma de sus pagos, ninguna cuota está
 pagada sin un pago que la cubra y ningún préstamo saldado conserva balance.
@@ -174,7 +182,8 @@ MORA_DEMO = {
 }
 
 # Cartera del demo. `hace` = días desde el desembolso (None: no se desembolsa); `atraso` = en vez
-# de `hace`, días de atraso de la primera cuota sin pagar (el desembolso se calcula para eso).
+# de `hace`, días de atraso de la primera cuota sin pagar (el desembolso se calcula para eso);
+# `meses` = en vez de `hace`, meses desde el desembolso (una cuota vence hoy y una cada mes antes).
 # `cuotas_pagadas` = cuotas que se pagan completas el día que vencen; `abono` = pago parcial
 # adelantado (días antes de hoy, monto) sobre la cuota siguiente.
 DEMO_LOANS = [
@@ -225,6 +234,46 @@ DEMO_LOANS = [
         'interest_type': 'flat', 'term': 12, 'atraso': 54, 'cuotas_pagadas': 2,
         'purpose': 'Mercancía para el negocio', 'method': 'cash',
     },
+    # Los que siguen dan qué gestionar en Cobranza; los de arriba no cambian (las pruebas de
+    # punta a punta cobran los de Carlos Díaz y Juan Carlos Rodríguez).
+    {   # En mora 12 días: prometió pagar hoy.
+        'cliente': 7, 'loan_type': 'business', 'principal': '60000', 'rate': '4.00',
+        'interest_type': 'french', 'term': 12, 'atraso': 12, 'cuotas_pagadas': 3,
+        'purpose': 'Repuestos para el camión', 'method': 'cash',
+    },
+    {   # En mora 25 días: no contestó, luego prometió pagar hoy.
+        'cliente': 8, 'loan_type': 'personal', 'principal': '35000', 'rate': '3.00',
+        'interest_type': 'flat', 'term': 10, 'atraso': 25, 'cuotas_pagadas': 2,
+        'purpose': 'Útiles escolares', 'method': 'mobile_payment',
+    },
+    {   # Al día desde hace 7 meses: un pago cada mes y la cuota 7 vence hoy.
+        'cliente': 9, 'loan_type': 'business', 'principal': '200000', 'rate': '3.50',
+        'interest_type': 'french', 'term': 18, 'meses': 7, 'cuotas_pagadas': 'vencidas',
+        'purpose': 'Mobiliario de la oficina', 'method': 'bank_transfer',
+    },
+]
+
+# Gestiones de cobro: (cliente, días antes de hoy, tipo, resultado, extra). `promesa` = días
+# después de la gestión en que vence lo prometido; `cumplida` = se marca cumplida (True) o
+# rota (False) al vencer; sin `cumplida` queda abierta.
+DEMO_GESTIONES = [
+    # María (al día): prometió pagar su última cuota el día que vencía y cumplió.
+    (0, 'ultima_cuota', 'phone_call', 'promise_to_pay', {'promesa': 0, 'cumplida': True,
+        'notes': 'Recordatorio de la cuota; paga hoy en la oficina.'}),
+    # Juan Carlos (en mora): dificultad económica; luego prometió pagar ayer y no pagó.
+    (1, 20, 'phone_call', 'hardship', {'notes': 'Bajaron los trabajos del taller este mes.'}),
+    (1, 5, 'phone_call', 'promise_to_pay', {'promesa': 4, 'cumplida': False,
+        'notes': 'Promete ponerse al día con lo que cobre esta semana.'}),
+    # Carlos Díaz (más de 30 días): se negó, se escaló, y la visita no lo encontró; sin
+    # gestión desde hace 10 días.
+    (10, 15, 'phone_call', 'refused_to_pay', {'requires_escalation': True,
+        'notes': 'Dice que no puede pagar nada hasta nuevo aviso.'}),
+    (10, 10, 'home_visit', 'not_reachable', {'notes': 'Nadie en la casa; vecino dice que viaja.'}),
+    # Miguel: contestó, prometió pagar hoy.
+    (7, 1, 'phone_call', 'promise_to_pay', {'promesa': 1, 'notes': 'Paga mañana al cobrar un flete.'}),
+    # Francisca: no contestó; por WhatsApp prometió pagar hoy.
+    (8, 6, 'phone_call', 'no_answer', {'notes': 'Timbra y no contesta.'}),
+    (8, 2, 'whatsapp', 'promise_to_pay', {'promesa': 2, 'notes': 'Responde que paga en dos días.'}),
 ]
 
 # PNG mínimo (1×1) como documento de identidad de muestra.
@@ -386,15 +435,58 @@ class Command(BaseCommand):
         # Mora de las cuotas vencidas: el mismo cálculo que corre cada día.
         call_command('calculate_late_fees', tenant=tenant.schema_name, stdout=io.StringIO())
 
+        self.stdout.write('Gestiones de cobro…')
+        gestiones = self._gestiones(api, clientes, hoy)
+
         self.stdout.write(self.style.SUCCESS(
             f'Demo sembrado: {len(clientes)} clientes, {len(DEMO_LOANS)} préstamos, '
-            f'{LoanPayment.objects.count()} pagos.'
+            f'{LoanPayment.objects.count()} pagos, {gestiones} gestiones.'
         ))
+
+    def _gestiones(self, api, clientes, hoy):
+        """Gestiones de cobro por la API (a nombre del usuario que opera), cada una en su fecha."""
+        from apps.loans.models import CollectionContact
+        from apps.loans.views import CollectionContactViewSet
+
+        for cliente, hace, tipo, resultado, extra in DEMO_GESTIONES:
+            loan = Loan.objects.get(customer_id=clientes[cliente]['id'])
+            if hace == 'ultima_cuota':
+                ultima = loan.payment_schedules.filter(status='paid').order_by('-due_date').first()
+                dia = ultima.due_date
+            else:
+                dia = hoy - timedelta(days=hace)
+            momento = timezone.make_aware(datetime.combine(dia, time(9, 30)))
+            data = {
+                'loan': str(loan.pk), 'customer': str(loan.customer_id),
+                'contact_date': momento.isoformat(), 'contact_type': tipo, 'outcome': resultado,
+                'notes': extra['notes'], 'requires_escalation': extra.get('requires_escalation', False),
+            }
+            promesa = None
+            if 'promesa' in extra:
+                # Promete la cuota que vence ese día o, si no, la más vieja sin pagar.
+                promesa = dia + timedelta(days=extra['promesa'])
+                cuota = (loan.payment_schedules.filter(due_date=promesa).first()
+                         or loan.payment_schedules.exclude(status='paid').order_by('due_date').first())
+                data.update({
+                    'promise_date': promesa.isoformat(),
+                    'promise_amount': _dinero(cuota.total_amount.amount), 'promise_amount_currency': 'DOP',
+                })
+            with _reloj(dia):
+                api(CollectionContactViewSet, 'create', data=data)
+            if 'cumplida' in extra:
+                # La respuesta del alta no trae el id: se busca por préstamo y momento.
+                gestion = CollectionContact.objects.get(loan=loan, contact_date=momento)
+                accion = 'mark_promise_kept' if extra['cumplida'] else 'mark_promise_broken'
+                with _reloj(min(promesa + timedelta(days=1), hoy)):
+                    api(CollectionContactViewSet, accion, pk=gestion.pk)
+        return len(DEMO_GESTIONES)
 
     def _prestamo(self, api, cfg, cliente, hoy):
         from apps.loans.views import ContractViewSet, GuarantorViewSet, LoanPaymentViewSet, LoanViewSet
 
-        if cfg.get('atraso') is not None:
+        if cfg.get('meses') is not None:
+            desembolso = hoy - relativedelta(months=cfg['meses'])
+        elif cfg.get('atraso') is not None:
             # La primera cuota sin pagar (la n.º cuotas_pagadas + 1) vence hace `atraso` días.
             desembolso = hoy - timedelta(days=cfg['atraso']) - relativedelta(months=cfg['cuotas_pagadas'] + 1)
         elif cfg['hace'] is not None:

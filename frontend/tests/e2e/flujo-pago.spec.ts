@@ -9,7 +9,8 @@ import { expect, test, type Page } from '@playwright/test';
  * demo), PLAYWRIGHT_BASE_URL con su subdominio (http://demo.localhost:3102) y el demo recién
  * sembrado (`manage.py tenant_command seed_demo_data --schema=demo --reset`): cada corrida pone
  * al día los préstamos que usa. Chromium cobra el préstamo del prototipo (Carlos Díaz Mora:
- * cuotas 3–4 vencidas con mora de RD$ 500, al día 11,200 · cuota más vieja 5,600 · saldar 42,550);
+ * cuotas 3–4 vencidas con mora de RD$ 500, al día 11,200 · cuota más vieja 5,600 · saldar 46,600,
+ * con el interés de 3 cuotas por saldo anticipado);
  * móvil, el otro préstamo en mora del demo (Juan Carlos Rodríguez, cuotas 2–3 vencidas), para que
  * los dos proyectos corran a la vez sin pisarse.
  */
@@ -23,7 +24,7 @@ const PRESTAMO: Record<string, { buscar: string; cliente: string; atajos?: strin
   chromium: {
     buscar: 'Díaz Mora',
     cliente: 'Carlos Díaz Mora',
-    atajos: ['Ponerse al día 11,200.00', 'Cuota más vieja 5,600.00', 'Saldar préstamo 42,550.00'],
+    atajos: ['Ponerse al día 11,200.00', 'Cuota más vieja 5,600.00', 'Saldar préstamo 46,600.00'],
   },
   mobile: { buscar: 'Rodríguez Marte', cliente: 'Juan Carlos Rodríguez Marte' },
 };
@@ -62,6 +63,11 @@ test('pagos → registrar → ponerse al día → detalle con su reparto → pri
   // ── Atajos del servidor; «Ponerse al día» llena el monto.
   for (const texto of prestamo.atajos ?? []) {
     await expect(page.getByRole('button', { name: texto })).toBeVisible();
+  }
+  if (prestamo.atajos) {
+    await expect(page.getByRole('button', { name: /^Saldar préstamo/ })).toHaveAccessibleDescription(
+      'Incluye el interés de 3 cuotas por saldo anticipado.',
+    );
   }
   await page.getByRole('button', { name: /^Ponerse al día/ }).click();
   const registrar = page.getByRole('button', { name: /^Registrar RD\$/ });
