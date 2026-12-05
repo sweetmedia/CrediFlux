@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -263,6 +263,43 @@ describe('Registrar pago', () => {
     const error = await screen.findByText('El monto supera lo que se debe para saldar: RD$ 42,550.00.');
     expect(montoInput()).toHaveAttribute('aria-invalid', 'true');
     expect(montoInput().getAttribute('aria-describedby')).toContain(error.id);
+  });
+
+  it('el error 400 de payment_date aparece bajo el campo', async () => {
+    createPayment.mockRejectedValue({ response: { status: 400, data: { payment_date: ['La fecha del pago no puede ser futura.'] } } });
+    const { user } = await conPrestamo();
+    await user.type(montoInput(), '9000');
+    const boton = screen.getByRole('button', { name: 'Registrar RD$ 9,000.00' });
+    await waitFor(() => expect(boton).toBeEnabled());
+    await user.click(boton);
+    const error = await screen.findByText('La fecha del pago no puede ser futura.');
+    const fecha = screen.getByLabelText('Fecha del pago');
+    expect(fecha).toHaveAttribute('aria-invalid', 'true');
+    expect(fecha.getAttribute('aria-describedby')).toContain(error.id);
+  });
+
+  it('una fecha futura se marca en el campo y no se envía', async () => {
+    const { user } = await conPrestamo();
+    const fecha = screen.getByLabelText('Fecha del pago') as HTMLInputElement;
+    const hoy = fecha.max;
+    expect(hoy).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    const manana = new Date(`${hoy}T12:00:00`);
+    manana.setDate(manana.getDate() + 1);
+    const iso = `${manana.getFullYear()}-${String(manana.getMonth() + 1).padStart(2, '0')}-${String(manana.getDate()).padStart(2, '0')}`;
+    fireEvent.change(fecha, { target: { value: iso } });
+    await user.type(montoInput(), '9000');
+    const boton = screen.getByRole('button', { name: 'Registrar RD$ 9,000.00' });
+    await waitFor(() => expect(boton).toBeEnabled());
+    await user.click(boton);
+    expect(await screen.findByText('La fecha del pago no puede ser futura.')).toBeInTheDocument();
+    expect(fecha).toHaveAttribute('aria-invalid', 'true');
+    expect(createPayment).not.toHaveBeenCalled();
+  });
+
+  it('si la vista previa rechaza la fecha, dice por qué', async () => {
+    preview.mockRejectedValue({ response: { status: 400, data: { payment_date: ['La fecha del pago no puede ser futura.'] } } });
+    montar('/payments/new?loan=l-1');
+    expect((await screen.findAllByText('La fecha del pago no puede ser futura.')).length).toBeGreaterThan(0);
   });
 
   it('la línea de caja sólo aparece con una sesión abierta', async () => {

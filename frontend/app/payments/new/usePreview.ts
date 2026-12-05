@@ -48,9 +48,12 @@ export function usePreview(loanId: string | null, amount: string, paymentDate?: 
           if (mine !== seq.current) return; // ya cambió algo: respuesta vieja
           setState({ loan: loanId, data, loading: false, error: null });
         },
-        () => {
+        (err: unknown) => {
           if (mine !== seq.current) return;
-          setState((s) => ({ ...s, loading: false, error: 'No se pudo calcular cómo se aplica el pago.' }));
+          // Una fecha rechazada (p. ej. futura) dice por qué; lo demás, el texto genérico.
+          const fechaError = (err as { response?: { data?: { payment_date?: unknown } } })?.response?.data?.payment_date;
+          const motivo = Array.isArray(fechaError) && typeof fechaError[0] === 'string' ? fechaError[0] : null;
+          setState((s) => ({ ...s, loading: false, error: motivo ?? 'No se pudo calcular cómo se aplica el pago.' }));
         },
       );
     }, DEBOUNCE_MS);

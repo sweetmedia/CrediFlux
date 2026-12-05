@@ -347,6 +347,7 @@ export default function NewPaymentPage() {
     if (!datos.amount.trim()) e.amount = 'Escribe el monto recibido.';
     else if (!montoValido) e.amount = 'Escribe un monto válido, mayor que 0.';
     if (!/^\d{4}-\d{2}-\d{2}$/.test(datos.payment_date)) e.payment_date = 'Elige la fecha del pago.';
+    else if (datos.payment_date > hoyISO()) e.payment_date = 'La fecha del pago no puede ser futura.';
     if (datos.payment_method === 'bank_transfer' && !datos.reference_number.trim()) e.reference_number = 'Escribe la referencia de la transferencia.';
     return e;
   };

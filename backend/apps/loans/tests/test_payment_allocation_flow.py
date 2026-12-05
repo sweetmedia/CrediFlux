@@ -369,3 +369,29 @@ def test_no_se_borra_una_cuota_con_lineas(auth_client, prototipo):
 
     with pytest.raises(RestrictedError):
         _cuota(prototipo, 1).delete()
+
+
+def test_alta_con_fecha_futura_da_400(auth_client, prototipo):
+    from apps.loans.models import LoanPayment
+
+    antes = LoanPayment.objects.filter(loan=prototipo).count()
+    manana = timezone.localdate() + timedelta(days=1)
+    response = _pagar(auth_client, prototipo, '5600.00', payment_date=str(manana))
+
+    assert response.status_code == 400, response.content
+    assert response.data['payment_date'] == ['La fecha del pago no puede ser futura.']
+    assert LoanPayment.objects.filter(loan=prototipo).count() == antes
+    # Hoy sigue valiendo.
+    assert _pagar(auth_client, prototipo, '5600.00').status_code == 201
+
+
+def test_preview_con_fecha_futura_da_400(auth_client, prototipo):
+    manana = timezone.localdate() + timedelta(days=1)
+    response = auth_client.post(
+        '/api/loans/payments/preview/',
+        {'loan': str(prototipo.id), 'payment_date': str(manana)},
+        format='json',
+    )
+
+    assert response.status_code == 400, response.content
+    assert response.data['payment_date'] == ['La fecha del pago no puede ser futura.']

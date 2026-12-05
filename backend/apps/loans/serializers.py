@@ -498,6 +498,18 @@ class LoanPaymentDetailSerializer(LoanPaymentSerializer):
         return self._detalle(obj)[1]
 
 
+FECHA_FUTURA = 'La fecha del pago no puede ser futura.'
+
+
+def _fecha_de_pago_no_futura(value):
+    """Una fecha futura cambiaría qué cuotas cuentan como vencidas: hasta hoy (zona de la financiera)."""
+    from django.utils import timezone
+
+    if value and value > timezone.localdate():
+        raise serializers.ValidationError(FECHA_FUTURA)
+    return value
+
+
 class PaymentPreviewSerializer(serializers.Serializer):
     """Cuerpo de la vista previa: préstamo, monto opcional y fecha del pago (hoy por defecto)."""
 
@@ -508,6 +520,9 @@ class PaymentPreviewSerializer(serializers.Serializer):
         error_messages={'min_value': 'El monto debe ser mayor que 0.'},
     )
     payment_date = serializers.DateField(required=False, allow_null=True)
+
+    def validate_payment_date(self, value):
+        return _fecha_de_pago_no_futura(value)
 
 
 class LoanPaymentCreateSerializer(SignedFilesModelSerializer):
@@ -530,6 +545,9 @@ class LoanPaymentCreateSerializer(SignedFilesModelSerializer):
         if value.amount <= Decimal('0'):
             raise serializers.ValidationError("Payment amount must be greater than 0")
         return value
+
+    def validate_payment_date(self, value):
+        return _fecha_de_pago_no_futura(value)
 
     def create(self, validated_data):
         """
