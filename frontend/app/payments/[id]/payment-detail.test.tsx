@@ -22,6 +22,7 @@ const getLogs = vi.fn();
 vi.mock('@/lib/api/audit', () => ({ auditAPI: { getLogs: (...a: unknown[]) => getLogs(...a) } }));
 
 const permisos = vi.hoisted(() => ({ negar: new Set<string>() }));
+vi.mock('@/lib/contexts/AuthContext', () => ({ useAuth: () => ({ user: { is_tenant_owner: true } }) }));
 vi.mock('@/lib/permissions', () => ({ useCan: () => (code: string) => !permisos.negar.has(code) }));
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() }));
