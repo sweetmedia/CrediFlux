@@ -21,13 +21,16 @@ export interface CuotaConMora {
 }
 
 const centavos = (n: number) => Math.round(n * 100);
+/** Decimales que escribió el usuario (sin comas ni espacios): «500.001» → 3. */
+const decimales = (texto: string) => (texto.replace(/[,\s]/g, '').split('.')[1] ?? '').length;
 const rd = (n: number | string) => formatMoney(n, 'RD$ ');
 
 /** Cuotas con mora pendiente > 0 a partir del cronograma del préstamo. */
 export function cuotasConMora(
-  schedules: { id: string; installment_number: number; due_date?: string | null; late_fee_amount?: unknown; late_fee_paid?: unknown; late_fee_waived?: unknown }[],
+  schedules: { id: string; installment_number: number; status?: string; due_date?: string | null; late_fee_amount?: unknown; late_fee_paid?: unknown; late_fee_waived?: unknown }[],
 ): CuotaConMora[] {
-  return [...schedules]
+  return schedules
+    .filter((s) => s.status !== 'written_off')
     .sort((a, b) => a.installment_number - b.installment_number)
     .map((s) => {
       const pendiente =
@@ -156,7 +159,8 @@ export function WaiveLateFeeDialog({ open, onOpenChange, loanId, loanNumber, cuo
       if (!f?.marcada) continue;
       marcadas += 1;
       const n = parseMoney(f.monto);
-      if (n === undefined || n <= 0) errores[c.schedule] = 'Escribe un monto mayor que cero.';
+      if (n !== undefined && decimales(f.monto) > 2) errores[c.schedule] = 'El monto admite hasta 2 decimales.';
+      else if (n === undefined || n <= 0) errores[c.schedule] = 'Escribe un monto mayor que cero.';
       else if (centavos(n) > centavos(Number(c.pendiente))) errores[c.schedule] = `La mora pendiente de la cuota ${c.numero} es ${rd(c.pendiente)}.`;
       else total += centavos(n);
     }

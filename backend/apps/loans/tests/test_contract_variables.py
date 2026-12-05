@@ -177,7 +177,23 @@ def test_clausula_con_dias_de_gracia(loan, tenant):
 def test_clausula_sin_mora_conserva_costas(loan, tenant):
     _politica(tenant, late_fee_type="none")
     texto = _clausula(loan, tenant)
-    assert texto == "sin recargo alguno por concepto de interés indemnizatorio o mora, únicamente"
+    assert texto == ", sin recargo alguno por concepto de interés indemnizatorio o mora,"
+
+
+@pytest.mark.parametrize("plantilla, esperado", [
+    ("contrato_prestamo.txt",
+     "a pagar, sin recargo alguno por concepto de interés indemnizatorio o mora, todas las costas y gastos (incluyendo honorarios de abogados)"),
+    ("pagare_notarial_codeudor.txt",
+     "se obligan a pagar, sin recargo alguno por concepto de interés indemnizatorio o mora, todas las costas y gastos (incluyendo honorarios de abogados)"),
+])
+def test_plantillas_sin_mora_leen_bien(loan, tenant, plantilla, esperado):
+    from apps.loans.services.contracts import TEMPLATES_DIR
+
+    _politica(tenant, late_fee_type="none")
+    fuente = (TEMPLATES_DIR / plantilla).read_text(encoding="utf-8")
+    texto = replace_contract_variables(fuente, loan, tenant)
+    assert esperado in texto
+    assert "únicamente" not in texto and " ," not in texto
 
 
 def test_mora_porcentaje_sigue_para_plantillas_propias(loan, tenant):
@@ -240,3 +256,23 @@ def test_migracion_actualiza_solo_copias_de_fabrica(tenant_schema):
         assert plantilla.content == (TEMPLATES_DIR / archivo).read_text(encoding="utf-8")
     editada.refresh_from_db()
     assert editada.content == migracion.ANTERIOR["contrato_prestamo.txt"] + "\nCláusula propia."
+
+
+def test_migracion_informa_actualizadas_y_editadas_y_revierte(tenant_schema, capsys):
+    import importlib
+    from django.apps import apps as django_apps
+    from apps.loans.models_contracts import ContractTemplate
+
+    migracion = importlib.import_module("apps.loans.migrations.0033_clausula_mora_plantillas")
+    ContractTemplate.objects.all().delete()
+    ContractTemplate.objects.create(
+        name="Contrato de préstamo (modelo CrediFlux)", content=migracion.ANTERIOR["contrato_prestamo.txt"])
+    ContractTemplate.objects.create(
+        name="Pagaré notarial con co-deudor", content=migracion.ANTERIOR["pagare_notarial_codeudor.txt"] + "\nEditado")
+
+    assert migracion.poner_clausula_de_mora(django_apps, None) == (1, 1)
+    salida = capsys.readouterr().out
+    assert "1 copia(s) actualizada(s)" in salida and "1 editada(s)" in salida
+
+    assert migracion.volver_a_la_anterior(django_apps, None) == (1, 1)
+    assert ContractTemplate.objects.filter(content=migracion.ANTERIOR["contrato_prestamo.txt"]).count() == 1

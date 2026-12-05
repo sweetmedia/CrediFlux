@@ -610,7 +610,7 @@ export default function NewPaymentPage() {
                     {moraPendiente > 0 && can('late_fees.waive') ? (
                       <p className="mt-2 text-[12px] text-sage-600">
                         Mora pendiente <span className="cf-mono">{money(moraPendiente)}</span> ·{' '}
-                        <button type="button" className="cf-link-btn" disabled={saving} onClick={() => setCondonar(true)}>
+                        <button type="button" className="cf-link-btn" disabled={saving || pv.loading} onClick={() => setCondonar(true)}>
                           Condonar mora
                         </button>
                       </p>

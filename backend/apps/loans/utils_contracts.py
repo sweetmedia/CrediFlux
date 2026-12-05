@@ -160,13 +160,15 @@ def late_fee_clause(tenant):
     """Cláusula de mora según la política de la financiera, para `{{mora_clausula}}`.
 
     Va después de «se obligan a pagar» y antes de «todas las costas y gastos…», así que cierra
-    con «, así como» (con mora) o «, únicamente» (sin mora) para que la oración siga leyéndose.
+    con «, así como» (con mora). Sin mora abre y cierra con coma («se obligan a pagar, sin recargo
+    alguno por concepto de interés indemnizatorio o mora, todas las costas…»); la coma de apertura
+    se pega a la palabra anterior en `replace_contract_variables`.
     """
     if tenant is None:
         return BLANK
     late_fee_type = getattr(tenant, 'late_fee_type', 'percentage')
     if late_fee_type == 'none':
-        return 'sin recargo alguno por concepto de interés indemnizatorio o mora, únicamente'
+        return ', sin recargo alguno por concepto de interés indemnizatorio o mora,'
     frequency = LATE_FEE_FREQUENCY_ES.get(tenant.late_fee_frequency, '')
     if late_fee_type == 'fixed':
         amount = tenant.late_fee_fixed_amount
@@ -396,6 +398,9 @@ def replace_contract_variables(template_content, loan, tenant=None):
     for variable, value in replacements.items():
         key = variable.strip('{} ').strip()
         content = re.sub(r'\{\{\s*' + re.escape(key) + r'\s*\}\}', str(value), content)
+
+    # «pagar , sin recargo alguno…» (política sin mora) -> «pagar, sin recargo alguno…»
+    content = re.sub(r'\s+(, sin recargo alguno por concepto)', r'\1', content)
 
     return content
 

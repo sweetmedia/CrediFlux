@@ -23,7 +23,7 @@ vi.mock('@/lib/api/loans', () => ({
 const permisos = vi.hoisted(() => ({ negar: new Set<string>() }));
 vi.mock('@/lib/permissions', () => ({ useCan: () => (code: string) => !permisos.negar.has(code) }));
 
-import { VoidLateFeeWaiverDialog, WaiveLateFeeDialog } from '@/components/loans/WaiveLateFeeDialog';
+import { VoidLateFeeWaiverDialog, WaiveLateFeeDialog, cuotasConMora } from '@/components/loans/WaiveLateFeeDialog';
 
 const CUOTAS = [
   { schedule: 's-3', numero: 3, vence: '2026-02-15', pendiente: '500.00' },
@@ -110,6 +110,29 @@ describe('condonar mora', () => {
     expect(monto).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByText('La mora pendiente de la cuota 3 es RD$ 500.00.')).toBeInTheDocument();
     expect(boton()).toBeDisabled();
+  });
+
+  it('un monto con más de 2 decimales se rechaza con el mensaje del servidor, sin redondear', async () => {
+    const usuario = userEvent.setup();
+    renderWaive();
+    await autorizar(usuario);
+    const monto = screen.getByLabelText(/monto a condonar de la cuota 3/i);
+    await usuario.clear(monto);
+    await usuario.type(monto, '1,00.005');
+    expect(monto).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByText('El monto admite hasta 2 decimales.')).toBeInTheDocument();
+    expect(boton()).toBeDisabled();
+    await usuario.clear(monto);
+    await usuario.type(monto, '100.50');
+    expect(boton()).toBeEnabled();
+  });
+
+  it('cuotasConMora deja fuera las cuotas castigadas (written_off)', () => {
+    const cuotas = cuotasConMora([
+      { id: 'a', installment_number: 1, status: 'overdue', late_fee_amount: '100.00' },
+      { id: 'b', installment_number: 2, status: 'written_off', late_fee_amount: '100.00' },
+    ]);
+    expect(cuotas.map((c) => c.schedule)).toEqual(['a']);
   });
 
   it('sin cuotas marcadas o sin motivo no se puede condonar', async () => {

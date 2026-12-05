@@ -106,6 +106,19 @@ describe('condonar mora desde Registrar pago', () => {
     expect(screen.queryByRole('button', { name: 'Condonar mora' })).not.toBeInTheDocument();
   });
 
+  it('mientras la vista previa se recalcula, «Condonar mora» queda deshabilitado', async () => {
+    const usuario = userEvent.setup();
+    montar();
+    await screen.findByRole('table');
+    expect(screen.getByRole('button', { name: 'Condonar mora' })).toBeEnabled();
+    let resolver: (v: unknown) => void = () => {};
+    preview.mockReturnValue(new Promise((r) => { resolver = r; }));
+    await usuario.type(screen.getByLabelText('Monto recibido'), '1000');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Condonar mora' })).toBeDisabled());
+    resolver(respuesta('500.00'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Condonar mora' })).toBeEnabled());
+  });
+
   it('tras condonar vuelve a pedir el préstamo y una vista previa nueva', async () => {
     waiveLateFee.mockResolvedValue({ waivers: [], loan: { outstanding_balance: '7500.00', mora_pendiente: '0.00' } });
     const usuario = userEvent.setup();

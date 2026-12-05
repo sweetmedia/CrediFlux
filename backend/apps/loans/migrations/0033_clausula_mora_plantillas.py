@@ -234,16 +234,44 @@ NUEVO = {'contrato_prestamo.txt': 'CONTRATO DE PRÉSTAMO PERSONAL CON PAGARÉ\n'
                                  'Notario Público\n'}
 
 
-def poner_clausula_de_mora(apps, schema_editor):
+# Nombres de los modelos de fábrica (para avisar de las copias que la financiera editó).
+NOMBRES = {
+    'contrato_prestamo.txt': 'Contrato de préstamo (modelo CrediFlux)',
+    'pagare_notarial_codeudor.txt': 'Pagaré notarial con co-deudor',
+}
+
+
+def _schema(schema_editor):
+    connection = getattr(schema_editor, 'connection', None)
+    if connection is None:
+        from django.db import connection
+    return getattr(connection, 'schema_name', 'public')
+
+
+def _cambiar(apps, schema_editor, desde, hacia, verbo):
+    """Cambia las copias idénticas a `desde[archivo]` por `hacia[archivo]` e informa por schema.
+
+    «Editadas»: copias con el nombre de un modelo de fábrica cuyo texto no es ni el de `desde`
+    ni el de `hacia`; no se tocan.
+    """
     ContractTemplate = apps.get_model('loans', 'ContractTemplate')
-    for archivo, anterior in ANTERIOR.items():
-        ContractTemplate.objects.filter(content=anterior).update(content=NUEVO[archivo])
+    actualizadas = 0
+    editadas = 0
+    for archivo, texto in desde.items():
+        actualizadas += ContractTemplate.objects.filter(content=texto).update(content=hacia[archivo])
+        editadas += (ContractTemplate.objects.filter(name=NOMBRES[archivo])
+                     .exclude(content__in=[desde[archivo], hacia[archivo]]).count())
+    print(f"  [{_schema(schema_editor)}] cláusula de mora: {actualizadas} copia(s) {verbo}, "
+          f"{editadas} editada(s) por la financiera sin tocar")
+    return actualizadas, editadas
+
+
+def poner_clausula_de_mora(apps, schema_editor):
+    return _cambiar(apps, schema_editor, ANTERIOR, NUEVO, 'actualizada(s)')
 
 
 def volver_a_la_anterior(apps, schema_editor):
-    ContractTemplate = apps.get_model('loans', 'ContractTemplate')
-    for archivo, nuevo in NUEVO.items():
-        ContractTemplate.objects.filter(content=nuevo).update(content=ANTERIOR[archivo])
+    return _cambiar(apps, schema_editor, NUEVO, ANTERIOR, 'revertida(s)')
 
 
 class Migration(migrations.Migration):
