@@ -211,6 +211,45 @@
 - [ ] **Step 3:** `docker exec cf-f3-nucleo pytest -q`, `npx vitest run`, `npm run typecheck`, `npm run build`, e2e → verde.
 - [ ] **Step 4:** `git commit -m "test(dashboard): demo con gestiones y promesas, y prueba de punta a punta del dashboard y la calculadora"`
 
+### Task 10: Nadie autoriza su propia solicitud (salvo el dueño)
+
+Decisión de Juan (5-dic): quien pide un reverso de pago o una condonación de mora no puede autorizarlo con su propio código; sólo el dueño puede (si el dueño pide, se autoriza él mismo). Los administradores siguen autorizando lo que piden otros.
+
+**Files:**
+- Modify: `backend/apps/users/authorizers.py` (`authorizers_queryset(request)` excluye `request.user` salvo que sea `is_tenant_owner`; `autorizar_con_totp` rechaza el mismo caso antes de contar intentos)
+- Test: `backend/apps/users/tests/test_authorizers.py` (o el archivo de tests del reverso/condonación que ya cubre `autorizar_con_totp`; ampliar el existente)
+- Modify (sólo si un test lo exige): `frontend/components/payments/AutorizacionTotp.tsx` — el select ya viene del servidor; si la lista queda vacía para un admin que pide, el mensaje es «Pide el código al dueño o a otro administrador con 2FA activa.»
+
+**Interfaces:**
+- `authorizers_queryset(request)` → mismo queryset, sin el usuario del request cuando éste no es dueño.
+- Error: `400 {'authorizer_id': ['No puedes autorizar tu propia solicitud. Pide el código al dueño o a otro administrador.']}`, sin contar fallo ni consumir el código.
+
+- [ ] **Step 1: Tests que fallan:** admin que pide y se elige a sí mismo → 400 con ese texto en reverso y en condonación, sin incremento del contador de fallos; dueño que se elige a sí mismo → pasa; `GET /api/users/authorizers/` como admin no lo incluye a él y sí al dueño; como dueño sí se incluye.
+- [ ] **Step 2:** FAIL. **Step 3:** implementar. **Step 4:** PASS + `pytest apps/users apps/loans -q` + vitest del diálogo de reverso y de condonación.
+- [ ] **Step 5:** `git commit -m "fix(users): quien pide un reverso o una condonación no puede autorizarlo con su propio código, salvo el dueño"`
+
+### Task 11: Saldo anticipado con mínimo de cuotas (cláusula SEXTO del pagaré)
+
+Decisión de Juan (5-dic): aplicar la cláusula SEXTO de su pagaré («En caso de que EL DEUDOR y EL CO-DEUDOR pretendan saldar dicha deuda antes del plazo establecido en este contrato, se comprometen con LA ACREEDORA a un pago mínimo de seis (6) cuotas a título de indemnización»). Lectura: al saldar antes del plazo, las primeras N cuotas pendientes (contando las vencidas y la siguiente que ya se cubren completas) se pagan completas, con su interés; de las demás sólo se paga el capital. Si quedan N o menos cuotas, se pagan todas completas.
+
+**Files:**
+- Modify: `backend/apps/tenants/models.py` (campo `early_payoff_min_installments = PositiveSmallIntegerField(default=6)`, verbose «Cuotas mínimas al saldar antes del plazo», ayuda «Al saldar antes del plazo, las primeras N cuotas pendientes se cobran completas, con su interés (0 = sólo el capital de las restantes).», tope 0–60), migración `tenants/0024`, `backend/apps/tenants/serializers.py` (las dos listas donde está `payment_excess_mode`)
+- Modify: `backend/apps/loans/services/payment_allocation.py` (`PoliticaReparto.minimo_saldar: int = 0` leído por `de_tenant`; `atajos` y `allocate`)
+- Modify: `backend/apps/loans/utils_contracts.py` (variable `{{clausula_saldo_anticipado}}` como `late_fee_clause`), `backend/apps/loans/contract_templates/pagare_notarial_codeudor.txt` (SEXTO usa la variable), migración de datos `loans/0034` como la 0033 (sólo copias sin editar, imprime conteos)
+- Modify: `frontend/app/settings/loans/page.tsx` (campo numérico en la sección de pagos, clases cf-*), `frontend/lib/api/tenants.ts`, y el atajo «Saldar» de `frontend/app/payments/new/page.tsx` con la nota «Incluye el interés de N cuotas por saldo anticipado.» cuando aplique (el servidor manda `saldar_minimo_cuotas` en la vista previa)
+- Test: `backend/apps/loans/tests/test_payment_allocation.py`, `test_contract_variables.py`, tests de settings y de la pantalla de pago
+
+**Interfaces:**
+- `PoliticaReparto(orden, modo, sobrante, minimo_saldar=0)`; `POLITICA_POR_DEFECTO.minimo_saldar == 0` (los tests existentes no cambian); `de_tenant` lee `early_payoff_min_installments` (inválido → 0).
+- Con `sobrante='abono_ultimas'` y `minimo_saldar=N`: sean `protegidas` las primeras `max(0, N − len(cubrir))` cuotas de `resto` en orden de vencimiento. `saldar` = Σ total de `cubrir` + Σ total de `protegidas` + Σ capital de las demás de `resto`. En `allocate`, el abono hacia atrás condona interés sólo en cuotas no protegidas; al llegar a una protegida, la paga en el orden de conceptos de la política sin condonar. Así abonar todo el capital no esquiva la cláusula.
+- Con `sobrante='adelantar_cuotas'` no cambia nada (ya se cobra todo completo).
+- `{{clausula_saldo_anticipado}}`: N > 0 → «se comprometen con LA ACREEDORA a un pago mínimo de SEIS (6) cuotas a título de indemnización» (número en letras como la cláusula de mora); N = 0 → «sólo pagarán el capital pendiente, sin indemnización alguna».
+- Vista previa (`/payments/preview/`) añade `saldar_minimo_cuotas: int` (cuántas cuotas de `resto` quedaron protegidas).
+
+- [ ] **Step 1: Tests que fallan:** 12 cuotas, 2 pagadas, ninguna vencida, N=6: `saldar` = total de las cuotas 3–8 + capital de 9–12; N=0 da el valor de hoy; quedan 4 cuotas → todas completas; 2 vencidas + siguiente + N=6 → 3 protegidas más; pagar exactamente `saldar` deja el préstamo `paid` sin interés condonado en las protegidas y con interés condonado en 9–12; pagar «todo el capital» (menos que `saldar`) no condona interés de las protegidas; `adelantar_cuotas` igual que antes; `de_tenant` con valor inválido → 0; cláusula con 6 y con 0; el pagaré renderiza sin `{{`; plantilla editada no se pisa; settings guarda y valida 0–60; la pantalla muestra la nota.
+- [ ] **Step 2:** FAIL. **Step 3:** implementar. **Step 4:** PASS + `pytest apps/loans apps/tenants -q` + vitest de settings y pago.
+- [ ] **Step 5:** `git commit -m "feat(pagos): saldar antes del plazo cobra completas las primeras cuotas que fije la financiera (cláusula de indemnización del pagaré, 6 por defecto)"`
+
 ---
 
 **Fuera de este plan (decidido o sin fuente):** Finanzas, Rutas, PAR30 histórico, meta de cobro real (sólo estado vacío), cartera de cobro asignada por cobrador, monto de promesa, cierre del día, deltas vs mes anterior de cartera y PAR30, página «Comparar métodos» (`loan-compare.html`, incluye réditos que el backend no tiene), quincenal a 15 días (el backend usa 14 y es la fuente de verdad).
