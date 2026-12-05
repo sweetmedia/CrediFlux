@@ -8,7 +8,7 @@ SEGUNDO: Que se comprometen y obligan conjunta y solidariamente, por este mismo 
 
 TERCERO: Los comparecientes declaran y reconocen que se comprometen y obligan conjunta y solidariamente al pago total de la deuda antes indicada frente a LA ACREEDORA, renunciando ambos al beneficio de división y de discusión, así como a cualquier otro beneficio que la ley pudiera otorgarles;
 
-CUARTO: Que en caso de no efectuarse el pago de cualquiera de las cuotas en la fecha convenida, se obligan a pagar una suma adicional equivalente al {{mora_porcentaje}} del valor de dicha cuota {{mora_frecuencia}}, a título de interés indemnizatorio o mora, así como todas las costas y gastos (incluyendo honorarios de abogados) en que pudiera incurrir LA ACREEDORA para su cobro por la vía judicial o por cualquier otra vía, con renuncia expresa del fuero del domicilio y de cualquier otra ley que pudiere favorecerles;
+CUARTO: Que en caso de no efectuarse el pago de cualquiera de las cuotas en la fecha convenida, se obligan a pagar {{mora_clausula}} todas las costas y gastos (incluyendo honorarios de abogados) en que pudiera incurrir LA ACREEDORA para su cobro por la vía judicial o por cualquier otra vía, con renuncia expresa del fuero del domicilio y de cualquier otra ley que pudiere favorecerles;
 
 QUINTO: Que la falta de pago de una de las cuotas constituye una violación al compromiso contraído; en consecuencia, reconocen que bajo esa circunstancia pierden ipso facto el beneficio del término, y se hará exigible de pleno derecho el pago total del saldo adeudado a esa fecha, quedando afectados todos sus bienes, muebles e inmuebles, habidos y por haber;
 

@@ -138,6 +138,60 @@ def _money_str(value, currency_symbol='RD$'):
     return f"{currency_symbol} {Decimal(str(value)):,.2f}"
 
 
+def percentage_to_words_es(percentage):
+    """Porcentaje en letras y cifra, como el modelo de contrato: 2.5 -> 'DOS PUNTO CINCO POR CIENTO (2.5 %)'."""
+    value = Decimal(str(percentage)).quantize(Decimal('0.01'))
+    integer_part, cents = divmod(int(value * 100), 100)
+    words = _apocopar(number_to_words_es(integer_part))
+    figure = str(integer_part)
+    if cents:
+        fraction = f"{cents:02d}".rstrip('0')
+        figure += f".{fraction}"
+        zeros = 'CERO ' if fraction.startswith('0') else ''
+        words += f" PUNTO {zeros}{number_to_words_es(int(fraction))}"
+    return f"{words} POR CIENTO ({figure} %)"
+
+
+def _days_to_words(days):
+    return f"{_apocopar(number_to_words_es(days))} ({days})"
+
+
+def late_fee_clause(tenant):
+    """Cláusula de mora según la política de la financiera, para `{{mora_clausula}}`.
+
+    Va después de «se obligan a pagar» y antes de «todas las costas y gastos…», así que cierra
+    con «, así como» (con mora) o «, únicamente» (sin mora) para que la oración siga leyéndose.
+    """
+    if tenant is None:
+        return BLANK
+    late_fee_type = getattr(tenant, 'late_fee_type', 'percentage')
+    if late_fee_type == 'none':
+        return 'sin recargo alguno por concepto de interés indemnizatorio o mora, únicamente'
+    frequency = LATE_FEE_FREQUENCY_ES.get(tenant.late_fee_frequency, '')
+    if late_fee_type == 'fixed':
+        amount = tenant.late_fee_fixed_amount
+        currency_symbol = getattr(tenant, 'currency_symbol', 'RD$')
+        clause = (f"una suma adicional de {amount_to_words_es(amount, 'PESOS DOMINICANOS')} "
+                  f"({_money_str(amount, currency_symbol)})")
+    else:
+        clause = f"una suma adicional equivalente al {percentage_to_words_es(tenant.late_fee_percentage)} del valor de dicha cuota"
+    if frequency:
+        clause += f" {frequency}"
+    grace = tenant.grace_period_days or 0
+    if grace > 0:
+        clause += f", después de {_days_to_words(grace)} {'día' if grace == 1 else 'días'} de gracia"
+    return f"{clause}, a título de interés indemnizatorio o mora, así como"
+
+
+def _late_fee_label(tenant):
+    """`{{mora_porcentaje}}`: el porcentaje, o el monto si la mora es fija (nunca «0%» con mora fija)."""
+    if getattr(tenant, 'late_fee_type', 'percentage') == 'fixed':
+        return _money_str(tenant.late_fee_fixed_amount, getattr(tenant, 'currency_symbol', 'RD$'))
+    if getattr(tenant, 'late_fee_type', 'percentage') == 'none':
+        return '0%'
+    return f"{tenant.late_fee_percentage}%"
+
+
 def replace_contract_variables(template_content, loan, tenant=None):
     """
     Replace template variables with actual loan/customer data.
@@ -279,8 +333,9 @@ def replace_contract_variables(template_content, loan, tenant=None):
             '{{company_email}}': tenant.email or 'N/A',
             '{{company_tax_id}}': tenant.tax_id or BLANK,
             '{{company_rnc}}': tenant.tax_id or BLANK,
-            '{{mora_porcentaje}}': f"{tenant.late_fee_percentage}%",
+            '{{mora_porcentaje}}': _late_fee_label(tenant),
             '{{mora_frecuencia}}': LATE_FEE_FREQUENCY_ES.get(tenant.late_fee_frequency, ''),
+            '{{mora_clausula}}': late_fee_clause(tenant),
             '{{ciudad}}': tenant.city or BLANK,
             '{{municipio}}': tenant.city or BLANK,  # Using city as municipality
             '{{provincia}}': tenant.state or BLANK,
@@ -296,6 +351,7 @@ def replace_contract_variables(template_content, loan, tenant=None):
             '{{company_rnc}}': BLANK,
             '{{mora_porcentaje}}': 'N/A',
             '{{mora_frecuencia}}': '',
+            '{{mora_clausula}}': BLANK,
             '{{ciudad}}': 'N/A',
             '{{municipio}}': 'N/A',
             '{{provincia}}': 'N/A',
@@ -456,7 +512,8 @@ def get_available_variables():
         {'variable': '{{company_email}}', 'description': 'Correo de la empresa'},
         {'variable': '{{company_tax_id}}', 'description': 'RNC/Cédula de la empresa'},
         {'variable': '{{company_rnc}}', 'description': 'RNC de la empresa'},
-        {'variable': '{{mora_porcentaje}}', 'description': 'Porcentaje de mora configurado'},
+        {'variable': '{{mora_clausula}}', 'description': "Cláusula de mora según la política: porcentaje en letras y cifra o monto fijo, frecuencia y días de gracia (va tras «se obligan a pagar» y antes de «todas las costas y gastos»)"},
+        {'variable': '{{mora_porcentaje}}', 'description': 'Porcentaje de mora configurado (el monto si la mora es fija)'},
         {'variable': '{{mora_frecuencia}}', 'description': "Frecuencia de la mora ('por cada día de retraso'…)"},
         {'variable': '{{ciudad}}', 'description': 'Ciudad de la empresa'},
         {'variable': '{{municipio}}', 'description': 'Municipio de la empresa'},

@@ -20,7 +20,7 @@ TERCERO (Forma de pago): EL DEUDOR se obliga a pagar la suma adeudada, que ascie
 
 CUARTO (Lugar de pago): Los pagos se realizarán en el domicilio de LA ACREEDORA, {{company_address}}, o por los medios que ésta habilite, y se harán constar mediante recibo.
 
-QUINTO (Mora): La falta de pago de una cuota en la fecha convenida genera, sin necesidad de intimación previa, un recargo por mora equivalente al {{mora_porcentaje}} del valor de la cuota {{mora_frecuencia}}, sin perjuicio de las demás acciones que correspondan a LA ACREEDORA.
+QUINTO (Mora): La falta de pago de una cuota en la fecha convenida obliga a EL DEUDOR, sin necesidad de intimación previa, a pagar {{mora_clausula}} todas las costas y gastos (incluyendo honorarios de abogados) en que incurra LA ACREEDORA para el cobro, sin perjuicio de las demás acciones que correspondan a LA ACREEDORA.
 
 SEXTO (Vencimiento anticipado): El incumplimiento en el pago de una cuota hace exigible de pleno derecho el saldo total adeudado, con pérdida del beneficio del término por parte de EL DEUDOR.
 

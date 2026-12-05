@@ -105,3 +105,138 @@ def test_seed_pagare_notarial_es_idempotente(tenant_schema, tenant):
     assert template.includes_signatures is True
     assert "{{guarantor_name}}" in template.content
     assert "{{total_con_interes_letras}}" in template.content
+
+
+# --- Cláusula de mora: dice la política de la financiera -------------------------------------
+
+def _politica(tenant, **campos):
+    from djmoney.money import Money
+
+    base = {"late_fee_type": "percentage", "late_fee_percentage": Decimal("2.50"),
+            "late_fee_fixed_amount": Money(0, "DOP"), "late_fee_frequency": "daily",
+            "grace_period_days": 0}
+    base.update(campos)
+    for campo, valor in base.items():
+        setattr(tenant, campo, valor)
+    return tenant
+
+
+def _clausula(loan, tenant):
+    return replace_contract_variables("{{mora_clausula}}", loan, tenant)
+
+
+@pytest.mark.parametrize(
+    "percentage, expected",
+    [
+        (Decimal("2.50"), "DOS PUNTO CINCO POR CIENTO (2.5 %)"),
+        (Decimal("5.00"), "CINCO POR CIENTO (5 %)"),
+        (Decimal("1.00"), "UN POR CIENTO (1 %)"),
+        (Decimal("2.25"), "DOS PUNTO VEINTICINCO POR CIENTO (2.25 %)"),
+        (Decimal("0.05"), "CERO PUNTO CERO CINCO POR CIENTO (0.05 %)"),
+        (Decimal("21.00"), "VEINTIÚN POR CIENTO (21 %)"),
+    ],
+)
+def test_porcentaje_en_letras(percentage, expected):
+    from apps.loans.utils_contracts import percentage_to_words_es
+
+    assert percentage_to_words_es(percentage) == expected
+
+
+def test_clausula_porcentaje_diario_como_el_modelo_de_juan(loan, tenant):
+    _politica(tenant)
+    assert _clausula(loan, tenant) == (
+        "una suma adicional equivalente al DOS PUNTO CINCO POR CIENTO (2.5 %) del valor de "
+        "dicha cuota por cada día de retraso, a título de interés indemnizatorio o mora, así como"
+    )
+
+
+def test_clausula_porcentaje_mensual(loan, tenant):
+    _politica(tenant, late_fee_percentage=Decimal("5.00"), late_fee_frequency="monthly")
+    assert "al CINCO POR CIENTO (5 %) del valor de dicha cuota por cada mes de retraso" in _clausula(loan, tenant)
+
+
+def test_clausula_monto_fijo_unico(loan, tenant):
+    from djmoney.money import Money
+
+    _politica(tenant, late_fee_type="fixed", late_fee_fixed_amount=Money(500, "DOP"),
+              late_fee_frequency="one_time")
+    assert _clausula(loan, tenant) == (
+        "una suma adicional de QUINIENTOS PESOS DOMINICANOS CON 00/100 (RD$ 500.00) por única vez "
+        "al vencer la cuota, a título de interés indemnizatorio o mora, así como"
+    )
+
+
+def test_clausula_con_dias_de_gracia(loan, tenant):
+    _politica(tenant, grace_period_days=3)
+    texto = _clausula(loan, tenant)
+    assert "por cada día de retraso, después de TRES (3) días de gracia, a título de" in texto
+    _politica(tenant, grace_period_days=1)
+    assert "después de UN (1) día de gracia" in _clausula(loan, tenant)
+
+
+def test_clausula_sin_mora_conserva_costas(loan, tenant):
+    _politica(tenant, late_fee_type="none")
+    texto = _clausula(loan, tenant)
+    assert texto == "sin recargo alguno por concepto de interés indemnizatorio o mora, únicamente"
+
+
+def test_mora_porcentaje_sigue_para_plantillas_propias(loan, tenant):
+    from djmoney.money import Money
+
+    _politica(tenant)
+    assert replace_contract_variables("{{mora_porcentaje}}", loan, tenant) == "2.50%"
+    _politica(tenant, late_fee_type="fixed", late_fee_fixed_amount=Money(500, "DOP"))
+    assert replace_contract_variables("{{mora_porcentaje}}", loan, tenant) == "RD$ 500.00"
+    _politica(tenant, late_fee_type="none")
+    assert replace_contract_variables("{{mora_porcentaje}}", loan, tenant) == "0%"
+
+
+@pytest.mark.parametrize("plantilla", ["contrato_prestamo.txt", "pagare_notarial_codeudor.txt"])
+@pytest.mark.parametrize(
+    "politica",
+    [
+        {},
+        {"late_fee_type": "fixed", "late_fee_frequency": "one_time", "grace_period_days": 2},
+        {"late_fee_type": "none"},
+    ],
+)
+def test_plantillas_de_fabrica_usan_la_clausula(loan, tenant, plantilla, politica):
+    import re
+    from apps.loans.services.contracts import TEMPLATES_DIR
+
+    if politica.get("late_fee_type") == "fixed":
+        from djmoney.money import Money
+        politica = {**politica, "late_fee_fixed_amount": Money(500, "DOP")}
+    _politica(tenant, **politica)
+    fuente = (TEMPLATES_DIR / plantilla).read_text(encoding="utf-8")
+    assert "{{mora_clausula}}" in fuente
+    assert "{{mora_porcentaje}}" not in fuente and "{{mora_frecuencia}}" not in fuente
+    texto = replace_contract_variables(fuente, loan, tenant)
+    assert not re.findall(r"\{\{.*?\}\}", texto)
+    assert "costas y gastos" in texto
+
+
+# --- Migración de datos: pone la cláusula en las copias sin editar -------------------------
+
+def test_migracion_actualiza_solo_copias_de_fabrica(tenant_schema):
+    import importlib
+    from django.apps import apps as django_apps
+    from apps.loans.models_contracts import ContractTemplate
+    from apps.loans.services.contracts import TEMPLATES_DIR
+
+    migracion = importlib.import_module("apps.loans.migrations.0033_clausula_mora_plantillas")
+    ContractTemplate.objects.all().delete()
+    intacta = ContractTemplate.objects.create(
+        name="Contrato de préstamo (modelo CrediFlux)", content=migracion.ANTERIOR["contrato_prestamo.txt"])
+    pagare = ContractTemplate.objects.create(
+        name="Pagaré notarial con co-deudor", content=migracion.ANTERIOR["pagare_notarial_codeudor.txt"])
+    editada = ContractTemplate.objects.create(
+        name="Contrato editado", content=migracion.ANTERIOR["contrato_prestamo.txt"] + "\nCláusula propia.")
+
+    migracion.poner_clausula_de_mora(django_apps, None)
+
+    for plantilla, archivo in ((intacta, "contrato_prestamo.txt"), (pagare, "pagare_notarial_codeudor.txt")):
+        plantilla.refresh_from_db()
+        assert plantilla.content == (TEMPLATES_DIR / archivo).read_text(encoding="utf-8")
+    editada.refresh_from_db()
+    assert editada.content == migracion.ANTERIOR["contrato_prestamo.txt"] + "\nCláusula propia."
