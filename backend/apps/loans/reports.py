@@ -20,6 +20,15 @@ from constance import config
 import os
 
 from .models import Loan, LoanPayment, Customer
+from .services.payment_summary import balance_de_capital
+
+
+def saldo_de_cuota(schedule) -> Decimal:
+    """Saldo de la cuota. Un `balance` en cero es cero (una Money en cero es «falsa»):
+    sólo cae al total de la cuota si el saldo no existe."""
+    if schedule.balance is not None:
+        return schedule.balance.amount
+    return schedule.total_amount.amount
 
 
 class LoanBalanceReport:
@@ -264,7 +273,7 @@ class LoanBalanceReport:
             interes = float(schedule.interest_amount.amount)
             mora = float(schedule.late_fee_amount.amount) if schedule.late_fee_amount else 0.00
             otros = 0.00  # Not in current model
-            saldo_cuota = float(schedule.balance.amount) if schedule.balance else monto_cuota
+            saldo_cuota = float(saldo_de_cuota(schedule))
 
             # Update totals
             total_capital += Decimal(str(capital))
@@ -383,7 +392,7 @@ class LoanBalanceReport:
     def _calculate_total_balance(self):
         """Calculate total balance (sum of all payment amounts including outstanding)"""
         schedules = self.loan.payment_schedules.all()
-        total = sum(float(s.balance.amount) if s.balance else float(s.total_amount.amount) for s in schedules)
+        total = sum(float(saldo_de_cuota(s)) for s in schedules)
         return total
 
 
@@ -559,10 +568,11 @@ class PaymentReceiptReport:
         pdf.drawString(left, amount_top - 46, self._fmt_money(payment.amount))
         pdf.setFillColor(muted)
         pdf.setFont('Helvetica', 8)
-        pdf.drawRightString(right, amount_top - 18, 'BALANCE DESPUÉS DE ESTE PAGO')
-        pdf.setFillColor(success if float(getattr(loan.outstanding_balance, 'amount', loan.outstanding_balance)) <= 0 else text)
+        pdf.drawRightString(right, amount_top - 18, 'NUEVO BALANCE DE CAPITAL')
+        _antes, nuevo_balance = balance_de_capital(payment)
+        pdf.setFillColor(success if nuevo_balance <= 0 else text)
         pdf.setFont('Courier-Bold', 18)
-        pdf.drawRightString(right, amount_top - 42, self._fmt_money(loan.outstanding_balance))
+        pdf.drawRightString(right, amount_top - 42, self._fmt_money(nuevo_balance))
 
         # Table section like Stripe invoice rows
         table_top = amount_top - 78
@@ -580,24 +590,57 @@ class PaymentReceiptReport:
         pdf.line(left, header_y - 6, right, header_y - 6)
 
         row_y = header_y - 22
-        rows = [
-            ('Capital pagado', 'Reduce el principal del préstamo', payment.principal_paid),
-            ('Interés pagado', 'Componente financiero aplicado', payment.interest_paid),
-            ('Mora pagada', 'Cargo por atraso cubierto', payment.late_fee_paid),
-        ]
-        for title, desc, amount in rows:
+        piso = 250  # por debajo no caben los totales, la nota y las firmas
+
+        def nueva_pagina():
+            nonlocal row_y
+            self._draw_footer(pdf, width)
+            pdf.showPage()
+            row_y = height - 60
+
+        def fila(title, desc, amount, bold=False):
+            nonlocal row_y
+            if row_y < piso:
+                nueva_pagina()
             pdf.setFillColor(text)
-            pdf.setFont('Helvetica', 9)
+            pdf.setFont('Helvetica-Bold' if bold else 'Helvetica', 9)
             pdf.drawString(left, row_y, title)
             pdf.setFillColor(muted)
             pdf.setFont('Helvetica', 8.5)
-            pdf.drawRightString(right - 120, row_y, desc)
+            if desc:
+                pdf.drawRightString(right - 120, row_y, desc)
             pdf.setFillColor(text)
             pdf.setFont('Courier-Bold', 10)
             pdf.drawRightString(right, row_y, self._fmt_money(amount))
             pdf.setStrokeColor(border)
             pdf.line(left, row_y - 8, right, row_y - 8)
-            row_y -= 22
+            row_y -= 20
+
+        lineas = list(
+            payment.allocations.select_related('schedule').order_by('schedule__installment_number', 'created_at')
+        )
+        if lineas:
+            for a in lineas:
+                n = a.schedule.installment_number
+                if a.kind == 'abono':
+                    fila('Abono a capital', f'Reduce las últimas cuotas (cuota {n})', a.principal_paid)
+                    if a.interest_waived and a.interest_waived.amount > 0:
+                        fila(f'Cuota {n} · interés condonado', 'No se cobra por el abono', a.interest_waived)
+                    continue
+                if a.late_fee_paid and a.late_fee_paid.amount > 0:
+                    fila(f'Cuota {n} · mora', 'Cargo por atraso cubierto', a.late_fee_paid)
+                if a.interest_paid and a.interest_paid.amount > 0:
+                    fila(f'Cuota {n} · interés', 'Componente financiero aplicado', a.interest_paid)
+                if a.principal_paid and a.principal_paid.amount > 0:
+                    fila(f'Cuota {n} · capital', 'Reduce el principal del préstamo', a.principal_paid)
+        else:
+            # Préstamo sin cronograma: no hay líneas por cuota, sólo los totales del pago.
+            fila('Capital pagado', 'Reduce el principal del préstamo', payment.principal_paid)
+            fila('Interés pagado', 'Componente financiero aplicado', payment.interest_paid)
+            fila('Mora pagada', 'Cargo por atraso cubierto', payment.late_fee_paid)
+        fila('TOTAL', '', payment.amount, bold=True)
+        if row_y < piso:
+            nueva_pagina()
 
         # Totals block
         totals_top = row_y - 4
@@ -613,9 +656,9 @@ class PaymentReceiptReport:
         pdf.drawRightString(right, totals_top - 16, self._fmt_money(loan.total_interest_paid))
         pdf.setFillColor(text)
         pdf.setFont('Helvetica-Bold', 10)
-        pdf.drawString(right - 180, totals_top - 36, 'Balance pendiente')
+        pdf.drawString(right - 180, totals_top - 36, 'Nuevo balance')
         pdf.setFont('Courier-Bold', 12)
-        pdf.drawRightString(right, totals_top - 36, self._fmt_money(loan.outstanding_balance))
+        pdf.drawRightString(right, totals_top - 36, self._fmt_money(nuevo_balance))
 
         # Notes / explanation
         notes_top = totals_top - 72
@@ -625,7 +668,7 @@ class PaymentReceiptReport:
         pdf.setFont('Helvetica', 8)
         pdf.drawString(left, notes_top - 14, 'NOTA')
         pdf.setFont('Helvetica', 8.5)
-        pdf.drawString(left, notes_top - 28, 'Este pago se distribuye primero a mora, luego a interés y finalmente a capital.')
+        pdf.drawString(left, notes_top - 28, 'El pago se reparte según la política de la financiera, cuota por cuota.')
         pdf.drawString(left, notes_top - 40, 'Solo la porción aplicada a capital reduce el balance pendiente del préstamo.')
 
         # Signature lines
@@ -638,6 +681,12 @@ class PaymentReceiptReport:
         pdf.setFont('Helvetica', 8)
         pdf.drawCentredString(left + line_len / 2, sig_y - 12, 'Firma del cliente')
         pdf.drawCentredString(right - line_len / 2, sig_y - 12, 'Caja / oficial')
+        atendio = payment.created_by.get_full_name() if payment.created_by_id else ''
+        if payment.created_by_id and not atendio:
+            atendio = payment.created_by.get_username()
+        if atendio:
+            pdf.setFont('Helvetica', 8.5)
+            pdf.drawCentredString(width / 2, sig_y - 34, f'Atendió: {atendio}')
 
         self._draw_footer(pdf, width)
         pdf.save()
@@ -870,7 +919,7 @@ class CustomerStatementReport:
                 interest = sched.interest_amount.amount
                 mora = sched.late_fee_amount.amount if sched.late_fee_amount else Decimal('0.00')
                 pagado = sched.paid_amount.amount if sched.paid_amount else Decimal('0.00')
-                balance = sched.balance.amount if sched.balance else sched.total_amount.amount
+                balance = saldo_de_cuota(sched)
 
                 sub_capital += capital
                 sub_interest += interest

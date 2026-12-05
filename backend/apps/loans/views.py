@@ -1368,6 +1368,44 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
         response['Content-Disposition'] = f'attachment; filename="pagos-{timezone.localdate().isoformat()}.csv"'
         return response
 
+    def _send_receipt_whatsapp(self, request, payment, phone=None):
+        """Envía el recibo por WhatsApp al `phone` dado o, si no, al del cliente.
+
+        Devuelve `{'sent': bool, 'error': str | None}` y nunca lanza: un fallo del
+        servicio (o la falta de teléfono) es un aviso para la pantalla, no un error del
+        pago. El texto de la excepción no sale al cliente; queda en el log.
+        """
+        import logging
+
+        from .utils_whatsapp import get_whatsapp_service
+
+        phone = phone or payment.loan.customer.phone
+        if not phone:
+            return {'sent': False, 'error': 'No se proporcionó número de teléfono'}
+        try:
+            servicio = get_whatsapp_service(getattr(request, 'tenant', None))
+            if servicio.send_payment_receipt(payment, phone):
+                return {'sent': True, 'error': None}
+            return {'sent': False, 'error': 'WhatsApp no está configurado o el envío falló'}
+        except Exception:
+            logging.getLogger(__name__).exception(
+                'No se pudo enviar el recibo %s por WhatsApp', payment.payment_number
+            )
+            return {'sent': False, 'error': 'No se pudo enviar el recibo por WhatsApp.'}
+
+    def create(self, request, *args, **kwargs):
+        """Registra el pago; con `send_whatsapp: true` envía el recibo ya confirmada la transacción.
+
+        El envío va después del `atomic` de `perform_create` (que ya hizo commit): un
+        WhatsApp lento o caído nunca deshace el pago. La respuesta 201 trae `whatsapp`.
+        """
+        enviar = request.data.get('send_whatsapp') in (True, 'true', 'True', '1', 1)
+        response = super().create(request, *args, **kwargs)
+        if enviar and response.status_code == status.HTTP_201_CREATED:
+            payment = LoanPayment.objects.select_related('loan__customer').get(pk=self._pago_creado.pk)
+            response.data['whatsapp'] = self._send_receipt_whatsapp(request, payment)
+        return response
+
     def perform_create(self, serializer):
         from apps.cashbox.services import record_payment_inflow
 
@@ -1378,6 +1416,7 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
             loan = Loan.objects.select_for_update(of=('self',)).get(pk=serializer.validated_data['loan'].pk)
             payment = serializer.save(created_by=self.request.user, loan=loan)
             record_payment_inflow(payment, self.request.user)
+        self._pago_creado = payment
 
     @action(detail=True, methods=['get'], url_path='receipt-pdf')
     def receipt_pdf(self, request, pk=None):
@@ -1413,7 +1452,6 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
         Optionally sends WhatsApp receipt.
         """
         from .signals import reconcile_loan_from_payments
-        from .utils_whatsapp import get_whatsapp_service
 
         payment = self.get_object()
 
@@ -1456,26 +1494,11 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
             record_payment_inflow(payment, request.user)
 
         # Send WhatsApp receipt — either explicitly requested or auto-enabled
-        whatsapp_sent = False
-        whatsapp_error = None
+        whatsapp = {'sent': False, 'error': None}
         tenant = getattr(request, 'tenant', None)
         auto_whatsapp = getattr(tenant, 'enable_whatsapp_reminders', False) if tenant else False
         if send_whatsapp or auto_whatsapp:
-            if not phone:
-                # Try to get phone from customer
-                phone = payment.loan.customer.phone
-
-            if phone:
-                try:
-                    tenant = getattr(request, 'tenant', None)
-                    whatsapp_service = get_whatsapp_service(tenant)
-                    whatsapp_sent = whatsapp_service.send_payment_receipt(payment, phone)
-                    if not whatsapp_sent:
-                        whatsapp_error = 'WhatsApp no está configurado o el envío falló'
-                except Exception as e:
-                    whatsapp_error = f'Error al enviar WhatsApp: {str(e)}'
-            else:
-                whatsapp_error = 'No se proporcionó número de teléfono'
+            whatsapp = self._send_receipt_whatsapp(request, payment, phone)
 
         serializer = self.get_serializer(payment)
         response_data = {
@@ -1485,10 +1508,7 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
 
         # Include WhatsApp status if it was requested
         if send_whatsapp:
-            response_data['whatsapp'] = {
-                'sent': whatsapp_sent,
-                'error': whatsapp_error
-            }
+            response_data['whatsapp'] = whatsapp
 
         return Response(response_data)
 

@@ -131,6 +131,32 @@ def _antes_o_igual(payment) -> Q:
     )
 
 
+def balance_de_capital(payment) -> tuple[Decimal, Decimal]:
+    """Capital pendiente del préstamo justo antes y justo después de `payment`.
+
+    Antes = capital original − capital de los pagos `completed` anteriores (por
+    `payment_date, created_at`). Después = antes − capital de este pago. Un pago revertido
+    conserva su efecto de entonces (es lo que hizo y lo que mostraba su recibo); uno
+    pendiente no lleva capital repartido, así que no mueve el balance.
+    """
+    from apps.loans.models import LoanPayment
+
+    def monto(valor) -> Decimal:
+        return _q(getattr(valor, 'amount', valor) or ZERO)
+
+    previo = (
+        LoanPayment.objects.filter(loan=payment.loan, status='completed')
+        .exclude(pk=payment.pk)
+        .filter(
+            Q(payment_date__lt=payment.payment_date)
+            | Q(payment_date=payment.payment_date, created_at__lt=payment.created_at)
+        )
+        .aggregate(capital=Sum('principal_paid'))['capital']
+    )
+    antes = max(monto(payment.loan.principal_amount) - monto(previo), ZERO)
+    return antes, max(antes - monto(payment.principal_paid), ZERO)
+
+
 def detalle_de_pago(payment) -> tuple[list[dict], dict]:
     """Líneas del pago (con lo que le falta a cada cuota tras él) y su efecto en el préstamo.
 
@@ -138,7 +164,7 @@ def detalle_de_pago(payment) -> tuple[list[dict], dict]:
     mismo aunque esté revertido, para mostrar lo que hizo. La mora de cada cuota es la de
     hoy (`late_fee_amount`).
     """
-    from apps.loans.models import LoanPayment, PaymentAllocation
+    from apps.loans.models import PaymentAllocation
 
     loan = payment.loan
     sumas = {
@@ -183,17 +209,7 @@ def detalle_de_pago(payment) -> tuple[list[dict], dict]:
             'falta': dinero(falta),
         })
 
-    previo = (
-        LoanPayment.objects.filter(loan=loan, status='completed')
-        .exclude(pk=payment.pk)
-        .filter(
-            Q(payment_date__lt=payment.payment_date)
-            | Q(payment_date=payment.payment_date, created_at__lt=payment.created_at)
-        )
-        .aggregate(capital=Sum('principal_paid'))['capital']
-    )
-    balance_antes = max(monto(loan.principal_amount) - monto(previo), ZERO)
-    balance_despues = max(balance_antes - monto(payment.principal_paid), ZERO)
+    balance_antes, balance_despues = balance_de_capital(payment)
     efecto = {
         'balance_antes': dinero(balance_antes),
         'balance_despues': dinero(balance_despues),

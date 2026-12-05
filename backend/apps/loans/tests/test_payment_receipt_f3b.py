@@ -1,0 +1,119 @@
+"""F3b-1 · Task 6: recibo por cuota y WhatsApp al registrar el pago.
+
+Mismo préstamo del prototipo que `test_payment_allocation_flow`: cuotas 3–4 vencidas
+con mora, la 5 es la siguiente. El texto del PDF se lee sin comprimir (no hay lector de
+PDF en las dependencias): `pageCompression = 0` deja el contenido en claro.
+"""
+
+from decimal import Decimal
+from unittest import mock
+
+import pytest
+from django.utils import timezone
+from moneyed import Money
+from reportlab import rl_config
+
+from apps.loans.tests.test_payment_allocation_flow import _pago_ok, _pagar, prototipo  # noqa: F401
+
+D = Decimal
+
+
+@pytest.fixture
+def pdf_en_claro(monkeypatch):
+    monkeypatch.setattr(rl_config, 'pageCompression', 0)
+
+
+def _texto(pago) -> str:
+    from apps.loans.reports import PaymentReceiptReport
+
+    return PaymentReceiptReport(pago).generate().decode('latin-1')
+
+
+def test_recibo_lista_cuotas(pdf_en_claro, auth_client, prototipo):  # noqa: F811
+    pago = _pago_ok(auth_client, prototipo, '11200.00')
+    texto = _texto(pago)
+
+    assert 'Cuota 3' in texto and 'Cuota 4' in texto
+    assert 'Cuota 3 \\267 mora' in texto  # la «·» sale escapada en octal (WinAnsi)
+    assert 'TOTAL' in texto
+    assert 'Nuevo balance' in texto
+    assert 'Atendi' in texto
+    # 45,000 − 3,750 × 2 (cuotas 1–2) − 3,750 × 2 (este pago) = 30,000.00
+    assert 'RD$ 30,000.00' in texto
+
+
+def test_recibo_con_abono_a_capital(pdf_en_claro, auth_client, prototipo):  # noqa: F811
+    pago = _pago_ok(auth_client, prototipo, '20000.00')
+    assert 'Abono a capital' in _texto(pago)
+
+
+def test_recibo_sin_cronograma_sigue_igual(pdf_en_claro, loan_factory, auth_client):
+    loan = loan_factory(principal_amount=Money(D('10000.00'), 'DOP'))
+    loan.status = 'active'
+    loan.save()
+    assert not loan.payment_schedules.exists()
+    pago = _pago_ok(auth_client, loan, '1000.00')
+    assert pago.allocations.count() == 0
+
+    texto = _texto(pago)
+    assert 'Capital pagado' in texto and 'Mora pagada' in texto
+    assert 'Nuevo balance' in texto
+
+
+def test_cuota_pagada_no_imprime_el_monto_completo_como_saldo(prototipo):  # noqa: F811
+    """Un `balance` en cero es cero: no cae al total de la cuota."""
+    from apps.loans.reports import LoanBalanceReport, saldo_de_cuota
+
+    cuotas = list(prototipo.payment_schedules.order_by('installment_number'))
+    pagada, abierta = cuotas[0], cuotas[4]
+    assert pagada.balance.amount == D('0.00')
+    assert saldo_de_cuota(pagada) == D('0.00')
+    assert saldo_de_cuota(abierta) == abierta.balance.amount
+
+    esperado = sum((c.balance.amount for c in cuotas), D('0'))
+    assert D(str(LoanBalanceReport(prototipo)._calculate_total_balance())) == esperado
+
+
+def test_alta_con_whatsapp_no_falla_si_el_servicio_falla(auth_client, prototipo):  # noqa: F811
+    from apps.loans.models import LoanPayment
+
+    servicio = mock.Mock()
+    servicio.send_payment_receipt.side_effect = RuntimeError('token secreto caducado')
+    with mock.patch('apps.loans.utils_whatsapp.get_whatsapp_service', return_value=servicio):
+        response = _pagar(auth_client, prototipo, '5600.00', send_whatsapp=True)
+
+    assert response.status_code == 201, response.content
+    assert response.data['whatsapp']['sent'] is False
+    assert response.data['whatsapp']['error']
+    assert 'secreto' not in str(response.data['whatsapp'])
+    assert LoanPayment.objects.filter(loan=prototipo, status='completed').count() == 3
+
+
+def test_alta_con_whatsapp_enviado(auth_client, prototipo):  # noqa: F811
+    prototipo.customer.phone = '8095550000'
+    prototipo.customer.save()
+    servicio = mock.Mock()
+    servicio.send_payment_receipt.return_value = True
+    with mock.patch('apps.loans.utils_whatsapp.get_whatsapp_service', return_value=servicio):
+        response = _pagar(auth_client, prototipo, '5600.00', send_whatsapp=True)
+
+    assert response.status_code == 201, response.content
+    assert response.data['whatsapp'] == {'sent': True, 'error': None}
+    servicio.send_payment_receipt.assert_called_once()
+
+
+def test_alta_sin_telefono_avisa_sin_fallar(auth_client, prototipo):  # noqa: F811
+    prototipo.customer.phone = ''
+    prototipo.customer.save()
+    with mock.patch('apps.loans.utils_whatsapp.get_whatsapp_service') as fabrica:
+        response = _pagar(auth_client, prototipo, '5600.00', send_whatsapp=True)
+
+    assert response.status_code == 201
+    assert response.data['whatsapp']['sent'] is False
+    fabrica.assert_not_called()
+
+
+def test_alta_sin_send_whatsapp_no_trae_whatsapp(auth_client, prototipo):  # noqa: F811
+    response = _pagar(auth_client, prototipo, '5600.00')
+    assert response.status_code == 201
+    assert 'whatsapp' not in response.data
