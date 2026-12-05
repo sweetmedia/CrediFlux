@@ -314,8 +314,14 @@ de las cuotas **sólo** con esos repartos. Los pagos registrados antes de F3b no
 respaldo dejarían de contar para las cuotas y los saldos se verían como si nunca se hubieran
 pagado.
 
-> **El respaldo debe correr justo después de `migrate_schemas` y antes de que la app reciba
-> pagos.** Es idempotente: sólo toca pagos completados sin reparto, así que repetirlo es seguro.
+> **La app vieja no puede quedar sirviendo entre `migrate_schemas` y el respaldo.** La migración
+> añade a las cuotas columnas NOT NULL sin valor por defecto en la base (el código viejo ya no
+> puede crear cuotas: falla al desembolsar), un pago guardado por el código viejo después del respaldo queda sin reparto, y uno del
+> código nuevo antes del respaldo se repartiría sobre cuotas que aún no cuentan los pagos viejos.
+> Por eso se detienen `backend`, `celery` y `celery-beat` **antes** de migrar y sólo se levantan
+> después del respaldo. Mientras tanto el sitio está **en mantenimiento**: la página carga pero la
+> API no responde (nadie puede entrar ni registrar pagos); avisa a las financieras de la ventana.
+> El respaldo es idempotente: sólo toca pagos completados sin reparto, así que repetirlo es seguro.
 
 ```bash
 cd /opt/crediflux-prod
@@ -324,37 +330,66 @@ C="docker compose -f docker-compose.prod.yml --env-file .env.production"
 
 1. **Backup** como en el paso 1 de la 7c (con prefijo `pre-f3b-`); es el rollback.
 
-2. **Código, build y migraciones** (sección 8), sin levantar todavía:
+2. **Código y build** (sección 8), sin tocar todavía lo que está corriendo:
 
    ```bash
    git pull --ff-only
    $C build
+   ```
+
+3. **Detener la app (empieza el mantenimiento)** antes de migrar:
+
+   ```bash
+   $C stop backend celery celery-beat
+   $C ps
+   ```
+
+   `backend`, `celery` y `celery-beat` deben salir detenidos (`exited`); `db` y `redis` siguen
+   arriba.
+
+4. **Migraciones:**
+
+   ```bash
    $C run --rm backend python manage.py migrate_schemas
    ```
 
-3. **Ensayo del respaldo** (no escribe nada). Revisa el resumen
-   «N pagos, M préstamos, K con diferencia»: K cuenta los pagos cuyo capital cambia al repartirse
-   con la política de la financiera y los que superaban lo que se debía a su fecha (se reparten
-   hasta saldar):
+5. **Ensayo del respaldo** (no escribe nada). Revisa el resumen
+   «N pagos, M préstamos, K con diferencia, S sin cuotas abiertas»:
+   - K cuenta los pagos cuyo capital cambia al repartirse con la política de la financiera y los
+     que superaban lo que se debía a su fecha (se reparten hasta saldar).
+   - S cuenta los pagos que a su fecha ya no encontraban cuotas abiertas (préstamo ya saldado):
+     no se tocan, conservan sus montos y quedan sin reparto; revísalos a mano.
+   - Los préstamos sin cronograma (o con todas sus cuotas castigadas) no se cuentan ni se tocan.
 
    ```bash
    $C run --rm backend python manage.py backfill_payment_allocations --dry-run
    ```
 
-   Se puede limitar a una financiera con `--schema=<schema>`.
+   Se puede limitar a una financiera con `--schema=<schema>`. Si el resumen no cuadra con lo
+   esperado, no sigas: restaura el dump del paso 1 y vuelve a levantar la versión anterior.
 
-4. **Respaldo real** (mismo comando, sin `--dry-run`):
+6. **Respaldo real** (mismo comando, sin `--dry-run`):
 
    ```bash
    $C run --rm backend python manage.py backfill_payment_allocations
    ```
 
-   Repetirlo debe dar «0 pagos, 0 préstamos, 0 con diferencia».
+   Repetirlo debe dar «0 pagos, 0 préstamos, 0 con diferencia» (S se repite: esos pagos siguen
+   sin reparto).
 
-5. **Levantar la app:**
+7. **Levantar la app (termina el mantenimiento):**
 
    ```bash
    $C up -d
+   ```
+
+8. **Comprobación de seguridad** justo después de levantar: el respaldo otra vez debe dar
+   «0 pagos, 0 préstamos, 0 con diferencia». Otra cosa significa que entró un pago sin reparto
+   (algo quedó corriendo con el código viejo): ese mismo comando ya lo repartió; averigua qué
+   proceso lo registró.
+
+   ```bash
+   $C exec backend python manage.py backfill_payment_allocations
    ```
 
 **Rollback:** restaurar `pre-f3b-<fecha>.dump` (sección 8); el respaldo no se deshace por separado.
