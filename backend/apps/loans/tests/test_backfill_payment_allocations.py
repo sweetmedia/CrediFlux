@@ -106,3 +106,71 @@ def test_pago_que_excede_va_a_abono_sin_fallar(tenant_schema, prestamo):
     prestamo.refresh_from_db()
     assert prestamo.status == 'paid'
     assert prestamo.outstanding_balance == Money(D('0.00'), 'DOP')
+
+
+def _con_montos(loan, monto, dias_atras, capital, interes='0.00', schedule=None):
+    """Pago viejo con su reparto de antes (sin líneas) ya escrito en sus montos."""
+    from apps.loans.models import LoanPayment
+
+    return LoanPayment.objects.create(
+        loan=loan,
+        amount=Money(D(monto), 'DOP'),
+        principal_paid=Money(D(capital), 'DOP'),
+        interest_paid=Money(D(interes), 'DOP'),
+        payment_method='cash',
+        payment_date=timezone.localdate() - timedelta(days=dias_atras),
+        status='completed',
+        schedule=schedule,
+    )
+
+
+def test_prestamo_sin_cronograma_no_se_toca(tenant_schema, loan_factory):
+    loan = loan_factory()
+    loan.status = 'active'
+    loan.save()
+    assert not loan.payment_schedules.exists()
+    pago = _con_montos(loan, '10500.00', 3, capital='10000.00', interes='500.00')
+    loan.refresh_from_db()
+    assert loan.status == 'paid'
+    assert loan.outstanding_balance == Money(D('0.00'), 'DOP')
+
+    for _ in range(2):
+        salida = _correr(tenant_schema)
+        assert '0 pagos, 0 préstamos, 0 con diferencia, 0 sin cuotas abiertas' in salida
+        pago.refresh_from_db()
+        loan.refresh_from_db()
+        assert pago.principal_paid == Money(D('10000.00'), 'DOP')
+        assert pago.interest_paid == Money(D('500.00'), 'DOP')
+        assert loan.status == 'paid'
+        assert loan.outstanding_balance == Money(D('0.00'), 'DOP')
+
+
+def test_prestamo_castigado_entero_no_se_toca(tenant_schema, prestamo):
+    prestamo.payment_schedules.update(status='written_off')
+    pago = _con_montos(prestamo, '5100.00', 3, capital='3750.00', interes='1350.00')
+
+    salida = _correr(tenant_schema)
+
+    assert '0 pagos, 0 préstamos' in salida
+    pago.refresh_from_db()
+    assert pago.principal_paid == Money(D('3750.00'), 'DOP')
+    assert pago.allocations.count() == 0
+
+
+def test_pago_de_mas_en_prestamo_saldado_no_se_pone_en_cero(tenant_schema, prestamo):
+    saldo = _viejo(prestamo, '99999.00', 2)
+    cuota12 = prestamo.payment_schedules.get(installment_number=12)
+    sobra = _con_montos(prestamo, '500.00', 1, capital='500.00', schedule=cuota12)
+
+    salida = _correr(tenant_schema)
+
+    assert '1 pagos, 1 préstamos, 1 con diferencia, 1 sin cuotas abiertas' in salida
+    saldo.refresh_from_db()
+    assert saldo.allocations.count() > 0
+    sobra.refresh_from_db()
+    assert sobra.allocations.count() == 0
+    assert sobra.principal_paid == Money(D('500.00'), 'DOP')
+    assert sobra.schedule_id == cuota12.id
+    prestamo.refresh_from_db()
+    assert prestamo.status == 'paid'
+    assert prestamo.outstanding_balance == Money(D('0.00'), 'DOP')

@@ -8,12 +8,18 @@ líneas, deja sus tres montos = Σ líneas y reconcilia el préstamo.
 
 Es idempotente: sólo toca pagos completados sin líneas. Debe correr justo después de
 `migrate_schemas` y antes de que la app reciba pagos.
+
+No toca los préstamos sin cuotas vigentes (sin cronograma o con todo castigado): su
+pago se reparte sin líneas. Un pago que a su fecha ya no encuentra cuotas abiertas
+(préstamo saldado) tampoco se toca: conserva sus montos y su cuota y se cuenta
+aparte como «sin cuotas abiertas» para revisarlo a mano.
 """
 from django.core.management.base import BaseCommand
 from django.db import transaction
+from django.db.models import Exists, OuterRef
 from django_tenants.utils import schema_context
 
-from apps.loans.models import Loan
+from apps.loans.models import Loan, LoanSchedule
 from apps.loans.services.payment_allocation import (
     MontoExcedido,
     PoliticaReparto,
@@ -48,39 +54,46 @@ class Command(BaseCommand):
         else:
             tenants = list(Tenant.objects.provisioned())
 
-        pagos = prestamos = diferencias = 0
+        total = [0, 0, 0, 0]
         for tenant in tenants:
             with schema_context(tenant.schema_name):
-                p, m, k = self._tenant(tenant, dry_run)
-            self.stdout.write(f'{tenant.schema_name}: {p} pagos, {m} préstamos, {k} con diferencia')
-            pagos, prestamos, diferencias = pagos + p, prestamos + m, diferencias + k
+                cuenta = self._tenant(tenant, dry_run)
+            self.stdout.write(f'{tenant.schema_name}: {self._resumen(*cuenta)}')
+            total = [a + b for a, b in zip(total, cuenta)]
 
         prefijo = '[dry-run] ' if dry_run else ''
-        self.stdout.write(
-            self.style.SUCCESS(
-                f'{prefijo}{pagos} pagos, {prestamos} préstamos, {diferencias} con diferencia'
-            )
+        self.stdout.write(self.style.SUCCESS(f'{prefijo}{self._resumen(*total)}'))
+
+    @staticmethod
+    def _resumen(pagos, prestamos, diferencias, sin_cuotas):
+        return (
+            f'{pagos} pagos, {prestamos} préstamos, {diferencias} con diferencia, '
+            f'{sin_cuotas} sin cuotas abiertas'
         )
 
     def _tenant(self, tenant, dry_run):
         politica = PoliticaReparto.de_tenant(tenant)
+        # Sin cuotas vigentes (sin cronograma o todas castigadas) el pago no lleva líneas.
+        vigentes = LoanSchedule.objects.filter(loan=OuterRef('pk')).exclude(status='written_off')
         ids = (
             Loan.objects.filter(payments__status='completed', payments__allocations__isnull=True)
+            .filter(Exists(vigentes))
             .values_list('id', flat=True)
             .distinct()
         )
-        pagos = prestamos = diferencias = 0
+        pagos = prestamos = diferencias = sin_cuotas = 0
         for loan_id in list(ids):
             try:
                 with transaction.atomic():
-                    p, k = self._prestamo(loan_id, politica)
+                    p, k, s = self._prestamo(loan_id, politica)
                     if dry_run:
                         raise _DryRun
             except _DryRun:
                 pass
+            pagos, diferencias, sin_cuotas = pagos + p, diferencias + k, sin_cuotas + s
             if p:
-                pagos, prestamos, diferencias = pagos + p, prestamos + 1, diferencias + k
-        return pagos, prestamos, diferencias
+                prestamos += 1
+        return pagos, prestamos, diferencias, sin_cuotas
 
     def _prestamo(self, loan_id, politica):
         loan = Loan.objects.select_for_update().get(pk=loan_id)
@@ -89,7 +102,7 @@ class Command(BaseCommand):
                 'payment_date', 'created_at'
             )
         )
-        diferencias = 0
+        repartidos = diferencias = sin_cuotas = 0
         for pago in viejos:
             antes = pago.principal_paid.amount
             cuotas = open_installments(loan, pago.payment_date)
@@ -98,11 +111,19 @@ class Command(BaseCommand):
             except MontoExcedido as exc:
                 # Pagó más de lo que se debía en su momento: se reparte hasta saldar.
                 reparto = allocate(cuotas, exc.saldar, politica)
+                if not reparto.lineas:
+                    # Ya no quedaba nada abierto (préstamo saldado): sus montos y su
+                    # cuota se quedan como estaban, nunca en cero.
+                    sin_cuotas += 1
+                    continue
                 diferencias += 1
                 guardar_reparto(pago, reparto)
+                repartidos += 1
                 continue
             guardar_reparto(pago, reparto)
+            repartidos += 1
             if pago.principal_paid.amount != antes:
                 diferencias += 1
-        reconcile_loan_from_payments(loan)
-        return len(viejos), diferencias
+        if repartidos:
+            reconcile_loan_from_payments(loan)
+        return repartidos, diferencias, sin_cuotas
