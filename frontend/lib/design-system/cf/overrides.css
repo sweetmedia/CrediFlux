@@ -488,6 +488,7 @@
 /* ===== Dashboard de Cobranza (portada de dashboard-collections.html con tokens). ===== */
 /* 03: cola de gestiones + cuotas de hoy. */
 .db-page .db-work{display: grid;grid-template-columns: minmax(0,2fr) minmax(0,1fr);gap: 40px}
+.db-page .db-work.db-work--solo{grid-template-columns: minmax(0,1fr)}
 .db-page .db-today__body--stack{grid-template-columns: minmax(0,1fr);gap: 8px}
 .db-page .db-queue{position: relative;overflow-x: auto;border: 1px solid var(--hairline-strong);border-radius: var(--radius-sm);background: rgb(var(--bg-white))}
 .db-page .db-queue .cf-table{min-width: 640px}

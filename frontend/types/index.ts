@@ -934,9 +934,10 @@ export interface CollectionsDashboard {
   periodo: DashboardPeriodo<CollectionsPeriod>;
   generado: string;
   vencido: { monto: DashboardMoney; cuotas: number; prestamos: number; prestamos_30: number };
-  eficiencia: DashboardEficiencia;
-  /** Sin cartera por cobrador es la misma cifra que `eficiencia` («vs la financiera»). */
-  eficiencia_financiera: DashboardEficiencia;
+  /** Sólo con `payments.view`. */
+  eficiencia?: DashboardEficiencia;
+  /** Sin cartera por cobrador es la misma cifra que `eficiencia` («vs la financiera»). Sólo con `payments.view`. */
+  eficiencia_financiera?: DashboardEficiencia;
   /** Últimos 30 días hasta ayer. */
   promesas_cumplidas: { cumplidas: number; vencidas: number; pct: DashboardPct; rotas_ayer: number };
   prestamos_en_gestion: { prestamos: number; clientes: number };
@@ -948,7 +949,8 @@ export interface CollectionsDashboard {
   };
   /** `total` y `en_juego` (Σ vencido) cuentan toda la cola; `filas`, las primeras 20. */
   cola: { total: number; en_juego: DashboardMoney; filas: DashboardColaFila[] };
-  cuotas_hoy: DashboardCuotasHoy;
+  /** Sólo con `payments.view`. */
+  cuotas_hoy?: DashboardCuotasHoy;
   mora_por_tramo: { tramo: Exclude<DashboardTramo, 'al_dia'>; cuotas: number; monto: DashboardMoney; pct: DashboardPct }[];
   gestiones_semana: {
     /** Lunes a viernes. */

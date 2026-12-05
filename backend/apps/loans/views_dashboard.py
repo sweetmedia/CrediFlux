@@ -40,10 +40,11 @@ GET /api/loans/dashboard/collections/?period=today|week|month   (por defecto tod
 
     periodo, generado: como arriba
     vencido: {monto, cuotas, prestamos, prestamos_30}
-    eficiencia: {exigible, cobrado, pct}
-    eficiencia_financiera: {exigible, cobrado, pct}
+    eficiencia: {exigible, cobrado, pct}                     (sólo con payments.view)
+    eficiencia_financiera: {exigible, cobrado, pct}          (sólo con payments.view)
         No hay cartera asignada por cobrador: las dos son la misma cifra de la financiera
         para el periodo; el frontend la muestra como «vs la financiera».
+    cuotas_hoy: como en Gerencia                             (sólo con payments.view)
     promesas_cumplidas: {cumplidas, vencidas, pct, rotas_ayer}   (últimos 30 días hasta ayer)
     prestamos_en_gestion: {prestamos, clientes}
         (cuota vencida, promesa abierta o cuota que vence en los próximos 3 días)
@@ -56,7 +57,6 @@ GET /api/loans/dashboard/collections/?period=today|week|month   (por defecto tod
     cola: {total, en_juego, filas (≤20): [{prioridad, loan_id, numero, cliente, motivo,
            detalle, vencido, accion: llamar|whatsapp|visitar|reprogramar|registrar_pago,
            telefono | null}]}
-    cuotas_hoy: como en Gerencia
     mora_por_tramo: [{tramo: 1_30|31_60|61_90|90_mas, cuotas, monto, pct}]
     gestiones_semana: {dias: [{dia, gestiones, contactados}] (lun–vie), gestiones,
                        contactados, tasa_contacto}
@@ -210,13 +210,9 @@ class CollectionsDashboardView(APIView):
     def get(self, request):
         hoy = timezone.localdate()
         clave, inicio, fin = _periodo(request, self.PERIODOS, 'today', hoy)
-        # Sin cartera asignada por cobrador, la eficiencia propia es la de la financiera.
-        eficiencia = portfolio.eficiencia(inicio, fin, hoy)
         datos = {
             **_cabecera(clave, inicio, fin),
             'vencido': collections_desk.vencido(hoy),
-            'eficiencia': eficiencia,
-            'eficiencia_financiera': eficiencia,
             'promesas_cumplidas': collections_desk.promesas_cumplidas_30(hoy),
             'prestamos_en_gestion': collections_desk.prestamos_en_gestion(hoy),
             'alertas': {
@@ -226,9 +222,15 @@ class CollectionsDashboardView(APIView):
                 'rotas_ayer': _alerta(collections_desk.promesas_rotas_ayer(hoy)),
             },
             'cola': collections_desk.cola(hoy),
-            'cuotas_hoy': collections_desk.cuotas_hoy(hoy),
             'mora_por_tramo': collections_desk.mora_por_tramo(hoy),
             'gestiones_semana': collections_desk.gestiones_semana(hoy),
             'promesas_por_semana': collections_desk.promesas_por_semana(hoy),
         }
+        # Lo cobrado (eficiencia y cuotas de hoy cobradas) es dato de pagos: sólo con payments.view.
+        if 'payments.view' in user_permissions(request.user):
+            # Sin cartera asignada por cobrador, la eficiencia propia es la de la financiera.
+            eficiencia = portfolio.eficiencia(inicio, fin, hoy)
+            datos['eficiencia'] = eficiencia
+            datos['eficiencia_financiera'] = eficiencia
+            datos['cuotas_hoy'] = collections_desk.cuotas_hoy(hoy)
         return Response(_plano(datos))

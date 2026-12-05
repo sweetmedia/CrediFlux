@@ -199,6 +199,20 @@ def test_collections_requiere_collections_view(mesa, api_client, user_factory, t
     assert set(resp.json()) == LLAVES_COBRANZA
 
 
+COBRO_SIN_PAGOS = {'eficiencia', 'eficiencia_financiera', 'cuotas_hoy'}
+
+
+def test_collections_sin_payments_view_omite_eficiencia_y_cuotas_de_hoy(mesa, api_client, user_factory, tenant_schema):  # noqa: F811
+    _rol(tenant_schema, 'solo-cobranza', ['collections.view'])
+    resp = _cliente(api_client, user_factory(role='solo-cobranza')).get(COLLECTIONS)
+    assert resp.status_code == 200, resp.content
+    assert set(resp.json()) == LLAVES_COBRANZA - COBRO_SIN_PAGOS
+
+    _rol(tenant_schema, 'cobranza-y-pagos', ['collections.view', 'payments.view'])
+    resp = _cliente(api_client, user_factory(role='cobranza-y-pagos')).get(COLLECTIONS)
+    assert set(resp.json()) == LLAVES_COBRANZA
+
+
 def test_collections_completo(mesa, api_client, user_factory):  # noqa: F811
     from apps.loans.services import collections_desk, portfolio
 

@@ -382,6 +382,19 @@ describe('Dashboard de Cobranza', () => {
     expect(screen.queryByRole('link', { name: 'Registrar gestión' })).not.toBeInTheDocument();
   });
 
+  it('sin payments.view el servidor no manda eficiencia ni cuotas de hoy y la pantalla se pinta sin ellas', async () => {
+    sesion.permisos = new Set(['collections.view']);
+    const { eficiencia: _e, eficiencia_financiera: _f, cuotas_hoy: _c, ...sinPagos } = COBRANZA;
+    getCollections.mockResolvedValue(sinPagos);
+    montar();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Cartera de cobro' })).toBeInTheDocument();
+    expect(screen.getByText('Préstamos en gestión')).toBeInTheDocument();
+    expect(screen.getByText('Promesas cumplidas · 30 días')).toBeInTheDocument();
+    expect(screen.queryByText(/Eficiencia de cobro/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Cuotas de hoy' })).not.toBeInTheDocument();
+    expect(screen.getByRole('table', { name: 'Cola de gestiones' })).toBeInTheDocument();
+  });
+
   it('dashboard-empty: sin datos se ve «No hay gestiones pendientes» y los gráficos vacíos', async () => {
     getCollections.mockResolvedValue(VACIO);
     montar();

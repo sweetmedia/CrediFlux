@@ -341,7 +341,7 @@ function CarteraCobro({ data, horaDatos }: { data: CollectionsDashboard; horaDat
   const prom = data.promesas_cumplidas;
 
   let delta: KpiItem['delta'];
-  if (ef.pct !== null && fin.pct !== null) {
+  if (ef && fin && ef.pct !== null && fin.pct !== null) {
     const dif = Math.round((aNumero(ef.pct) - aNumero(fin.pct)) * 10) / 10;
     delta =
       dif === 0
@@ -381,25 +381,6 @@ function CarteraCobro({ data, horaDatos }: { data: CollectionsDashboard; horaDat
       ),
     },
     {
-      label: `Eficiencia de cobro · ${palabraPeriodo(data.periodo)}`,
-      value: pct(ef.pct),
-      delta,
-      hint:
-        ef.pct === null ? (
-          <span>Sin cuotas exigibles en el periodo</span>
-        ) : (
-          <span>
-            {money(ef.cobrado)} de {amount(ef.exigible, 2)} exigible
-          </span>
-        ),
-      how: (
-        <Como formula={ef.pct !== null ? `${amount(ef.cobrado, 2)} ÷ ${amount(ef.exigible, 2)} = ${pct(ef.pct)}` : undefined}>
-          Cobrado ÷ exigible del periodo. Exigible = lo que se debía al inicio del periodo de las cuotas vencidas y de las que vencen
-          hasta hoy. Se compara con la eficiencia de toda la financiera.
-        </Como>
-      ),
-    },
-    {
       label: 'Promesas cumplidas · 30 días',
       value: pct(prom.pct),
       hint:
@@ -419,6 +400,28 @@ function CarteraCobro({ data, horaDatos }: { data: CollectionsDashboard; horaDat
       ),
     },
   ];
+
+  if (ef) {
+    kpis.splice(2, 0, {
+      label: `Eficiencia de cobro · ${palabraPeriodo(data.periodo)}`,
+      value: pct(ef.pct),
+      delta,
+      hint:
+        ef.pct === null ? (
+          <span>Sin cuotas exigibles en el periodo</span>
+        ) : (
+          <span>
+            {money(ef.cobrado)} de {amount(ef.exigible, 2)} exigible
+          </span>
+        ),
+      how: (
+        <Como formula={ef.pct !== null ? `${amount(ef.cobrado, 2)} ÷ ${amount(ef.exigible, 2)} = ${pct(ef.pct)}` : undefined}>
+          Cobrado ÷ exigible del periodo. Exigible = lo que se debía al inicio del periodo de las cuotas vencidas y de las que vencen
+          hasta hoy. Se compara con la eficiencia de toda la financiera.
+        </Como>
+      ),
+    });
+  }
 
   return (
     <Seccion
@@ -547,7 +550,7 @@ function QueHago({ data, can }: { data: CollectionsDashboard; can: Puede }) {
       question="La cola de hoy, en orden: primero lo que vence hoy, luego lo que lleva más tiempo sin gestión"
       link={{ label: 'Todas las gestiones', href: '/collections/contacts' }}
     >
-      <div className="db-work">
+      <div className={data.cuotas_hoy ? 'db-work' : 'db-work db-work--solo'}>
         <section aria-labelledby="w-queue">
           <div className="db-panel__h db-panel__h--open">
             <h3 className="db-panel__t" id="w-queue">
@@ -572,9 +575,11 @@ function QueHago({ data, can }: { data: CollectionsDashboard; can: Puede }) {
             <p className="db-nada">No hay gestiones pendientes</p>
           )}
         </section>
-        <div className="db-work__side">
-          <CuotasHoy cuotas={data.cuotas_hoy} id="w-due" titulo="Cuotas de hoy" medidor="Cobrado" apilado />
-        </div>
+        {data.cuotas_hoy ? (
+          <div className="db-work__side">
+            <CuotasHoy cuotas={data.cuotas_hoy} id="w-due" titulo="Cuotas de hoy" medidor="Cobrado" apilado />
+          </div>
+        ) : null}
       </div>
     </Seccion>
   );

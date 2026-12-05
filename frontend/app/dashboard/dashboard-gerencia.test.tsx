@@ -194,7 +194,7 @@ describe('Dashboard de Gerencia', () => {
     getManager.mockResolvedValue({
       ...COMPLETA,
       cartera: { bruta: '0.00', prestamos: 0, clientes: 0 },
-      antiguedad: COMPLETA.antiguedad.map((t) => ({ ...t, prestamos: 0, saldo: '0.00', pct: '0.0' })),
+      antiguedad: COMPLETA.antiguedad!.map((t) => ({ ...t, prestamos: 0, saldo: '0.00', pct: '0.0' })),
     });
     montar();
     expect(await totalComposicion()).toEqual(['Total', '0', '0.00', '—']);
