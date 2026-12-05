@@ -484,3 +484,45 @@
   .db-page .db-chart__x small{font-size: 0}
   .db-page .db-chart__x small::after{content: '*';font-size: 11px}
 }
+
+/* ===== Dashboard de Cobranza (portada de dashboard-collections.html con tokens). ===== */
+/* 03: cola de gestiones + cuotas de hoy. */
+.db-page .db-work{display: grid;grid-template-columns: minmax(0,2fr) minmax(0,1fr);gap: 40px}
+.db-page .db-today__body--stack{grid-template-columns: minmax(0,1fr);gap: 8px}
+.db-page .db-queue{position: relative;overflow-x: auto;border: 1px solid var(--hairline-strong);border-radius: var(--radius-sm);background: rgb(var(--bg-white))}
+.db-page .db-queue .cf-table{min-width: 640px}
+.db-page .db-queue .cf-table td{vertical-align: middle;white-space: nowrap}
+.db-page .db-queue .cf-btn{gap: 6px}
+.db-page .db-queue .cf-btn svg{width: 13px;height: 13px}
+.db-page .db-prio{display: inline-grid;place-content: center;width: 24px;height: 24px;border-radius: 50%;background: rgb(var(--bg-sage-100));font-family: var(--font-mono);font-size: 12px;font-weight: 500;color: rgb(var(--fg-forest-900))}
+.db-page .db-prio--hi{background: rgb(var(--bg-flame-100));color: rgb(var(--fg-flame-700))}
+.db-page .db-why{display: inline-flex;align-items: center;gap: 6px;font-size: 13px;color: rgb(var(--fg-forest-900));white-space: nowrap}
+.db-page .db-why svg{width: 13px;height: 13px;flex-shrink: 0}
+.db-page .db-why--urg svg{color: rgb(var(--fg-flame-700))}
+.db-page .db-why--hoy svg{color: rgb(var(--fg-forest-700))}
+.db-page .db-why--rev svg{color: rgb(var(--fg-sage-700))}
+@media (max-width: 1279px){
+  .db-page .db-work{grid-template-columns: minmax(0,1fr)}
+}
+/* 04: tres paneles → 2 (<1280 px) → 1 (móvil). */
+.db-page .db-an3{display: grid;grid-template-columns: repeat(3,minmax(0,1fr));gap: 48px;margin-top: 8px}
+@media (max-width: 1279px){
+  .db-page .db-an3{grid-template-columns: repeat(2,minmax(0,1fr));gap: 40px}
+  .db-page .db-an3 > :last-child{grid-column: 1 / -1}
+}
+@media (max-width: 767px){
+  .db-page .db-an3{grid-template-columns: minmax(0,1fr)}
+}
+/* Cola a 390 px: sin la columna Motivo (va bajo el cliente) para que Vencido y la acción se vean sin desplazar. */
+.db-page .db-queue__why{display: none}
+@media (max-width: 640px){
+  .db-page .db-queue .cf-table{min-width: 0}
+  .db-page .db-queue .cf-table :is(th,td):nth-child(3){display: none}
+  .db-page .db-queue .cf-table td:nth-child(2),.db-page .db-queue td:nth-child(2) .cf-table__sub{white-space: normal}
+  .db-page .db-queue__why{display: block}
+  /* Acción sólo con icono; el texto queda para lectores de pantalla. */
+  .db-page .db-queue .cf-btn{padding-left: 8px;padding-right: 8px}
+  .db-page .db-queue__lbl{position: absolute;width: 1px;height: 1px;overflow: hidden;clip: rect(0 0 0 0);white-space: nowrap}
+  .db-page .db-queue .cf-table__sub.cf-mono{word-break: normal}
+  .db-page .db-queue .cf-table :is(th,td):first-child{padding-left: 8px;padding-right: 4px}
+}

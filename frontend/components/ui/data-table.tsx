@@ -43,6 +43,8 @@ export interface DataTableProps<T> {
    */
   sort?: DataTableSort;
   onSortChange?: (sort: DataTableSort) => void;
+  /** id del título que nombra la tabla (`aria-labelledby`). */
+  labelledBy?: string;
 }
 
 const ICONO = (
@@ -58,7 +60,7 @@ function valorDeOrden(v: unknown, type: SortType): SortValue {
   return parseSortValue(String(v), type);
 }
 
-export function DataTable<T>({ columns, data, footer, initialSort, className, empty, sort: sortProp, onSortChange }: DataTableProps<T>) {
+export function DataTable<T>({ columns, data, footer, initialSort, className, empty, sort: sortProp, onSortChange, labelledBy }: DataTableProps<T>) {
   const servidor = onSortChange !== undefined;
   const [sortLocal, setSortLocal] = React.useState<DataTableSort | undefined>(initialSort);
   const sort = servidor ? sortProp : sortLocal;
@@ -80,7 +82,7 @@ export function DataTable<T>({ columns, data, footer, initialSort, className, em
   }, [table, data, columns, sort, servidor]);
 
   return (
-    <table className={cn('cf-table', className)}>
+    <table className={cn('cf-table', className)} aria-labelledby={labelledBy}>
       <thead>
         {table.getHeaderGroups().map((hg) => (
           <tr key={hg.id}>

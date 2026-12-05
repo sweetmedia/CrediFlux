@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from '@/lib/navigation/link';
-import { useRouter } from '@/lib/navigation';
+import { useRouter, useSearchParams } from '@/lib/navigation';
 import { toast } from 'sonner';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { collectionsAPI, loansAPI } from '@/lib/api/loans';
@@ -65,6 +65,7 @@ const OUTCOME_OPTIONS = [
 
 export default function NewCollectionContactPage() {
   const router = useRouter();
+  const loanParam = useSearchParams().get('loan');
   const { isAuthenticated, isLoading: authLoading } = useAuth();
 
   const [isSaving, setIsSaving] = useState(false);
@@ -86,6 +87,21 @@ export default function NewCollectionContactPage() {
       router.push('/login');
     }
   }, [authLoading, isAuthenticated, router]);
+
+  // Préstamo del URL (?loan=<id>, p. ej. desde la cola del dashboard de Cobranza).
+  useEffect(() => {
+    if (!loanParam) return;
+    let vivo = true;
+    loansAPI
+      .getLoan(loanParam)
+      .then((loan) => {
+        if (vivo) setSelectedLoan(loan);
+      })
+      .catch((err) => console.error('Error loading loan:', err));
+    return () => {
+      vivo = false;
+    };
+  }, [loanParam]);
 
   useEffect(() => {
     const run = async () => {
