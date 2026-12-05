@@ -164,6 +164,10 @@ CASES = [
     # Fila añadida en la ola final de F2: la búsqueda global sólo pide sesión (código None) y
     # filtra cada sección por su código (apps/core/tests/test_global_search.py).
     ('busqueda_global', 'GET', '/api/search/?q=zz', {}),
+    # F3b-2: el dashboard de Gerencia sólo pide sesión y recorta cada bloque por su código
+    # (apps/loans/tests/test_dashboard_endpoints.py); el de Cobranza exige collections.view.
+    ('dashboard_gerencia', 'GET', '/api/loans/dashboard/manager/', {}),
+    ('dashboard_cobranza', 'GET', '/api/loans/dashboard/collections/', {}),
     # Detalle de auditoría: mismo queryset que la lista (audit/views.py:17) → 404 fuera de alcance.
     ('auditoria_detalle', 'GET', '/api/audit/{registro_auditoria}/', {}),
 
@@ -338,6 +342,8 @@ EXPECTED = {
     'ia_config_leer': _matrix(EVERYONE, {200}),
     'ia_agentes_leer': _matrix(EVERYONE, {200}),
     'busqueda_global': _matrix(EVERYONE, {200}),
+    'dashboard_gerencia': _matrix(EVERYONE, {200}),
+    'dashboard_cobranza': _matrix(EVERYONE, {200}),
     # Fuera de alcance el queryset está vacío: 404, no 403.
     'auditoria_detalle': _matrix(AUDIT, {200}, denied={404}),
 
@@ -513,6 +519,8 @@ CODE = {
     'ia_config_leer': 'settings.view',
     'ia_agentes_leer': 'ai.access',
     'busqueda_global': None,  # regla propia: abierta; cada sección exige su código
+    'dashboard_gerencia': None,  # regla propia: abierto; cada bloque exige su código
+    'dashboard_cobranza': 'collections.view',
     'auditoria_detalle': 'settings.audit',  # fuera de alcance → 404 (DENEGADO)
 
     # Ediciones y borrados

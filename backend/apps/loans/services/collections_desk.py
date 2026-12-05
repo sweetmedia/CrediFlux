@@ -142,9 +142,9 @@ def _fila(loan, **extra) -> dict:
 
 
 def _filas_de_prestamos(hoy: date, ids) -> list[dict]:
-    """Filas `{loan_id, numero, cliente, vencido}` de los préstamos en cartera `ids`, de
-    mayor a menor vencido."""
-    prestamos = _prestamos(hoy).filter(pk__in=ids).order_by('-_debe', 'loan_number')
+    """Filas `{loan_id, numero, cliente, vencido}` de los préstamos en cartera `ids` que
+    deben algo hoy (como la cola), de mayor a menor vencido."""
+    prestamos = _prestamos(hoy).filter(pk__in=ids, _debe__gt=0).order_by('-_debe', 'loan_number')
     return [_fila(loan, vencido=_q(loan._debe)) for loan in prestamos]
 
 
@@ -168,6 +168,20 @@ def vencido(hoy: date) -> dict:
         'prestamos': totales['prestamos'],
         'prestamos_30': totales['prestamos_30'],
     }
+
+
+def prestamos_en_gestion(hoy: date, dias: int = 3) -> dict:
+    """Préstamos en cartera (y sus clientes distintos) con una cuota sin saldar que venció o
+    vence en los próximos `dias` días, o con una promesa abierta (sin marcar) de hoy en
+    adelante. No hay cartera asignada por cobrador: es la de la financiera."""
+    from apps.loans.models import Loan
+
+    cuota = _cuotas_sin_saldar(hoy + timedelta(days=dias), incluye_hoy=True).filter(loan=OuterRef('pk'))
+    promesa = _contactos().filter(loan=OuterRef('pk'), promise_date__gte=hoy, promise_kept__isnull=True)
+    totales = Loan.objects.filter(status__in=EN_CARTERA).filter(Exists(cuota) | Exists(promesa)).aggregate(
+        prestamos=Count('pk'), clientes=Count('customer', distinct=True),
+    )
+    return {'prestamos': totales['prestamos'], 'clientes': totales['clientes']}
 
 
 def mora_por_tramo(hoy: date) -> list[dict]:
@@ -217,14 +231,26 @@ def _promesas_rotas(dia: date):
 
 
 def promesas_hoy(hoy: date) -> list[dict]:
-    """Préstamos en cartera con una promesa abierta (sin marcar) que vence hoy."""
+    """Préstamos en cartera que deben algo hoy con una promesa abierta (sin marcar) que
+    vence hoy."""
     ids = _contactos().filter(promise_date=hoy, promise_kept__isnull=True).values('loan')
     return _filas_de_prestamos(hoy, ids)
 
 
 def promesas_rotas_ayer(hoy: date) -> list[dict]:
-    """Préstamos en cartera con una promesa de ayer no cumplida (rota o sin marcar)."""
+    """Préstamos en cartera que deben algo hoy con una promesa de ayer no cumplida (rota o
+    sin marcar)."""
     return _filas_de_prestamos(hoy, _promesas_rotas(hoy - timedelta(days=1)).values('loan'))
+
+
+def conteo_promesas(hoy: date) -> dict:
+    """Cuántos préstamos hay en `promesas_hoy` y en `promesas_rotas_ayer`, en una consulta."""
+    abiertas_hoy = _contactos().filter(promise_date=hoy, promise_kept__isnull=True).values('loan')
+    rotas_ayer = _promesas_rotas(hoy - timedelta(days=1)).values('loan')
+    return _prestamos(hoy).filter(_debe__gt=0).aggregate(
+        hoy=Count('pk', filter=Q(pk__in=abiertas_hoy)),
+        rotas_ayer=Count('pk', filter=Q(pk__in=rotas_ayer)),
+    )
 
 
 def escalados(hoy: date) -> list[dict]:
@@ -463,13 +489,15 @@ def promesas_por_semana(hoy: date, semanas: int = 4) -> dict:
 
 def promesas_cumplidas_30(hoy: date) -> dict:
     """Promesas con fecha en los últimos 30 días hasta ayer: cumplidas ÷ todas (las sin
-    marcar cuentan como no cumplidas), y los préstamos con promesas rotas ayer."""
+    marcar cuentan como no cumplidas), y los préstamos con promesas rotas ayer que deben algo
+    hoy (los mismos de `promesas_rotas_ayer`)."""
     totales = _promesas_vencidas().filter(
         promise_date__gte=hoy - timedelta(days=30), promise_date__lt=hoy,
     ).aggregate(vencidas=Count('pk'), cumplidas=Count('pk', filter=Q(promise_kept=True)))
     rotas_ayer = (
-        _promesas_rotas(hoy - timedelta(days=1)).filter(loan__status__in=EN_CARTERA)
-        .values('loan').distinct().count()
+        _prestamos(hoy)
+        .filter(pk__in=_promesas_rotas(hoy - timedelta(days=1)).values('loan'), _debe__gt=0)
+        .count()
     )
     return {
         'cumplidas': totales['cumplidas'],

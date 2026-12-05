@@ -33,6 +33,7 @@ router.register(r'customer-references', CustomerReferenceViewSet, basename='cust
 
 # Geolocation
 from .views_geolocation import CollectorVisitViewSet, CollectorLocationViewSet
+from .views_dashboard import CollectionsDashboardView, ManagerDashboardView
 router.register(r'collector-visits', CollectorVisitViewSet, basename='collector-visit')
 router.register(r'collector-locations', CollectorLocationViewSet, basename='collector-location')
 
@@ -41,6 +42,10 @@ router.register(r'', LoanViewSet, basename='loan')  # Root viewset must be last
 urlpatterns = [
     # Loan calculator (no loan record created)
     path('calculate/', LoanCalculatorView.as_view(), name='loan-calculate'),
+
+    # Dashboards de Gerencia y Cobranza (antes del router: `<pk>/` del LoanViewSet no los tapa)
+    path('dashboard/manager/', ManagerDashboardView.as_view(), name='dashboard-manager'),
+    path('dashboard/collections/', CollectionsDashboardView.as_view(), name='dashboard-collections'),
 
     # Public contract signature endpoints (no auth required)
     path('public/contracts/<str:token>/', public_contract_view, name='public-contract-view'),

@@ -162,6 +162,27 @@ def test_promesas_hoy_y_rotas_ayer(mesa):
     assert [f['loan_id'] for f in promesas_rotas_ayer(m['hoy'])] == [m['H'].id, m['C'].id]
 
 
+def test_promesas_de_prestamos_que_no_deben_hoy_no_cuentan(mesa):
+    from apps.loans.services.collections_desk import (
+        cola,
+        promesas_cumplidas_30,
+        promesas_hoy,
+        promesas_rotas_ayer,
+    )
+
+    # E pagó hoy su única cuota exigible: no debe nada hoy. Una promesa suya para hoy o rota
+    # ayer no es alerta, igual que no está en la cola (las cuentas cuadran con la cola).
+    m = mesa
+    hoy = m['hoy']
+    _gestion(m['E'], hoy - timedelta(days=3), resultado='promise_to_pay', promise_date=hoy)
+    _gestion(m['E'], hoy - timedelta(days=4), resultado='promise_to_pay', promise_date=hoy - timedelta(days=1))
+
+    assert [f['loan_id'] for f in promesas_hoy(hoy)] == [m['A'].id]
+    assert [f['loan_id'] for f in promesas_rotas_ayer(hoy)] == [m['C'].id]
+    assert promesas_cumplidas_30(hoy)['rotas_ayer'] == 1
+    assert m['E'].id not in {f['loan_id'] for f in cola(hoy)['filas']}
+
+
 def test_escalados_sin_resolver(mesa):
     from apps.loans.services.collections_desk import escalados
 
@@ -326,6 +347,7 @@ def test_sin_datos_todo_vacio(tenant_schema):
         escalados,
         gestiones_semana,
         mora_por_tramo,
+        prestamos_en_gestion,
         promesas_cumplidas_30,
         promesas_hoy,
         promesas_por_semana,
@@ -335,6 +357,7 @@ def test_sin_datos_todo_vacio(tenant_schema):
     )
 
     hoy = timezone.localdate()
+    assert prestamos_en_gestion(hoy) == {'prestamos': 0, 'clientes': 0}
     assert vencido(hoy) == {'monto': D('0.00'), 'cuotas': 0, 'prestamos': 0, 'prestamos_30': 0}
     assert mora_por_tramo(hoy) == [
         {'tramo': t, 'cuotas': 0, 'monto': D('0.00'), 'pct': None} for t in ('1_30', '31_60', '61_90', '90_mas')
@@ -349,3 +372,46 @@ def test_sin_datos_todo_vacio(tenant_schema):
     porsemana = promesas_por_semana(hoy)
     assert len(porsemana['semanas']) == 4 and porsemana['cumplimiento'] is None
     assert promesas_cumplidas_30(hoy) == {'cumplidas': 0, 'vencidas': 0, 'pct': None, 'rotas_ayer': 0}
+
+
+def test_prestamos_en_gestion(mesa, prestamo):  # noqa: F811
+    from apps.loans.services.collections_desk import prestamos_en_gestion
+
+    m = mesa
+    hoy = m['hoy']
+    # Con cuota vencida (A, B, C, F, G, H) o que vence en los próximos 3 días (D, hoy). E pagó
+    # la de hoy y la siguiente vence en un mes; W está castigado.
+    assert prestamos_en_gestion(hoy) == {'prestamos': 7, 'clientes': 7}
+
+    prestamo(hoy + timedelta(days=3))  # vence dentro de 3 días: cuenta
+    lejos = prestamo(hoy + timedelta(days=5))  # vence en 5 días: no cuenta…
+    assert prestamos_en_gestion(hoy) == {'prestamos': 8, 'clientes': 8}
+    # …salvo que tenga una promesa abierta.
+    _gestion(lejos, hoy, resultado='promise_to_pay', promise_date=hoy + timedelta(days=1))
+    assert prestamos_en_gestion(hoy) == {'prestamos': 9, 'clientes': 9}
+    # Una promesa ya marcada (cumplida o rota) no la mantiene en gestión.
+    lejos.collection_contacts.update(promise_kept=True)
+    assert prestamos_en_gestion(hoy) == {'prestamos': 8, 'clientes': 8}
+    # Dos préstamos del mismo cliente son un cliente.
+    prestamo(hoy - timedelta(days=5), customer=m['A'].customer)
+    assert prestamos_en_gestion(hoy) == {'prestamos': 9, 'clientes': 8}
+
+
+def test_conteo_promesas_cuadra_con_las_listas(mesa):
+    from apps.loans.services.collections_desk import (
+        conteo_promesas,
+        promesas_hoy,
+        promesas_rotas_ayer,
+    )
+
+    m = mesa
+    hoy = m['hoy']
+    # E (no debe nada hoy) con promesas de hoy y de ayer: no cuenta, como en las listas.
+    _gestion(m['E'], hoy - timedelta(days=3), resultado='promise_to_pay', promise_date=hoy)
+    _gestion(m['E'], hoy - timedelta(days=4), resultado='promise_to_pay', promise_date=hoy - timedelta(days=1))
+    # Dos promesas rotas ayer del mismo préstamo son un préstamo.
+    _gestion(m['C'], hoy - timedelta(days=3), resultado='promise_to_pay', promise_date=hoy - timedelta(days=1))
+    _gestion(m['H'], hoy - timedelta(days=4), resultado='promise_to_pay', promise_date=hoy - timedelta(days=1))
+
+    assert conteo_promesas(hoy) == {'hoy': 1, 'rotas_ayer': 2}
+    assert conteo_promesas(hoy) == {'hoy': len(promesas_hoy(hoy)), 'rotas_ayer': len(promesas_rotas_ayer(hoy))}
