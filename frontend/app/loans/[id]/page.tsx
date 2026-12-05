@@ -339,7 +339,7 @@ export default function LoanDetailPage() {
                 Desembolsar
               </button>
             ) : null}
-            {conMora.length > 0 && can('late_fees.waive') ? (
+            {ABIERTO.includes(loan.status) && conMora.length > 0 && can('late_fees.waive') ? (
               <button type="button" className="cf-btn cf-btn--secondary" onClick={() => setCondonar(true)}>
                 <BadgePercent aria-hidden="true" />
                 Condonar mora

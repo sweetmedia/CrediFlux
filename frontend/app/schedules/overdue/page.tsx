@@ -40,6 +40,7 @@ import {
   BarChart3,
 } from 'lucide-react';
 import { LoanSchedule } from '@/types';
+import { moraPendiente } from '@/lib/utils/late-fee';
 
 export default function OverdueSchedulesPage() {
   const router = useRouter();
@@ -100,10 +101,7 @@ export default function OverdueSchedulesPage() {
   };
 
   const getLateFeeDue = (schedule: LoanSchedule) => {
-    return Math.max(
-      0,
-      (Number(schedule.late_fee_amount) || 0) - (Number(schedule.late_fee_paid) || 0)
-    );
+    return moraPendiente(schedule);
   };
 
   const getTotalDue = (schedule: LoanSchedule) => {

@@ -12,6 +12,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { moraPendiente } from '@/lib/utils/late-fee';
 import {
   Loader2,
   AlertCircle,
@@ -127,7 +128,7 @@ export default function CollectorMobilePage() {
         total_amount_currency: schedule.total_amount_currency || 'DOP',
         principal_amount: parseFloat(schedule.principal_amount) || 0,
         interest_amount: parseFloat(schedule.interest_amount) || 0,
-        late_fee_amount: parseFloat(schedule.late_fee_amount) || 0,
+        late_fee_amount: moraPendiente(schedule),
         balance: parseFloat(schedule.balance) || parseFloat(schedule.total_amount) || 0,
         status: schedule.status,
         loan: schedule.loan,

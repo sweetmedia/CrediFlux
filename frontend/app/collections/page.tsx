@@ -12,6 +12,7 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { moraPendiente } from '@/lib/utils/late-fee';
 import {
   Loader2,
   AlertCircle,
@@ -95,8 +96,7 @@ export default function CollectionsDashboardPage() {
 
       const totalOverdue = overdueResponse.reduce((sum, s) => sum + (Number(s.balance) || 0), 0);
       const totalLateFees = overdueResponse.reduce((sum, s) => {
-        const lateFeeDue = (Number(s.late_fee_amount) || 0) - (Number(s.late_fee_paid) || 0);
-        return sum + Math.max(lateFeeDue, 0);
+        return sum + moraPendiente(s);
       }, 0);
 
       setStats({

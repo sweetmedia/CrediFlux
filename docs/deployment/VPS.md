@@ -353,6 +353,13 @@ C="docker compose -f docker-compose.prod.yml --env-file .env.production"
    $C run --rm backend python manage.py migrate_schemas
    ```
 
+   > **Si `feat/constructora` ya se unió a esta rama:** `users/0012_late_fees_waive.py` y
+   > `users/0012_permisos_constructora.py` (más su `0013_…`) comparten número y quedan como dos
+   > nodos hoja en `users`, y `migrate_schemas` falla con «Conflicting migrations». Antes de
+   > desplegar, en el entorno de desarrollo, ejecuta
+   > `python manage.py makemigrations users --merge`, confirma la migración de fusión resultante y
+   > súbela con el resto del código.
+
 5. **Ensayo del respaldo** (no escribe nada). Revisa el resumen
    «N pagos, M préstamos, K con diferencia, S sin cuotas abiertas»:
    - K cuenta los pagos cuyo capital cambia al repartirse con la política de la financiera y los

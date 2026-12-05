@@ -12,6 +12,7 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { moraPendiente } from '@/lib/utils/late-fee';
 import {
   Loader2,
   ArrowLeft,
@@ -133,8 +134,7 @@ export default function CollectionReportsPage() {
     const brokenPromises = contacts.filter((c) => c.promise_kept === false).length;
     const escalatedContacts = contacts.filter((c) => c.requires_escalation).length;
     const lateFeesPending = overdueSchedules.reduce((sum, schedule) => {
-      const due = (Number(schedule.late_fee_amount) || 0) - (Number(schedule.late_fee_paid) || 0);
-      return sum + Math.max(due, 0);
+      return sum + moraPendiente(schedule);
     }, 0);
     const overdueExposure = overdueSchedules.reduce((sum, schedule) => sum + (Number(schedule.balance) || 0), 0);
     const recoveryRateBase = loanStats.total_collected + loanStats.total_outstanding;

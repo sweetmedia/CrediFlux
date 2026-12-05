@@ -10,6 +10,7 @@ import { AutorizacionTotp, authError, fieldMessage, useAutorizacionTotp } from '
 import { fechaTabla, parseMoney } from '@/app/customers/new/schema';
 import { loansAPI, type WaiveLateFeeResponse } from '@/lib/api/loans';
 import { formatMoney } from '@/lib/utils/currency';
+import { moraPendiente } from '@/lib/utils/late-fee';
 import type { LateFeeWaiver } from '@/types';
 
 /** Cuota con mora pendiente (= late_fee_amount − late_fee_paid − late_fee_waived). */
@@ -33,9 +34,7 @@ export function cuotasConMora(
     .filter((s) => s.status !== 'written_off')
     .sort((a, b) => a.installment_number - b.installment_number)
     .map((s) => {
-      const pendiente =
-        centavos(Number(s.late_fee_amount) || 0) - centavos(Number(s.late_fee_paid) || 0) - centavos(Number(s.late_fee_waived) || 0);
-      return { schedule: s.id, numero: s.installment_number, vence: s.due_date ?? null, pendiente: Math.max(0, pendiente) / 100 };
+      return { schedule: s.id, numero: s.installment_number, vence: s.due_date ?? null, pendiente: moraPendiente(s) };
     })
     .filter((c) => Number(c.pendiente) > 0);
 }

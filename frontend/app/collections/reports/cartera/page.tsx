@@ -4,6 +4,7 @@ import { useRouter } from '@/lib/navigation';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { loansAPI, schedulesAPI } from '@/lib/api/loans';
 import { Loan, LoanSchedule } from '@/types';
+import { moraPendiente } from '@/lib/utils/late-fee';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Loader2, ArrowLeft, ArrowRight, Wallet, TriangleAlert, BadgeDollarSign, FileText } from 'lucide-react';
@@ -60,8 +61,7 @@ export default function CarteraReportPage() {
   const metrics = useMemo(() => {
     const overdueExposure = overdueSchedules.reduce((sum, item) => sum + Number(item.balance || 0), 0);
     const lateFees = overdueSchedules.reduce((sum, item) => {
-      const due = Number(item.late_fee_amount || 0) - Number(item.late_fee_paid || 0);
-      return sum + Math.max(due, 0);
+      return sum + moraPendiente(item);
     }, 0);
     const buckets = {
       recien: overdueSchedules.filter((s) => s.days_overdue <= 7),

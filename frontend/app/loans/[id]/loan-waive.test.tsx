@@ -143,6 +143,22 @@ describe('condonar mora desde el préstamo', () => {
     expect(screen.queryByRole('button', { name: 'Condonar mora' })).not.toBeInTheDocument();
   });
 
+  it.each(['pending', 'approved', 'paid', 'written_off', 'rejected'])(
+    'con el préstamo en estado %s no se ofrece «Condonar mora»',
+    async (estado) => {
+      getLoan.mockResolvedValue({ ...PRESTAMO, status: estado });
+      montar();
+      await screen.findByRole('heading', { name: 'LN-2025-0089' });
+      expect(screen.queryByRole('button', { name: 'Condonar mora' })).not.toBeInTheDocument();
+    },
+  );
+
+  it('con el préstamo en mora (defaulted) sí se ofrece', async () => {
+    getLoan.mockResolvedValue({ ...PRESTAMO, status: 'defaulted' });
+    montar();
+    expect(await screen.findByRole('button', { name: 'Condonar mora' })).toBeInTheDocument();
+  });
+
   it('sin mora pendiente (toda pagada o condonada) no se ofrece', async () => {
     getLoan.mockResolvedValue({
       ...PRESTAMO,
