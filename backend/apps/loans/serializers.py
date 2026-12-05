@@ -420,15 +420,23 @@ class LoanPaymentSerializer(SignedFilesModelSerializer):
     loan_outstanding_balance = serializers.DecimalField(source='loan.outstanding_balance.amount', max_digits=14, decimal_places=2, read_only=True)
     loan_total_paid = serializers.DecimalField(source='loan.total_paid.amount', max_digits=14, decimal_places=2, read_only=True)
 
+    # F3b: lista y detalle de pagos.
+    customer_id = serializers.SerializerMethodField()
+    customer_id_number = serializers.CharField(source='loan.customer.id_number', read_only=True)
+    created_by_name = serializers.SerializerMethodField()
+    cuotas_label = serializers.SerializerMethodField()
+
     class Meta:
         model = LoanPayment
         fields = [
             'id', 'payment_number', 'loan', 'loan_number', 'customer_name',
+            'customer_id', 'customer_id_number',
             'schedule', 'payment_date', 'amount', 'principal_paid',
             'interest_paid', 'late_fee_paid', 'payment_method',
             'reference_number', 'status', 'notes', 'receipt',
             'loan_status', 'loan_principal_amount', 'loan_outstanding_balance', 'loan_total_paid',
             'reversed_at', 'reversed_by', 'reversal_reason',
+            'created_by_name', 'cuotas_label',
             'created_at', 'updated_at'
         ]
         read_only_fields = [
@@ -443,6 +451,63 @@ class LoanPaymentSerializer(SignedFilesModelSerializer):
     def get_schedule(self, obj):
         """Return schedule UUID as string"""
         return str(obj.schedule.id) if obj.schedule else None
+
+    def get_customer_id(self, obj):
+        return str(obj.loan.customer_id) if obj.loan else None
+
+    def get_created_by_name(self, obj):
+        user = obj.created_by
+        if user is None:
+            return None
+        return user.get_full_name() or user.email
+
+    def get_cuotas_label(self, obj):
+        """«cuota 3» / «cuotas 3–4» / «abono a capital» / «cuotas 3–5 + abono» (ver
+        `services.payment_summary.etiqueta_cuotas`). Un pago sin líneas (pendiente o de un
+        préstamo sin cronograma) cae a la cuota que tiene asignada, o None."""
+        from .services.payment_summary import etiqueta_cuotas
+
+        etiqueta = etiqueta_cuotas(
+            [(a.schedule.installment_number, a.kind) for a in obj.allocations.all()]
+        )
+        if etiqueta is None and obj.schedule is not None:
+            return f'cuota {obj.schedule.installment_number}'
+        return etiqueta
+
+
+class LoanPaymentDetailSerializer(LoanPaymentSerializer):
+    """Detalle de un pago: además, sus líneas por cuota y su efecto en el préstamo."""
+
+    allocations = serializers.SerializerMethodField()
+    efecto = serializers.SerializerMethodField()
+
+    class Meta(LoanPaymentSerializer.Meta):
+        fields = LoanPaymentSerializer.Meta.fields + ['allocations', 'efecto']
+
+    def _detalle(self, obj):
+        from .services.payment_summary import detalle_de_pago
+
+        if not hasattr(obj, '_detalle_f3b'):
+            obj._detalle_f3b = detalle_de_pago(obj)
+        return obj._detalle_f3b
+
+    def get_allocations(self, obj):
+        return self._detalle(obj)[0]
+
+    def get_efecto(self, obj):
+        return self._detalle(obj)[1]
+
+
+class PaymentPreviewSerializer(serializers.Serializer):
+    """Cuerpo de la vista previa: préstamo, monto opcional y fecha del pago (hoy por defecto)."""
+
+    loan = serializers.PrimaryKeyRelatedField(queryset=Loan.objects.all())
+    amount = serializers.DecimalField(
+        max_digits=14, decimal_places=2, required=False, allow_null=True,
+        min_value=Decimal('0.01'),
+        error_messages={'min_value': 'El monto debe ser mayor que 0.'},
+    )
+    payment_date = serializers.DateField(required=False, allow_null=True)
 
 
 class LoanPaymentCreateSerializer(SignedFilesModelSerializer):
@@ -715,7 +780,12 @@ class LoanSerializer(SignedFilesModelSerializer):
         }
 
     def get_recent_payments(self, obj):
-        payments = obj.payments.filter(status='completed').order_by('-payment_date')[:5]
+        payments = (
+            obj.payments.filter(status='completed')
+            .select_related('loan__customer', 'schedule', 'created_by')
+            .prefetch_related('allocations__schedule')
+            .order_by('-payment_date')[:5]
+        )
         return LoanPaymentSerializer(payments, many=True).data
 
     def get_contract_id(self, obj):

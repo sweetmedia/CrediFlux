@@ -58,6 +58,8 @@ CASES = [
     ('pago_registrar', 'POST', '/api/loans/payments/', {}),
     # Reverso: payments.void + motivo + TOTP de un dueño o admin (Task 14); el cuerpo vacío da 400.
     ('pago_revertir', 'POST', '/api/loans/payments/{pago_completado}/reverse/', {}),
+    # F3b: la vista previa del reparto es parte de registrar (cuerpo vacío → 400).
+    ('pago_vista_previa', 'POST', '/api/loans/payments/preview/', {}),
 
     # --- CanManageCollections (loans/permissions.py:117): escrituras; lectura abierta
     ('recordatorio_crear', 'POST', '/api/loans/collection-reminders/', {}),  # views.py:1289
@@ -133,6 +135,8 @@ CASES = [
     ('contrato_leer', 'GET', '/api/loans/contracts/', {}),
     ('plantilla_contrato_leer', 'GET', '/api/loans/contract-templates/', {}),
     ('pago_leer', 'GET', '/api/loans/payments/', {}),  # CanRegisterPayments, lectura abierta
+    ('pago_stats', 'GET', '/api/loans/payments/stats/', {}),
+    ('pago_exportar', 'GET', '/api/loans/payments/export/', {}),
     ('recordatorio_leer', 'GET', '/api/loans/collection-reminders/', {}),  # CanManageCollections
     ('contacto_cobro_leer', 'GET', '/api/loans/collection-contacts/', {}),
     ('telefono_cliente_leer', 'GET', '/api/loans/customer-phones/', {}),
@@ -246,6 +250,7 @@ EXPECTED = {
     # Quien tiene payments.void pasa la puerta y recibe 400 (sin motivo ni autorizador); hasta
     # aquí sólo pasaba el dueño (regla R3 en la vista).
     'pago_revertir': _matrix(LOAN_MANAGERS, {400}),
+    'pago_vista_previa': _matrix(PAYMENT_TAKERS, {400}),
 
     'recordatorio_crear': _matrix(COLLECTIONS, {400}),
     'contacto_cobro_crear': _matrix(COLLECTIONS, {400}),
@@ -306,6 +311,8 @@ EXPECTED = {
     'contrato_leer': _matrix(EVERYONE, {200}),
     'plantilla_contrato_leer': _matrix(EVERYONE, {200}),
     'pago_leer': _matrix(EVERYONE, {200}),
+    'pago_stats': _matrix(EVERYONE, {200}),
+    'pago_exportar': _matrix(EVERYONE, {200}),
     'recordatorio_leer': _matrix(EVERYONE, {200}),
     'contacto_cobro_leer': _matrix(EVERYONE, {200}),
     'telefono_cliente_leer': _matrix(EVERYONE, {200}),
@@ -408,6 +415,7 @@ CODE = {
     # Task 14: la puerta es payments.void; la vista exige además motivo y el TOTP de un
     # dueño o admin con 2FA.
     'pago_revertir': 'payments.void',
+    'pago_vista_previa': 'payments.create',
 
     'recordatorio_crear': 'collections.reminders',
     'contacto_cobro_crear': 'collections.contacts',
@@ -474,6 +482,8 @@ CODE = {
     'contrato_leer': 'contracts.view',
     'plantilla_contrato_leer': 'contracts.view',  # contracts.templates queda para escribir
     'pago_leer': 'payments.view',
+    'pago_stats': 'payments.view',
+    'pago_exportar': 'payments.view',
     'recordatorio_leer': 'collections.view',
     'contacto_cobro_leer': 'collections.view',
     'telefono_cliente_leer': 'collections.view',

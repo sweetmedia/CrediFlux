@@ -15,10 +15,12 @@ from django.utils import timezone
 from django.db.models import DecimalField, Exists, Min, OuterRef, Prefetch, Q, Subquery, Sum, Count, Value
 from django.db.models.functions import Coalesce, Replace
 from django.http import HttpResponse
+from django.core.exceptions import ValidationError as DjangoValidationError
 from decimal import Decimal
 from django.db import transaction
 
-from .models import Customer, CustomerDocument, Loan, LoanSchedule, LoanPayment, Collateral
+from .models import Customer, CustomerDocument, Loan, LoanSchedule, LoanPayment, Collateral, PaymentAllocation
+from .filters import LoanPaymentFilter
 from .models_collections import CollectionReminder, CollectionContact
 from .models_guarantors import Guarantor
 from .services.guarantors import guarantor_of
@@ -777,7 +779,9 @@ class LoanViewSet(viewsets.ModelViewSet):
     def payments(self, request, pk=None):
         """Get all payments for a loan"""
         loan = self.get_object()
-        payments = loan.payments.all()
+        payments = loan.payments.select_related('loan__customer', 'schedule', 'created_by').prefetch_related(
+            'allocations__schedule'
+        )
         serializer = LoanPaymentSerializer(payments, many=True)
         return Response(serializer.data)
 
@@ -1134,27 +1138,235 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
     permission_codes = {
         'list': 'payments.view',
         'retrieve': 'payments.view',
+        'stats': 'payments.view',
+        'export': 'payments.view',
         'receipt_pdf': 'payments.receipt',
         'receipt_preview': 'payments.receipt',
         'create': 'payments.create',
+        # La vista previa del reparto es parte de registrar un pago.
+        'preview': 'payments.create',
         'confirm': 'payments.void',  # R6
         'cancel': 'payments.void',
         # Task 14: además del permiso, la vista exige motivo y el TOTP de un autorizador
         # (dueño o admin con 2FA de la financiera).
         'reverse': 'payments.void',
     }
-    filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
-    filterset_fields = ['status', 'payment_method', 'loan', 'loan__customer']
-    search_fields = ['payment_number', 'reference_number', 'loan__loan_number']
-    ordering_fields = ['payment_date', 'created_at', 'amount']
-    ordering = ['-payment_date']
+    # `search`, `month`, `date_from`/`date_to` y `created_by` viven en LoanPaymentFilter.
+    filter_backends = [DjangoFilterBackend, StableOrderingFilter]
+    filterset_class = LoanPaymentFilter
+    ordering_fields = [
+        'payment_date', 'created_at', 'amount', 'payment_number', 'payment_method', 'status',
+        'loan__customer__first_name',
+    ]
+    ordering = ['-payment_date', '-created_at']
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.action in ('list', 'retrieve', 'export'):
+            queryset = queryset.select_related('loan__customer', 'created_by').prefetch_related(
+                Prefetch('allocations', queryset=PaymentAllocation.objects.select_related('schedule'))
+            )
+        return queryset
 
     def get_serializer_class(self):
         """Use different serializers for create vs read"""
-        from .serializers import LoanPaymentCreateSerializer
+        from .serializers import LoanPaymentCreateSerializer, LoanPaymentDetailSerializer
         if self.action == 'create':
             return LoanPaymentCreateSerializer
+        if self.action == 'retrieve':
+            return LoanPaymentDetailSerializer
         return LoanPaymentSerializer
+
+    @action(detail=False, methods=['post'])
+    def preview(self, request):
+        """Vista previa del reparto, sin escribir nada.
+
+        Usa lo mismo que el alta: `open_installments` a la fecha del pago (hoy en la zona
+        de la financiera por defecto), la política de la financiera (`politica_actual`) y
+        `allocate`. Un monto mayor que «saldar» no es un 400: vuelve con `error` (el mismo
+        texto del alta) y `reparto: null`, para que la pantalla desactive el botón.
+        """
+        from .serializers import PaymentPreviewSerializer
+        from .services.payment_allocation import (
+            MontoExcedido, allocate, atajos, open_installments, politica_actual,
+        )
+        from .services.payment_summary import (
+            cuota_json, despues_del_reparto, dinero, linea_json, mora_regla_json, politica_json,
+        )
+
+        entrada = PaymentPreviewSerializer(data=request.data)
+        entrada.is_valid(raise_exception=True)
+        loan = entrada.validated_data['loan']
+        amount = entrada.validated_data.get('amount')
+        hoy = entrada.validated_data.get('payment_date') or timezone.localdate()
+
+        politica = politica_actual(request)
+        cuotas = open_installments(loan, hoy)
+        vigentes = loan.payment_schedules.exclude(status='written_off').count()
+        pagadas_antes = vigentes - len(cuotas)
+
+        reparto = None
+        error = None
+        if not vigentes:
+            error = 'Este préstamo no tiene cuotas: el pago se aplica a interés y capital al registrarlo.'
+        elif amount is not None:
+            try:
+                reparto = allocate(cuotas, amount, politica)
+            except MontoExcedido as exc:
+                error = str(exc)
+
+        return Response({
+            'cuotas': [cuota_json(c, hoy) for c in cuotas],
+            'atajos': {k: dinero(v) for k, v in atajos(cuotas, politica).items()},
+            'reparto': (
+                {'lineas': [linea_json(ln) for ln in reparto.lineas], 'total': dinero(reparto.total)}
+                if reparto else None
+            ),
+            'error': error,
+            'despues': despues_del_reparto(cuotas, reparto, pagadas_antes),
+            'mora_regla': mora_regla_json(getattr(request, 'tenant', None)),
+            'politica': politica_json(politica),
+        })
+
+    @action(detail=False, methods=['get'])
+    def stats(self, request):
+        """KPIs de la pantalla de pagos (`?month=AAAA-MM`, el mes actual por defecto).
+
+        Todo con agregados en la base. Las sumas son de pagos `completed`, salvo
+        `reversed_month` y `by_status`. «Campo» = pago registrado por un cobrador
+        (`created_by.role == 'collector'`). Mes y día se miden por `payment_date`.
+        """
+        from .filters import MES, parse_mes
+        from .services.payment_summary import dinero
+
+        hoy = timezone.localdate()
+        mes_param = (request.query_params.get('month') or '').strip()
+        if mes_param:
+            try:
+                MES(mes_param)
+            except DjangoValidationError:
+                raise ValidationError({'month': ['Usa el formato AAAA-MM.']})
+            anio, mes = parse_mes(mes_param)
+        else:
+            anio, mes = hoy.year, hoy.month
+
+        cero = Value(Decimal('0.00'), output_field=DecimalField(max_digits=14, decimal_places=2))
+        pagos = LoanPayment.objects.all()
+        del_mes = pagos.filter(payment_date__year=anio, payment_date__month=mes)
+        completados = del_mes.filter(status='completed')
+        es_cobrador = Q(created_by__role='collector')
+
+        dia = pagos.filter(status='completed', payment_date=hoy).aggregate(
+            amount=Coalesce(Sum('amount'), cero),
+            count=Count('pk'),
+            field_count=Count('pk', filter=es_cobrador),
+        )
+        mes_totales = completados.aggregate(
+            amount=Coalesce(Sum('amount'), cero),
+            count=Count('pk'),
+            late_fee_amount=Coalesce(Sum('late_fee_paid'), cero),
+        )
+        cuotas_con_mora = PaymentAllocation.objects.filter(
+            payment__in=completados.values('pk'), late_fee_paid__gt=0,
+        ).values('schedule').distinct().count()
+        por_metodo = list(
+            completados.order_by().values('payment_method')
+            .annotate(total=Coalesce(Sum('amount'), cero))
+            .order_by('-total', 'payment_method')
+        )
+        revertidos = del_mes.filter(status='reversed').aggregate(
+            amount=Coalesce(Sum('amount'), cero), count=Count('pk'),
+        )
+        estados = dict(del_mes.order_by().values_list('status').annotate(n=Count('pk')))
+
+        def monto(valor):
+            return getattr(valor, 'amount', valor) or Decimal('0')
+
+        total_mes = monto(mes_totales['amount'])
+        cien = Decimal('100')
+        return Response({
+            'today': {
+                'amount': dinero(dia['amount']),
+                'count': dia['count'],
+                'field_count': dia['field_count'],
+            },
+            'month': {
+                'amount': dinero(total_mes),
+                'count': mes_totales['count'],
+                'late_fee_amount': dinero(mes_totales['late_fee_amount']),
+                'late_fee_installments': cuotas_con_mora,
+            },
+            'methods': [
+                {
+                    'method': fila['payment_method'],
+                    'amount': dinero(fila['total']),
+                    'pct': dinero(monto(fila['total']) * cien / total_mes if total_mes else 0),
+                }
+                for fila in por_metodo
+            ],
+            'reversed_month': {'amount': dinero(revertidos['amount']), 'count': revertidos['count']},
+            'by_status': {
+                estado: estados.get(estado, 0)
+                for estado in ('completed', 'pending', 'failed', 'reversed', 'cancelled')
+            },
+        })
+
+    @action(detail=False, methods=['get'])
+    def export(self, request):
+        """CSV (UTF-8 con BOM, para Excel) con los mismos filtros, búsqueda y orden de la lista."""
+        import csv
+        import io
+
+        from .services.payment_summary import dinero, etiqueta_cuotas
+
+        metodos = {
+            'cash': 'Efectivo', 'check': 'Cheque', 'bank_transfer': 'Transferencia',
+            'card': 'Tarjeta', 'mobile_payment': 'Pago móvil',
+        }
+        estados = {
+            'completed': 'Completado', 'pending': 'Pendiente', 'failed': 'Fallido',
+            'cancelled': 'Cancelado', 'reversed': 'Revertido',
+        }
+
+        def celda(texto):
+            # Evita que Excel interprete un texto del usuario como fórmula.
+            texto = '' if texto is None else str(texto)
+            return "'" + texto if texto[:1] in ('=', '+', '-', '@', '\t', '\r') else texto
+
+        salida = io.StringIO()
+        salida.write('\ufeff')
+        escritor = csv.writer(salida)
+        escritor.writerow([
+            'Recibo', 'Fecha', 'Hora', 'Cliente', 'Cédula', 'Préstamo', 'Cuotas', 'Método', 'Referencia',
+            'Cobró', 'Mora', 'Interés', 'Capital', 'Monto', 'Estado',
+        ])
+        for p in self.filter_queryset(self.get_queryset()):
+            cliente = p.loan.customer
+            etiqueta = etiqueta_cuotas([(a.schedule.installment_number, a.kind) for a in p.allocations.all()])
+            if etiqueta is None and p.schedule is not None:
+                etiqueta = f'cuota {p.schedule.installment_number}'
+            cobro = (p.created_by.get_full_name() or p.created_by.email) if p.created_by else ''
+            escritor.writerow([
+                p.payment_number,
+                p.payment_date.strftime('%d/%m/%Y'),
+                timezone.localtime(p.created_at).strftime('%H:%M'),
+                celda(cliente.get_full_name()),
+                celda(cliente.id_number),
+                p.loan.loan_number,
+                etiqueta or '',
+                metodos.get(p.payment_method, p.payment_method),
+                celda(p.reference_number),
+                celda(cobro),
+                dinero(p.late_fee_paid),
+                dinero(p.interest_paid),
+                dinero(p.principal_paid),
+                dinero(p.amount),
+                estados.get(p.status, p.status),
+            ])
+
+        response = HttpResponse(salida.getvalue().encode('utf-8'), content_type='text/csv; charset=utf-8')
+        response['Content-Disposition'] = f'attachment; filename="pagos-{timezone.localdate().isoformat()}.csv"'
+        return response
 
     def perform_create(self, serializer):
         from apps.cashbox.services import record_payment_inflow
