@@ -617,6 +617,14 @@ class LoanSchedule(UUIDModel, TimeStampedModel):
         help_text='Interés condonado (abono a capital que cubrió el capital de la cuota)'
     )
 
+    late_fee_waived = MoneyField(
+        max_digits=14,
+        decimal_places=2,
+        default_currency='DOP',
+        default=Decimal('0.00'),
+        help_text='Mora condonada: Σ condonaciones no anuladas (`LateFeeWaiver`)'
+    )
+
     STATUS_CHOICES = [
         ('pending', 'Pending'),
         ('paid', 'Paid'),
@@ -810,6 +818,62 @@ class PaymentAllocation(UUIDModel, TimeStampedModel):
 
     def __str__(self):
         return f"{self.payment_id} → cuota {self.schedule_id} ({self.kind})"
+
+
+class LateFeeWaiver(UUIDModel, TimeStampedModel):
+    """Mora condonada de una cuota, con motivo y el autorizador (dueño o admin con 2FA).
+
+    No se borra ni se edita: se anula (`voided_at`, `voided_by`, `void_reason`). La mora
+    pendiente de una cuota es `late_fee_amount − late_fee_paid − late_fee_waived`, donde
+    `LoanSchedule.late_fee_waived` = Σ condonaciones no anuladas (lo reconstruye
+    `signals.recalculate_schedules_from_payments`).
+    """
+    # PROTECT/RESTRICT: ni el préstamo ni la cuota se borran con condonaciones.
+    loan = models.ForeignKey(
+        Loan,
+        on_delete=models.PROTECT,
+        related_name='late_fee_waivers'
+    )
+    schedule = models.ForeignKey(
+        LoanSchedule,
+        on_delete=models.RESTRICT,
+        related_name='late_fee_waivers'
+    )
+    amount = MoneyField(
+        max_digits=14,
+        decimal_places=2,
+        default_currency='DOP'
+    )
+    reason = models.TextField()
+    authorized_by = models.ForeignKey(
+        'users.User',
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name='authorized_late_fee_waivers',
+    )
+    created_by = models.ForeignKey(
+        'users.User',
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name='created_late_fee_waivers',
+    )
+    voided_at = models.DateTimeField(blank=True, null=True)
+    voided_by = models.ForeignKey(
+        'users.User',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='voided_late_fee_waivers',
+    )
+    void_reason = models.TextField(blank=True, default='')
+
+    class Meta:
+        db_table = 'loan_late_fee_waivers'
+        ordering = ['-created_at']
+        indexes = [models.Index(fields=['loan', 'voided_at'])]
+
+    def __str__(self):
+        return f"Condonación {self.amount} → cuota {self.schedule_id}"
 
 
 class Collateral(UUIDModel, AuditModel):

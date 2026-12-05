@@ -387,6 +387,7 @@ class LoanScheduleSerializer(SignedFilesModelSerializer):
     balance = serializers.DecimalField(source='balance.amount', max_digits=14, decimal_places=2, read_only=True)
     late_fee_amount = serializers.DecimalField(source='late_fee_amount.amount', max_digits=14, decimal_places=2, read_only=True)
     late_fee_paid = serializers.DecimalField(source='late_fee_paid.amount', max_digits=14, decimal_places=2, read_only=True)
+    late_fee_waived = serializers.DecimalField(source='late_fee_waived.amount', max_digits=14, decimal_places=2, read_only=True)
 
     class Meta:
         model = LoanSchedule
@@ -395,7 +396,7 @@ class LoanScheduleSerializer(SignedFilesModelSerializer):
             'installment_number', 'due_date',
             'total_amount', 'principal_amount', 'interest_amount',
             'paid_amount', 'paid_date', 'status', 'balance',
-            'actual_payment_date', 'days_overdue', 'late_fee_amount', 'late_fee_paid',
+            'actual_payment_date', 'days_overdue', 'late_fee_amount', 'late_fee_paid', 'late_fee_waived',
             'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'loan_number', 'customer_name', 'customer_phone', 'customer_address', 'customer_id', 'days_overdue', 'created_at', 'updated_at']
@@ -1442,3 +1443,70 @@ class CustomerReferenceSerializer(SignedFilesModelSerializer):
             'relationship_display', 'notes', 'created_at',
         ]
         read_only_fields = ['id', 'created_at']
+
+
+# === Condonación de mora (F3b-1b) ===
+
+from .models import LateFeeWaiver
+
+
+def _persona(user):
+    return {'id': user.id, 'name': user.get_full_name()} if user else None
+
+
+class LateFeeWaiverSerializer(serializers.ModelSerializer):
+    """Una condonación (lectura): monto en texto con 2 decimales, personas como {id, name}."""
+    installment_number = serializers.IntegerField(source='schedule.installment_number', read_only=True)
+    amount = serializers.DecimalField(source='amount.amount', max_digits=14, decimal_places=2, read_only=True)
+    authorized_by = serializers.SerializerMethodField()
+    created_by = serializers.SerializerMethodField()
+    voided_by = serializers.SerializerMethodField()
+
+    class Meta:
+        model = LateFeeWaiver
+        fields = [
+            'id', 'loan', 'schedule', 'installment_number', 'amount', 'reason', 'authorized_by',
+            'created_by', 'created_at', 'voided_at', 'voided_by', 'void_reason',
+        ]
+        read_only_fields = fields
+
+    def get_authorized_by(self, obj):
+        return _persona(obj.authorized_by)
+
+    def get_created_by(self, obj):
+        return _persona(obj.created_by)
+
+    def get_voided_by(self, obj):
+        return _persona(obj.voided_by)
+
+
+class LateFeeWaiverItemSerializer(serializers.Serializer):
+    schedule = serializers.UUIDField(error_messages={
+        'required': 'Elige la cuota.', 'invalid': 'Cuota inválida.', 'null': 'Elige la cuota.',
+    })
+    amount = serializers.DecimalField(
+        max_digits=14, decimal_places=2, min_value=Decimal('0.01'),
+        error_messages={
+            'required': 'Indica el monto.',
+            'null': 'Indica el monto.',
+            'invalid': 'Monto inválido.',
+            'min_value': 'El monto debe ser mayor que cero.',
+            'max_decimal_places': 'El monto admite hasta 2 decimales.',
+            'max_digits': 'Monto demasiado grande.',
+            'max_whole_digits': 'Monto demasiado grande.',
+        },
+    )
+
+
+class WaiveLateFeeSerializer(serializers.Serializer):
+    """Cuerpo de `POST /api/loans/{id}/waive-late-fee/` (sin la autorización, que va aparte).
+
+    Sin `items` (o vacío) se condona toda la mora pendiente del préstamo. Que cada monto no
+    supere la mora pendiente de su cuota lo valida la vista con el préstamo bloqueado.
+    """
+    items = LateFeeWaiverItemSerializer(many=True, required=False)
+    reason = serializers.CharField(error_messages={
+        'required': 'Indica el motivo de la condonación.',
+        'blank': 'Indica el motivo de la condonación.',
+        'null': 'Indica el motivo de la condonación.',
+    })

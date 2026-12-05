@@ -94,7 +94,7 @@ def customer_in_arrears_q(today=None):
 
 
 def pending_late_fees_expr():
-    """Mora pendiente de un préstamo: Σ (mora − mora pagada) de sus cuotas (para anotar).
+    """Mora pendiente de un préstamo: Σ (mora − pagada − condonada) de sus cuotas (para anotar).
 
     `Loan.late_fees` no se mantiene: la mora vive en las cuotas (`calculate_late_fees`) y lo
     cobrado, en `late_fee_paid` (los pagos la cobran primero). Ésta es la cifra de «Mora y
@@ -111,7 +111,7 @@ def pending_late_fees_expr():
     pendiente = (
         LoanSchedule.objects.filter(loan=OuterRef('pk')).exclude(status='written_off').order_by()
         .values('loan')
-        .annotate(t=Sum(Greatest(F('late_fee_amount') - F('late_fee_paid'), cero)))
+        .annotate(t=Sum(Greatest(F('late_fee_amount') - F('late_fee_paid') - F('late_fee_waived'), cero)))
         .values('t')[:1]
     )
     return Coalesce(Subquery(pendiente, output_field=DecimalField(max_digits=14, decimal_places=2)), cero)

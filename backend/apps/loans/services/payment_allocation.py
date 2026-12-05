@@ -253,12 +253,28 @@ def allocate(
     return Reparto(lineas=lineas, total=amount)
 
 
+def mora_condonada_por_cuota(loan) -> dict:
+    """Σ condonaciones de mora no anuladas (`LateFeeWaiver`) por cuota del préstamo."""
+    from django.db.models import Sum
+
+    from apps.loans.models import LateFeeWaiver
+
+    return {
+        fila['schedule_id']: _q(fila['total'] or ZERO)
+        for fila in LateFeeWaiver.objects.filter(loan=loan, voided_at__isnull=True)
+        .order_by()
+        .values('schedule_id')
+        .annotate(total=Sum('amount'))
+    }
+
+
 def open_installments(loan, today: date) -> list[CuotaAbierta]:
     """Cuotas del préstamo con algo pendiente, por vencimiento.
 
     Lo pendiente sale del cronograma (capital, interés, `late_fee_amount`) menos las
-    líneas (`PaymentAllocation`) de los pagos `completed`; no se usa
-    `LoanSchedule.paid_amount`. Las cuotas castigadas (`written_off`) no cuentan.
+    líneas (`PaymentAllocation`) de los pagos `completed` y, en la mora, menos lo
+    condonado (`LateFeeWaiver` no anuladas); no se usa `LoanSchedule.paid_amount`. Las
+    cuotas castigadas (`written_off`) no cuentan.
     """
     from django.db.models import Sum
 
@@ -284,12 +300,13 @@ def open_installments(loan, today: date) -> list[CuotaAbierta]:
             return ZERO
         return _q(getattr(valor, 'amount', valor))
 
+    condonada = mora_condonada_por_cuota(loan)
     cuotas = []
     # Una cuota castigada (`written_off`) ya no se cobra: no recibe reparto.
     cronograma = loan.payment_schedules.exclude(status='written_off')
     for s in cronograma.order_by('due_date', 'installment_number'):
         fila = sumas.get(s.id, {})
-        mora = _monto(s.late_fee_amount) - _monto(fila.get('mora'))
+        mora = _monto(s.late_fee_amount) - _monto(fila.get('mora')) - condonada.get(s.id, ZERO)
         interes = (
             _monto(s.interest_amount) - _monto(fila.get('interes')) - _monto(fila.get('condonado'))
         )

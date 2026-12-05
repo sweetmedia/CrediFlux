@@ -4,13 +4,15 @@
 pantalla Configuración › Roles) en su orden, más tres que cubren chequeos que ya existen:
 `collections.supervise` (ver las visitas y ubicaciones de todos los cobradores,
 `loans/views_geolocation.py:23`), `cashbox.registers` (borrar cajas, `cashbox/views.py:65`) y
-`billing.config` (proveedor e-CF, `billing/views.py:425`).
+`billing.config` (proveedor e-CF, `billing/views.py:425`), y `late_fees.waive` (condonar mora,
+F3b-1b; la migración `users.0012` se lo da a los roles que ya tienen `payments.void`).
 
 `DEFAULT_ROLE_PERMISSIONS` son los permisos con que nacen los 8 roles de sistema. Se derivan de
 la matriz de autorización de hoy (`tests/authz_cases.py`: `CODE` + `EXPECTED`) para que pasar de
 roles fijos a permisos no cambie lo que cada rol puede hacer; lo verifica
 `apps/users/tests/test_roles_model.py`. El reverso de un pago exige `payments.void` más el
-código TOTP de un dueño o administrador con 2FA activa. Quedan fuera del catálogo, como reglas
+código TOTP de un dueño o administrador con 2FA activa; condonar mora (`late_fees.waive`, los
+mismos roles que `payments.void`), igual. Quedan fuera del catálogo, como reglas
 aparte: ese TOTP, dar el rol admin (dueño/superusuario), la exención maker-checker del
 desembolso (admin/dueño) y el bypass del dueño y del superusuario.
 """
@@ -39,6 +41,9 @@ MODULES = [
         ('payments.create', 'Registrar pago'),
         ('payments.void', 'Anular pago'),
         ('payments.receipt', 'Ver recibos'),
+    ]),
+    ('late_fees', 'Mora', [
+        ('late_fees.waive', 'Condonar mora'),
     ]),
     ('collections', 'Cobranza', [
         ('collections.view', 'Ver cobranza'),
@@ -136,6 +141,7 @@ _ROLES_POR_CODIGO = {
     'payments.create': _PAGOS,
     'payments.void': _PRESTAMOS,         # confirmar/cancelar pago (CanManageLoans hoy)
     'payments.receipt': _TODOS,          # sin caso: el recibo es un GET de lectura abierta
+    'late_fees.waive': _PRESTAMOS,       # como payments.void; la vista exige además el TOTP
     'collections.view': _TODOS,
     'collections.reminders': _COBRANZA,
     'collections.contacts': _COBRANZA,

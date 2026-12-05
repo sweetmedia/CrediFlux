@@ -37,8 +37,10 @@ def recalculate_schedules_from_payments(loan):
     el pago, `services.payment_allocation`).
 
     - `paid_amount` = Σ (interés + capital); `late_fee_paid` = Σ mora;
-      `interest_waived` = Σ interés condonado.
-    - `paid` cuando capital, interés (pagado + condonado) y mora están cubiertos; `partial`
+      `interest_waived` = Σ interés condonado; `late_fee_waived` = Σ condonaciones de mora no
+      anuladas (`LateFeeWaiver`).
+    - `paid` cuando capital, interés (pagado + condonado) y mora (pagada + condonada) están
+      cubiertos; `partial`
       con algo pagado; `overdue` si venció sin quedar pagada. Una cuota castigada
       (`written_off`) conserva su estado.
 
@@ -48,6 +50,7 @@ def recalculate_schedules_from_payments(loan):
     from django.db.models import Max, Min, Sum
 
     from .models import PaymentAllocation
+    from .services.payment_allocation import mora_condonada_por_cuota
 
     schedules = list(loan.payment_schedules.all().order_by('installment_number'))
     if not schedules:
@@ -70,6 +73,7 @@ def recalculate_schedules_from_payments(loan):
         )
     }
 
+    condonada = mora_condonada_por_cuota(loan)
     today = timezone.localdate()
     for schedule in schedules:
         fila = sumas.get(schedule.id, {})
@@ -78,18 +82,21 @@ def recalculate_schedules_from_payments(loan):
         interes = _decimal(fila.get('interes'))
         capital = _decimal(fila.get('capital'))
         condonado = _decimal(fila.get('condonado'))
+        mora_condonada = condonada.get(schedule.id, Decimal('0.00'))
 
         schedule.late_fee_paid = Money(mora, currency)
+        schedule.late_fee_waived = Money(mora_condonada, currency)
         schedule.paid_amount = Money(interes + capital, currency)
         schedule.interest_waived = Money(condonado, currency)
         schedule.actual_payment_date = fila.get('primera')
 
         # La mora también cuenta: una cuota con mora pendiente no está pagada aunque su
-        # capital e interés lo estén (con la mora al final del orden de conceptos).
+        # capital e interés lo estén (con la mora al final del orden de conceptos). La mora
+        # condonada cuenta como cubierta.
         cubierta = (
             capital >= schedule.principal_amount.amount
             and interes + condonado >= schedule.interest_amount.amount
-            and mora >= _decimal(schedule.late_fee_amount)
+            and mora + mora_condonada >= _decimal(schedule.late_fee_amount)
         )
         vencida = schedule.due_date < today
         schedule.paid_date = fila.get('ultima') if cubierta else None
@@ -116,6 +123,7 @@ def recalculate_schedules_from_payments(loan):
         schedule.save(update_fields=[
             'paid_amount',
             'late_fee_paid',
+            'late_fee_waived',
             'interest_waived',
             'status',
             'paid_date',
@@ -161,9 +169,11 @@ def reconcile_loan_state(loan):
 
     if loan.status not in ['pending', 'approved', 'rejected', 'written_off']:
         unpaid_exists = any(schedule.status in ['pending', 'partial', 'overdue'] for schedule in schedules)
-        # Con mora pendiente el préstamo no se salda aunque capital e interés estén cubiertos.
+        # Con mora pendiente (neta de lo condonado) el préstamo no se salda aunque capital e
+        # interés estén cubiertos.
         mora_pendiente = any(
-            _decimal(schedule.late_fee_amount) > _decimal(schedule.late_fee_paid)
+            _decimal(schedule.late_fee_amount)
+            > _decimal(schedule.late_fee_paid) + _decimal(schedule.late_fee_waived)
             for schedule in schedules
             if schedule.status != 'written_off'
         )

@@ -538,15 +538,32 @@ class TeamMemberCreateView(APIView):
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 
+class _PuedeElegirAutorizador(IsAuthenticated):
+    """`payments.void` (reverso de pagos) o `late_fees.waive` (condonar mora); el 403 nombra
+    `payments.void`."""
+
+    CODIGOS = ('payments.void', 'late_fees.waive')
+
+    def has_permission(self, request, view):
+        from rest_framework.exceptions import PermissionDenied
+
+        from .authz import MENSAJE_DENEGADO, has_perm
+
+        if not super().has_permission(request, view):
+            return False
+        if any(has_perm(request.user, codigo) for codigo in self.CODIGOS):
+            return True
+        raise PermissionDenied({'detail': MENSAJE_DENEGADO, 'required_permission': self.CODIGOS[0]})
+
+
 class AuthorizerListView(APIView):
     """
-    Autorizadores de reversos de pago (Task 14): dueño y administradores activos de la
-    financiera con 2FA. Sólo de la financiera del request.
+    Autorizadores de reversos de pago (Task 14) y de condonaciones de mora (F3b-1b): dueño y
+    administradores activos de la financiera con 2FA. Sólo de la financiera del request.
 
-    **Permissions:** payments.void
+    **Permissions:** payments.void o late_fees.waive
     """
-    permission_classes = [IsAuthenticated, ViewPermissionRequired]
-    permission_codes = {'GET': 'payments.void'}
+    permission_classes = [_PuedeElegirAutorizador]
 
     @swagger_auto_schema(
         operation_id='list_payment_authorizers',

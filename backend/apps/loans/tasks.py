@@ -189,7 +189,10 @@ def send_tenant_payment_reminders(tenant: Tenant):
             amount_due = schedule.total_amount - (schedule.paid_amount or Decimal('0'))
 
             # Send reminder (plantilla Utility; si ya venció, con la mora pendiente)
-            late_fee_pending = schedule.late_fee_amount.amount - schedule.late_fee_paid.amount
+            late_fee_pending = (
+                schedule.late_fee_amount.amount - schedule.late_fee_paid.amount
+                - schedule.late_fee_waived.amount
+            )
             success = whatsapp_service.send_payment_reminder(
                 loan=schedule.loan,
                 phone=phone,
@@ -299,7 +302,9 @@ def send_overdue_notice(force=False):
                             schedule.paid_amount.amount if schedule.paid_amount else Decimal('0')
                         )
                         late_fee = max(
-                            schedule.late_fee_amount.amount - schedule.late_fee_paid.amount, Decimal('0')
+                            schedule.late_fee_amount.amount - schedule.late_fee_paid.amount
+                            - schedule.late_fee_waived.amount,
+                            Decimal('0'),
                         )
 
                         try:

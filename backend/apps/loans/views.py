@@ -489,6 +489,10 @@ class LoanViewSet(viewsets.ModelViewSet):
         'approve': 'loans.approve',
         'reject': 'loans.reject',
         'disburse': 'loans.disburse',
+        # F3b-1b: además del permiso, la vista exige motivo y el TOTP de un dueño o admin.
+        'waive_late_fee': 'late_fees.waive',
+        'void_late_fee_waiver': 'late_fees.waive',
+        'late_fee_waivers': 'loans.view',
     }
     # Los campos con «_» son anotaciones de la lista (`_annotate_list`): la cabecera de la
     # tabla ordena toda la cartera, no sólo la página.
@@ -803,6 +807,227 @@ class LoanViewSet(viewsets.ModelViewSet):
         response['Content-Disposition'] = f'attachment; filename="balance_cuotas_{loan.loan_number}.pdf"'
 
         return response
+
+    # --- Condonación de mora (F3b-1b) --------------------------------------------------
+    # Condonar y anular exigen `late_fees.waive`, motivo y el TOTP de un dueño o administrador
+    # con 2FA (`apps.users.authorizers.autorizar_con_totp`, el mismo contador de fallos que el
+    # reverso de pagos). Una condonación no se borra ni se edita: se anula. Todo queda en
+    # AuditLog con `object_id` = el préstamo, para su bitácora.
+
+    def _audit_late_fee(self, request, loan, action_name, extra, changes=None):
+        from apps.audit.middleware import get_client_ip, get_user_agent
+        from apps.audit.models import AuditLog
+
+        AuditLog.log(
+            tenant=request.tenant,
+            user=request.user,
+            action=action_name,
+            model_name='LateFeeWaiver',
+            object_id=loan.id,
+            object_repr=str(loan.loan_number),
+            changes=changes,
+            ip_address=get_client_ip(request),
+            user_agent=get_user_agent(request),
+            extra_data={'loan_number': loan.loan_number, **extra},
+        )
+
+    def _authorize_late_fee(self, request, loan):
+        """Autorizador + TOTP; un código fallido deja traza en la bitácora del préstamo."""
+        from apps.users.authorizers import autorizar_con_totp
+
+        def al_fallar(authorizer, attempts):
+            self._audit_late_fee(request, loan, 'late_fee_waive_auth_failed', {
+                'authorizer_id': authorizer.id,
+                'authorizer_name': authorizer.get_full_name(),
+                'attempts': attempts,
+            })
+
+        return autorizar_con_totp(request, al_fallar)
+
+    def _late_fee_waiver_items(self, loan, items):
+        """Cuotas y montos a condonar; lanza ValidationError con los errores por ítem.
+
+        La mora pendiente de cada cuota es la del reparto (`open_installments`: mora − pagada −
+        condonada). Sin ítems, toda la mora pendiente del préstamo.
+        """
+        from .services.payment_allocation import ZERO, open_installments
+
+        pendiente = {c.schedule_id: c.mora for c in open_installments(loan, timezone.localdate())}
+        cuotas = {s.id: s for s in loan.payment_schedules.all()}
+
+        if not items:
+            lista = [(cuotas[sid], mora) for sid, mora in pendiente.items() if mora > ZERO]
+            if not lista:
+                raise ValidationError({'items': ['El préstamo no tiene mora pendiente.']})
+            return lista
+
+        errores, lista, vistas = [], [], set()
+        for item in items:
+            error = {}
+            cuota = cuotas.get(item['schedule'])
+            if cuota is None:
+                error['schedule'] = ['La cuota no es de este préstamo.']
+            elif cuota.id in vistas:
+                error['schedule'] = ['La cuota está repetida.']
+            else:
+                vistas.add(cuota.id)
+                disponible = pendiente.get(cuota.id, ZERO)
+                if item['amount'] > disponible:
+                    error['amount'] = [
+                        f'La mora pendiente de la cuota {cuota.installment_number} es RD$ {disponible:,.2f}.'
+                    ]
+                else:
+                    lista.append((cuota, item['amount']))
+            errores.append(error)
+        if any(errores):
+            raise ValidationError({'items': errores})
+        return lista
+
+    @staticmethod
+    def _late_fee_loan_summary(loan):
+        from .services.arrears import loan_pending_late_fees
+
+        return {
+            'outstanding_balance': f'{loan.outstanding_balance.amount:.2f}',
+            'mora_pendiente': f'{loan_pending_late_fees(loan) or 0:.2f}',
+        }
+
+    @staticmethod
+    def _lock_loan_and_schedules(pk):
+        """Orden de bloqueo: préstamo → cuotas (como el alta y el reverso de pagos)."""
+        loan = Loan.objects.select_for_update(of=('self',)).get(pk=pk)
+        list(LoanSchedule.objects.select_for_update().filter(loan=loan).order_by('pk').values_list('pk', flat=True))
+        return loan
+
+    @action(detail=True, methods=['post'], url_path='waive-late-fee')
+    def waive_late_fee(self, request, pk=None):
+        """Condona mora pendiente: `{items?: [{schedule, amount}], reason, authorizer_id, code}`.
+
+        Los montos se validan antes del código (un error de monto no gasta el código ni cuenta
+        fallo) y otra vez con el préstamo bloqueado. 201 `{waivers, loan}`.
+        """
+        from moneyed import Money
+
+        from .models import LateFeeWaiver
+        from .serializers import LateFeeWaiverSerializer, WaiveLateFeeSerializer
+        from .signals import reconcile_loan_from_payments
+
+        loan = self.get_object()
+        serializer = WaiveLateFeeSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        reason = serializer.validated_data['reason']
+        items = serializer.validated_data.get('items') or []
+        self._late_fee_waiver_items(loan, items)
+
+        authorizer, error = self._authorize_late_fee(request, loan)
+        if error is not None:
+            return error
+
+        with transaction.atomic():
+            loan = self._lock_loan_and_schedules(loan.pk)
+            waivers = [
+                LateFeeWaiver.objects.create(
+                    loan=loan,
+                    schedule=cuota,
+                    amount=Money(monto, cuota.late_fee_amount.currency),
+                    reason=reason,
+                    authorized_by=authorizer,
+                    created_by=request.user,
+                )
+                for cuota, monto in self._late_fee_waiver_items(loan, items)
+            ]
+            reconcile_loan_from_payments(loan)
+            for waiver in waivers:
+                self._audit_late_fee(request, loan, 'late_fee_waive', {
+                    'waiver_id': str(waiver.id),
+                    'installment_number': waiver.schedule.installment_number,
+                    'amount': f'{waiver.amount.amount:.2f}',
+                    'currency': waiver.amount.currency.code,
+                    'reason': reason,
+                    'authorized_by': {'id': authorizer.id, 'name': authorizer.get_full_name()},
+                })
+
+        return Response(
+            {
+                'waivers': LateFeeWaiverSerializer(waivers, many=True).data,
+                'loan': self._late_fee_loan_summary(loan),
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+    @action(detail=True, methods=['get'], url_path='late-fee-waivers')
+    def late_fee_waivers(self, request, pk=None):
+        """Condonaciones de mora del préstamo (también las anuladas), la más reciente primero."""
+        from .serializers import LateFeeWaiverSerializer
+
+        loan = self.get_object()
+        waivers = loan.late_fee_waivers.select_related(
+            'schedule', 'authorized_by', 'created_by', 'voided_by'
+        ).order_by('-created_at')
+        return Response(LateFeeWaiverSerializer(waivers, many=True).data)
+
+    @action(detail=True, methods=['post'], url_path=r'late-fee-waivers/(?P<waiver_id>[^/.]+)/void')
+    def void_late_fee_waiver(self, request, pk=None, waiver_id=None):
+        """Anula una condonación: `{reason, authorizer_id, code}`. 200 `{waiver, loan}`."""
+        import uuid
+
+        from .models import LateFeeWaiver
+        from .serializers import LateFeeWaiverSerializer
+        from .signals import reconcile_loan_from_payments
+
+        loan = self.get_object()
+        try:
+            waiver_pk = uuid.UUID(str(waiver_id))
+        except ValueError:
+            raise NotFound()
+        waiver = LateFeeWaiver.objects.filter(pk=waiver_pk, loan=loan).first()
+        if waiver is None:
+            raise NotFound()
+        ya_anulada = Response(
+            {'detail': 'La condonación ya está anulada.'}, status=status.HTTP_400_BAD_REQUEST,
+        )
+        if waiver.voided_at is not None:
+            return ya_anulada
+        reason = str(request.data.get('reason') or '').strip()
+        if not reason:
+            return Response(
+                {'reason': ['Indica el motivo de la anulación.']}, status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        authorizer, error = self._authorize_late_fee(request, loan)
+        if error is not None:
+            return error
+
+        with transaction.atomic():
+            loan = self._lock_loan_and_schedules(loan.pk)
+            waiver = LateFeeWaiver.objects.select_for_update(of=('self',)).select_related('schedule').get(
+                pk=waiver.pk
+            )
+            if waiver.voided_at is not None:
+                return ya_anulada
+            waiver.voided_at = timezone.now()
+            waiver.voided_by = request.user
+            waiver.void_reason = reason
+            waiver.save(update_fields=['voided_at', 'voided_by', 'void_reason', 'updated_at'])
+            reconcile_loan_from_payments(loan)
+            self._audit_late_fee(
+                request, loan, 'late_fee_waive_void',
+                {
+                    'waiver_id': str(waiver.id),
+                    'installment_number': waiver.schedule.installment_number,
+                    'amount': f'{waiver.amount.amount:.2f}',
+                    'currency': waiver.amount.currency.code,
+                    'reason': reason,
+                    'waiver_reason': waiver.reason,
+                    'authorized_by': {'id': authorizer.id, 'name': authorizer.get_full_name()},
+                },
+                changes={'voided_at': {'old': None, 'new': waiver.voided_at.isoformat()}},
+            )
+
+        return Response({
+            'waiver': LateFeeWaiverSerializer(waiver).data,
+            'loan': self._late_fee_loan_summary(loan),
+        })
 
     @action(detail=False, methods=['get'])
     def statistics(self, request):
@@ -1581,56 +1806,17 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
         )
 
     def _authorize_reversal(self, request, payment):
-        """Valida el autorizador y su TOTP. Devuelve (autorizador, None) o (None, Response).
+        """Valida el autorizador y su TOTP (`apps.users.authorizers.autorizar_con_totp`).
 
-        Orden: autorizador válido (si no, 400 en `authorizer_id` SIN contar fallo) → formato
-        del código (400 sin contar) → intento contado por autorizador (bloqueado → 429 aunque
-        el código sea bueno) → `verify_totp_once` (fallo → 400 con los intentos que quedan y
-        traza en AuditLog; acierto → se borran los fallos).
+        Devuelve (autorizador, None) o (None, Response); un código fallido deja traza en
+        AuditLog sobre el pago.
         """
-        from apps.users.authorizers import authorizer_or_none
-        from apps.users.lockout import (
-            REVERT_AUTH_FAIL_LIMIT, REVERT_AUTH_LOCK_MESSAGE, authorizer_locked,
-            count_authorizer_attempt, reset_authorizer,
+        from apps.users.authorizers import autorizar_con_totp
+
+        return autorizar_con_totp(
+            request,
+            lambda authorizer, attempts: self._log_void_auth_failed(request, payment, authorizer, attempts),
         )
-        from apps.users.totp import verify_totp_once
-
-        authorizer = authorizer_or_none(request, request.data.get('authorizer_id'))
-        if authorizer is None:
-            return None, Response(
-                {'authorizer_id': [
-                    'Elige un autorizador válido: el dueño o un administrador con 2FA activa.'
-                ]},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        # Bloqueado → 429 siempre, aun con un código mal escrito (que no cuenta fallo).
-        if authorizer_locked(authorizer):
-            return None, Response(
-                {'detail': REVERT_AUTH_LOCK_MESSAGE}, status=status.HTTP_429_TOO_MANY_REQUESTS,
-            )
-
-        code = str(request.data.get('code') or '').strip()
-        if not re.fullmatch(r'[0-9]{6}', code):
-            return None, Response(
-                {'code': ['Ingresa el código de 6 dígitos del autorizador.']},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        attempts = count_authorizer_attempt(authorizer)
-        if attempts > REVERT_AUTH_FAIL_LIMIT:
-            return None, Response(
-                {'detail': REVERT_AUTH_LOCK_MESSAGE}, status=status.HTTP_429_TOO_MANY_REQUESTS,
-            )
-        if not verify_totp_once(authorizer, code):
-            self._log_void_auth_failed(request, payment, authorizer, attempts)
-            quedan = REVERT_AUTH_FAIL_LIMIT - attempts
-            return None, Response(
-                {'code': [f'Código incorrecto. Quedan {quedan} intentos.']},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        reset_authorizer(authorizer)
-        return authorizer, None
 
     @staticmethod
     def _reverse_status_error(payment):

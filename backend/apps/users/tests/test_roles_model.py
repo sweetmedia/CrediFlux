@@ -9,7 +9,7 @@ SYSTEM_ROLE_KEYS = {
     'accountant', 'cashier', 'viewer',
 }
 
-# Los 47 códigos del prototipo aprobado (settings-roles.html) más los 3 añadidos.
+# Los 47 códigos del prototipo aprobado (settings-roles.html) más los 4 añadidos.
 CODIGOS_PROTOTIPO = {
     'customers.view', 'customers.create', 'customers.edit', 'customers.delete',
     'customers.documents.view', 'customers.documents.verify', 'customers.statement',
@@ -25,7 +25,7 @@ CODIGOS_PROTOTIPO = {
     'settings.view', 'settings.edit', 'settings.audit',
     'ai.access',
 }
-CODIGOS_EXTRA = {'collections.supervise', 'cashbox.registers', 'billing.config'}
+CODIGOS_EXTRA = {'collections.supervise', 'cashbox.registers', 'billing.config', 'late_fees.waive'}
 
 
 def _financiera(schema_name):
@@ -44,16 +44,16 @@ def _financiera(schema_name):
 # ---------------------------------------------------------------------------
 
 
-def test_catalogo_tiene_50_codigos_unicos():
+def test_catalogo_tiene_51_codigos_unicos():
     from apps.users.permissions_catalog import ALL_CODES, MODULES
 
     codigos = [codigo for _, _, items in MODULES for codigo, _ in items]
-    assert len(codigos) == 50
-    assert len(set(codigos)) == 50
+    assert len(codigos) == 51
+    assert len(set(codigos)) == 51
     assert set(codigos) == ALL_CODES == CODIGOS_PROTOTIPO | CODIGOS_EXTRA
     assert len(CODIGOS_PROTOTIPO) == 47
     assert [clave for clave, _, _ in MODULES] == [
-        'customers', 'loans', 'payments', 'collections', 'cashbox', 'contracts',
+        'customers', 'loans', 'payments', 'late_fees', 'collections', 'cashbox', 'contracts',
         'billing', 'comms', 'team', 'settings', 'ai',
     ]
     # Cada código pertenece al módulo cuya clave lleva de prefijo y tiene etiqueta.

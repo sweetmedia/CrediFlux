@@ -10,7 +10,15 @@ from decimal import Decimal
 
 from django.db.models import Q, Sum
 
-from .payment_allocation import ZERO, CuotaAbierta, Linea, PoliticaReparto, Reparto, _q
+from .payment_allocation import (
+    ZERO,
+    CuotaAbierta,
+    Linea,
+    PoliticaReparto,
+    Reparto,
+    _q,
+    mora_condonada_por_cuota,
+)
 
 
 def dinero(valor) -> str:
@@ -162,7 +170,7 @@ def detalle_de_pago(payment) -> tuple[list[dict], dict]:
 
     Cuenta los pagos `completed` hasta este (por `payment_date, created_at`) más este
     mismo aunque esté revertido, para mostrar lo que hizo. La mora de cada cuota es la de
-    hoy (`late_fee_amount`).
+    hoy (`late_fee_amount` menos lo condonado vigente).
     """
     from apps.loans.models import PaymentAllocation
 
@@ -182,13 +190,14 @@ def detalle_de_pago(payment) -> tuple[list[dict], dict]:
     def monto(valor) -> Decimal:
         return _q(getattr(valor, 'amount', valor) or ZERO)
 
+    condonada = mora_condonada_por_cuota(loan)
     pendiente = {}
     cronograma = list(loan.payment_schedules.exclude(status='written_off'))
     for s in cronograma:
         fila = sumas.get(s.id, {})
         total = monto(s.late_fee_amount) + monto(s.interest_amount) + monto(s.principal_amount)
         pagado = sum((monto(fila.get(k)) for k in ('mora', 'interes', 'capital', 'condonado')), ZERO)
-        pendiente[s.id] = max(total - pagado, ZERO)
+        pendiente[s.id] = max(total - pagado - condonada.get(s.id, ZERO), ZERO)
 
     lineas = []
     parciales = []

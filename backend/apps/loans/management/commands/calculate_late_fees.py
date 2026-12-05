@@ -3,6 +3,8 @@ Management command to calculate and update late fees for overdue schedules.
 
 La regla de mora (y cómo conviven la configuración del Tenant con la Constance
 LATE_PAYMENT_FEE / LATE_PAYMENT_GRACE_DAYS) está documentada en apps.loans.late_fees.
+`late_fee_amount` es la mora acumulada: nunca baja de `late_fee_paid + late_fee_waived`, así
+una condonación no se «recupera» al recalcular.
 """
 from django.core.management.base import BaseCommand
 from django.utils import timezone
@@ -80,6 +82,11 @@ class Command(BaseCommand):
                 continue
 
             late_fee = calculate_late_fee(schedule.balance, days_overdue, policy)
+            # La mora nunca baja de lo ya pagado más lo condonado: lo condonado sigue
+            # restando de la mora acumulada y sólo se cobra la que se genere después.
+            piso = schedule.late_fee_paid + schedule.late_fee_waived
+            if late_fee < piso:
+                late_fee = piso
 
             if (
                 late_fee != schedule.late_fee_amount

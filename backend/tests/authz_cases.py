@@ -60,6 +60,12 @@ CASES = [
     ('pago_revertir', 'POST', '/api/loans/payments/{pago_completado}/reverse/', {}),
     # F3b: la vista previa del reparto es parte de registrar (cuerpo vacío → 400).
     ('pago_vista_previa', 'POST', '/api/loans/payments/preview/', {}),
+    # F3b-1b: condonar/anular mora exigen late_fees.waive + motivo + TOTP (cuerpo vacío → 400;
+    # anular una condonación que no existe → 404); la lista es lectura del préstamo.
+    ('mora_condonar', 'POST', '/api/loans/{prestamo_activo}/waive-late-fee/', {}),
+    ('mora_condonacion_anular', 'POST',
+     f'/api/loans/{{prestamo_activo}}/late-fee-waivers/{UUID_INEXISTENTE}/void/', {}),
+    ('mora_condonaciones_leer', 'GET', '/api/loans/{prestamo_activo}/late-fee-waivers/', {}),
 
     # --- CanManageCollections (loans/permissions.py:117): escrituras; lectura abierta
     ('recordatorio_crear', 'POST', '/api/loans/collection-reminders/', {}),  # views.py:1289
@@ -251,6 +257,9 @@ EXPECTED = {
     # aquí sólo pasaba el dueño (regla R3 en la vista).
     'pago_revertir': _matrix(LOAN_MANAGERS, {400}),
     'pago_vista_previa': _matrix(PAYMENT_TAKERS, {400}),
+    'mora_condonar': _matrix(LOAN_MANAGERS, {400}),
+    'mora_condonacion_anular': _matrix(LOAN_MANAGERS, {404}),
+    'mora_condonaciones_leer': _matrix(EVERYONE, {200}),
 
     'recordatorio_crear': _matrix(COLLECTIONS, {400}),
     'contacto_cobro_crear': _matrix(COLLECTIONS, {400}),
@@ -416,6 +425,9 @@ CODE = {
     # dueño o admin con 2FA.
     'pago_revertir': 'payments.void',
     'pago_vista_previa': 'payments.create',
+    'mora_condonar': 'late_fees.waive',
+    'mora_condonacion_anular': 'late_fees.waive',
+    'mora_condonaciones_leer': 'loans.view',
 
     'recordatorio_crear': 'collections.reminders',
     'contacto_cobro_crear': 'collections.contacts',
