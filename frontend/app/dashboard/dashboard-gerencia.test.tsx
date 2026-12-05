@@ -83,6 +83,13 @@ const COMPLETA: ManagerDashboard = {
 const porTexto = (t: string) => (_: string, el: Element | null) =>
   !!el && el.textContent === t && Array.from(el.children).every((c) => c.textContent !== t);
 
+/** Celdas de la fila Total de «Composición de cartera». */
+async function totalComposicion() {
+  const seccion = (await screen.findByRole('heading', { level: 3, name: 'Composición de cartera' })).closest('section')!;
+  const fila = seccion.querySelector('tfoot tr')!;
+  return Array.from(fila.querySelectorAll('td')).map((td) => td.textContent?.trim());
+}
+
 function montar() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const router = createMemoryRouter(
@@ -164,6 +171,33 @@ describe('Dashboard de Gerencia', () => {
     for (const prohibido of ['Finanzas', 'Ruta', 'Banreservas', 'vs marzo', 'Cierre del día', 'Por decidir']) {
       expect(texto).not.toContain(prohibido);
     }
+  });
+
+  it('la fila Total de la composición suma los tramos (saldo y %), no la cartera bruta ni 100', async () => {
+    getManager.mockResolvedValue({
+      ...COMPLETA,
+      cartera: { ...COMPLETA.cartera, bruta: '99999999.00' },
+      antiguedad: [
+        { tramo: 'al_dia', prestamos: 2, saldo: '1000.10', pct: '33.3' },
+        { tramo: '1_30', prestamos: 1, saldo: '1000.20', pct: '33.3' },
+        { tramo: '31_60', prestamos: 1, saldo: '1000.00', pct: '33.3' },
+        { tramo: '61_90', prestamos: 0, saldo: '0.00', pct: '0.0' },
+        { tramo: '90_mas', prestamos: 0, saldo: '0.00', pct: '0.0' },
+      ],
+    });
+    montar();
+    const total = await totalComposicion();
+    expect(total).toEqual(['Total', '4', '3,000.30', '99.9']);
+  });
+
+  it('con cartera en cero la fila Total dice 0.00 y «—»', async () => {
+    getManager.mockResolvedValue({
+      ...COMPLETA,
+      cartera: { bruta: '0.00', prestamos: 0, clientes: 0 },
+      antiguedad: COMPLETA.antiguedad.map((t) => ({ ...t, prestamos: 0, saldo: '0.00', pct: '0.0' })),
+    });
+    montar();
+    expect(await totalComposicion()).toEqual(['Total', '0', '0.00', '—']);
   });
 
   it('la meta de cobro sale vacía con su enlace a Configuración', async () => {

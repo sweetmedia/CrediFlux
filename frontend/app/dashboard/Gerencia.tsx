@@ -534,6 +534,9 @@ function Analisis({ data, hoy }: { data: ManagerDashboard; hoy: string }) {
 
   const tramos = data.antiguedad ?? [];
   const totalTramos = tramos.reduce((s, t) => s + t.prestamos, 0);
+  // Total de la tabla = suma de sus filas (en centavos y décimas para no arrastrar redondeos de coma flotante).
+  const saldoTramos = tramos.reduce((s, t) => s + Math.round(aNumero(t.saldo) * 100), 0) / 100;
+  const pctTramos = tramos.reduce((s, t) => s + Math.round(aNumero(t.pct) * 10), 0) / 10;
   const tipos = data.por_tipo ?? [];
   const totalTipos = tipos.reduce((s, t) => s + aNumero(t.saldo), 0);
   const rvd = data.recaudado_vs_desembolsado;
@@ -619,8 +622,8 @@ function Analisis({ data, hoy }: { data: ManagerDashboard; hoy: string }) {
                     <tr>
                       <td className="font-medium">Total</td>
                       <td className="cf-num cf-mono font-medium">{totalTramos.toLocaleString('es-DO')}</td>
-                      <td className="cf-num cf-amount">{data.cartera ? amount(data.cartera.bruta, 2) : '—'}</td>
-                      <td className="cf-num cf-mono font-medium">100</td>
+                      <td className="cf-num cf-amount">{amount(saldoTramos, 2)}</td>
+                      <td className="cf-num cf-mono font-medium">{saldoTramos > 0 ? pctTramos.toFixed(1) : '—'}</td>
                     </tr>
                   }
                 />
