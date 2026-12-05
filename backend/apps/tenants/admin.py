@@ -514,8 +514,6 @@ class TenantAdmin(PlatformAdminOnlyMixin, ModelAdmin):
 
         ('Additional Loan Settings', {
             'fields': (
-                'allow_early_repayment',
-                'early_repayment_penalty',
                 'max_active_loans_per_customer',
             ),
             'classes': ('collapse',),

@@ -113,8 +113,6 @@ class Command(BaseCommand):
             # ============================================================
             # ADDITIONAL LOAN SETTINGS
             # ============================================================
-            tenant.allow_early_repayment = True
-            tenant.early_repayment_penalty = Decimal('2.00')  # 2% penalidad
             tenant.max_active_loans_per_customer = 3
 
             # ============================================================

@@ -62,3 +62,27 @@ def test_guardar_minimo_de_cuotas_al_saldar(auth_client, tenant):
     assert resp.status_code == 200, resp.content
     assert Tenant.objects.get(pk=tenant.pk).early_payoff_min_installments == 60
     assert auth_client.get(URL).json()['early_payoff_min_installments'] == 60
+
+
+def test_la_api_ya_no_expone_el_pago_anticipado_sin_uso(auth_client, tenant):
+    """`allow_early_repayment` y `early_repayment_penalty` no los lee ninguna lógica."""
+    data = auth_client.get(URL).json()
+    assert 'allow_early_repayment' not in data
+    assert 'early_repayment_penalty' not in data
+
+    antes = Tenant.objects.get(pk=tenant.pk).early_repayment_penalty
+    resp = auth_client.patch(URL, {'early_repayment_penalty': '9.00'}, format='json')
+    assert resp.status_code == 200, resp.content
+    assert Tenant.objects.get(pk=tenant.pk).early_repayment_penalty == antes
+
+
+def test_el_admin_de_la_financiera_no_muestra_el_pago_anticipado_sin_uso():
+    from django.contrib import admin
+
+    campos = [
+        campo
+        for _, opciones in admin.site._registry[Tenant].fieldsets
+        for campo in opciones['fields']
+    ]
+    assert 'allow_early_repayment' not in campos
+    assert 'early_repayment_penalty' not in campos

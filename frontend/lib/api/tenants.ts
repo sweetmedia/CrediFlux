@@ -81,8 +81,6 @@ export interface Tenant {
   enhanced_verification_documents?: string[];
 
   // Additional Loan Settings
-  allow_early_repayment?: boolean;
-  early_repayment_penalty?: number;
   require_guarantor?: boolean;
   guarantor_required_above?: number;
   guarantor_required_above_currency?: string;
@@ -192,8 +190,6 @@ export interface TenantUpdateData {
   enhanced_verification_documents?: string[];
 
   // Additional Loan Settings
-  allow_early_repayment?: boolean;
-  early_repayment_penalty?: number;
   require_guarantor?: boolean;
   guarantor_required_above?: number;
   max_active_loans_per_customer?: number;

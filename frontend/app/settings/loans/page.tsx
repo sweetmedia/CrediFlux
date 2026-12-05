@@ -45,6 +45,7 @@ import {
   ArrowUp,
   ArrowDown,
   ListOrdered,
+  CalendarClock,
 } from 'lucide-react';
 import Link from '@/lib/navigation/link';
 
@@ -118,8 +119,6 @@ const loanSettingsSchema = z.object({
   enhanced_verification_amount: z.number().min(0).optional(),
 
   // Additional Settings
-  allow_early_repayment: z.boolean().optional(),
-  early_repayment_penalty: z.number().min(0).max(100).optional(),
   require_guarantor: z.boolean().optional(),
   guarantor_required_above: z.number().min(0).optional(),
   max_active_loans_per_customer: z.number().min(1).optional(),
@@ -267,8 +266,6 @@ export default function LoanSettingsPage() {
         require_bank_statement: data.require_bank_statement || false,
         require_employment_letter: data.require_employment_letter || false,
         enhanced_verification_amount: data.enhanced_verification_amount || 5000,
-        allow_early_repayment: data.allow_early_repayment !== false,
-        early_repayment_penalty: data.early_repayment_penalty || 0,
         require_guarantor: data.require_guarantor || false,
         guarantor_required_above: data.guarantor_required_above || 10000,
         max_active_loans_per_customer: data.max_active_loans_per_customer || 3,
@@ -834,42 +831,46 @@ export default function LoanSettingsPage() {
               </CardContent>
             </Card>
 
-            {/* Early Repayment */}
-            <Card className="rounded-3xl border-slate-200/80 shadow-none">
-              <CardHeader>
-                <div className="flex items-center gap-2">
-                  <DollarSign className="h-5 w-5 text-[#163300]" />
-                  <CardTitle>Pago Anticipado</CardTitle>
+            {/* Saldo anticipado (DS nuevo: cf-root aporta los tokens claro/oscuro) */}
+            <section className="cf-root cf-card cf-reparto" aria-labelledby="saldo-anticipado-titulo">
+              <div className="cf-reparto__head">
+                <CalendarClock className="h-5 w-5" aria-hidden="true" />
+                <div>
+                  <h2 id="saldo-anticipado-titulo" className="cf-sec__title">Saldo anticipado</h2>
+                  <p className="cf-sec__desc">
+                    Qué se cobra cuando el cliente salda el préstamo antes del plazo.
+                  </p>
                 </div>
-                <CardDescription>
-                  Configura las opciones de pago anticipado
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="flex items-center space-x-2">
-                  <Switch
-                    id="allow_early_repayment"
-                    checked={watch('allow_early_repayment')}
-                    onCheckedChange={(checked) => setValue('allow_early_repayment', checked)}
-                  />
-                  <Label htmlFor="allow_early_repayment" className="cursor-pointer">
-                    Permitir pago anticipado
-                  </Label>
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="early_repayment_penalty">
-                    Penalidad por pago anticipado (% del saldo restante)
-                  </Label>
-                  <Input
-                    id="early_repayment_penalty"
+              </div>
+              <div className="cf-stack">
+                <div className="cf-field">
+                  <label className="cf-label" htmlFor="early_payoff_min_installments">
+                    Cuotas mínimas al saldar antes del plazo
+                  </label>
+                  <input
+                    id="early_payoff_min_installments"
                     type="number"
-                    step="0.01"
-                    {...register('early_repayment_penalty', { valueAsNumber: true })}
+                    inputMode="numeric"
+                    className="cf-input cf-input--mono cf-reparto__num"
+                    aria-describedby="early_payoff_min_installments-ayuda"
+                    aria-invalid={errors.early_payoff_min_installments ? 'true' : undefined}
+                    aria-errormessage={
+                      errors.early_payoff_min_installments ? 'early_payoff_min_installments-error' : undefined
+                    }
+                    {...register('early_payoff_min_installments', { valueAsNumber: true })}
                   />
+                  <p id="early_payoff_min_installments-ayuda" className="cf-hint">
+                    Al saldar antes del plazo, las primeras N cuotas pendientes se cobran completas, con su interés (0 = sólo
+                    el capital de las restantes).
+                  </p>
+                  {errors.early_payoff_min_installments && (
+                    <p id="early_payoff_min_installments-error" className="cf-error" role="alert">
+                      {MINIMO_SALDAR_ERROR}
+                    </p>
+                  )}
                 </div>
-              </CardContent>
-            </Card>
+              </div>
+            </section>
 
             {/* Additional Settings */}
             <Card className="rounded-3xl border-slate-200/80 shadow-none">
@@ -990,33 +991,6 @@ export default function LoanSettingsPage() {
                     <span>Adelantar las cuotas siguientes</span>
                   </label>
                 </fieldset>
-
-                <div className="cf-field">
-                  <label className="cf-label" htmlFor="early_payoff_min_installments">
-                    Cuotas mínimas al saldar antes del plazo
-                  </label>
-                  <input
-                    id="early_payoff_min_installments"
-                    type="number"
-                    inputMode="numeric"
-                    className="cf-input cf-input--mono cf-reparto__num"
-                    aria-describedby="early_payoff_min_installments-ayuda"
-                    aria-invalid={errors.early_payoff_min_installments ? 'true' : undefined}
-                    aria-errormessage={
-                      errors.early_payoff_min_installments ? 'early_payoff_min_installments-error' : undefined
-                    }
-                    {...register('early_payoff_min_installments', { valueAsNumber: true })}
-                  />
-                  <p id="early_payoff_min_installments-ayuda" className="cf-hint">
-                    Al saldar antes del plazo, las primeras N cuotas pendientes se cobran completas, con su interés (0 = sólo
-                    el capital de las restantes).
-                  </p>
-                  {errors.early_payoff_min_installments && (
-                    <p id="early_payoff_min_installments-error" className="cf-error" role="alert">
-                      {MINIMO_SALDAR_ERROR}
-                    </p>
-                  )}
-                </div>
 
                 <div className="cf-reparto__note">
                   <p data-testid="ejemplo-reparto" aria-live="polite">{ejemploReparto(ordenPagos, modoPagos)}</p>

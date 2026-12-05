@@ -193,38 +193,68 @@ describe('política de préstamos (/settings/loans)', () => {
       expect(body.payment_excess_mode).toBe('abono_ultimas');
       expect(body.early_payoff_min_installments).toBe(6);
     });
+  });
+  describe('saldo anticipado (pestaña Avanzado)', () => {
+    const campo = () => screen.getByRole('spinbutton', { name: /cuotas mínimas al saldar antes del plazo/i });
 
-    describe('cuotas mínimas al saldar antes del plazo', () => {
-      const campo = () => screen.getByRole('spinbutton', { name: /cuotas mínimas al saldar antes del plazo/i });
+    async function abrirAvanzado(extra: Record<string, unknown> = {}) {
+      getSettings.mockResolvedValue({ default_interest_rate: 5, ...extra });
+      montar();
+      const usuario = userEvent.setup();
+      await usuario.click(await screen.findByRole('tab', { name: /^avanzado$/i }));
+      await screen.findByRole('region', { name: /saldo anticipado/i });
+      return usuario;
+    }
 
-      it('muestra el valor guardado con su ayuda, en la sección cf-root', async () => {
-        await abrirPagos({ early_payoff_min_installments: 4 });
-        expect(campo()).toHaveValue(4);
-        expect(campo()).toHaveClass('cf-input');
-        expect(campo()).toHaveAccessibleDescription(
-          'Al saldar antes del plazo, las primeras N cuotas pendientes se cobran completas, con su interés (0 = sólo el capital de las restantes).',
-        );
-        expect(screen.getByRole('region', { name: /cómo se aplican los pagos/i })).toContainElement(campo());
-      });
+    it('muestra el valor guardado con su ayuda, en el bloque «Saldo anticipado» con clases cf-*', async () => {
+      await abrirAvanzado({ early_payoff_min_installments: 4 });
+      expect(campo()).toHaveValue(4);
+      expect(campo()).toHaveClass('cf-input');
+      expect(campo()).toHaveAccessibleDescription(
+        'Al saldar antes del plazo, las primeras N cuotas pendientes se cobran completas, con su interés (0 = sólo el capital de las restantes).',
+      );
+      const bloque = screen.getByRole('region', { name: /saldo anticipado/i });
+      expect(bloque).toHaveClass('cf-root');
+      expect(bloque).toContainElement(campo());
+    });
 
-      it('guardar manda el número, también 0', async () => {
-        const usuario = await abrirPagos({ early_payoff_min_installments: 6 });
-        await usuario.clear(campo());
-        await usuario.type(campo(), '0');
-        await usuario.click(screen.getByRole('button', { name: /guardar cambios/i }));
-        await waitFor(() => expect(updateSettings).toHaveBeenCalled());
-        expect(updateSettings.mock.calls[0][0].early_payoff_min_installments).toBe(0);
-      });
+    it('ya no ofrece «Pago anticipado» ni la penalidad, y no los envía', async () => {
+      const usuario = await abrirAvanzado({ allow_early_repayment: true, early_repayment_penalty: 2 });
+      expect(screen.queryByText(/permitir pago anticipado/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/penalidad por pago anticipado/i)).not.toBeInTheDocument();
+      await usuario.click(screen.getByRole('button', { name: /guardar cambios/i }));
+      await waitFor(() => expect(updateSettings).toHaveBeenCalled());
+      const body = updateSettings.mock.calls[0][0];
+      expect(body).not.toHaveProperty('allow_early_repayment');
+      expect(body).not.toHaveProperty('early_repayment_penalty');
+    });
 
-      it('fuera de 0–60 no guarda y lo dice en el campo', async () => {
-        const usuario = await abrirPagos({ early_payoff_min_installments: 6 });
-        await usuario.clear(campo());
-        await usuario.type(campo(), '61');
-        await usuario.click(screen.getByRole('button', { name: /guardar cambios/i }));
-        expect(await screen.findByText('Entre 0 y 60 cuotas.')).toBeInTheDocument();
-        expect(campo()).toHaveAttribute('aria-invalid', 'true');
-        expect(updateSettings).not.toHaveBeenCalled();
-      });
+    it('la pestaña Pagos ya no tiene el campo', async () => {
+      getSettings.mockResolvedValue({ default_interest_rate: 5 });
+      montar();
+      const usuario = userEvent.setup();
+      await usuario.click(await screen.findByRole('tab', { name: /^pagos$/i }));
+      await screen.findByText(/cómo se aplican los pagos/i);
+      expect(screen.queryByRole('spinbutton', { name: /cuotas mínimas/i })).not.toBeInTheDocument();
+    });
+
+    it('guardar manda el número, también 0', async () => {
+      const usuario = await abrirAvanzado({ early_payoff_min_installments: 6 });
+      await usuario.clear(campo());
+      await usuario.type(campo(), '0');
+      await usuario.click(screen.getByRole('button', { name: /guardar cambios/i }));
+      await waitFor(() => expect(updateSettings).toHaveBeenCalled());
+      expect(updateSettings.mock.calls[0][0].early_payoff_min_installments).toBe(0);
+    });
+
+    it('fuera de 0–60 no guarda y lo dice en el campo', async () => {
+      const usuario = await abrirAvanzado({ early_payoff_min_installments: 6 });
+      await usuario.clear(campo());
+      await usuario.type(campo(), '61');
+      await usuario.click(screen.getByRole('button', { name: /guardar cambios/i }));
+      expect(await screen.findByText('Entre 0 y 60 cuotas.')).toBeInTheDocument();
+      expect(campo()).toHaveAttribute('aria-invalid', 'true');
+      expect(updateSettings).not.toHaveBeenCalled();
     });
   });
 });

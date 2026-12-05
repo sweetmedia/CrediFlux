@@ -507,7 +507,6 @@ class TenantSerializer(serializers.ModelSerializer):
             'enhanced_verification_documents',
 
             # Additional Loan Settings
-            'allow_early_repayment', 'early_repayment_penalty',
             'require_guarantor', 'guarantor_required_above', 'guarantor_required_above_currency',
             'max_active_loans_per_customer',
 
@@ -607,7 +606,6 @@ class TenantUpdateSerializer(serializers.ModelSerializer):
             'enhanced_verification_amount', 'enhanced_verification_documents',
 
             # Additional Loan Settings
-            'allow_early_repayment', 'early_repayment_penalty',
             'require_guarantor', 'guarantor_required_above',
             'max_active_loans_per_customer',
 
