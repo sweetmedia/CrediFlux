@@ -20,8 +20,10 @@ export interface BarChartProps {
   ariaLabel: string;
   /** Formato de los valores en el tooltip y en la tabla (p. ej. montos `RD$ 12,345.00`). */
   format?: (v: number) => string;
-  /** Formato de la categoría (la tabla ordena por el valor crudo, p. ej. `2026-12`). */
+  /** Formato de la categoría en el eje (la tabla ordena por el valor crudo, p. ej. `2026-12`). */
   xFormat?: (v: string) => string;
+  /** Formato largo de la categoría para el tooltip y la tabla (p. ej. «dic 2026» si el eje dice «dic»); por omisión, `xFormat`. */
+  xTitle?: (v: string) => string;
   /** Encabezado de la columna de categorías en la tabla de datos. */
   xHeader?: string;
   stacked?: boolean;
@@ -42,10 +44,12 @@ export function BarChart({
   ariaLabel,
   format = porDefecto,
   xFormat = (v) => v,
+  xTitle,
   xHeader = 'Periodo',
   stacked = false,
   partialKey,
 }: BarChartProps) {
+  const titulo = xTitle ?? xFormat;
   const filas = useMemo(
     () =>
       data.map((row) => ({
@@ -62,7 +66,7 @@ export function BarChart({
         id: 'x',
         header: xHeader,
         accessorFn: (f) => f.x,
-        cell: ({ row }) => `${xFormat(row.original.x)}${row.original.parcial ? ' (parcial)' : ''}`,
+        cell: ({ row }) => `${titulo(row.original.x)}${row.original.parcial ? ' (parcial)' : ''}`,
       },
       ...series.map<ColumnDef<(typeof filas)[number], unknown>>((s, i) => ({
         id: s.key,
@@ -72,7 +76,7 @@ export function BarChart({
         meta: { type: 'num' },
       })),
     ],
-    [series, format, xFormat, xHeader],
+    [series, format, titulo, xHeader],
   );
 
   const vacio = filas.length === 0 || filas.every((f) => f.valores.every((v) => v === 0));
@@ -131,12 +135,12 @@ export function BarChart({
             })}
             {filas.map((f, g) => {
               let acumulado = 0;
-              const titulo = `${xFormat(f.x)}${f.parcial ? ' (parcial)' : ''}: ${series
+              const tooltip = `${titulo(f.x)}${f.parcial ? ' (parcial)' : ''}: ${series
                 .map((s, i) => `${s.label} ${format(f.valores[i])}`)
                 .join(' · ')}`;
               return (
                 <g key={`${f.x}-${g}`}>
-                  <title>{titulo}</title>
+                  <title>{tooltip}</title>
                   <rect x={g * W} y={0} width={W} height={H} fill="transparent" />
                   {series.map((s, i) => {
                     const h = alto(f.valores[i]);
