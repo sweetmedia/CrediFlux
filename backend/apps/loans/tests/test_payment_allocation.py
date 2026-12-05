@@ -358,13 +358,57 @@ def test_abonar_todo_el_capital_no_esquiva_la_clausula():
 
     for n in (6, 7, 8):
         assert por_numero[n].interes_condonado == D("0")
-    # Abono hacia atrás: 12–9 se saldan; luego 8 y 7 completas y 6 sólo interés.
-    assert _partes(por_numero[8]) == (D("0"), D("1350"), D("3750"))
+    # Abono hacia atrás: 12–9 se saldan; luego las protegidas de la más vieja a la
+    # más nueva: 6 y 7 completas y la 8 sólo interés.
+    assert _partes(por_numero[6]) == (D("0"), D("1350"), D("3750"))
     assert _partes(por_numero[7]) == (D("0"), D("1350"), D("3750"))
-    assert _partes(por_numero[6]) == (D("0"), D("1050"), D("0"))
-    assert por_numero[6].completa is False
-    assert por_numero[6].falta == D("4050")
+    assert _partes(por_numero[8]) == (D("0"), D("1050"), D("0"))
+    assert por_numero[8].completa is False
+    assert por_numero[8].falta == D("4050")
     assert sum(ln.interes_condonado for ln in reparto.lineas) == 4 * D("1350")
+
+
+def _cuota_300_1000(numero, vencida=False):
+    return _cuota(numero, 0, 300, 1000, vencida)
+
+
+def test_sobrante_va_a_la_protegida_mas_vieja_en_el_orden_de_conceptos():
+    # N = 6, quedan 10, 11 y 12: se paga la 10 (cubrir) y 500 de más.
+    cuotas = [_cuota_300_1000(n) for n in (10, 11, 12)]
+    reparto = allocate(cuotas, D("1300") + D("500"), SEIS)
+    por_numero = {ln.numero: ln for ln in reparto.lineas}
+
+    assert sorted(por_numero) == [10, 11]
+    assert por_numero[10].completa is True
+    assert por_numero[11].tipo == "cuota"
+    assert _partes(por_numero[11]) == (D("0"), D("300"), D("200"))
+    assert por_numero[11].interes_condonado == D("0")
+    assert por_numero[11].completa is False
+    assert por_numero[11].falta == D("800")
+
+
+def test_con_cola_sin_proteger_el_sobrante_sigue_siendo_abono_desde_la_ultima():
+    # N = 6, quedan 10 cuotas (3–12): cubre la 3, protege 4–8 y la cola es 9–12.
+    cuotas = [_cuota_300_1000(n) for n in range(3, 13)]
+    reparto = allocate(cuotas, D("1300") + D("1500"), SEIS)
+    por_numero = {ln.numero: ln for ln in reparto.lineas}
+
+    assert sorted(por_numero) == [3, 11, 12]
+    assert por_numero[12].tipo == "abono"
+    assert _partes(por_numero[12]) == (D("0"), D("0"), D("1000"))
+    assert por_numero[12].interes_condonado == D("300")
+    assert por_numero[11].tipo == "abono"
+    assert _partes(por_numero[11]) == (D("0"), D("0"), D("500"))
+    assert por_numero[11].interes_condonado == D("0")
+
+
+def test_saldar_con_pocas_cuotas_cierra_el_prestamo():
+    cuotas = [_cuota_300_1000(n) for n in (10, 11, 12)]
+    saldar = atajos(cuotas, SEIS)["saldar"]
+    assert saldar == 3 * D("1300")
+    reparto = allocate(cuotas, saldar, SEIS)
+    assert all(ln.completa and ln.falta == D("0") for ln in reparto.lineas)
+    assert sum(ln.interes_condonado for ln in reparto.lineas) == D("0")
 
 
 def test_minimo_con_adelantar_cuotas_no_cambia_nada():

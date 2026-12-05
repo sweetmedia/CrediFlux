@@ -21,8 +21,9 @@ Regla con los valores por defecto (prototipo `payments-new.html`):
    `minimo_saldar` = N, de `Tenant.early_payoff_min_installments`): con
    `abono_ultimas`, las primeras `max(0, N − cuotas a cubrir)` cuotas restantes
    quedan «protegidas». Saldar cuenta su total (mora, interés y capital) y no sólo
-   su capital, y el abono hacia atrás no les condona el interés: al llegar a una
-   protegida la paga en el orden de conceptos de la política, como una cuota más.
+   su capital, y el abono hacia atrás no las toca: cubierta la cola sin proteger,
+   el sobrante paga las protegidas de la más vieja a la más nueva, cada una en el
+   orden de conceptos de la política (como `adelantar_cuotas`) y sin condonar.
    Así abonar todo el capital no esquiva la cláusula. Con N = 0 (la política por
    defecto) o con `adelantar_cuotas` no cambia nada.
 """
@@ -237,21 +238,14 @@ def allocate(
         # queda cubierto se da por pagada y su interés se condona; el recorrido se
         # detiene en la primera que queda con capital (abono parcial). Una cuota a la
         # que ya no le queda capital (sólo interés) se salda igual al llegarle el abono.
-        # Una protegida (regla 5) se paga entera, en el orden de la política, sin
-        # condonar; queda como línea «cuota».
+        # Las protegidas (regla 5) no entran en el abono hacia atrás: cubierta la cola
+        # sin proteger, se pagan de la más vieja a la más nueva, cada una en el orden
+        # de la política y sin condonar; quedan como líneas «cuota».
         def condonar(i: int) -> None:
             condonado[i] = pendiente[i]['interest']
             pendiente[i]['interest'] = ZERO
 
-        for i in reversed(resto):
-            if i in protegidas:
-                if resta <= ZERO:
-                    break
-                for concepto in politica.orden:
-                    aplicar(i, concepto)
-                if any(v > ZERO for v in pendiente[i].values()):
-                    break
-                continue
+        for i in reversed([i for i in resto if i not in protegidas]):
             if pendiente[i]['principal'] == ZERO:
                 if pendiente[i]['interest'] > ZERO:
                     condonar(i)
@@ -264,6 +258,11 @@ def allocate(
             if pendiente[i]['principal'] > ZERO:
                 break
             condonar(i)
+
+        for i in resto:
+            if i in protegidas and resta > ZERO:
+                for concepto in politica.orden:
+                    aplicar(i, concepto)
 
     if resta != ZERO:  # no debería pasar: `saldar` ya acota el monto
         raise RuntimeError('El reparto dejó dinero sin aplicar.')

@@ -184,15 +184,17 @@ def test_saldar_sin_minimo_condona_desde_la_6(auth_client, prototipo, politica):
 
 
 def test_abonar_todo_el_capital_no_condona_las_protegidas(auth_client, prototipo):
-    # 42,550 saldaba antes del mínimo; ahora deja la 6 con interés pendiente y no condona 6–8.
+    # 42,550 saldaba antes del mínimo; ahora paga 6 y 7 (de la más vieja a la más
+    # nueva), deja la 8 con capital pendiente y no condona 6–8.
     _pago_ok(auth_client, prototipo, '42550.00')
     prototipo.refresh_from_db()
 
     assert prototipo.status == 'active'
     for numero in (6, 7, 8):
         assert _cuota(prototipo, numero).interest_waived == Money(D('0.00'), 'DOP')
-    assert _cuota(prototipo, 6).status != 'paid'
-    assert _cuota(prototipo, 8).status == 'paid'
+    assert _cuota(prototipo, 6).status == 'paid'
+    assert _cuota(prototipo, 7).status == 'paid'
+    assert _cuota(prototipo, 8).status != 'paid'
 
 
 def test_revertir_pago_intermedio(auth_client, prototipo, autorizacion_reverso):
