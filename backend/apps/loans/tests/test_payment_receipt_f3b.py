@@ -13,7 +13,7 @@ from django.utils import timezone
 from moneyed import Money
 from reportlab import rl_config
 
-from apps.loans.tests.test_payment_allocation_flow import _pago_ok, _pagar, prototipo  # noqa: F401
+from apps.loans.tests.test_payment_allocation_flow import _pago_ok, _pagar, politica, prototipo  # noqa: F401
 
 D = Decimal
 
@@ -128,3 +128,21 @@ def test_alta_devuelve_id_y_numero_del_pago(auth_client, prototipo):  # noqa: F8
     pago = LoanPayment.objects.filter(loan=prototipo).order_by('-created_at').first()
     assert response.data['id'] == str(pago.id)
     assert response.data['payment_number'] == pago.payment_number
+
+
+def test_nota_del_recibo_por_cuota(pdf_en_claro, auth_client, prototipo):  # noqa: F811
+    pago = _pago_ok(auth_client, prototipo, '5600.00')
+    texto = _texto(pago)
+
+    assert 'cuota por cuota' in texto
+    assert 'mora, inter\\351s y capital' in texto  # «é» en octal (WinAnsi)
+
+
+def test_nota_del_recibo_por_concepto(pdf_en_claro, auth_client, prototipo, politica):  # noqa: F811
+    politica(payment_allocation_mode='por_concepto', payment_concept_order='interest,late_fee,principal')
+    pago = _pago_ok(auth_client, prototipo, '5600.00')
+    texto = _texto(pago)
+
+    assert 'cuota por cuota' not in texto
+    assert 'El pago cubre primero el inter\\351s de las cuotas vencidas y la siguiente' in texto
+    assert 'luego la mora y luego el capital' in texto

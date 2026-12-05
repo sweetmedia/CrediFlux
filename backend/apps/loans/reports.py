@@ -20,6 +20,7 @@ from constance import config
 import os
 
 from .models import Loan, LoanPayment, Customer
+from .services.payment_allocation import politica_actual
 from .services.payment_summary import balance_de_capital
 
 
@@ -396,6 +397,21 @@ class LoanBalanceReport:
         return total
 
 
+_CONCEPTO_RECIBO = {'late_fee': 'la mora', 'interest': 'el interés', 'principal': 'el capital'}
+
+
+def nota_de_reparto(politica) -> str:
+    """Frase del recibo que dice cómo se reparte un pago con la política de la financiera."""
+    a, b, c = (_CONCEPTO_RECIBO[k] for k in politica.orden)
+    if politica.modo == 'por_concepto':
+        return f'El pago cubre primero {a} de las cuotas vencidas y la siguiente, luego {b} y luego {c}.'
+    sin_articulo = ', '.join(x.split(' ', 1)[1] for x in (a, b))
+    return (
+        'El pago se reparte cuota por cuota, de la más vieja a la más nueva: '
+        f"{sin_articulo} y {c.split(' ', 1)[1]}."
+    )
+
+
 class PaymentReceiptReport:
     """
     Generates a professional payment receipt (Recibo de Pago) PDF in portrait format.
@@ -668,7 +684,7 @@ class PaymentReceiptReport:
         pdf.setFont('Helvetica', 8)
         pdf.drawString(left, notes_top - 14, 'NOTA')
         pdf.setFont('Helvetica', 8.5)
-        pdf.drawString(left, notes_top - 28, 'El pago se reparte según la política de la financiera, cuota por cuota.')
+        pdf.drawString(left, notes_top - 28, nota_de_reparto(politica_actual()))
         pdf.drawString(left, notes_top - 40, 'Solo la porción aplicada a capital reduce el balance pendiente del préstamo.')
 
         # Signature lines
