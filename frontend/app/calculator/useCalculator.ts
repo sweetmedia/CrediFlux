@@ -6,7 +6,7 @@
  * el balance), así que se comparan sólo los tres métodos que dan resultados distintos.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { loansAPI } from '@/lib/api/loans';
+import { loansAPI, type SimulationBody } from '@/lib/api/loans';
 import { num, toResult, type CalcResult } from '@/app/loans/calc';
 import { MAX_PAYMENTS, type Frequency } from '@/app/loans/new/schema';
 
@@ -59,6 +59,20 @@ export function isValidInput(i: CalculatorInput): boolean {
   );
 }
 
+/** Cuerpo de POST /calculate/ (y de /calculate/pdf/) para un método. La entrada debe ser válida. */
+export function calcBody(input: CalculatorInput, method: CalcMethod): SimulationBody {
+  return {
+    principal_amount: (input.principal as number).toFixed(2),
+    interest_rate: String(input.rate),
+    term: input.payments as number,
+    payment_frequency: input.frequency,
+    amortization_method: method,
+    legal_fees: (input.legalFees as number).toFixed(2),
+    legal_fees_condition: input.feesCondition,
+    start_date: input.startDate,
+  };
+}
+
 export function useCalculator(input: CalculatorInput): CalculatorState {
   const [state, setState] = useState<Omit<CalculatorState, 'retry'>>({ status: 'idle', byMethod: {} });
   const [intento, setIntento] = useState(0);
@@ -80,16 +94,7 @@ export function useCalculator(input: CalculatorInput): CalculatorState {
     const timer = window.setTimeout(() => {
       Promise.all(
         CALC_METHODS.map((m) =>
-          loansAPI.calculateLoan({
-            principal_amount: (input.principal as number).toFixed(2),
-            interest_rate: String(input.rate),
-            term: input.payments as number,
-            payment_frequency: input.frequency,
-            amortization_method: m.value,
-            legal_fees: (input.legalFees as number).toFixed(2),
-            legal_fees_condition: input.feesCondition,
-            start_date: input.startDate,
-          }),
+          loansAPI.calculateLoan(calcBody(input, m.value)),
         ),
       ).then(
         (results) => {

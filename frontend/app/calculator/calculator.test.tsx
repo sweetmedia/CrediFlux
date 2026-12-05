@@ -4,8 +4,12 @@ import { createMemoryRouter, RouterProvider } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const calculateLoan = vi.fn();
+const downloadSimulationPdf = vi.fn();
 vi.mock('@/lib/api/loans', () => ({
-  loansAPI: { calculateLoan: (...a: unknown[]) => calculateLoan(...a) },
+  loansAPI: {
+    calculateLoan: (...a: unknown[]) => calculateLoan(...a),
+    downloadSimulationPdf: (...a: unknown[]) => downloadSimulationPdf(...a),
+  },
 }));
 
 vi.mock('@/lib/contexts/AuthContext', () => ({
@@ -16,7 +20,7 @@ const permisos = vi.hoisted(() => ({ negar: new Set<string>() }));
 vi.mock('@/lib/permissions', () => ({ useCan: () => (code: string) => !permisos.negar.has(code) }));
 
 import CalculatorPage from '@/app/calculator/page';
-import { todayISO } from '@/app/loans/new/schema';
+import { emptyDraft, todayISO } from '@/app/loans/new/schema';
 
 type Args = {
   principal_amount: string;
@@ -78,6 +82,8 @@ async function listo() {
 beforeEach(() => {
   calculateLoan.mockReset();
   calculateLoan.mockImplementation(responder);
+  downloadSimulationPdf.mockReset();
+  downloadSimulationPdf.mockResolvedValue(undefined);
   permisos.negar.clear();
 });
 
@@ -215,5 +221,103 @@ describe('Calculadora', () => {
     expect(screen.getByText(/No tienes permiso para usar la calculadora/)).toBeInTheDocument();
     await new Promise((r) => setTimeout(r, 450));
     expect(calculateLoan).not.toHaveBeenCalled();
+  });
+
+  describe('acciones', () => {
+    it('«Crear préstamo con estos términos» lleva los parámetros exactos que lee el préstamo nuevo', async () => {
+      renderPage();
+      await listo();
+      const crear = screen.getByRole('link', { name: 'Crear préstamo con estos términos' });
+      expect(crear).toHaveAttribute(
+        'href',
+        `/loans/new?principal=100000.00&rate=3.5&term=12&frequency=monthly&method=saldo_insoluto&start_date=${todayISO()}`,
+      );
+
+      await userEvent.click(screen.getByRole('radio', { name: 'Quincenal' }));
+      await userEvent.selectOptions(screen.getByLabelText('Método'), 'french');
+      await waitFor(() => expect(within(kpi('Cuota')).getByText('10,348.08')).toBeInTheDocument());
+      expect(screen.getByRole('link', { name: 'Crear préstamo con estos términos' })).toHaveAttribute(
+        'href',
+        `/loans/new?principal=100000.00&rate=3.5&term=12&frequency=biweekly&method=french&start_date=${todayISO()}`,
+      );
+    });
+
+    it('los gastos legales no viajan al préstamo nuevo: el borrador no tiene esos campos', async () => {
+      expect(Object.keys(emptyDraft())).not.toContain('legal_fees');
+      expect(Object.keys(emptyDraft())).not.toContain('legal_fees_condition');
+      renderPage();
+      await listo();
+      const href = screen.getByRole('link', { name: 'Crear préstamo con estos términos' }).getAttribute('href')!;
+      expect(href).not.toContain('legal_fees');
+    });
+
+    it('sin loans.create no aparece «Crear préstamo con estos términos»', async () => {
+      permisos.negar.add('loans.create');
+      renderPage();
+      await listo();
+      expect(screen.queryByText('Crear préstamo con estos términos')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Descargar PDF' })).toBeEnabled();
+    });
+
+    it('«Enviar por WhatsApp» abre wa.me con el texto codificado', async () => {
+      const abrir = vi.spyOn(window, 'open').mockImplementation(() => null);
+      renderPage();
+      await listo();
+      await userEvent.click(screen.getByRole('button', { name: 'Enviar por WhatsApp' }));
+
+      const texto = [
+        'Simulación de préstamo',
+        'Monto: RD$ 100,000.00',
+        'Tasa: 3.5 % mensual',
+        'Cuotas: 12 mensuales',
+        'Método: Saldo insoluto',
+        'Primera cuota: RD$ 11,833.33 (baja hasta RD$ 8,625.04)',
+        'Total a pagar: RD$ 122,750.00',
+        '',
+        'Simulación: no es una oferta ni un contrato.',
+      ].join('\n');
+      expect(abrir).toHaveBeenCalledWith(`https://wa.me/?text=${encodeURIComponent(texto)}`, '_blank', 'noopener,noreferrer');
+      abrir.mockRestore();
+    });
+
+    it('con un método de cuota fija el WhatsApp dice «Cuota»', async () => {
+      const abrir = vi.spyOn(window, 'open').mockImplementation(() => null);
+      renderPage();
+      await listo();
+      await userEvent.selectOptions(screen.getByLabelText('Método'), 'flat');
+      await userEvent.click(screen.getByRole('button', { name: 'Enviar por WhatsApp' }));
+      const url = abrir.mock.calls[0][0] as string;
+      const texto = decodeURIComponent(url.replace('https://wa.me/?text=', ''));
+      expect(texto).toContain('Método: Flat\nCuota: RD$ 11,833.33\nTotal a pagar: RD$ 142,000.00');
+      abrir.mockRestore();
+    });
+
+    it('«Descargar PDF» pide la simulación del método elegido con su nombre de archivo', async () => {
+      renderPage();
+      await listo();
+      await userEvent.click(screen.getByRole('button', { name: 'Descargar PDF' }));
+      expect(downloadSimulationPdf).toHaveBeenCalledWith(
+        {
+          principal_amount: '100000.00',
+          interest_rate: '3.5',
+          term: 12,
+          payment_frequency: 'monthly',
+          amortization_method: 'saldo_insoluto',
+          legal_fees: '3000.00',
+          legal_fees_condition: 'deducted',
+          start_date: todayISO(),
+        },
+        `simulacion-100000.00-${todayISO()}.pdf`,
+      );
+    });
+
+    it('con datos inválidos las acciones quedan deshabilitadas', async () => {
+      renderPage();
+      await listo();
+      await userEvent.clear(screen.getByLabelText('Tasa mensual'));
+      expect(screen.getByRole('button', { name: 'Descargar PDF' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Enviar por WhatsApp' })).toBeDisabled();
+      expect(screen.queryByRole('link', { name: 'Crear préstamo con estos términos' })).not.toBeInTheDocument();
+    });
   });
 });

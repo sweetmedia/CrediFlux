@@ -528,6 +528,10 @@
 }
 
 /* ===== Calculadora ===== */
+/* Tres acciones en la cabecera (PDF, WhatsApp, crear préstamo): bajan bajo el título si no caben. */
+.calc-page .cf-page-header{flex-wrap: wrap;row-gap: var(--space-4)}
+.calc-page .cf-page-header > div{min-width: 0}
+.calc-page .cf-page-header__actions{flex-wrap: wrap;max-width: 100%}
 .calc-page .cf-label,.calc-page .calc-title{font-size: 11px;color: rgb(var(--fg-sage-700))}
 .calc-page .calc-title{margin: 0 0 var(--space-2)}
 .calc-page .calc-layout{display: grid;grid-template-columns: minmax(0,1fr);gap: var(--space-10);padding-top: var(--space-8)}

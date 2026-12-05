@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react';
+import { Download, FilePlus, MessageCircle } from 'lucide-react';
+import { toast } from 'sonner';
 import type { ColumnDef } from '@tanstack/react-table';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { useCan } from '@/lib/permissions';
@@ -7,12 +9,16 @@ import { PageHeader } from '@/components/cf/PageHeader';
 import { KpiStrip, type KpiItem } from '@/components/cf/KpiStrip';
 import { BarChart } from '@/components/cf/charts/BarChart';
 import { DataTable } from '@/components/ui/data-table';
+import Link from '@/lib/navigation/link';
+import { loansAPI } from '@/lib/api/loans';
 import { fechaTabla, parseMoney } from '@/app/customers/new/schema';
 import { FREQUENCIES, MAX_PAYMENTS, todayISO, type Frequency } from '@/app/loans/new/schema';
 import type { CalcRow } from '@/app/loans/calc';
 import {
   CALC_METHODS,
+  calcBody,
   useCalculator,
+  type CalculatorInput,
   type CalcMethod,
   type FeesCondition,
   type MethodResult,
@@ -21,6 +27,46 @@ import {
 const dinero = (v: number) => formatMoney(v, '');
 const rd = (v: number) => formatMoney(v, 'RD$ ');
 const etiqueta = (m: CalcMethod) => CALC_METHODS.find((x) => x.value === m)?.label ?? m;
+
+const CUOTAS_POR_FRECUENCIA: Record<Frequency, string> = {
+  daily: 'diarias',
+  weekly: 'semanales',
+  biweekly: 'quincenales',
+  monthly: 'mensuales',
+};
+
+/** Texto de la simulación para WhatsApp. */
+function textoWhatsApp(input: CalculatorInput, metodo: CalcMethod, r: MethodResult): string {
+  const info = CALC_METHODS.find((m) => m.value === metodo)!;
+  const n = r.schedule.length;
+  const primera = r.schedule[0]?.payment ?? 0;
+  const ultima = r.schedule[n - 1]?.payment ?? 0;
+  return [
+    'Simulación de préstamo',
+    `Monto: ${rd(input.principal as number)}`,
+    `Tasa: ${input.rate} % mensual`,
+    `Cuotas: ${n} ${CUOTAS_POR_FRECUENCIA[input.frequency]}`,
+    `Método: ${info.label}`,
+    info.fixed ? `Cuota: ${rd(primera)}` : `Primera cuota: ${rd(primera)} (baja hasta ${rd(ultima)})`,
+    `Total a pagar: ${rd(r.total_loan)}`,
+    '',
+    'Simulación: no es una oferta ni un contrato.',
+  ].join('\n');
+}
+
+/** `/loans/new` con los parámetros que lee `prefillFromParams`. Los gastos legales no van:
+ *  el borrador del préstamo no tiene esos campos. */
+function enlaceCrearPrestamo(input: CalculatorInput, metodo: CalcMethod): string {
+  const q = new URLSearchParams({
+    principal: (input.principal as number).toFixed(2),
+    rate: String(input.rate),
+    term: String(input.payments),
+    frequency: input.frequency,
+    method: metodo,
+    start_date: input.startDate,
+  });
+  return `/loans/new?${q.toString()}`;
+}
 
 interface Comparacion {
   method: CalcMethod;
@@ -129,16 +175,18 @@ export default function CalculatorPage() {
   };
   const hayError = Object.values(errores).some(Boolean);
 
-  const calc = useCalculator({
-    // Sin permiso no se llama al servidor: el cálculo queda inválido.
-    principal: permitido ? principal : undefined,
+  const entrada: CalculatorInput = {
+    principal,
     rate,
     payments,
     frequency: frecuencia,
     legalFees,
     feesCondition: condicion,
     startDate: inicio,
-  });
+  };
+  // Sin permiso no se llama al servidor: el cálculo queda inválido.
+  const calc = useCalculator({ ...entrada, principal: permitido ? principal : undefined });
+  const [descargando, setDescargando] = useState(false);
 
   const info = CALC_METHODS.find((m) => m.value === metodo)!;
   const elegido = calc.byMethod[metodo];
@@ -187,15 +235,59 @@ export default function CalculatorPage() {
   }
 
   const ocupado = calc.status === 'loading';
+  // PDF y crear préstamo sólo usan los datos (el servidor calcula); WhatsApp usa el cálculo
+  // mostrado, así que espera a que termine de recalcular.
+  const listo = !hayError && !ocupado && calc.status === 'ok' && !!elegido;
+
+  const descargarPdf = async () => {
+    setDescargando(true);
+    try {
+      await loansAPI.downloadSimulationPdf(
+        calcBody(entrada, metodo),
+        `simulacion-${(principal as number).toFixed(2)}-${inicio}.pdf`,
+      );
+    } catch {
+      toast.error('No se pudo descargar el PDF. Inténtalo de nuevo.');
+    } finally {
+      setDescargando(false);
+    }
+  };
+
+  const enviarWhatsApp = () => {
+    if (!elegido) return;
+    window.open(`https://wa.me/?text=${encodeURIComponent(textoWhatsApp(entrada, metodo, elegido))}`, '_blank', 'noopener,noreferrer');
+  };
 
   return (
     <main className="cf-root cf-screen calc-page min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8">
       <div className="mx-auto max-w-[1400px] min-w-0">
-        {/* Las acciones (PDF, WhatsApp, crear préstamo con estos términos) van en `actions`. */}
         <PageHeader
           eyebrow="Herramienta — simulación, no crea nada"
           title="Calculadora"
           subtitle="Simula un préstamo y compara métodos antes de ofrecerlo. Se calcula igual que al crear el préstamo."
+          actions={
+            <>
+              <button
+                type="button"
+                className="cf-btn cf-btn--secondary"
+                onClick={() => void descargarPdf()}
+                disabled={hayError || descargando}
+              >
+                <Download aria-hidden="true" />
+                {descargando ? 'Descargando…' : 'Descargar PDF'}
+              </button>
+              <button type="button" className="cf-btn cf-btn--secondary" onClick={enviarWhatsApp} disabled={!listo}>
+                <MessageCircle aria-hidden="true" />
+                Enviar por WhatsApp
+              </button>
+              {can('loans.create') && !hayError ? (
+                <Link href={enlaceCrearPrestamo(entrada, metodo)} className="cf-btn cf-btn--primary">
+                  <FilePlus aria-hidden="true" />
+                  Crear préstamo con estos términos
+                </Link>
+              ) : null}
+            </>
+          }
         />
 
         <div className="calc-layout">

@@ -3302,6 +3302,29 @@ class LoanCalculatorView(APIView):
         }
 
 
+class LoanCalculatorPdfView(LoanCalculatorView):
+    """
+    POST /api/loans/calculate/pdf/
+
+    Mismo cuerpo, la misma validación y el mismo cálculo que `/calculate/`; devuelve la
+    «Simulación de préstamo» en PDF (`SimulationReport`). No guarda nada.
+    """
+
+    def post(self, request, *args, **kwargs):
+        from .reports import SimulationReport
+
+        serializer = LoanCalculatorInputSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        data = serializer.validated_data
+        pdf_data = SimulationReport(data, self._calculate(data)).generate()
+        filename = f"simulacion-{data['principal_amount']:.2f}-{data['start_date'].isoformat()}.pdf"
+        response = HttpResponse(pdf_data, content_type='application/pdf')
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        return response
+
+
 class GuarantorViewSet(_PendingLoanRowMixin, viewsets.ModelViewSet):
     """
     ViewSet for managing loan guarantors (garantes/fiadores)

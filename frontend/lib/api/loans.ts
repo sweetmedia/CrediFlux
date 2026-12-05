@@ -115,19 +115,35 @@ export const guarantorsAPI = {
   },
 };
 
+/** Cuerpo de POST /api/loans/calculate/ y /calculate/pdf/ (LoanCalculatorInputSerializer). */
+export interface SimulationBody {
+  principal_amount: string;
+  interest_rate: string;
+  term: number;
+  payment_frequency: string;
+  amortization_method: string;
+  legal_fees?: string;
+  legal_fees_condition?: string;
+  start_date: string;
+}
+
 export const loansAPI = {
   // Loan Calculator
-  async calculateLoan(data: {
-    principal_amount: string;
-    interest_rate: string;
-    term: number;
-    payment_frequency: string;
-    amortization_method: string;
-    legal_fees?: string;
-    legal_fees_condition?: string;
-    start_date: string;
-  }): Promise<any> {
+  async calculateLoan(data: SimulationBody): Promise<any> {
     return apiClient.post<any>('/api/loans/calculate/', data);
+  },
+
+  /** Descarga la «Simulación de préstamo» en PDF (mismo cálculo que /calculate/). */
+  async downloadSimulationPdf(data: SimulationBody, filename: string): Promise<void> {
+    const blob = await apiClient.post<Blob>('/api/loans/calculate/pdf/', data, { responseType: 'blob' });
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    window.URL.revokeObjectURL(url);
+    document.body.removeChild(a);
   },
 
   // Get all loans. Las filas son de LoanListSerializer (`LoanListItem`); el tipo por

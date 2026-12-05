@@ -8,7 +8,7 @@ from .views import (
     LoanScheduleViewSet, CollateralViewSet, CollectionReminderViewSet, CollectionContactViewSet,
     ContractTemplateViewSet, ContractViewSet,
     public_contract_view, public_contract_sign,
-    LoanCalculatorView, GuarantorViewSet,
+    LoanCalculatorView, LoanCalculatorPdfView, GuarantorViewSet,
 )
 
 app_name = 'loans'
@@ -42,6 +42,7 @@ router.register(r'', LoanViewSet, basename='loan')  # Root viewset must be last
 urlpatterns = [
     # Loan calculator (no loan record created)
     path('calculate/', LoanCalculatorView.as_view(), name='loan-calculate'),
+    path('calculate/pdf/', LoanCalculatorPdfView.as_view(), name='loan-calculate-pdf'),
 
     # Dashboards de Gerencia y Cobranza (antes del router: `<pk>/` del LoanViewSet no los tapa)
     path('dashboard/manager/', ManagerDashboardView.as_view(), name='dashboard-manager'),
