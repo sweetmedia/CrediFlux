@@ -21,6 +21,11 @@ export function cuenta(n: number, uno: string, varios: string): string {
   return `${n.toLocaleString('es-DO')} ${n === 1 ? uno : varios}`;
 }
 
+/** «18 préstamos (16 clientes)»: préstamos y los clientes distintos del mismo grupo. */
+export function prestamosYClientes(prestamos: number, clientes: number): string {
+  return `${cuenta(prestamos, 'préstamo', 'préstamos')} (${cuenta(clientes, 'cliente', 'clientes')})`;
+}
+
 /** Fecha «YYYY-MM-DD» sin pasar por la zona del navegador. */
 export function partes(iso: string): { y: number; m: number; d: number } {
   const [y, m, d] = iso.slice(0, 10).split('-').map(Number);

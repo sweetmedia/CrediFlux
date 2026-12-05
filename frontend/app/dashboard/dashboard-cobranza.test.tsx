@@ -282,7 +282,7 @@ describe('Dashboard de Cobranza', () => {
     // 01
     expect(screen.getByText('Préstamos en gestión')).toBeInTheDocument();
     expect(screen.getByText('64')).toBeInTheDocument();
-    expect(screen.getByText(porTexto('58 clientes · 18 préstamos con más de 30 días de atraso'))).toBeInTheDocument();
+    expect(screen.getByText(porTexto('64 préstamos (58 clientes) · 18 préstamos con más de 30 días de atraso'))).toBeInTheDocument();
     expect(screen.getByText('Saldo vencido')).toBeInTheDocument();
     expect(screen.getByText('214,800.00')).toBeInTheDocument();
     expect(screen.getByText('Eficiencia de cobro · hoy')).toBeInTheDocument();
@@ -399,6 +399,34 @@ describe('Dashboard de Cobranza', () => {
     await user.click(within(screen.getByRole('tablist', { name: 'Periodo de los indicadores' })).getByRole('tab', { name: 'Semana' }));
     await waitFor(() => expect(getCollections).toHaveBeenLastCalledWith('week'));
     expect(await screen.findByText('Eficiencia de cobro · semana')).toBeInTheDocument();
+  });
+
+  it('un escalado sin fila de detalle se nombra «1 préstamo escalado», en singular', async () => {
+    const escalados = (cantidad: number, filas: unknown[]) => ({
+      ...COBRANZA,
+      alertas: { ...COBRANZA.alertas, escalados: { cantidad, vencido: '15488.89', filas } },
+    });
+    getCollections.mockResolvedValue(escalados(1, []));
+    montar();
+    expect(
+      await screen.findByRole('link', { name: '1 préstamo escalado sin resolver · RD$ 15,488.89 vencido' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Revísalo en Gestiones.')).toBeInTheDocument();
+  });
+
+  it('dos escalados se nombran en plural', async () => {
+    const fila = COBRANZA.alertas.escalados.filas[0];
+    getCollections.mockResolvedValue({
+      ...COBRANZA,
+      alertas: {
+        ...COBRANZA.alertas,
+        escalados: { cantidad: 2, vencido: '20000.00', filas: [fila, { ...fila, loan_id: 'l-9', cliente: 'Rosa Peña' }] },
+      },
+    });
+    montar();
+    expect(
+      await screen.findByRole('link', { name: '2 préstamos escalados sin resolver · RD$ 20,000.00 vencido' }),
+    ).toBeInTheDocument();
   });
 
   it('si la financiera cobra distinto, muestra la diferencia en puntos', async () => {

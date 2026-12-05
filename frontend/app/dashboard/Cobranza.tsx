@@ -32,6 +32,7 @@ import {
   pct,
   saludo,
   Seccion,
+  prestamosYClientes,
 } from './comun';
 
 const PERIODOS: { value: CollectionsPeriod; label: string }[] = [
@@ -354,11 +355,11 @@ function CarteraCobro({ data, horaDatos }: { data: CollectionsDashboard; horaDat
       value: gestion.prestamos.toLocaleString('es-DO'),
       hint: (
         <span>
-          {cuenta(gestion.clientes, 'cliente', 'clientes')} · {cuenta(vencido.prestamos_30, 'préstamo', 'préstamos')} con más de 30 días de atraso
+          {prestamosYClientes(gestion.prestamos, gestion.clientes)} · {cuenta(vencido.prestamos_30, 'préstamo', 'préstamos')} con más de 30 días de atraso
         </span>
       ),
       how: (
-        <Como formula={`${cuenta(gestion.prestamos, 'préstamo', 'préstamos')} (${cuenta(gestion.clientes, 'cliente', 'clientes')})`}>
+        <Como formula={prestamosYClientes(gestion.prestamos, gestion.clientes)}>
           Préstamos con cuotas vencidas, con una promesa de pago abierta o con una cuota que vence en los próximos 3 días.
         </Como>
       ),
@@ -482,14 +483,14 @@ function itemsAtencion(data: CollectionsDashboard, hoy: string, can: Puede): Ale
         { label: 'Expediente', href: `/loans/${f.loan_id}` },
       ],
     });
-  } else if (escalados.cantidad > 1) {
+  } else if (escalados.cantidad > 0) {
     const nombres: ReactNode[] = escalados.filas.map((f) => f.cliente);
     if (escalados.cantidad > escalados.filas.length) nombres.push(`${escalados.cantidad - escalados.filas.length} más`);
     items.push({
       severity: 'urgente',
-      title: `${escalados.cantidad} préstamos escalados sin resolver · ${money(escalados.vencido)} vencido`,
+      title: `${cuenta(escalados.cantidad, 'préstamo escalado', 'préstamos escalados')} sin resolver · ${money(escalados.vencido)} vencido`,
       href: '/collections/contacts',
-      text: <>{lista(nombres)}.</>,
+      text: escalados.filas.length > 0 ? <>{lista(nombres)}.</> : escalados.cantidad === 1 ? 'Revísalo en Gestiones.' : 'Revísalos en Gestiones.',
       actions: [{ label: 'Gestiones', href: '/collections/contacts' }],
     });
   }

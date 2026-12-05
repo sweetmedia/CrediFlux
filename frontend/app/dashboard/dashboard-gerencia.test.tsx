@@ -117,7 +117,7 @@ describe('Dashboard de Gerencia', () => {
 
     // 01
     expect(screen.getAllByText(porTexto('RD$ 12,450,000.00')).length).toBeGreaterThan(0);
-    expect(screen.getByText(porTexto('412 préstamos · 347 clientes'))).toBeInTheDocument();
+    expect(screen.getByText(porTexto('412 préstamos (347 clientes)'))).toBeInTheDocument();
     expect(screen.getByText('PAR30 · cartera en riesgo')).toBeInTheDocument();
     expect(screen.getAllByText('2.3 %').length).toBeGreaterThan(0);
     expect(screen.getByText('Eficiencia de cobro · diciembre')).toBeInTheDocument();
@@ -129,7 +129,9 @@ describe('Dashboard de Gerencia', () => {
     // 02
     expect(screen.getByRole('heading', { level: 2, name: 'Requiere atención' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: '3 solicitudes por aprobar · RD$ 380,000.00' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: '5 préstamos en mora +30 sin gestión en 7 días' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: '5 préstamos (4 clientes) en mora +30 sin gestión en 7 días' })).toBeInTheDocument();
+    expect(screen.queryByText(/De 4 clientes/)).not.toBeInTheDocument();
+    expect(screen.getByText(porTexto('RD$ 284,600.00 · 18 préstamos (16 clientes)'))).toBeInTheDocument();
     expect(screen.getByText(/Francisco Ureña/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: '2 promesas de pago rotas ayer' })).toBeInTheDocument();
     expect(screen.getByText(/Hoy vencen 3 promesas/)).toBeInTheDocument();

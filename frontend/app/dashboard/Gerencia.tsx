@@ -33,6 +33,7 @@ import {
   pct,
   saludo,
   Seccion,
+  prestamosYClientes,
 } from './comun';
 
 const PERIODOS: { value: ManagerPeriod; label: string }[] = [
@@ -319,7 +320,7 @@ function SaludCartera({ data, horaDatos, mesActual }: { data: ManagerDashboard; 
       tone: aNumero(par30.pct) >= 5 ? 'overdue' : 'default',
       hint: (
         <span>
-          {money(par30.saldo)} · {cuenta(par30.prestamos, 'préstamo', 'préstamos')} de {cuenta(par30.clientes, 'cliente', 'clientes')}
+          {money(par30.saldo)} · {prestamosYClientes(par30.prestamos, par30.clientes)}
         </span>
       ),
       how: (
@@ -392,12 +393,7 @@ function SaludCartera({ data, horaDatos, mesActual }: { data: ManagerDashboard; 
             </span>
           </div>
           <div className="db-hero__meta">
-            <span>
-              <span className="db-mono db-strong">{cartera.prestamos.toLocaleString('es-DO')}</span>{' '}
-              {cartera.prestamos === 1 ? 'préstamo' : 'préstamos'} ·{' '}
-              <span className="db-mono db-strong">{cartera.clientes.toLocaleString('es-DO')}</span>{' '}
-              {cartera.clientes === 1 ? 'cliente' : 'clientes'}
-            </span>
+            <span>{prestamosYClientes(cartera.prestamos, cartera.clientes)}</span>
           </div>
           <details className="db-how">
             <summary>¿Cómo se calcula?</summary>
@@ -474,14 +470,13 @@ function itemsAtencion(data: ManagerDashboard): AlertItem[] {
     const peor = mora.peor;
     items.push({
       severity: 'urgente',
-      title: `${cuenta(mora.cantidad, 'préstamo', 'préstamos')} en mora +30 sin gestión en 7 días`,
+      title: `${prestamosYClientes(mora.cantidad, mora.de_clientes)} en mora +30 sin gestión en 7 días`,
       href: '/loans/overdue',
       text: (
         <>
-          {mora.de_clientes === 1 ? 'De 1 cliente.' : `De ${mora.de_clientes.toLocaleString('es-DO')} clientes.`}
           {peor ? (
             <>
-              {' '}El de más atraso: {peor.cliente} <span className="db-mono">{peor.numero}</span>, {cuenta(peor.dias_atraso, 'día', 'días')}{' '}
+              El de más atraso: {peor.cliente} <span className="db-mono">{peor.numero}</span>, {cuenta(peor.dias_atraso, 'día', 'días')}{' '}
               y <span className="db-mono">{money(peor.vencido)}</span> vencido.
             </>
           ) : null}
