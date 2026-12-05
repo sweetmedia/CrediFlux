@@ -176,6 +176,28 @@ describe('lista de pagos', () => {
     await waitFor(() => expect(getPayments).toHaveBeenLastCalledWith(expect.objectContaining({ ordering: '-amount', page: 1 })));
   });
 
+  it('«Cobró» y «Aplicación» también se ordenan en el servidor', async () => {
+    const usuario = userEvent.setup();
+    montar();
+    await screen.findByRole('link', { name: 'RC-04418' });
+    const tabla = within(screen.getByRole('table'));
+    const cobro = tabla.getByRole('button', { name: /cobró/i });
+    await usuario.click(cobro);
+    await waitFor(() =>
+      expect(getPayments).toHaveBeenLastCalledWith(
+        expect.objectContaining({ ordering: 'created_by__first_name,created_by__last_name' }),
+      ),
+    );
+    await usuario.click(cobro);
+    await waitFor(() =>
+      expect(getPayments).toHaveBeenLastCalledWith(
+        expect.objectContaining({ ordering: '-created_by__first_name,-created_by__last_name' }),
+      ),
+    );
+    await usuario.click(tabla.getByRole('button', { name: /aplicación/i }));
+    await waitFor(() => expect(getPayments).toHaveBeenLastCalledWith(expect.objectContaining({ ordering: 'principal_paid' })));
+  });
+
   it('la búsqueda viaja al servidor', async () => {
     const usuario = userEvent.setup();
     montar();

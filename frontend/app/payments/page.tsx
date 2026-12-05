@@ -36,6 +36,9 @@ const ORDEN: Record<string, string> = {
   fecha: 'payment_date,created_at',
   cliente: 'loan__customer__first_name',
   metodo: 'payment_method',
+  // «Aplicación» ordena por lo que fue a capital; «Cobró», por el nombre de quien cobró.
+  aplicacion: 'principal_paid',
+  cobro: 'created_by__first_name,created_by__last_name',
   monto: 'amount',
   estado: 'status',
 };
@@ -99,7 +102,7 @@ const COLUMNAS: ColumnDef<LoanPayment, any>[] = [
   {
     id: 'aplicacion',
     header: 'Aplicación',
-    meta: { sortable: false },
+    accessorKey: 'principal_paid',
     cell: ({ row }) => (
       <PayBar mora={row.original.late_fee_paid} interes={row.original.interest_paid} capital={row.original.principal_paid} />
     ),
@@ -107,7 +110,6 @@ const COLUMNAS: ColumnDef<LoanPayment, any>[] = [
   {
     id: 'cobro',
     header: 'Cobró',
-    meta: { sortable: false },
     accessorFn: (p) => p.created_by_name ?? '—',
   },
   {

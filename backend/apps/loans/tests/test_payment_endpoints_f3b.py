@@ -235,7 +235,8 @@ def test_filtro_por_mes_y_cedula(auth_client, prototipo, active_loan, user_facto
 
     # Orden en el servidor por las columnas de la tabla.
     for campo in ('payment_date', 'created_at', 'amount', 'payment_number', 'payment_method', 'status',
-                  'loan__customer__first_name'):
+                  'loan__customer__first_name', 'created_by__first_name', 'created_by__last_name',
+                  'principal_paid'):
         assert auth_client.get('/api/loans/payments/', {'ordering': f'-{campo}'}).status_code == 200
     response = auth_client.get('/api/loans/payments/', {'ordering': 'amount'})
     montos = [D(f['amount']) for f in response.data['results']]
@@ -353,3 +354,28 @@ def test_permisos(api_client, user_factory, prototipo):  # noqa: F811
 
     api_client.force_authenticate(user=user_factory(role='cashier'))
     assert _preview(api_client, prototipo).status_code == 200
+
+
+def test_orden_por_quien_cobro_y_por_capital(auth_client, prototipo, user_factory):  # noqa: F811
+    from apps.loans.models import LoanPayment
+
+    pagos = list(LoanPayment.objects.filter(loan=prototipo).order_by('created_at'))
+    assert len(pagos) == 2
+    zoe = user_factory(first_name='Zoe', last_name='Ruiz')
+    ana = user_factory(first_name='Ana', last_name='Ruiz')
+    LoanPayment.objects.filter(pk=pagos[0].pk).update(created_by=zoe)
+    LoanPayment.objects.filter(pk=pagos[1].pk).update(created_by=ana)
+
+    def nombres(ordering):
+        response = auth_client.get('/api/loans/payments/', {'ordering': ordering, 'loan': str(prototipo.id)})
+        assert response.status_code == 200
+        return [f['created_by_name'] for f in response.data['results']]
+
+    assert nombres('created_by__first_name,created_by__last_name') == ['Ana Ruiz', 'Zoe Ruiz']
+    assert nombres('-created_by__first_name,-created_by__last_name') == ['Zoe Ruiz', 'Ana Ruiz']
+
+    LoanPayment.objects.filter(pk=pagos[0].pk).update(principal_paid=D('100.00'))
+    response = auth_client.get('/api/loans/payments/', {'ordering': 'principal_paid', 'loan': str(prototipo.id)})
+    assert [f['id'] for f in response.data['results']] == [str(pagos[0].id), str(pagos[1].id)]
+    response = auth_client.get('/api/loans/payments/', {'ordering': '-principal_paid', 'loan': str(prototipo.id)})
+    assert [f['id'] for f in response.data['results']] == [str(pagos[1].id), str(pagos[0].id)]

@@ -1156,7 +1156,8 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
     filterset_class = LoanPaymentFilter
     ordering_fields = [
         'payment_date', 'created_at', 'amount', 'payment_number', 'payment_method', 'status',
-        'loan__customer__first_name',
+        'loan__customer__first_name', 'created_by__first_name', 'created_by__last_name',
+        'principal_paid',
     ]
     ordering = ['-payment_date', '-created_at']
 
