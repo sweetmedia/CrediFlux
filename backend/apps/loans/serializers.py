@@ -516,9 +516,12 @@ class LoanPaymentCreateSerializer(SignedFilesModelSerializer):
     class Meta:
         model = LoanPayment
         fields = [
+            'id', 'payment_number',
             'loan', 'schedule', 'payment_date', 'amount',
             'payment_method', 'reference_number', 'status', 'notes'
         ]
+        # El alta responde con `id` y `payment_number` (la pantalla abre el detalle con ellos).
+        read_only_fields = ['id', 'payment_number']
         # principal_paid, interest_paid, and late_fee_paid are calculated automatically
 
     def validate_amount(self, value):

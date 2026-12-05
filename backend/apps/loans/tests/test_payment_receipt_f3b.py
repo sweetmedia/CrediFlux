@@ -117,3 +117,14 @@ def test_alta_sin_send_whatsapp_no_trae_whatsapp(auth_client, prototipo):  # noq
     response = _pagar(auth_client, prototipo, '5600.00')
     assert response.status_code == 201
     assert 'whatsapp' not in response.data
+
+
+def test_alta_devuelve_id_y_numero_del_pago(auth_client, prototipo):  # noqa: F811
+    """La pantalla de registrar abre el detalle con el `id` de la respuesta y avisa el recibo."""
+    from apps.loans.models import LoanPayment
+
+    response = _pagar(auth_client, prototipo, '5600.00')
+    assert response.status_code == 201, response.content
+    pago = LoanPayment.objects.filter(loan=prototipo).order_by('-created_at').first()
+    assert response.data['id'] == str(pago.id)
+    assert response.data['payment_number'] == pago.payment_number
