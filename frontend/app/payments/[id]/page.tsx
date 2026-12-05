@@ -1,516 +1,493 @@
-import { useState, useEffect } from 'react';
-import { useRouter, useParams } from '@/lib/navigation';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import type { ColumnDef } from '@tanstack/react-table';
+import { ArrowLeft, Download, Printer, RotateCcw } from 'lucide-react';
+import { toast } from 'sonner';
+import { useParams } from '@/lib/navigation';
 import Link from '@/lib/navigation/link';
-import { useAuth } from '@/lib/contexts/AuthContext';
-import { useConfig } from '@/lib/contexts/ConfigContext';
-import { paymentsAPI } from '@/lib/api/loans';
-import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import {
-  Loader2,
-  ArrowLeft,
-  Receipt,
-  DollarSign,
-  CreditCard,
-  FileText,
-  User,
-  AlertCircle,
-  CheckCircle,
-  XCircle,
-  RotateCcw,
-  Printer,
-  Download,
-  Landmark,
-  Wallet,
-  BadgeDollarSign,
-  CircleDollarSign,
-} from 'lucide-react';
+import { KpiStrip, type KpiItem } from '@/components/cf/KpiStrip';
+import { DataTable } from '@/components/ui/data-table';
 import { ReversePaymentDialog } from '@/components/payments/ReversePaymentDialog';
+import { paymentsAPI } from '@/lib/api/loans';
+import { auditAPI, type AuditLog } from '@/lib/api/audit';
+import { apiFieldErrors } from '@/lib/api/errors';
 import { useCan } from '@/lib/permissions';
+import type { LoanPayment, PaymentAllocation } from '@/types';
+import { useSource } from '../../customers/[id]/use-source';
+import { SourceGate } from '../../customers/[id]/tabs';
+import { PAYMENT_METHOD_LABEL, PAYMENT_STATUS, amount, fecha, fechaCelda, hora, money } from '../format';
+
+function num(v: number | string | null | undefined): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function plural(n: number, uno: string, varios: string): string {
+  return `${n} ${n === 1 ? uno : varios}`;
+}
+
+/** Total de una línea del reparto (mora + interés + capital). */
+function totalLinea(a: PaymentAllocation): number {
+  return num(a.late_fee_paid) + num(a.interest_paid) + num(a.principal_paid);
+}
+
+function nombreCuota(a: PaymentAllocation): string {
+  if (a.numero == null) return 'Abono a capital';
+  return a.kind === 'abono' ? `Cuota ${a.numero} · abono` : `Cuota ${a.numero}`;
+}
+
+const ALLOCATION_COLUMNS = (fechaPago: string): ColumnDef<PaymentAllocation, any>[] => [
+  {
+    id: 'cuota',
+    header: 'Cuota',
+    accessorFn: (a) => a.numero,
+    meta: { type: 'num' },
+    cell: ({ row }) => <span className="cf-mono whitespace-nowrap">{nombreCuota(row.original)}</span>,
+  },
+  {
+    id: 'vence',
+    header: 'Vencía',
+    accessorKey: 'vence',
+    meta: { type: 'date' },
+    cell: ({ getValue }) => <span className="cf-mono whitespace-nowrap">{fechaCelda(getValue())}</span>,
+  },
+  {
+    id: 'mora',
+    header: 'Mora',
+    accessorFn: (a) => num(a.late_fee_paid),
+    meta: { type: 'num' },
+    cell: ({ getValue }) => <span className="cf-mono">{amount(getValue(), 2)}</span>,
+  },
+  {
+    id: 'interes',
+    header: 'Interés',
+    accessorFn: (a) => num(a.interest_paid),
+    meta: { type: 'num' },
+    cell: ({ getValue }) => <span className="cf-mono">{amount(getValue(), 2)}</span>,
+  },
+  {
+    id: 'capital',
+    header: 'Capital',
+    accessorFn: (a) => num(a.principal_paid),
+    meta: { type: 'num' },
+    cell: ({ getValue }) => <span className="cf-mono">{amount(getValue(), 2)}</span>,
+  },
+  {
+    id: 'total',
+    header: 'Total RD$',
+    accessorFn: totalLinea,
+    meta: { type: 'num' },
+    cell: ({ getValue }) => <span className="cf-amount">{amount(getValue(), 2)}</span>,
+  },
+  {
+    id: 'queda',
+    header: 'Queda',
+    accessorFn: (a) => (a.completa ? 0 : num(a.falta)),
+    meta: { type: 'num' },
+    cell: ({ row }) => {
+      const a = row.original;
+      const condonado = num(a.interest_waived);
+      // Lo que falta de una cuota ya vencida al pagar es atraso; de una futura, sólo pendiente.
+      const vencida = !!a.vence && a.vence < fechaPago;
+      return (
+        <span className="whitespace-nowrap">
+          {a.completa ? (
+            <span className="cf-badge cf-badge--activo">Pagada</span>
+          ) : (
+            <span className={`cf-badge ${vencida ? 'cf-badge--vencido' : 'cf-badge--pendiente'}`}>Faltan {money(a.falta)}</span>
+          )}
+          {condonado > 0 ? <span className="cf-pay-waived">interés condonado {money(condonado)}</span> : null}
+        </span>
+      );
+    },
+  },
+];
+
+/** Qué dice la bitácora de cada evento del pago. */
+function evento(l: AuditLog): { titulo: string; detalle: string | null; tono: string } {
+  const extra = (l.extra_data ?? {}) as Record<string, unknown>;
+  const texto = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+  switch (l.action) {
+    case 'create':
+      return { titulo: 'Pago registrado', detalle: null, tono: ' cf-tl__item--ok' };
+    case 'update':
+      return { titulo: 'Pago actualizado', detalle: null, tono: '' };
+    case 'payment_void': {
+      const revertido = l.changes?.status?.new === 'reversed';
+      const autorizo = texto((extra.authorized_by as { name?: string } | undefined)?.name);
+      return {
+        titulo: revertido ? 'Pago revertido' : 'Pago anulado',
+        detalle: [autorizo ? `autorizó ${autorizo}` : null, texto(extra.reason)].filter(Boolean).join(' · ') || null,
+        tono: ' cf-tl__item--warn',
+      };
+    }
+    case 'payment_void_auth_failed':
+      return {
+        titulo: 'Código de autorización incorrecto',
+        detalle: texto(extra.authorizer_name) ? `autoriza ${texto(extra.authorizer_name)}` : null,
+        tono: ' cf-tl__item--warn',
+      };
+    default:
+      return { titulo: l.action_display || 'Cambio en el pago', detalle: null, tono: '' };
+  }
+}
+
+function Bitacora({ logs }: { logs: AuditLog[] }) {
+  if (!logs.length) return <p className="pt-3 text-[12px] text-sage-600">Sin eventos registrados.</p>;
+  return (
+    <ol className="cf-tl mt-4">
+      {logs.map((l) => {
+        const e = evento(l);
+        return (
+          <li key={l.id} className={`cf-tl__item${e.tono}`}>
+            <div className="cf-tl__time">
+              {fecha(l.timestamp)} · {hora(l.timestamp)}
+            </div>
+            <div className="text-forest-900">{e.titulo}</div>
+            <div className="mt-0.5 text-[11px] text-sage-600">
+              {[l.user_name || l.user_email, e.detalle].filter(Boolean).join(' · ')}
+            </div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function Rail({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section>
+      <div className="cf-rail-h">
+        <span>{title}</span>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function Fila({ label, children, mono }: { label: string; children: ReactNode; mono?: boolean }) {
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd className={mono ? 'font-mono tabular-nums' : undefined}>{children}</dd>
+    </div>
+  );
+}
 
 export default function PaymentDetailPage() {
-  const router = useRouter();
   const params = useParams();
-  const paymentId = params.id as string;
-  const { isAuthenticated, isLoading: authLoading } = useAuth();
-  const { config } = useConfig();
-  const [payment, setPayment] = useState<any>(null);
-  const [showReverseDialog, setShowReverseDialog] = useState(false);
+  const id = params.id as string;
   const can = useCan();
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string>('');
-  const [isProcessing, setIsProcessing] = useState(false);
 
-  // Redirect to login if not authenticated
-  useEffect(() => {
-    if (!authLoading && !isAuthenticated) {
-      router.push('/login');
-    }
-  }, [authLoading, isAuthenticated, router]);
+  const [payment, setPayment] = useState<LoanPayment | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [revertir, setRevertir] = useState(false);
+  const [version, setVersion] = useState(0);
 
-  // Load payment details
-  useEffect(() => {
-    if (isAuthenticated && paymentId) {
-      loadPayment();
-    }
-  }, [isAuthenticated, paymentId]);
-
-  const loadPayment = async () => {
+  const cargar = useCallback(async () => {
     try {
-      setIsLoading(true);
-      setError('');
-      const data = await paymentsAPI.getPayment(paymentId);
-      setPayment(data);
-    } catch (err: any) {
-      console.error('Error loading payment:', err);
-      setError('Error al cargar el pago');
-    } finally {
-      setIsLoading(false);
+      setPayment(await paymentsAPI.getPayment(id));
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(apiFieldErrors(err, {}).summary ?? 'No se pudo cargar el pago.');
     }
-  };
+  }, [id]);
 
-  const handlePrintReceipt = () => {
-    window.print();
-  };
+  useEffect(() => {
+    void cargar();
+  }, [cargar]);
 
-  const handleDownloadReceipt = async () => {
+  const verBitacora = can('settings.audit');
+  const logsSrc = useSource<AuditLog[]>(
+    verBitacora ? async () => (await auditAPI.getLogs({ object_id: id, page_size: 30 })).results ?? [] : null,
+    [],
+    `${id}:${version}`,
+  );
+
+  const columns = useMemo(() => ALLOCATION_COLUMNS(payment?.payment_date ?? ''), [payment?.payment_date]);
+
+  /** Abre la pestaña al hacer clic (si no, Safari/iOS la bloquea) y le pone el PDF al llegar. */
+  const imprimir = async () => {
+    const ventana = window.open('', '_blank');
+    if (ventana) ventana.opener = null;
     try {
-      setIsProcessing(true);
-      setError('');
-      await paymentsAPI.downloadReceipt(paymentId);
-    } catch (err: any) {
-      console.error('Error downloading receipt:', err);
-      setError(err?.message || 'Error al descargar el recibo');
-    } finally {
-      setIsProcessing(false);
+      const blob = await paymentsAPI.getReceiptPreview(id);
+      const url = URL.createObjectURL(blob);
+      if (ventana && !ventana.closed) {
+        ventana.location.href = url;
+      } else {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `recibo-${payment?.payment_number ?? id}.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        toast.info('El navegador no abrió otra pestaña: el recibo se descargó.');
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch {
+      ventana?.close();
+      toast.error('No se pudo abrir el recibo.');
     }
   };
 
-  const formatCurrency = (amount: number | undefined) => {
-    if (amount === undefined || amount === null) return `${config.currency_symbol}0.00`;
-    const numAmount = typeof amount === 'string' ? parseFloat(amount) : amount;
-    if (isNaN(numAmount)) return `${config.currency_symbol}0.00`;
-    return `${config.currency_symbol}${numAmount.toLocaleString('en-US', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2
-    })}`;
+  const descargar = async () => {
+    try {
+      await paymentsAPI.downloadReceipt(id);
+    } catch {
+      toast.error('No se pudo descargar el recibo.');
+    }
   };
 
-  const formatDate = (dateString: string | undefined) => {
-    if (!dateString) return 'N/A';
-    return new Date(dateString).toLocaleDateString('es-ES', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-    });
-  };
-
-  const getStatusBadge = (status: string) => {
-    const statusConfig = {
-      completed: {
-        label: 'Completado',
-        icon: CheckCircle,
-        className: 'bg-green-100 text-green-800 border-green-200',
-      },
-      pending: {
-        label: 'Pendiente',
-        icon: AlertCircle,
-        className: 'bg-yellow-100 text-yellow-800 border-yellow-200',
-      },
-      failed: {
-        label: 'Fallido',
-        icon: XCircle,
-        className: 'bg-red-100 text-red-800 border-red-200',
-      },
-      reversed: {
-        label: 'Revertido',
-        icon: RotateCcw,
-        className: 'bg-gray-100 text-gray-800 border-gray-200',
-      },
-    };
-
-    const config = statusConfig[status as keyof typeof statusConfig] || statusConfig.pending;
-    const Icon = config.icon;
-
+  if (loadError && !payment) {
     return (
-      <div className={`inline-flex items-center gap-2 px-3 py-1 rounded-full border ${config.className}`}>
-        <Icon className="h-4 w-4" />
-        <span className="font-semibold">{config.label}</span>
-      </div>
-    );
-  };
-
-  const getPaymentMethodLabel = (method: string) => {
-    const methods: Record<string, string> = {
-      cash: 'Efectivo',
-      check: 'Cheque',
-      bank_transfer: 'Transferencia bancaria',
-      card: 'Tarjeta',
-      mobile_payment: 'Pago móvil',
-    };
-    return methods[method] || method;
-  };
-
-  const getLoanStatusLabel = (status: string | undefined) => {
-    const labels: Record<string, string> = {
-      pending: 'Pendiente',
-      approved: 'Aprobado',
-      active: 'Activo',
-      paid: 'Pagado',
-      defaulted: 'En mora',
-      written_off: 'Castigado',
-      rejected: 'Rechazado',
-    };
-    return labels[status || ''] || 'Activo';
-  };
-
-  const getLoanStatusClassName = (status: string | undefined) => {
-    const styles: Record<string, string> = {
-      pending: 'bg-amber-50 text-amber-700 border-amber-200',
-      approved: 'bg-sky-50 text-sky-700 border-sky-200',
-      active: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-      paid: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-      defaulted: 'bg-orange-50 text-orange-700 border-orange-200',
-      written_off: 'bg-rose-50 text-rose-700 border-rose-200',
-      rejected: 'bg-zinc-100 text-zinc-700 border-zinc-200',
-    };
-    return styles[status || ''] || styles.active;
-  };
-
-  const principalPaid = Number(payment?.principal_paid || 0);
-  const interestPaid = Number(payment?.interest_paid || 0);
-  const lateFeePaid = Number(payment?.late_fee_paid || 0);
-  const loanOutstandingBalance = Number(payment?.loan_outstanding_balance || 0);
-  const loanPrincipalAmount = Number(payment?.loan_principal_amount || 0);
-  // Revertir: payments.void; el backend exige además el TOTP de un dueño o administrador.
-  const canReversePayment = can('payments.void');
-
-  const paymentExplanation =
-    interestPaid > 0 || lateFeePaid > 0
-      ? 'Este pago no se aplicó 100% al capital. Primero se cubren interés y mora; el resto reduce el principal del préstamo.'
-      : 'Este pago se aplicó completamente al principal del préstamo.';
-
-  // Show loading state
-  if (authLoading || isLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-      </div>
-    );
-  }
-
-  if (error && !payment) {
-    return (
-      <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 p-4 py-8">
-        <div className="container mx-auto max-w-4xl">
-          <Alert variant="destructive">
-            <AlertCircle className="h-4 w-4" />
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-          <div className="mt-4">
-            <Link href="/payments">
-              <Button variant="outline">
-                <ArrowLeft className="mr-2 h-4 w-4" />
-                Volver a Pagos
-              </Button>
-            </Link>
+      <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8">
+        <div className="mx-auto max-w-[1400px]">
+          <div role="alert" className="cf-empty">
+            <p className="cf-empty__title">No se pudo abrir el pago</p>
+            <p className="cf-empty__text">{loadError}</p>
+            <div className="cf-empty__actions">
+              <button type="button" className="cf-btn cf-btn--secondary" onClick={() => void cargar()}>
+                Reintentar
+              </button>
+              <Link href="/payments" className="cf-btn cf-btn--ghost">
+                Volver a pagos
+              </Link>
+            </div>
           </div>
         </div>
-      </div>
+      </main>
     );
   }
 
   if (!payment) {
-    return null;
+    return (
+      <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8" aria-busy="true">
+        <p className="mx-auto max-w-[1400px] py-16 text-center text-[13px] text-sage-600">Cargando pago…</p>
+      </main>
+    );
   }
 
+  const estado = PAYMENT_STATUS[payment.status] ?? { label: payment.status, cls: 'cf-badge--inactivo' };
+  const metodo = PAYMENT_METHOD_LABEL[payment.payment_method] ?? payment.payment_method;
+  const lineas = payment.allocations ?? [];
+  const efecto = payment.efecto ?? null;
+  const mora = num(payment.late_fee_paid);
+  const conMora = lineas.filter((a) => num(a.late_fee_paid) > 0).length;
+  const conInteres = lineas.filter((a) => num(a.interest_paid) > 0).length;
+  const condonado = lineas.reduce((s, a) => s + num(a.interest_waived), 0);
+  const horaPago = hora(payment.created_at);
+  const puedeRevertir = payment.status === 'completed' && can('payments.void');
+  const verRecibo = can('payments.receipt');
+
+  const kpis: KpiItem[] = [
+    {
+      label: 'Monto recibido',
+      currency: 'RD$',
+      value: amount(payment.amount, 2),
+      hint: `${metodo} · ${payment.reference_number ? `ref. ${payment.reference_number}` : 'sin referencia'}`,
+    },
+    { label: 'A capital', currency: 'RD$', value: amount(payment.principal_paid, 2), hint: 'baja el balance del préstamo' },
+    {
+      label: 'A interés',
+      currency: 'RD$',
+      value: amount(payment.interest_paid, 2),
+      hint: [conInteres ? plural(conInteres, 'cuota', 'cuotas') : null, condonado > 0 ? `condonado ${money(condonado)}` : null]
+        .filter(Boolean)
+        .join(' · ') || '—',
+    },
+    {
+      label: 'A mora',
+      currency: 'RD$',
+      value: amount(mora, 2),
+      tone: mora > 0 ? 'overdue' : 'default',
+      hint: conMora ? `${plural(conMora, 'cuota', 'cuotas')} con mora` : 'sin mora',
+    },
+  ];
+
   return (
-    <div className="min-h-screen bg-[#f6f8f7] p-4 py-8 print:bg-white md:p-6">
+    <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8">
       <ReversePaymentDialog
-        open={showReverseDialog}
-        onOpenChange={setShowReverseDialog}
-        paymentId={paymentId}
-        customer={payment?.customer_name}
-        amount={payment?.amount}
-        onReversed={loadPayment}
+        open={revertir}
+        onOpenChange={setRevertir}
+        paymentId={id}
+        paymentNumber={payment.payment_number}
+        customer={payment.customer_name}
+        amount={payment.amount}
+        balanceAntes={efecto?.balance_antes}
+        balanceDespues={efecto?.balance_despues}
+        cuotasLabel={payment.cuotas_label}
+        onReversed={async () => {
+          toast.success('Pago revertido');
+          setVersion((v) => v + 1);
+          await cargar();
+        }}
       />
-      <div className="mx-auto max-w-6xl space-y-6">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between print:hidden">
-          <div>
-            <div className="mb-2 inline-flex items-center gap-2 rounded-full border border-[#d7e2db] bg-white px-3 py-1 text-xs font-medium text-[#486152]">
-              <Receipt className="h-3.5 w-3.5" />
-              Recibo de pago
+      <div className="mx-auto max-w-[1400px] min-w-0">
+        <Link href="/payments" className="mb-5 inline-flex items-center gap-1.5 text-[12px] text-sage-600 transition-colors hover:text-forest-900">
+          <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
+          Pagos
+        </Link>
+
+        <header className="cf-page-header">
+          <div className="min-w-0">
+            <div className="cf-page-header__eyebrow">
+              {`Pago — ${fechaCelda(payment.payment_date)}${horaPago ? ` · ${horaPago}` : ''}`}
             </div>
-            <h1 className="text-3xl font-semibold tracking-tight text-[#163300]">
-              Detalle del pago
-            </h1>
-            <p className="mt-2 max-w-2xl text-sm text-slate-600">
-              Revisa cómo se distribuyó este pago entre capital, interés y mora, y qué impacto tuvo sobre el préstamo.
+            <div className="flex flex-wrap items-baseline gap-3">
+              <h1 className="cf-page-header__title tabular-nums">{payment.payment_number}</h1>
+              <span className={`cf-badge ${estado.cls}`}>{estado.label}</span>
+            </div>
+            <p className="cf-page-header__desc">
+              {payment.customer_id ? (
+                <Link href={`/customers/${payment.customer_id}`} className="font-medium text-forest-900 hover:underline">
+                  {payment.customer_name}
+                </Link>
+              ) : (
+                payment.customer_name
+              )}{' '}
+              pagó <span className="cf-mono">{money(payment.amount)}</span> en {metodo.toLowerCase()}
+              {payment.cuotas_label ? `: ${payment.cuotas_label} de ` : ' al préstamo '}
+              <Link
+                href={`/loans/${payment.loan}`}
+                className="cf-mono underline decoration-forest-900/25 underline-offset-4"
+              >
+                {payment.loan_number}
+              </Link>
+              .
             </p>
           </div>
-
-          <div className="flex flex-wrap gap-2">
-            <Link href="/payments">
-              <Button variant="outline" className="bg-white">
-                <ArrowLeft className="mr-2 h-4 w-4" />
-                Volver a pagos
-              </Button>
-            </Link>
-            <Button variant="outline" onClick={handleDownloadReceipt} className="bg-white">
-              <Download className="mr-2 h-4 w-4" />
-              Descargar PDF
-            </Button>
-            <Button variant="outline" onClick={handlePrintReceipt} className="bg-white">
-              <Printer className="mr-2 h-4 w-4" />
-              Imprimir
-            </Button>
+          <div className="cf-page-header__actions">
+            {verRecibo ? (
+              <>
+                <button type="button" className="cf-btn cf-btn--secondary" onClick={() => void imprimir()}>
+                  <Printer aria-hidden="true" />
+                  Imprimir
+                </button>
+                <button type="button" className="cf-btn cf-btn--secondary" onClick={() => void descargar()}>
+                  <Download aria-hidden="true" />
+                  Descargar recibo
+                </button>
+              </>
+            ) : null}
+            {puedeRevertir ? (
+              <button type="button" className="cf-btn cf-btn--secondary text-flame-700" onClick={() => setRevertir(true)}>
+                <RotateCcw aria-hidden="true" />
+                Revertir pago
+              </button>
+            ) : null}
           </div>
+        </header>
+
+        {payment.status === 'reversed' ? (
+          <div className="cf-alert-flame cf-pay-reversed">
+            <RotateCcw aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>
+              Revertido{payment.reversed_at ? ` el ${fecha(payment.reversed_at)} · ${hora(payment.reversed_at)}` : ''}
+              {payment.reversal_reason ? `. Motivo: ${payment.reversal_reason}` : ''}. El préstamo ya no cuenta este pago.
+            </span>
+          </div>
+        ) : null}
+
+        <div className="py-8 cf-rule-b">
+          <KpiStrip items={kpis} />
         </div>
 
-        {error && (
-          <Alert variant="destructive" className="print:hidden">
-            <AlertCircle className="h-4 w-4" />
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
+        <div className="cf-pay-detail">
+          <div className="min-w-0">
+            <section className="cf-pay-sec">
+              <div className="cf-pay-sec__head">
+                <h2 className="cf-sec__title">Cómo se aplicó</h2>
+                <span className="cf-pay-sec__note">Según el orden de cobro que tiene configurado la financiera</span>
+              </div>
+              <div className="cf-pay-box cf-table-scroll">
+                <DataTable
+                  columns={columns}
+                  data={lineas}
+                  initialSort={{ id: 'cuota', desc: false }}
+                  empty={
+                    <span className="text-[12px] text-sage-600">
+                      {payment.status === 'pending'
+                        ? 'El reparto por cuota se hace al confirmar el pago.'
+                        : 'Este pago no tiene reparto por cuota.'}
+                    </span>
+                  }
+                  footer={
+                    <tr className="cf-table__totals">
+                      <td colSpan={2} className="text-[12px] text-sage-600">
+                        Total del pago
+                      </td>
+                      <td className="cf-num cf-mono">{amount(payment.late_fee_paid, 2)}</td>
+                      <td className="cf-num cf-mono">{amount(payment.interest_paid, 2)}</td>
+                      <td className="cf-num cf-mono">{amount(payment.principal_paid, 2)}</td>
+                      <td className="cf-num cf-amount">{amount(payment.amount, 2)}</td>
+                      <td />
+                    </tr>
+                  }
+                />
+              </div>
+            </section>
 
-        <Card className="overflow-hidden border-[#d7e2db] shadow-sm">
-          <CardContent className="p-0">
-            <div className="border-b border-[#d7e2db] bg-gradient-to-r from-[#163300] via-[#264f06] to-[#3c6a12] px-6 py-5 text-white">
-              <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                <div>
-                  <p className="text-sm font-medium text-white/75">Pago registrado</p>
-                  <h2 className="mt-1 text-2xl font-semibold">{payment.payment_number}</h2>
-                  <p className="mt-2 text-sm text-white/75">Fecha de pago: {formatDate(payment.payment_date)}</p>
+            {efecto ? (
+              <section className="cf-pay-sec">
+                <div className="cf-pay-sec__head">
+                  <h2 className="cf-sec__title">Efecto en el préstamo</h2>
+                  {payment.status !== 'completed' ? <span className="cf-pay-sec__note">Lo que hizo este pago cuando se aplicó</span> : null}
                 </div>
-                <div className="flex flex-wrap items-center gap-3">
-                  {getStatusBadge(payment.status)}
-                  <div className={`inline-flex items-center rounded-full border px-3 py-1 text-sm font-medium ${getLoanStatusClassName(payment.loan_status)}`}>
-                    Préstamo {getLoanStatusLabel(payment.loan_status)}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="grid gap-4 border-b border-[#d7e2db] bg-white px-6 py-6 md:grid-cols-3">
-              <div className="rounded-2xl border border-[#d7e2db] bg-[#fbfcfb] p-5">
-                <p className="text-sm text-slate-500">Monto recibido</p>
-                <p className="mt-2 text-3xl font-semibold text-[#163300]">{formatCurrency(payment.amount)}</p>
-                <p className="mt-2 text-xs text-slate-500">Monto total registrado en el recibo.</p>
-              </div>
-              <div className="rounded-2xl border border-[#d7e2db] bg-[#fbfcfb] p-5">
-                <p className="text-sm text-slate-500">Aplicado a capital</p>
-                <p className="mt-2 text-3xl font-semibold text-slate-900">{formatCurrency(payment.principal_paid)}</p>
-                <p className="mt-2 text-xs text-slate-500">Esto es lo que realmente reduce el balance del préstamo.</p>
-              </div>
-              <div className="rounded-2xl border border-[#d7e2db] bg-[#fbfcfb] p-5">
-                <p className="text-sm text-slate-500">Balance pendiente del préstamo</p>
-                <p className="mt-2 text-3xl font-semibold text-slate-900">{formatCurrency(payment.loan_outstanding_balance)}</p>
-                <p className="mt-2 text-xs text-slate-500">Balance restante después de aplicar este pago.</p>
-              </div>
-            </div>
-
-            <div className="grid gap-6 px-6 py-6 lg:grid-cols-[1.15fr_0.85fr]">
-              <div className="space-y-6">
-                <Card className="border-[#d7e2db] shadow-none">
-                  <CardHeader className="pb-4">
-                    <CardTitle className="flex items-center gap-2 text-[#163300]">
-                      <BadgeDollarSign className="h-5 w-5" />
-                      Desglose del pago
-                    </CardTitle>
-                    <CardDescription>
-                      Prioridad de aplicación: mora → interés → capital.
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    <div className="flex items-center justify-between rounded-xl border border-[#edf1ee] px-4 py-3">
-                      <div>
-                        <p className="font-medium text-slate-900">Capital pagado</p>
-                        <p className="text-xs text-slate-500">Reduce el balance del préstamo</p>
-                      </div>
-                      <p className="text-lg font-semibold text-slate-900">{formatCurrency(payment.principal_paid)}</p>
-                    </div>
-
-                    <div className="flex items-center justify-between rounded-xl border border-[#edf1ee] px-4 py-3">
-                      <div>
-                        <p className="font-medium text-slate-900">Interés pagado</p>
-                        <p className="text-xs text-slate-500">Parte financiera del pago</p>
-                      </div>
-                      <p className="text-lg font-semibold text-slate-900">{formatCurrency(payment.interest_paid)}</p>
-                    </div>
-
-                    <div className="flex items-center justify-between rounded-xl border border-[#edf1ee] px-4 py-3">
-                      <div>
-                        <p className="font-medium text-slate-900">Mora pagada</p>
-                        <p className="text-xs text-slate-500">
-                          {lateFeePaid > 0 ? 'Se cubrieron cargos por atraso en este pago.' : 'No se aplicó monto a mora en este pago.'}
-                        </p>
-                      </div>
-                      <p className={`text-lg font-semibold ${lateFeePaid > 0 ? 'text-[#FF7503]' : 'text-slate-400'}`}>
-                        {formatCurrency(payment.late_fee_paid || 0)}
-                      </p>
-                    </div>
-
-                    <div className="rounded-2xl border border-[#d9e6dc] bg-[#f7faf8] p-4">
-                      <div className="flex items-start gap-3">
-                        <AlertCircle className="mt-0.5 h-4 w-4 text-[#738566]" />
-                        <div>
-                          <p className="font-medium text-slate-900">Cómo interpretar este pago</p>
-                          <p className="mt-1 text-sm leading-6 text-slate-600">{paymentExplanation}</p>
-                        </div>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-
-                {payment.notes && (
-                  <Card className="border-[#d7e2db] shadow-none">
-                    <CardHeader>
-                      <CardTitle className="flex items-center gap-2 text-[#163300]">
-                        <FileText className="h-5 w-5" />
-                        Notas del pago
-                      </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                      <p className="whitespace-pre-wrap text-sm leading-6 text-slate-700">{payment.notes}</p>
-                    </CardContent>
-                  </Card>
-                )}
-              </div>
-
-              <div className="space-y-6">
-                <Card className="border-[#d7e2db] shadow-none">
-                  <CardHeader className="pb-4">
-                    <CardTitle className="flex items-center gap-2 text-[#163300]">
-                      <Landmark className="h-5 w-5" />
-                      Impacto sobre el préstamo
-                    </CardTitle>
-                    <CardDescription>
-                      Resumen para entender por qué el préstamo sigue activo o quedó pagado.
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent className="space-y-4">
-                    <div className="rounded-xl border border-[#edf1ee] px-4 py-3">
-                      <p className="text-xs uppercase tracking-wide text-slate-500">Préstamo</p>
-                      <Link href={`/loans/${payment.loan}`} className="mt-1 inline-block text-base font-semibold text-[#163300] hover:underline">
-                        {payment.loan_number}
-                      </Link>
-                    </div>
-
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <div className="rounded-xl border border-[#edf1ee] px-4 py-3">
-                        <p className="text-xs uppercase tracking-wide text-slate-500">Cliente</p>
-                        <p className="mt-1 font-medium text-slate-900">{payment.customer_name}</p>
-                      </div>
-                      <div className="rounded-xl border border-[#edf1ee] px-4 py-3">
-                        <p className="text-xs uppercase tracking-wide text-slate-500">Método</p>
-                        <p className="mt-1 font-medium text-slate-900">{getPaymentMethodLabel(payment.payment_method)}</p>
-                      </div>
-                    </div>
-
-                    {payment.reference_number && (
-                      <div className="rounded-xl border border-[#edf1ee] px-4 py-3">
-                        <p className="text-xs uppercase tracking-wide text-slate-500">Referencia</p>
-                        <p className="mt-1 font-medium text-slate-900">{payment.reference_number}</p>
-                      </div>
+                <dl className="cf-dl cf-pay-effect">
+                  <Fila label="Balance de capital" mono>
+                    <s className="pay-struck mr-2">{money(efecto.balance_antes)}</s>
+                    <span>{money(efecto.balance_despues)}</span>
+                  </Fila>
+                  <Fila label="Vencido pendiente" mono>
+                    {money(efecto.vencido_pendiente)}
+                  </Fila>
+                  <Fila label="Cuotas" mono>
+                    {`${efecto.pagadas} ${efecto.pagadas === 1 ? 'pagada' : 'pagadas'}${efecto.parcial != null ? ` · ${efecto.parcial} parcial` : ''}`}
+                  </Fila>
+                  <Fila label="Estado">
+                    {num(efecto.vencido_pendiente) > 0 ? (
+                      <span className="cf-badge cf-badge--vencido">Con atraso</span>
+                    ) : (
+                      <span className="cf-badge cf-badge--activo">Al día</span>
                     )}
+                  </Fila>
+                </dl>
+              </section>
+            ) : null}
+          </div>
 
-                    <div className="space-y-3 rounded-2xl border border-[#d9e6dc] bg-[#f7faf8] p-4">
-                      <div className="flex items-center justify-between gap-4">
-                        <div className="flex items-center gap-2 text-sm text-slate-600">
-                          <Wallet className="h-4 w-4 text-[#738566]" />
-                          Principal original
-                        </div>
-                        <span className="font-semibold text-slate-900">{formatCurrency(loanPrincipalAmount)}</span>
-                      </div>
-                      <div className="flex items-center justify-between gap-4">
-                        <div className="flex items-center gap-2 text-sm text-slate-600">
-                          <CircleDollarSign className="h-4 w-4 text-[#738566]" />
-                          Capital aplicado en este pago
-                        </div>
-                        <span className="font-semibold text-slate-900">{formatCurrency(principalPaid)}</span>
-                      </div>
-                      <div className="flex items-center justify-between gap-4 border-t border-[#d9e6dc] pt-3">
-                        <div className="text-sm font-medium text-slate-700">Balance restante</div>
-                        <span className={`text-lg font-semibold ${loanOutstandingBalance <= 0 ? 'text-emerald-700' : 'text-slate-900'}`}>
-                          {formatCurrency(payment.loan_outstanding_balance)}
-                        </span>
-                      </div>
-                    </div>
+          <aside className="min-w-0 space-y-9">
+            <Rail title="Recibo">
+              <dl className="cf-dl">
+                <Fila label="Recibo" mono>
+                  {payment.payment_number}
+                </Fila>
+                <Fila label="Fecha" mono>
+                  {`${fechaCelda(payment.payment_date)}${horaPago ? ` · ${horaPago}` : ''}`}
+                </Fila>
+                <Fila label="Método">{metodo}</Fila>
+                {payment.reference_number ? (
+                  <Fila label="Referencia" mono>
+                    {payment.reference_number}
+                  </Fila>
+                ) : null}
+                {payment.created_by_name ? <Fila label="Atendió">{payment.created_by_name}</Fila> : null}
+                {payment.notes ? <Fila label="Notas">{payment.notes}</Fila> : null}
+              </dl>
+            </Rail>
 
-                    <Alert className="border-[#e7efe9] bg-[#fbfcfb]">
-                      <AlertCircle className="h-4 w-4" />
-                      <AlertDescription>
-                        {loanOutstandingBalance <= 0
-                          ? 'Este pago dejó el préstamo sin balance pendiente. Debe reflejarse como pagado.'
-                          : 'El préstamo todavía tiene balance pendiente. Aunque el pago sea grande, solo la parte aplicada a capital reduce el saldo.'}
-                      </AlertDescription>
-                    </Alert>
-                  </CardContent>
-                </Card>
-
-                {payment.status === 'completed' && canReversePayment && (
-                  <Card className="border-[#d7e2db] shadow-none print:hidden">
-                    <CardHeader>
-                      <CardTitle className="text-[#163300]">Acciones</CardTitle>
-                      <CardDescription>
-                        Herramientas rápidas para revisar o corregir este pago.
-                      </CardDescription>
-                    </CardHeader>
-                    <CardContent className="space-y-4">
-                      <div className="flex flex-wrap gap-3">
-                        <Link href={`/loans/${payment.loan}`}>
-                          <Button variant="outline" className="bg-white">
-                            <FileText className="mr-2 h-4 w-4" />
-                            Ver préstamo
-                          </Button>
-                        </Link>
-
-                        <Button
-                          variant="destructive"
-                          onClick={() => setShowReverseDialog(true)}
-                          disabled={isProcessing}
-                        >
-                          {isProcessing ? (
-                            <>
-                              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                              Procesando...
-                            </>
-                          ) : (
-                            <>
-                              <RotateCcw className="mr-2 h-4 w-4" />
-                              Revertir pago
-                            </>
-                          )}
-                        </Button>
-                      </div>
-
-                      <Alert>
-                        <AlertCircle className="h-4 w-4" />
-                        <AlertDescription>
-                          <strong>Advertencia:</strong> revertir un pago actualizará los balances del préstamo y no se puede deshacer.
-                        </AlertDescription>
-                      </Alert>
-                    </CardContent>
-                  </Card>
+            {verBitacora ? (
+              <Rail title="Bitácora">
+                {logsSrc.status === 'ok' ? (
+                  <Bitacora logs={logsSrc.data} />
+                ) : (
+                  <SourceGate compact status={logsSrc.status} what="la bitácora" onRetry={logsSrc.retry} denied="" />
                 )}
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <div className="hidden border-t pt-8 text-center text-sm text-gray-600 print:block">
-          <p>Impreso el {new Date().toLocaleDateString('es-ES')}</p>
-          <p className="mt-2">CrediFlux - Sistema de Gestión de Préstamos</p>
+              </Rail>
+            ) : null}
+          </aside>
         </div>
       </div>
-    </div>
+    </main>
   );
 }

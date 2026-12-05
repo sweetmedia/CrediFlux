@@ -7,9 +7,11 @@ interface OtpInputProps {
   length?: number;
   disabled?: boolean;
   autoFocus?: boolean;
+  /** Marca las cajas como inválidas (p. ej. código rechazado). */
+  invalid?: boolean;
 }
 
-export function OtpInput({ value, onChange, length = 6, disabled, autoFocus }: OtpInputProps) {
+export function OtpInput({ value, onChange, length = 6, disabled, autoFocus, invalid }: OtpInputProps) {
   const refs = useRef<(HTMLInputElement | null)[]>([]);
   const digits = Array.from({ length }, (_, i) => value[i] ?? '');
 
@@ -40,6 +42,7 @@ export function OtpInput({ value, onChange, length = 6, disabled, autoFocus }: O
           autoComplete={i === 0 ? 'one-time-code' : 'off'}
           maxLength={length}
           aria-label={`Dígito ${i + 1}`}
+          aria-invalid={invalid || undefined}
           value={d}
           disabled={disabled}
           autoFocus={autoFocus && i === 0}

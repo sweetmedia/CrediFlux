@@ -405,6 +405,11 @@ export const paymentsAPI = {
     return apiClient.get<ReverseAuthorizer[]>('/api/users/authorizers/');
   },
 
+  /** Recibo en PDF para verlo o imprimirlo (el que se abre en otra pestaña). */
+  async getReceiptPreview(id: string): Promise<Blob> {
+    return apiClient.get<Blob>(`/api/loans/payments/${id}/receipt-preview/`, { responseType: 'blob' });
+  },
+
   // Download payment receipt PDF
   async downloadReceipt(id: string): Promise<void> {
     const { getApiUrl } = await import('./client');
