@@ -82,7 +82,9 @@ def _ticket_denomination_lines(rows) -> list[str]:
 def close_context(session) -> dict:
     summary = session_summary_data(session)
     counted = summary['closing_balance'] or ZERO
-    difference = _amount(session.difference) if session.difference is not None else counted - summary['expected_balance']
+    # Documento de auditoría: lo que el cierre guardó; el recálculo sólo si la sesión no lo trae.
+    expected = _amount(session.expected_balance) if session.expected_balance is not None else summary['expected_balance']
+    difference = _amount(session.difference) if session.difference is not None else counted - expected
     opened = timezone.localtime(session.opened_at)
     closed = timezone.localtime(session.closed_at) if session.closed_at else None
 
@@ -120,7 +122,7 @@ def close_context(session) -> dict:
         'opening_balance': summary['opening_balance'],
         'total_inflows': summary['total_inflows'],
         'total_outflows': summary['total_outflows'],
-        'expected_balance': summary['expected_balance'],
+        'expected_balance': expected,
         'counted_balance': counted,
         'difference': difference,
         'cuadra': difference == 0,

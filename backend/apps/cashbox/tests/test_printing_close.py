@@ -39,8 +39,8 @@ def session(tenant_schema, cashier):
             description=desc, recorded_by=cashier,
         )
     s.closing_balance = Decimal('48000.00')
-    s.expected_balance = Decimal('48700.15')
-    s.difference = Decimal('-700.15')
+    s.expected_balance = Decimal('48700.25')
+    s.difference = Decimal('-700.25')
     s.closing_notes = 'Faltante por revisar'
     s.closed_at = timezone.now()
     s.closed_by = cashier
@@ -76,7 +76,7 @@ def test_session_summary_conserva_claves_y_valores(session, cashier):
     assert data['total_outflows'] == 3600.1
     assert data['expected_balance'] == 10000.1 + 42300.25 - 3600.1
     assert data['closing_balance'] == 48000.0
-    assert data['difference'] == -700.15
+    assert data['difference'] == -700.25
     assert sorted(data['inflows_by_category'], key=lambda c: c['category']) == [
         {'category': 'late_fee', 'total': 500.05}, {'category': 'loan_payment', 'total': 41800.2},
     ]
@@ -115,7 +115,7 @@ def test_cierre_carta_cifras(session):
     assert num(Decimal('3600.10')) in texto             # salidas
     assert num(Decimal('48700.25')) in texto            # esperado = apertura + entradas - salidas
     assert num(Decimal('48000.00')) in texto            # contado
-    assert num(Decimal('-700.15')) in texto or '700.15' in texto
+    assert num(Decimal('-700.25')) in texto or '700.25' in texto
     assert 'Faltante por revisar' in texto
     assert 'Compra de papel térmico' in texto           # egresos del turno
     # arqueo por DenominationCount: 12 x 2,000 = 24,000.00
@@ -140,7 +140,7 @@ def test_cierre_ticket_80mm(session):
     assert rd(Decimal('10000.10')) in texto or num(Decimal('10000.10')) in texto
     assert num(Decimal('48700.25')) in texto
     assert num(Decimal('48000.00')) in texto
-    assert '700.15' in texto
+    assert '700.25' in texto
     assert '2000x12' in texto
 
 
@@ -197,3 +197,19 @@ def test_cierre_carta_firma_del_supervisor_va_en_blanco(session):
     antes = texto[:texto.upper().index('SUPERVISOR · RECIBE')]
     assert antes.rstrip().splitlines()[-1].strip() != 'María Fernández'
     assert 'Cierra' in texto                                # el encabezado conserva quién cerró
+
+
+def test_cierre_imprime_el_esperado_guardado_y_cae_al_recalculado(session):
+    # El documento de auditoría muestra lo que el cierre guardó, no un recálculo posterior.
+    session.expected_balance = Decimal('48650.00')
+    session.difference = Decimal('-650.00')
+    session.save()
+    texto = pdf_text(_pdf(session))
+    assert num(Decimal('48650.00')) in texto and num(Decimal('48700.25')) not in texto
+
+    session.expected_balance = None
+    session.difference = None
+    session.save()
+    texto = pdf_text(_pdf(session))
+    assert num(Decimal('48700.25')) in texto and '700.25' in texto
+

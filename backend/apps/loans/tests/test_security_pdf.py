@@ -3,8 +3,7 @@
 Cubre: el contenido del contrato y los datos del cliente/préstamo llegan escapados a la
 plantilla de WeasyPrint (ninguna etiqueta `<img>`/`<font>`/`<a>` del usuario se interpreta:
 sale como texto en el PDF), el cargador de recursos nunca recibe la ruta inyectada,
-y el alta de un
-cliente rechaza un `id_number` con caracteres de fórmula o con longitud inválida.
+y el alta de un cliente rechaza un `id_number` con caracteres de fórmula o con longitud inválida.
 """
 
 import io
