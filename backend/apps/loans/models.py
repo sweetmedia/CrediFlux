@@ -382,6 +382,16 @@ class Loan(UUIDModel, AuditModel):
     ]
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
 
+    # Cláusula SEXTO: cuotas mínimas al saldar antes del plazo que dice el contrato del préstamo.
+    # La fija services.contracts al generar el contrato (0 si su texto no trae la cláusula) y no
+    # cambia una vez firmado, aunque la financiera cambie su número después.
+    early_payoff_min_installments = models.PositiveSmallIntegerField(
+        'Cuotas mínimas al saldar antes del plazo',
+        default=0,
+        validators=[MaxValueValidator(60)],
+        help_text='La fija el contrato del préstamo; 0 = sólo el capital de las restantes.',
+    )
+
     # Balances
     outstanding_balance = MoneyField(
         max_digits=14,

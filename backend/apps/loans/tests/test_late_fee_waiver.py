@@ -331,10 +331,11 @@ def test_condonar_despues_de_pagar_capital_e_interes_cierra_la_cuota(
 def _saldado_salvo_la_mora(auth_client, loan, politica):
     """Préstamo con todo pagado salvo 500 de mora de la cuota 3 (la mora le llegó después).
 
-    Sin el mínimo de cuotas al saldar (la financiera lo pone en 0): estas pruebas son de la
+    Sin el mínimo de cuotas al saldar (su contrato no trae la cláusula): estas pruebas son de la
     condonación, no del saldo anticipado.
     """
-    politica(early_payoff_min_installments=0)
+    loan.early_payoff_min_installments = 0
+    loan.save(update_fields=['early_payoff_min_installments'])
     from apps.loans.signals import reconcile_loan_from_payments
 
     loan.payment_schedules.update(late_fee_amount=Money(D('0.00'), 'DOP'))
@@ -363,7 +364,8 @@ def test_ultimo_pago_mas_condonacion_cierran_el_prestamo(
 def test_condonar_y_luego_saldar_cierra_el_prestamo(
     cliente, auth_client, admin_user, prototipo, reloj, politica,
 ):
-    politica(early_payoff_min_installments=0)  # la prueba es de la condonación
+    prototipo.early_payoff_min_installments = 0  # la prueba es de la condonación
+    prototipo.save(update_fields=['early_payoff_min_installments'])
     assert _condonar(cliente, prototipo, admin_user, reloj).status_code == 201
 
     _pago_ok(auth_client, prototipo, '41550.00')  # saldar ya no incluye la mora condonada

@@ -507,7 +507,9 @@ def regenerate_latest_loan_contract(loan, tenant=None):
     ):
         return None
 
-    contract.content = replace_contract_variables(contract.template.content, loan, tenant)
+    from .services.contracts import render_contract_content
+
+    contract.content = render_contract_content(contract.template, loan, tenant)
     contract.save(update_fields=['content', 'updated_at'])
     return contract
 

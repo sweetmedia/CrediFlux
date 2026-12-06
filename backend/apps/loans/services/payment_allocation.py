@@ -18,7 +18,8 @@ Regla con los valores por defecto (prototipo `payments-new.html`):
 4. Saldar = pendiente de las cuotas a cubrir + capital de las restantes (con
    `adelantar_cuotas`, también su mora e interés). Un monto mayor se rechaza.
 5. Saldo anticipado con mínimo de cuotas (cláusula SEXTO del pagaré,
-   `minimo_saldar` = N, de `Tenant.early_payoff_min_installments`): con
+   `minimo_saldar` = N, de `Loan.early_payoff_min_installments`, que fija el contrato
+   del préstamo; ver `politica_del_prestamo`): con
    `abono_ultimas`, las primeras `max(0, N − cuotas a cubrir)` cuotas restantes
    quedan «protegidas». Saldar cuenta su total (mora, interés y capital) y no sólo
    su capital, y el abono hacia atrás no las toca: cubierta la cola sin proteger,
@@ -29,7 +30,7 @@ Regla con los valores por defecto (prototipo `payments-new.html`):
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from typing import Any, Literal
@@ -147,6 +148,19 @@ def politica_actual(request=None) -> PoliticaReparto:
 
     tenant = getattr(request, 'tenant', None) or getattr(connection, 'tenant', None)
     return PoliticaReparto.de_tenant(tenant)
+
+
+def politica_del_prestamo(loan, request=None) -> PoliticaReparto:
+    """Política de la financiera con el mínimo de cuotas al saldar del contrato del préstamo.
+
+    El reparto (orden, modo, sobrante) es el de la financiera hoy; el mínimo al saldar es el
+    que firmó el cliente (`Loan.early_payoff_min_installments`), no el que la financiera tenga
+    configurado ahora (`Tenant.early_payoff_min_installments` sólo vale para contratos nuevos).
+    """
+    minimo = getattr(loan, 'early_payoff_min_installments', 0) or 0
+    if not 0 <= minimo <= MINIMO_MAXIMO:
+        minimo = 0
+    return replace(politica_actual(request), minimo_saldar=minimo)
 
 
 def _a_cubrir(cuotas: list[CuotaAbierta]) -> tuple[list[int], list[int]]:

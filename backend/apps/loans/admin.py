@@ -1709,7 +1709,6 @@ class ContractAdmin(TenantHistoryMixin, AtomicDeleteSelectedMixin, TenantUserFKM
 
         # Generate content from template if template is set
         if obj.template:
-            from .utils_contracts import replace_contract_variables
             from apps.tenants.models import Tenant
 
             # Try to get tenant from request
@@ -1722,11 +1721,9 @@ class ContractAdmin(TenantHistoryMixin, AtomicDeleteSelectedMixin, TenantUserFKM
             except:
                 tenant = None
 
-            obj.content = replace_contract_variables(
-                obj.template.content,
-                obj.loan,
-                tenant
-            )
+            from apps.loans.services.contracts import render_contract_content
+
+            obj.content = render_contract_content(obj.template, obj.loan, tenant)
 
         super().save_model(request, obj, form, change)
 

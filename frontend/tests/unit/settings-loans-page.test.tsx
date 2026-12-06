@@ -211,7 +211,7 @@ describe('política de préstamos (/settings/loans)', () => {
       expect(campo()).toHaveValue(4);
       expect(campo()).toHaveClass('cf-input');
       expect(campo()).toHaveAccessibleDescription(
-        'Al saldar antes del plazo, las primeras N cuotas pendientes se cobran completas, con su interés (0 = sólo el capital de las restantes).',
+        'Al saldar antes del plazo, las primeras N cuotas pendientes se cobran completas, con su interés (0 = sólo el capital de las restantes). Va en los contratos que se generen desde ahora con la cláusula de saldo anticipado; cada préstamo cobra lo que dice su contrato, aunque cambies este número después.',
       );
       const bloque = screen.getByRole('region', { name: /saldo anticipado/i });
       expect(bloque).toHaveClass('cf-root');

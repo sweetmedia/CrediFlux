@@ -75,8 +75,14 @@ def check_disbursable(loan, user, request=None):
 
 
 def apply_disbursement(loan, contract):
-    """Activa el préstamo y su contrato y genera el cronograma (llamar dentro de una transacción)."""
+    """Activa el préstamo y su contrato y genera el cronograma (llamar dentro de una transacción).
+
+    El préstamo toma el mínimo de cuotas al saldar del texto del contrato desembolsado.
+    """
+    from .services.contracts import minimo_saldar_del_texto
+
     loan.status = 'active'
+    loan.early_payoff_min_installments = minimo_saldar_del_texto(contract.content)
     loan.disbursement_date = timezone.localdate()
     loan.outstanding_balance = loan.principal_amount
     loan.save()

@@ -573,7 +573,7 @@ class LoanPaymentCreateSerializer(SignedFilesModelSerializer):
             allocate,
             guardar_reparto,
             open_installments,
-            politica_actual,
+            politica_del_prestamo,
         )
         from .signals import reconcile_loan_from_payments
 
@@ -589,7 +589,7 @@ class LoanPaymentCreateSerializer(SignedFilesModelSerializer):
         if not loan.payment_schedules.exists():
             return super().create({**validated_data, **self._sin_cronograma(loan, amount, currency)})
 
-        politica = politica_actual(self.context.get('request'))
+        politica = politica_del_prestamo(loan, self.context.get('request'))
         cuotas = open_installments(loan, validated_data['payment_date'])
         try:
             reparto = allocate(cuotas, amount.amount, politica)

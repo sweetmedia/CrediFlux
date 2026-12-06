@@ -3,7 +3,7 @@
 Préstamo del prototipo (`payments-new.html`): 45,000 flat 3 %, 12 × (3,750 + 1,350);
 cuotas 1–2 pagadas por la API, 3–4 vencidas con 500 de mora cada una, la 5 es la
 siguiente. Atajos: ponerse al día 11,200, cuota más vieja 5,600, saldar 46,600 (con el
-mínimo de 6 cuotas al saldar: 3, 4 y 5 a cubrir + 6, 7 y 8 completas + capital de 9–12;
+mínimo de 6 cuotas al saldar de su contrato: 3, 4 y 5 a cubrir + 6, 7 y 8 completas + capital de 9–12;
 sin el mínimo serían 42,550).
 """
 
@@ -101,6 +101,7 @@ def prototipo(loan_factory, auth_client):
         first_payment_date=primera,
     )
     loan.status = 'active'
+    loan.early_payoff_min_installments = 6  # su pagaré trae SEXTO con 6 cuotas
     loan.save()
     LoanViewSet()._generate_payment_schedule(loan)
     loan.refresh_from_db()
@@ -173,7 +174,8 @@ def test_saldar_deja_el_prestamo_pagado(auth_client, prototipo):
 
 
 def test_saldar_sin_minimo_condona_desde_la_6(auth_client, prototipo, politica):
-    politica(early_payoff_min_installments=0)
+    prototipo.early_payoff_min_installments = 0  # contrato sin la cláusula SEXTO
+    prototipo.save(update_fields=['early_payoff_min_installments'])
     pago = _pago_ok(auth_client, prototipo, '42550.00')
     prototipo.refresh_from_db()
 

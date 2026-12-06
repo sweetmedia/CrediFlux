@@ -353,6 +353,12 @@ C="docker compose -f docker-compose.prod.yml --env-file .env.production"
    $C run --rm backend python manage.py migrate_schemas
    ```
 
+   `loans/0035` imprime por schema «préstamos con mínimo al saldar: N de M»: cada préstamo
+   existente toma el mínimo de cuotas al saldar que dice el texto de su contrato (cláusula SEXTO
+   del pagaré; el firmado si hay uno). Los del contrato genérico, sin esa cláusula, quedan en 0 y
+   al saldar sólo pagan el capital de las cuotas restantes. Un N distinto de lo esperado (p. ej.
+   préstamos firmados con el pagaré que no aparecen) se revisa antes de levantar la app.
+
    > **Si `feat/constructora` ya se unió a esta rama:** `users/0012_late_fees_waive.py` y
    > `users/0012_permisos_constructora.py` (más su `0013_…`) comparten número y quedan como dos
    > nodos hoja en `users`, y `migrate_schemas` falla con «Conflicting migrations». Antes de

@@ -861,7 +861,8 @@ export default function LoanSettingsPage() {
                   />
                   <p id="early_payoff_min_installments-ayuda" className="cf-hint">
                     Al saldar antes del plazo, las primeras N cuotas pendientes se cobran completas, con su interés (0 = sólo
-                    el capital de las restantes).
+                    el capital de las restantes). Va en los contratos que se generen desde ahora con la cláusula de saldo
+                    anticipado; cada préstamo cobra lo que dice su contrato, aunque cambies este número después.
                   </p>
                   {errors.early_payoff_min_installments && (
                     <p id="early_payoff_min_installments-error" className="cf-error" role="alert">

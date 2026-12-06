@@ -28,7 +28,9 @@ from .services.arrears import (
     arrears_since_expr, customer_in_arrears, customer_in_arrears_q, loan_in_arrears_expr, loans_in_arrears,
     pending_late_fees_expr, unpaid_past_due_schedules,
 )
-from .services.contracts import create_contract_for_loan, render_contract_content
+from .services.contracts import (
+    create_contract_for_loan, fijar_minimo_del_contrato, render_contract_content,
+)
 from apps.users.authz import has_perm
 from .utils_ids import normalize_id_number
 from apps.core.ordering import StableOrderingFilter
@@ -644,7 +646,7 @@ class LoanViewSet(viewsets.ModelViewSet):
             if any(getattr(loan, f) != before[f] for f in fields):
                 loan.payment_amount = calculate_payment_amount(loan)
                 loan.save(update_fields=['payment_amount', 'updated_at'])
-                regenerate_latest_loan_contract(loan)
+                regenerate_latest_loan_contract(loan, getattr(self.request, 'tenant', None))
 
     @action(detail=True, methods=['post'])
     def approve(self, request, pk=None):
@@ -1417,7 +1419,7 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
         """Vista previa del reparto, sin escribir nada.
 
         Usa lo mismo que el alta: `open_installments` a la fecha del pago (hoy en la zona
-        de la financiera por defecto), la política de la financiera (`politica_actual`) y
+        de la financiera por defecto), la política del préstamo (`politica_del_prestamo`) y
         `allocate`. Un monto mayor que «saldar» no es un 400: vuelve con `error` (el mismo
         texto del alta) y `reparto: null`, para que la pantalla desactive el botón.
         `saldar_minimo_cuotas` dice cuántas cuotas restantes «saldar» cobra completas por
@@ -1425,7 +1427,8 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
         """
         from .serializers import PaymentPreviewSerializer
         from .services.payment_allocation import (
-            MontoExcedido, allocate, atajos, minimo_saldar_cuotas, open_installments, politica_actual,
+            MontoExcedido, allocate, atajos, minimo_saldar_cuotas, open_installments,
+            politica_del_prestamo,
         )
         from .services.payment_summary import (
             cuota_json, despues_del_reparto, dinero, linea_json, mora_regla_json, politica_json,
@@ -1437,7 +1440,7 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
         amount = entrada.validated_data.get('amount')
         hoy = entrada.validated_data.get('payment_date') or timezone.localdate()
 
-        politica = politica_actual(request)
+        politica = politica_del_prestamo(loan, request)
         cuotas = open_installments(loan, hoy)
         vigentes = loan.payment_schedules.exclude(status='written_off').count()
         pagadas_antes = vigentes - len(cuotas)
@@ -1705,7 +1708,7 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
 
         from apps.cashbox.services import record_payment_inflow
 
-        from .services.payment_allocation import MontoExcedido, politica_actual, repartir_pago
+        from .services.payment_allocation import MontoExcedido, politica_del_prestamo, repartir_pago
 
         # Al confirmar, el pago se reparte contra lo pendiente de ese momento (con el
         # préstamo bloqueado) y el préstamo se concilia desde las líneas.
@@ -1723,7 +1726,7 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
 
             if loan.payment_schedules.exists() and not payment.allocations.exists():
                 try:
-                    repartir_pago(payment, politica_actual(request))
+                    repartir_pago(payment, politica_del_prestamo(loan, request))
                 except MontoExcedido as exc:
                     transaction.set_rollback(True)
                     return Response({'amount': [str(exc)]}, status=status.HTTP_400_BAD_REQUEST)
@@ -2519,7 +2522,6 @@ class ContractViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'])
     def regenerate(self, request, pk=None):
         """Regenerate contract content from template"""
-        from .utils_contracts import replace_contract_variables
 
         contract = self.get_object()
 
@@ -2545,11 +2547,7 @@ class ContractViewSet(viewsets.ModelViewSet):
 
             tenant = getattr(request, 'tenant', None)
 
-            rendered_content = replace_contract_variables(
-                contract.template.content,
-                contract.loan,
-                tenant
-            )
+            rendered_content = render_contract_content(contract.template, contract.loan, tenant)
 
             contract.content = rendered_content
             contract.save()
@@ -2617,6 +2615,7 @@ class ContractViewSet(viewsets.ModelViewSet):
                 contract.status = 'signed'
 
             contract.save()
+            fijar_minimo_del_contrato(contract)
 
         return Response({'message': 'Contrato firmado por el cliente'})
 
@@ -2679,6 +2678,7 @@ class ContractViewSet(viewsets.ModelViewSet):
                 contract.status = 'signed'
 
             contract.save()
+            fijar_minimo_del_contrato(contract)
 
         return Response({'message': 'Contrato firmado por el oficial'})
 
@@ -3194,6 +3194,7 @@ def public_contract_sign(request, token):
                 contract.status = 'signed'
 
             contract.save()
+            fijar_minimo_del_contrato(contract)
 
             # Mark token as used (en la misma transacción que la firma)
             signature_token.mark_as_used()

@@ -111,7 +111,8 @@ def test_preview_monto_excedido_trae_error(auth_client, prototipo):  # noqa: F81
 
 
 def test_preview_sin_minimo_de_cuotas_al_saldar(auth_client, prototipo, politica):  # noqa: F811
-    politica(early_payoff_min_installments=0)
+    prototipo.early_payoff_min_installments = 0  # contrato sin la cláusula SEXTO
+    prototipo.save(update_fields=['early_payoff_min_installments'])
     data = _preview(auth_client, prototipo).data
     assert data['atajos']['saldar'] == '42550.00'
     assert data['saldar_minimo_cuotas'] == 0

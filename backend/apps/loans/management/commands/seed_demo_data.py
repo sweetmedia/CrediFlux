@@ -233,6 +233,8 @@ DEMO_LOANS = [
         'cliente': 10, 'loan_type': 'personal', 'principal': '45000', 'rate': '3.00',
         'interest_type': 'flat', 'term': 12, 'atraso': 54, 'cuotas_pagadas': 2,
         'purpose': 'Mercancía para el negocio', 'method': 'cash',
+        # Firmado con el pagaré notarial: su SEXTO fija el mínimo de 6 cuotas al saldar.
+        'plantilla': 'Pagaré notarial con co-deudor',
     },
     # Los que siguen dan qué gestionar en Cobranza; los de arriba no cambian (las pruebas de
     # punta a punta cobran los de Carlos Díaz y Juan Carlos Rodríguez).
@@ -507,6 +509,12 @@ class Command(BaseCommand):
             'first_payment_date': (desembolso + relativedelta(months=1)).isoformat(),
             'purpose': cfg['purpose'],
         }
+        if cfg.get('plantilla'):
+            from apps.loans.models_contracts import ContractTemplate
+
+            payload['contract_template'] = str(
+                ContractTemplate.objects.get(name=cfg['plantilla'], is_active=True).pk
+            )
         with _reloj(solicitud):
             creado = api(LoanViewSet, 'create', data=payload)
             if cfg.get('garante'):

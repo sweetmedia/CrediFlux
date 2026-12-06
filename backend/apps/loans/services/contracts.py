@@ -1,4 +1,5 @@
 """Modelos de contrato de CrediFlux: toda financiera nace con ellos («sin contrato no hay préstamo»)."""
+import re
 from pathlib import Path
 
 TEMPLATES_DIR = Path(__file__).resolve().parents[1] / 'contract_templates'
@@ -70,11 +71,78 @@ def seed_templates_for_tenant(tenant):
         return seed_system_templates()
 
 
+# «… a un pago mínimo de SEIS (6) cuotas a título de indemnización» (SEXTO del pagaré), sea de
+# `{{clausula_saldo_anticipado}}` o escrita a mano en una copia editada. La migración 0035 usa
+# la misma expresión para los préstamos que ya tenían contrato.
+CLAUSULA_MINIMO_SALDAR = re.compile(
+    r'pago\s+m[ií]nimo\s+de\s+[^()]{0,80}\((\d{1,3})\)\s+cuotas?\s+a\s+t[ií]tulo\s+de\s+indemnizaci[oó]n',
+    re.IGNORECASE,
+)
+MINIMO_SALDAR_MAXIMO = 60
+
+
+def minimo_saldar_del_texto(content) -> int:
+    """Cuotas mínimas al saldar que dice el texto de un contrato (0 si no trae la cláusula)."""
+    m = CLAUSULA_MINIMO_SALDAR.search(content or '')
+    return min(int(m.group(1)), MINIMO_SALDAR_MAXIMO) if m else 0
+
+
+def fijar_minimo_saldar(loan, content):
+    """Guarda en el préstamo el mínimo de cuotas al saldar del contrato recién generado.
+
+    El préstamo cobra lo que dice su contrato, no lo que la financiera tenga configurado hoy:
+    el contrato sin la cláusula deja 0. Si el préstamo ya tiene un contrato firmado (no
+    cancelado), el número de ese contrato se queda.
+    """
+    from django.db.models import Q
+
+    from apps.loans.models import Loan
+
+    if loan is None or loan.pk is None:
+        return
+    firmado = (
+        loan.contracts.exclude(status='cancelled')
+        .filter(
+            Q(customer_signed_at__isnull=False)
+            | Q(officer_signed_at__isnull=False)
+            | Q(status__in=('signed', 'active', 'completed'))
+        )
+        .exists()
+    )
+    if firmado:
+        return
+    n = minimo_saldar_del_texto(content)
+    Loan.objects.filter(pk=loan.pk).update(early_payoff_min_installments=n)
+    loan.early_payoff_min_installments = n
+
+
+def fijar_minimo_del_contrato(contract):
+    """El préstamo toma el mínimo de cuotas al saldar del contrato que se firma o se desembolsa.
+
+    Es el momento que cuenta: si hubo varios borradores con plantillas distintas, vale el texto
+    de éste, aunque otro se haya generado después.
+    """
+    from apps.loans.models import Loan
+
+    n = minimo_saldar_del_texto(contract.content)
+    Loan.objects.filter(pk=contract.loan_id).update(early_payoff_min_installments=n)
+    loan = contract._state.fields_cache.get('loan')  # el préstamo ya cargado, si lo hay
+    if loan is not None:
+        loan.early_payoff_min_installments = n
+    return n
+
+
 def render_contract_content(template, loan, tenant=None):
-    """Texto del contrato: la plantilla con las variables del préstamo ya sustituidas."""
+    """Texto del contrato: la plantilla con las variables del préstamo ya sustituidas.
+
+    Único camino para (re)generar el texto de un contrato: también fija en el préstamo el
+    mínimo de cuotas al saldar que ese texto dice (`fijar_minimo_saldar`).
+    """
     from apps.loans.utils_contracts import replace_contract_variables
 
-    return replace_contract_variables(template.content, loan, tenant)
+    content = replace_contract_variables(template.content, loan, tenant)
+    fijar_minimo_saldar(loan, content)
+    return content
 
 
 def create_contract_for_loan(loan, template, special_terms='', user=None, tenant=None):
