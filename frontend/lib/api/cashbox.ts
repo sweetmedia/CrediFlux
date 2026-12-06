@@ -2,6 +2,7 @@
  * Cash Management API client
  */
 import { apiClient } from './client';
+import { descargarPdf } from './download';
 
 export interface CashRegister {
   id: string;
@@ -95,6 +96,15 @@ export const cashboxAPI = {
 
   async closeSession(sessionId: string, data: { closing_balance: number; closing_notes?: string }): Promise<CashSession> {
     return apiClient.post<CashSession>(`/api/cashbox/sessions/${sessionId}/close/`, data);
+  },
+
+  /** Cierre de caja en PDF (carta o ticket de 80 mm). Sólo sesiones cerradas. */
+  async downloadClosePdf(sessionId: string, formato: 'carta' | 'ticket' = 'carta'): Promise<void> {
+    await descargarPdf(
+      `/api/cashbox/sessions/${sessionId}/close-pdf/?formato=${formato}`,
+      `cierre_caja_${sessionId}.pdf`,
+      'Error al descargar el cierre de caja',
+    );
   },
 
   async getSessionSummary(sessionId: string): Promise<SessionSummary> {

@@ -227,6 +227,28 @@ describe('detalle del pago', () => {
     open.mockRestore();
   });
 
+  it('«Descargar recibo» ofrece media carta y ticket de 80 mm; elegir ticket pide el ticket', async () => {
+    const usuario = userEvent.setup();
+    montar();
+    await screen.findByRole('heading', { level: 1, name: 'RC-04418' });
+    await usuario.click(screen.getByRole('button', { name: 'Formato del recibo' }));
+    expect(screen.getByRole('menuitem', { name: 'Media carta' })).toBeInTheDocument();
+    await usuario.click(screen.getByRole('menuitem', { name: 'Ticket 80 mm' }));
+    expect(downloadReceipt).toHaveBeenCalledWith('p-1', 'ticket');
+    expect(screen.queryByRole('menuitem', { name: 'Ticket 80 mm' })).not.toBeInTheDocument();
+  });
+
+  it('elegir «Media carta» la pide explícitamente y el clic directo sigue sin formato', async () => {
+    const usuario = userEvent.setup();
+    montar();
+    await screen.findByRole('heading', { level: 1, name: 'RC-04418' });
+    await usuario.click(screen.getByRole('button', { name: 'Formato del recibo' }));
+    await usuario.click(screen.getByRole('menuitem', { name: 'Media carta' }));
+    expect(downloadReceipt).toHaveBeenLastCalledWith('p-1', 'media-carta');
+    await usuario.click(screen.getByRole('button', { name: 'Descargar recibo' }));
+    expect(downloadReceipt).toHaveBeenLastCalledWith('p-1');
+  });
+
   it('sin payments.receipt no ofrece imprimir ni descargar', async () => {
     permisos.negar.add('payments.receipt');
     montar();

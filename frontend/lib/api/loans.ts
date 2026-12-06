@@ -1,4 +1,5 @@
 import { apiClient } from './client';
+import { descargarPdf } from './download';
 import {
   Loan,
   LoanPayment,
@@ -108,6 +109,9 @@ function query(params?: object): string {
   return q.toString();
 }
 
+export type FormatoRecibo = 'media-carta' | 'ticket';
+export type FormatoBalance = 'carta' | 'ticket';
+
 export const guarantorsAPI = {
   async list(loan: string): Promise<LoanGuarantor[]> {
     const r = await apiClient.get<PaginatedResponse<LoanGuarantor> | LoanGuarantor[]>(`/api/loans/guarantors/?${query({ loan, page_size: 50 })}`);
@@ -213,43 +217,25 @@ export const loansAPI = {
     return apiClient.get<LoanStatistics>('/api/loans/statistics/');
   },
 
-  // Download Balance de Cuotas PDF report
-  async downloadBalanceReport(id: string): Promise<void> {
-    const { getApiUrl } = await import('./client');
-    const API_URL = getApiUrl();
-    const token = localStorage.getItem('access_token');
+  // Download Balance de Cuotas PDF report (carta por defecto; ticket de 80 mm opcional)
+  async downloadBalanceReport(id: string, formato?: FormatoBalance): Promise<void> {
+    const q = formato ? `?formato=${formato}` : '';
+    await descargarPdf(`/api/loans/${id}/balance_report/${q}`, `balance_cuotas_${id}.pdf`, 'Error al descargar el reporte');
+  },
 
-    const response = await fetch(`${API_URL}/api/loans/${id}/balance_report/`, {
-      method: 'GET',
-      headers: {
-        'Authorization': `Bearer ${token}`,
-      },
-    });
+  /** Tabla de amortización en PDF (descarga). */
+  async downloadAmortization(id: string): Promise<void> {
+    await descargarPdf(`/api/loans/${id}/amortization-pdf/`, `amortizacion_${id}.pdf`, 'Error al descargar la tabla de amortización');
+  },
 
-    if (!response.ok) {
-      throw new Error('Error al descargar el reporte');
-    }
+  /** Intimación de pago en PDF (descarga). Requiere contracts.create. */
+  async downloadIntimacion(id: string): Promise<void> {
+    await descargarPdf(`/api/loans/${id}/intimacion-pdf/`, `intimacion_${id}.pdf`, 'Error al descargar la intimación');
+  },
 
-    // Get filename from Content-Disposition header or use default
-    const contentDisposition = response.headers.get('Content-Disposition');
-    let filename = `balance_cuotas_${id}.pdf`;
-    if (contentDisposition) {
-      const filenameMatch = contentDisposition.match(/filename="?(.+)"?/);
-      if (filenameMatch) {
-        filename = filenameMatch[1];
-      }
-    }
-
-    // Download the file
-    const blob = await response.blob();
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    window.URL.revokeObjectURL(url);
-    document.body.removeChild(a);
+  /** Comprobante de desembolso en ticket de 80 mm (400 si aún no se desembolsó). */
+  async downloadDisbursementTicket(id: string): Promise<void> {
+    await descargarPdf(`/api/loans/${id}/disbursement-ticket/`, `desembolso_${id}.pdf`, 'Error al descargar el comprobante de desembolso');
   },
 };
 
@@ -445,41 +431,10 @@ export const paymentsAPI = {
     return apiClient.get<Blob>(`/api/loans/payments/${id}/receipt-preview/`, { responseType: 'blob' });
   },
 
-  // Download payment receipt PDF
-  async downloadReceipt(id: string): Promise<void> {
-    const { getApiUrl } = await import('./client');
-    const API_URL = getApiUrl();
-    const token = localStorage.getItem('access_token');
-
-    const response = await fetch(`${API_URL}/api/loans/payments/${id}/receipt-pdf/`, {
-      method: 'GET',
-      headers: token ? {
-        'Authorization': `Bearer ${token}`,
-      } : undefined,
-    });
-
-    if (!response.ok) {
-      throw new Error('Error al descargar el recibo');
-    }
-
-    const contentDisposition = response.headers.get('Content-Disposition');
-    let filename = `recibo_pago_${id}.pdf`;
-    if (contentDisposition) {
-      const filenameMatch = contentDisposition.match(/filename="?([^";]+)"?/);
-      if (filenameMatch?.[1]) {
-        filename = filenameMatch[1];
-      }
-    }
-
-    const blob = await response.blob();
-    const url = window.URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    window.URL.revokeObjectURL(url);
-    document.body.removeChild(a);
+  // Download payment receipt PDF (media carta por defecto; ticket de 80 mm opcional)
+  async downloadReceipt(id: string, formato?: FormatoRecibo): Promise<void> {
+    const q = formato ? `?formato=${formato}` : '';
+    await descargarPdf(`/api/loans/payments/${id}/receipt-pdf/${q}`, `recibo_pago_${id}.pdf`, 'Error al descargar el recibo');
   },
 };
 
@@ -561,6 +516,15 @@ export const collateralsAPI = {
 };
 
 export const collectionsAPI = {
+  /** Compromiso de pago en ticket de 80 mm (400 si el contacto no trae promesa). */
+  async downloadPromiseTicket(contactId: string): Promise<void> {
+    await descargarPdf(
+      `/api/loans/collection-contacts/${contactId}/promise-ticket/`,
+      `compromiso_pago_${contactId}.pdf`,
+      'Error al descargar el compromiso de pago',
+    );
+  },
+
   // Reminders
   async getReminders(params?: {
     page?: number;
