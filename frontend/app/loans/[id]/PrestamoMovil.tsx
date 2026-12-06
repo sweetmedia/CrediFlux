@@ -142,7 +142,7 @@ export default function PrestamoMovil({
   const eyebrow = loan.disbursement_date && desembolsado ? `${tipo} · desembolsado ${fecha(loan.disbursement_date)}` : `${tipo} · ${estado}`;
 
   return (
-    <main className="px-4 pb-8 pt-4">
+    <main className="cf-root cf-screen px-4 pb-8 pt-4">
       <Link href={`/customers/${loan.customer}`} className="m-volver">‹ {loan.customer_name}</Link>
 
       <div className="m-eyebrow mt-2">{eyebrow}</div>

@@ -56,10 +56,12 @@ export default function InicioMovil() {
         },
       ].filter(Boolean) as { k: string; n: number; titulo: string; detalle?: string; href: string }[]
     : [];
+  // La columna de la hora sólo se reserva si alguna fila ya tiene hora de cobro.
+  const hayHora = !!data?.cuotas_hoy?.filas.some((f) => f.cobrada_a);
   const hayBloqueAtencion = !!data && (!!sol || !!data.mora_sin_gestion || !!data.promesas);
 
   return (
-    <main className="px-4 pb-8 pt-4">
+    <main className="cf-root cf-screen px-4 pb-8 pt-4">
       <div className="m-eyebrow">{ceja(ahora)}</div>
       <h1 className="m-inicio__h1">{nombre ? `${saludo(hora)}, ${nombre}` : saludo(hora)}</h1>
       {lead.length > 0 && (
@@ -117,7 +119,7 @@ export default function InicioMovil() {
                   <MRow
                     key={f.loan_id}
                     href={`/loans/${f.loan_id}`}
-                    inicio={<span className="m-hora">{f.cobrada_a ? f.cobrada_a.slice(0, 5) : ''}</span>}
+                    inicio={hayHora ? <span className="m-hora">{f.cobrada_a ? f.cobrada_a.slice(0, 5) : ''}</span> : undefined}
                     titulo={<span style={f.cobrada_a ? { textDecoration: 'line-through' } : undefined}>{f.cliente}</span>}
                     detalle={f.numero}
                     fin={amount(aNumero(f.monto), 2)}

@@ -114,6 +114,11 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('préstamo en teléfono (página)', () => {
+  it('lleva cf-root para que el tema oscuro aplique', async () => {
+    montar();
+    expect((await screen.findByRole('main')).closest('.cf-root')).not.toBeNull();
+  });
+
   it('usa la vista móvil y «Condonar mora» abre el mismo modal que en escritorio', async () => {
     const usuario = userEvent.setup();
     montar();

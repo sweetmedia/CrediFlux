@@ -14,4 +14,14 @@ describe('montoCorto', () => {
   it('conserva el signo', () => {
     expect(montoCorto('-284600')).toBe('-284.6K');
   });
+  it('redondea antes de elegir el rango', () => {
+    expect(montoCorto(999999)).toBe('1M');
+    expect(montoCorto(999995)).toBe('1M');
+    expect(montoCorto(999949)).toBe('999.9K');
+    expect(montoCorto(-999999)).toBe('-1M');
+  });
+  it('no deja un cero negativo', () => {
+    expect(montoCorto(-0.001)).toBe('0.00');
+    expect(montoCorto(-0.5)).toBe('-0.50');
+  });
 });

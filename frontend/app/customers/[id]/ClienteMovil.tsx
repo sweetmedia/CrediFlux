@@ -70,7 +70,7 @@ export default function ClienteMovil({ customer, loans, loansStatus, onRetryLoan
   const direccion = [customer.address_line1, customer.sector, customer.city].filter(Boolean).join(', ');
 
   return (
-    <main className="px-4 pb-8 pt-4">
+    <main className="cf-root cf-screen px-4 pb-8 pt-4">
       <Link href="/customers" className="m-volver">‹ Clientes</Link>
 
       <div className="m-cliente-h">

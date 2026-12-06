@@ -70,6 +70,21 @@ describe('Inicio móvil', () => {
     expect(screen.getByRole('link', { name: /Ramona Cruz/ })).toHaveAttribute('href', '/loans/l-2');
   });
 
+  it('usa el tema del DS (cf-root) para que el modo oscuro aplique', async () => {
+    getManager.mockResolvedValue(COMPLETA);
+    montar();
+    await screen.findByText('12.45M');
+    expect(screen.getByRole('main').closest('.cf-root')).not.toBeNull();
+  });
+
+  it('no reserva la columna de hora si ninguna fila está cobrada', async () => {
+    const filas = COMPLETA.cuotas_hoy!.filas.map((f) => ({ ...f, cobrada_a: null }));
+    getManager.mockResolvedValue({ ...COMPLETA, cuotas_hoy: { ...COMPLETA.cuotas_hoy, filas } });
+    montar();
+    await screen.findByText('Ramona Cruz');
+    expect(document.querySelector('.m-hora')).toBeNull();
+  });
+
   it('requiere atención omite lo que está en cero', async () => {
     getManager.mockResolvedValue({ ...COMPLETA, promesas: { hoy: 0, rotas_ayer: 0 } });
     montar();

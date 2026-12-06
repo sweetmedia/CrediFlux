@@ -24,6 +24,11 @@ function montar(over: Partial<React.ComponentProps<typeof ClientesMovil>> = {}, 
 }
 
 describe('Clientes móvil', () => {
+  it('lleva cf-root para que el tema oscuro aplique', () => {
+    montar();
+    expect(screen.getByRole('main').closest('.cf-root')).not.toBeNull();
+  });
+
   it('fila de cliente en mora muestra los días', () => {
     montar({}, [{ ...base, in_arrears: true, days_in_arrears: 26 }]);
     expect(screen.getByText('26 D')).toBeInTheDocument();

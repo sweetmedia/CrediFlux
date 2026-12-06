@@ -47,7 +47,7 @@ function estado(l: LoanListItem) {
 export default function PrestamosMovil(p: PrestamosMovilProps) {
   const can = useCan();
   return (
-    <main className="px-4 pb-8 pt-4">
+    <main className="cf-root cf-screen px-4 pb-8 pt-4">
       <div className="m-lista-h">
         <h1>Préstamos</h1>
         {can('loans.create') && <Link href="/loans/new" className="m-btn">Nuevo</Link>}

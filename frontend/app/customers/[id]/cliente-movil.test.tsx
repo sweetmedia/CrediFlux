@@ -31,6 +31,11 @@ function montar(over: Partial<ClienteMovilProps> = {}) {
 }
 
 describe('Ficha del cliente móvil', () => {
+  it('lleva cf-root para que el tema oscuro aplique', () => {
+    montar();
+    expect(screen.getByRole('main').closest('.cf-root')).not.toBeNull();
+  });
+
   it('WhatsApp y Llamar usan el teléfono', () => {
     montar();
     expect(screen.getByRole('link', { name: 'WhatsApp' })).toHaveAttribute('href', 'https://wa.me/18095550089');

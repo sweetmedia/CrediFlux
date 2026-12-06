@@ -39,7 +39,7 @@ function estado(c: CustomerListItem) {
 /** Lista de clientes en teléfono: filas tocables con el mismo estado (búsqueda, filtro, orden, página) que la tabla. */
 export default function ClientesMovil(p: ClientesMovilProps) {
   return (
-    <main className="px-4 pb-8 pt-4">
+    <main className="cf-root cf-screen px-4 pb-8 pt-4">
       <div className="m-lista-h">
         <h1>Clientes</h1>
         <Link href="/customers/new" className="m-btn">Nuevo</Link>

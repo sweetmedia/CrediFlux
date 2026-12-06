@@ -30,6 +30,11 @@ function montar(filas: LoanListItem[] = [base], over: Partial<React.ComponentPro
 }
 
 describe('Préstamos móvil', () => {
+  it('lleva cf-root para que el tema oscuro aplique', () => {
+    montar();
+    expect(screen.getByRole('main').closest('.cf-root')).not.toBeNull();
+  });
+
   it('préstamo vencido muestra días y su número', () => {
     montar([{ ...base, in_arrears: true, days_overdue: 18 }]);
     expect(screen.getByText('18 D')).toBeInTheDocument();
