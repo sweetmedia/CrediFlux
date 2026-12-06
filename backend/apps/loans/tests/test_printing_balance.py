@@ -105,3 +105,15 @@ def test_balance_mora_excluye_pagada_y_condonada(active_loan):
     assert rd(Decimal('800.00')) not in ticket
     assert 'MORA PENDIENTE' in carta.upper()
     assert '300.00' in carta
+
+
+def test_balance_plazo_en_meses_y_cuotas(active_loan):
+    from apps.loans.models import Loan
+
+    Loan.objects.filter(pk=active_loan.pk).update(payment_frequency='weekly', term_months=12)
+    active_loan.refresh_from_db()
+    n = active_loan.payment_schedules.count()
+    texto = pdf_text(_pdf(active_loan))
+
+    assert f'12 meses · {n} cuotas' in texto
+    assert 'Semanas' not in texto

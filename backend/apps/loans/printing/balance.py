@@ -23,14 +23,6 @@ ZERO = Decimal('0.00')
 PENDING = ('pending', 'overdue', 'partial')
 TICKET_NEXT = 3
 
-PERIOD_UNITS = {
-    'daily': 'Días',
-    'weekly': 'Semanas',
-    'biweekly': 'Quincenas',
-    'monthly': 'Meses',
-    'quarterly': 'Trimestres',
-}
-
 
 def _amount(value) -> Decimal:
     return getattr(value, 'amount', value) or ZERO
@@ -74,7 +66,6 @@ def balance_context(loan) -> dict:
             'pending': s.status in PENDING,
         })
     abiertas = open_installments(loan, today)
-    unit = PERIOD_UNITS.get(loan.payment_frequency, 'Períodos')
     return {
         'lh': letterhead(connection.tenant),
         'doc_type': 'Balance de cuotas',
@@ -92,7 +83,7 @@ def balance_context(loan) -> dict:
         'status': loan_status_label(loan),
         'monthly_rate': f'{Decimal(str(loan.interest_rate)):.2f}',
         'rate_per_period': f'{_rate_per_period(loan):.2f}',
-        'term_text': f'{loan.term_months} {unit}',
+        'term_text': f'{loan.term_months} meses · {count} cuotas',
         'rows': rows,
         'next_rows': [r for r in rows if r['pending']][:TICKET_NEXT],
         'installments_paid': pagadas,
