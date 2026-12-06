@@ -123,9 +123,13 @@ test('cliente → préstamo → aprobar → firmar → desembolsar', async ({ pa
   await expect(page.getByText('Préstamo desembolsado')).toBeVisible();
 
   // ── El detalle: activo, 12 cuotas de RD$ 5,641.27 y el contrato vigente.
-  await expect(page.getByRole('tab', { name: /Amortización/ })).toContainText('12');
+  // En teléfono la pestaña se llama «Cuotas» y «Cuota» es una fila de «Totales del préstamo».
+  const movil = testInfo.project.name === 'mobile';
+  await expect(page.getByRole('tab', { name: movil ? /^Cuotas/ : /Amortización/ })).toContainText('12');
   await expect(page.getByText('5,641.27').first()).toBeVisible();
-  const cuota = page.locator('dt', { hasText: /^Cuota$/ }).locator('xpath=following-sibling::dd[1]');
+  const cuota = movil
+    ? page.locator('.m-dato', { has: page.getByText('Cuota', { exact: true }) }).locator('.m-dato__v')
+    : page.locator('dt', { hasText: /^Cuota$/ }).locator('xpath=following-sibling::dd[1]');
   await expect(cuota).toHaveText('RD$ 5,641.27');
   await page.getByRole('tab', { name: /Documentos/ }).click();
   await expect(page.getByRole('tabpanel').getByText('Vigente')).toBeVisible();

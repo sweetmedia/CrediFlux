@@ -25,7 +25,8 @@ async function entrar(page: Page) {
   await page.waitForURL((url) => !url.pathname.startsWith('/login'));
 }
 
-test('gerencia → trimestre → calculadora → francés → crear préstamo con el monto', async ({ page }) => {
+test('gerencia → trimestre → calculadora → francés → crear préstamo con el monto', async ({ page }, testInfo) => {
+  const movil = testInfo.project.name === 'mobile';
   test.setTimeout(90_000);
   const errores: string[] = [];
   page.on('pageerror', (e) => errores.push(e.message));
@@ -34,17 +35,23 @@ test('gerencia → trimestre → calculadora → francés → crear préstamo co
 
   // ── Dashboard de Gerencia (el dueño): cartera bruta y la meta de cobro por definir.
   await page.goto('/dashboard');
-  await expect(page.getByText('Cartera bruta', { exact: true })).toBeVisible();
-  await expect(page.getByText('Define tu meta de cobro mensual')).toBeVisible();
+  if (movil) {
+    // Teléfono: Inicio, sin selector de periodo ni meta de cobro.
+    await expect(page.getByText('Cartera activa', { exact: true })).toBeVisible();
+    await expect(page.getByText('Por cobrar hoy', { exact: true })).toBeVisible();
+  } else {
+    await expect(page.getByText('Cartera bruta', { exact: true })).toBeVisible();
+    await expect(page.getByText('Define tu meta de cobro mensual')).toBeVisible();
 
-  // ── Periodo: Trimestre.
-  const periodo = page.getByRole('tablist', { name: 'Periodo' });
-  const trimestre = periodo.getByRole('tab', { name: 'Trimestre', exact: true });
-  await trimestre.click();
-  await expect(trimestre).toHaveAttribute('aria-selected', 'true');
-  await expect(periodo.getByRole('tab', { name: 'Mes', exact: true })).toHaveAttribute('aria-selected', 'false');
-  // Las cifras del periodo se recalculan sin romper la página.
-  await expect(page.getByText('Cartera bruta', { exact: true })).toBeVisible();
+    // ── Periodo: Trimestre.
+    const periodo = page.getByRole('tablist', { name: 'Periodo' });
+    const trimestre = periodo.getByRole('tab', { name: 'Trimestre', exact: true });
+    await trimestre.click();
+    await expect(trimestre).toHaveAttribute('aria-selected', 'true');
+    await expect(periodo.getByRole('tab', { name: 'Mes', exact: true })).toHaveAttribute('aria-selected', 'false');
+    // Las cifras del periodo se recalculan sin romper la página.
+    await expect(page.getByText('Cartera bruta', { exact: true })).toBeVisible();
+  }
 
   // ── Calculadora por el menú (en móvil, primero se abre el menú plegado).
   const abrirMenu = page.getByRole('button', { name: 'Abrir menú' });

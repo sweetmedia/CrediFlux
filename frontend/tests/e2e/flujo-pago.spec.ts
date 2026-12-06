@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 /**
  * Punta a punta del cobro: Pagos → Registrar pago → buscar un préstamo en mora → «Ponerse al
- * día» → registrar. El detalle muestra las 2 cuotas vencidas en «Cómo se aplicó» y el pago
+ * día» → registrar. El detalle muestra las cuotas vencidas en «Cómo se aplicó» y el pago
  * queda primero en la lista.
  *
  * Necesita una sesión de una financiera (E2E_EMAIL / E2E_PASSWORD, p. ej. el dueño del tenant
@@ -11,8 +11,9 @@ import { expect, test, type Page } from '@playwright/test';
  * al día los préstamos que usa. Chromium cobra el préstamo del prototipo (Carlos Díaz Mora:
  * cuotas 3–4 vencidas con mora de RD$ 500, al día 11,200 · cuota más vieja 5,600 · saldar 46,600,
  * con el interés de 3 cuotas por saldo anticipado);
- * móvil, el otro préstamo en mora del demo (Juan Carlos Rodríguez, cuotas 2–3 vencidas), para que
- * los dos proyectos corran a la vez sin pisarse.
+ * móvil, otro préstamo en mora del demo (Miguel Torres Bautista, 1 cuota vencida) y la rama móvil
+ * de la pantalla (atajos como chips, botón fijo), para que los dos proyectos corran a la vez sin
+ * pisarse; el préstamo de Juan Carlos Rodríguez Marte queda para `movil.spec.ts`.
  */
 
 const CON_SESION = Boolean(process.env.E2E_EMAIL && process.env.E2E_PASSWORD);
@@ -20,13 +21,14 @@ const CON_SESION = Boolean(process.env.E2E_EMAIL && process.env.E2E_PASSWORD);
 test.use({ actionTimeout: 15_000 });
 test.skip(!CON_SESION, 'Requiere E2E_EMAIL y E2E_PASSWORD de una financiera');
 
-const PRESTAMO: Record<string, { buscar: string; cliente: string; atajos?: string[] }> = {
+const PRESTAMO: Record<string, { buscar: string; cliente: string; vencidas: number; atajos?: string[] }> = {
   chromium: {
     buscar: 'Díaz Mora',
     cliente: 'Carlos Díaz Mora',
+    vencidas: 2,
     atajos: ['Ponerse al día 11,200.00', 'Cuota más vieja 5,600.00', 'Saldar préstamo 46,600.00'],
   },
-  mobile: { buscar: 'Rodríguez Marte', cliente: 'Juan Carlos Rodríguez Marte' },
+  mobile: { buscar: 'Torres Bautista', cliente: 'Miguel Torres Bautista', vencidas: 1 },
 };
 
 async function entrar(page: Page) {
@@ -40,6 +42,7 @@ async function entrar(page: Page) {
 test('pagos → registrar → ponerse al día → detalle con su reparto → primero en la lista', async ({ page }, testInfo) => {
   test.setTimeout(90_000);
   const prestamo = PRESTAMO[testInfo.project.name];
+  const movil = testInfo.project.name === 'mobile';
   test.skip(!prestamo, `Sin préstamo de prueba para el proyecto ${testInfo.project.name}`);
   const errores: string[] = [];
   page.on('pageerror', (e) => errores.push(e.message));
@@ -58,7 +61,9 @@ test('pagos → registrar → ponerse al día → detalle con su reparto → pri
     .locator('label', { hasText: prestamo.cliente });
   await expect(resultado).toContainText('Mora');
   await resultado.click();
-  await expect(page.getByRole('group', { name: 'Préstamo elegido' })).toContainText(prestamo.cliente);
+  // Escritorio: ficha «Préstamo elegido»; móvil: el subtítulo de la pantalla cuenta las cuotas vencidas.
+  if (movil) await expect(page.getByText(`${prestamo.cliente} · ${prestamo.vencidas} cuota`)).toBeVisible();
+  else await expect(page.getByRole('group', { name: 'Préstamo elegido' })).toContainText(prestamo.cliente);
 
   // ── Atajos del servidor; «Ponerse al día» llena el monto.
   for (const texto of prestamo.atajos ?? []) {
@@ -69,7 +74,8 @@ test('pagos → registrar → ponerse al día → detalle con su reparto → pri
       'Incluye el interés de 3 cuotas por saldo anticipado.',
     );
   }
-  await page.getByRole('button', { name: /^Ponerse al día/ }).click();
+  // Móvil: los atajos son chips (role tab).
+  await page.getByRole(movil ? 'tab' : 'button', { name: movil ? /^Al día/ : /^Ponerse al día/ }).click();
   const registrar = page.getByRole('button', { name: /^Registrar RD\$/ });
   await expect(registrar).toBeEnabled();
   if (prestamo.atajos) await expect(registrar).toHaveText('Registrar RD$ 11,200.00');
@@ -82,9 +88,9 @@ test('pagos → registrar → ponerse al día → detalle con su reparto → pri
   await page.waitForURL(/\/payments\/[0-9a-f-]{36}$/);
   await expect(page.getByText(/^Pago registrado/)).toBeVisible();
 
-  // ── Detalle: las 2 cuotas vencidas en «Cómo se aplicó».
+  // ── Detalle: las cuotas vencidas en «Cómo se aplicó».
   const aplicado = page.locator('section', { has: page.getByRole('heading', { name: 'Cómo se aplicó' }) });
-  await expect(aplicado.locator('tbody tr')).toHaveCount(2);
+  await expect(aplicado.locator('tbody tr')).toHaveCount(prestamo.vencidas);
   // Con el detalle ya cargado, el título es el número del pago.
   const titulo = page.getByRole('heading', { level: 1 });
   await expect(titulo).not.toHaveText(/Registrar pago/);
@@ -102,7 +108,9 @@ test('pagos → registrar → ponerse al día → detalle con su reparto → pri
   );
   const otros = Object.entries(PRESTAMO)
     .filter(([proyecto]) => proyecto !== testInfo.project.name)
-    .map(([, p]) => p.cliente);
+    .map(([, p]) => p.cliente)
+    // `movil.spec.ts` cobra a Juan Carlos Rodríguez Marte en el proyecto móvil a la vez.
+    .concat('Juan Carlos Rodríguez Marte');
   expect(arriba.length).toBeLessThanOrEqual(otros.length);
   for (const texto of arriba) expect(otros.some((c) => texto.includes(c))).toBe(true);
 
