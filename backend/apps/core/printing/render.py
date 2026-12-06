@@ -2,47 +2,54 @@
 
 El contenido de los impresos viene de datos del usuario (nombres, plantillas de
 contrato). Aunque se autoescapa, el fetcher es la segunda barrera: sólo sirve
-archivos locales bajo ``static/printing/`` o ``MEDIA_ROOT``. Cualquier otro
+archivos locales bajo ``static/printing/`` y los archivos de media que el render declara. Cualquier otro
 esquema (http, ftp, data…) o ruta (``file:///etc/passwd``, ``..``) falla.
 """
+import mimetypes
+from collections.abc import Iterable
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
-from urllib.request import url2pathname
 
 from django.conf import settings
 from django.http import HttpResponse
 from django.template.loader import render_to_string
 from django.utils import timezone
 from weasyprint import CSS, HTML
-from weasyprint.urls import URLFetcher
+from weasyprint.urls import URLFetcher, URLFetcherResponse
 
 PRINTING_STATIC_DIR = Path(settings.BASE_DIR) / 'static' / 'printing'
 
 
-def _allowed_roots():
-    return (PRINTING_STATIC_DIR.resolve(), Path(settings.MEDIA_ROOT).resolve())
-
-
 class SafeFetcher(URLFetcher):
-    """Sólo ``file://`` bajo ``static/printing/`` o ``MEDIA_ROOT``; si no, ``ValueError``.
+    """Sólo ``file://`` bajo ``static/printing/`` o los archivos de media declarados.
 
-    WeasyPrint registra el fallo como aviso y renderiza sin el recurso.
+    El media del render es una lista cerrada de archivos exactos (logo, firmas), no todo
+    ``MEDIA_ROOT`` (que guarda los archivos de todos los tenants). Cualquier otra cosa
+    lanza ``ValueError``; WeasyPrint lo registra como aviso y renderiza sin el recurso.
+
+    La ruta se decodifica una sola vez, se valida resuelta y el archivo se abre desde esa
+    misma ruta: lo que se comprueba es lo que se lee.
     """
 
-    def __init__(self):
+    def __init__(self, media_files=()):
         super().__init__(allowed_protocols=('file',), allow_redirects=False)
+        self._static_root = PRINTING_STATIC_DIR.resolve()
+        self._media = frozenset(Path(f).resolve() for f in media_files if f)
 
     def fetch(self, url, headers=None):
         parts = urlsplit(url)
         if parts.scheme.lower() != 'file' or parts.netloc not in ('', 'localhost'):
             raise ValueError(f'Recurso no permitido en un impreso: {url}')
-        path = Path(url2pathname(unquote(parts.path))).resolve()
-        if not any(path.is_relative_to(root) for root in _allowed_roots()):
-            raise ValueError(f'Ruta fuera de static/printing y del media: {url}')
-        return super().fetch(url, headers)
+        path = Path(unquote(parts.path)).resolve()
+        if not (path.is_relative_to(self._static_root) or path in self._media):
+            raise ValueError(f'Archivo no declarado para este impreso: {url}')
+        if not path.is_file():
+            raise ValueError(f'No es un archivo: {url}')
+        mime = mimetypes.guess_type(path.name)[0] or 'application/octet-stream'
+        return URLFetcherResponse(path.as_uri(), path.open('rb'), {'Content-Type': mime})
 
 
-safe_fetcher = SafeFetcher()
+safe_fetcher = SafeFetcher()  # sin media: sólo los estáticos de impresión
 
 # Una plantilla que lleve este atributo en <html> pide un PDF de una sola página con la
 # altura justa del contenido (tickets de 80 mm: CSS no admite `size: 80mm auto`).
@@ -65,11 +72,17 @@ def _content_height_mm(document) -> float | None:
         return None
 
 
-def render_pdf(template_name: str, context: dict) -> bytes:
-    """Renderiza la plantilla (autoescapada) y la convierte a PDF."""
+def render_pdf(template_name: str, context: dict, media_files: Iterable[str | Path] = ()) -> bytes:
+    """Renderiza la plantilla (autoescapada) y la convierte a PDF.
+
+    ``media_files``: archivos de media exactos que el documento puede cargar (firmas…);
+    el logo del membrete (``context['lh']['logo_path']``) se incluye solo.
+    """
+    logo = (context.get('lh') or {}).get('logo_path')
+    fetcher = SafeFetcher([*media_files, *([logo] if logo else [])])
     context = {'generated_at': timezone.localtime().strftime('%d/%m/%Y %H:%M'), **context}
     html = render_to_string(template_name, context)
-    doc = HTML(string=html, base_url=PRINTING_STATIC_DIR.as_uri() + '/', url_fetcher=safe_fetcher)
+    doc = HTML(string=html, base_url=PRINTING_STATIC_DIR.as_uri() + '/', url_fetcher=fetcher)
     if FIT_HEIGHT_MARKER not in html[:400]:
         return doc.write_pdf()
     # Ticket: se mide el contenido en una página muy alta y se vuelve a paginar a esa altura.

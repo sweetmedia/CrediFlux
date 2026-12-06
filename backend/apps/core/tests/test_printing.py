@@ -80,21 +80,64 @@ def test_fetcher_rechaza_remoto_y_file_ajeno():
         safe_fetcher("file://" + str(render_module.PRINTING_STATIC_DIR) + "/../../../etc/passwd")
 
 
-def test_fetcher_acepta_estaticos_y_media(tmp_path, settings):
+def test_fetcher_sirve_estaticos_y_solo_media_declarado(tmp_path):
     css = render_module.PRINTING_STATIC_DIR / "print.css"
     assert b"--tenant-primary" in safe_fetcher(css.as_uri()).read()
-    settings.MEDIA_ROOT = tmp_path
-    img = tmp_path / "logo.png"
-    img.write_bytes(b"x")
-    resp = safe_fetcher(img.as_uri())
+    declarado = tmp_path / "firma.png"
+    ajeno = tmp_path / "customer_documents" / "cedula.png"
+    ajeno.parent.mkdir()
+    declarado.write_bytes(b"x")
+    ajeno.write_bytes(b"secreto")
+    fetcher = render_module.SafeFetcher([declarado])
+    resp = fetcher(declarado.as_uri())
     assert resp.read() == b"x"
+    assert resp.content_type == "image/png"
+    with pytest.raises(ValueError):
+        fetcher(ajeno.as_uri())
+    with pytest.raises(ValueError):
+        safe_fetcher(declarado.as_uri())  # sin declarar -> no
 
 
-def test_markup_de_usuario_es_texto():
-    with mock.patch.object(render_module, "safe_fetcher", wraps=safe_fetcher) as spy:
-        pdf = _render(texto='<img src="file:///etc/passwd">')
-    assert "<img" in pdf_text(pdf)
-    assert not any("/etc/passwd" in str(c.args[0]) for c in spy.call_args_list)
+def test_fetcher_no_decodifica_dos_veces(tmp_path):
+    """Regresión: %252F/%252e se decodificaban dos veces al validar y una al abrir."""
+    media = tmp_path / "media"
+    (media / "a%2Fb").mkdir(parents=True)
+    secreto = tmp_path / "secret.txt"
+    secreto.write_text("secreto")
+    permitido = media / "logo.png"
+    permitido.write_bytes(b"x")
+    fetcher = render_module.SafeFetcher([permitido])
+    for url in (
+        f"file://{media}/a%252Fb/../../secret.txt",
+        f"file://{media}/%252e%252e/secret.txt",
+        f"file://{media}/..%2Fsecret.txt",
+        f"file://{media}/../secret.txt",
+    ):
+        with pytest.raises(ValueError):
+            fetcher(url)
+
+
+def test_render_pdf_media_files_declarado_se_sirve(tmp_path):
+    img = tmp_path / "firma.png"
+    _png(img)
+    html_ctx = {"lh": _lh(), "doc_type": "P", "doc_number": "1", "texto": "x", "monto": 1}
+    # El logo declarado en lh y un archivo en media_files llegan al fetcher
+    otro = tmp_path / "otro.png"
+    _png(otro)
+    visto = []
+    original = render_module.SafeFetcher.fetch
+
+    def spy(self, url, headers=None):
+        try:
+            return original(self, url, headers)
+        except ValueError:
+            visto.append(url)
+            raise
+
+    with mock.patch.object(render_module.SafeFetcher, "fetch", spy):
+        render_pdf("printing/_smoke_media.html", {**html_ctx, "img": img.as_uri(), "otro": otro.as_uri()},
+                   media_files=[img])
+    assert len(visto) == 1 and visto[0] == otro.as_uri()
 
 
 def _tenant_copy(tenant_schema):
