@@ -2,7 +2,7 @@
 
 El contenido de los impresos viene de datos del usuario (nombres, plantillas de
 contrato). Aunque se autoescapa, el fetcher es la segunda barrera: sólo sirve
-archivos locales bajo ``static/printing/`` y los archivos de media que el render declara. Cualquier otro
+archivos locales bajo ``assets/`` y los archivos de media que el render declara. Cualquier otro
 esquema (http, ftp, data…) o ruta (``file:///etc/passwd``, ``..``) falla.
 """
 import mimetypes
@@ -10,18 +10,17 @@ from collections.abc import Iterable
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from django.conf import settings
 from django.http import HttpResponse
 from django.template.loader import render_to_string
 from django.utils import timezone
 from weasyprint import CSS, HTML
 from weasyprint.urls import URLFetcher, URLFetcherResponse
 
-PRINTING_STATIC_DIR = Path(settings.BASE_DIR) / 'static' / 'printing'
+PRINTING_STATIC_DIR = Path(__file__).resolve().parent / 'assets'
 
 
 class SafeFetcher(URLFetcher):
-    """Sólo ``file://`` bajo ``static/printing/`` o los archivos de media declarados.
+    """Sólo ``file://`` bajo ``assets/`` o los archivos de media declarados.
 
     El media del render es una lista cerrada de archivos exactos (logo, firmas), no todo
     ``MEDIA_ROOT`` (que guarda los archivos de todos los tenants). Cualquier otra cosa

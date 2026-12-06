@@ -71,14 +71,14 @@ del canvas. El objetivo es que lo que la app imprime y envía sea lo diseñado.
 
 **Estructura.** Un módulo compartido (propuesta: `apps/core/printing/`) con:
 - `render_pdf(template, context, request=None) -> bytes` sobre WeasyPrint, con
-  `url_fetcher` que solo sirve `static/printing/` y el media del tenant.
+  `url_fetcher` que solo sirve `apps/core/printing/assets/` y el media del tenant.
 - `templates/printing/base.html` (A4/carta/media carta según documento) y
   `base_thermal.html` (`@page { size: 80mm auto }`), membrete `_letterhead.html`,
   pie con folio y fecha de emisión.
-- `static/printing/print.css` portado de `design-prototypes/ds/print.css` + los tokens
+- `apps/core/printing/assets/print.css` portado de `design-prototypes/ds/print.css` + los tokens
   que use (`branding/tokens.css`, `ds/tokens.css`), sin el «escritorio» de la maqueta
   (`body.print-desk`, `.desk__*`).
-- `static/printing/fonts/` con los .woff2/.otf de Whyte, Whyte Mono, EB Garamond,
+- `apps/core/printing/assets/fonts/` con los .woff2/.otf de Whyte, Whyte Mono, EB Garamond,
   Dancing Script, declarados con `@font-face`.
 
 **Documentos, en orden de entrega.**

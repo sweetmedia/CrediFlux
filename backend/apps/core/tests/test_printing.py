@@ -239,3 +239,14 @@ def test_color_invalido_cae_al_default(tenant_schema):
     t = _tenant_copy(tenant_schema)
     t.primary_color = "red;} body{display:none"
     assert letterhead(t)["primary_color"] == "#163300"
+
+
+def test_fuentes_de_prueba_no_se_publican_por_collectstatic():
+    """Las Whyte de prueba no están licenciadas para redistribuirse: no deben ser un estático."""
+    from django.contrib.staticfiles import finders
+
+    assert finders.find("printing/fonts/ABCWhyte-Regular-Trial.woff2") is None
+    assert finders.find("printing/fonts.css") is None
+    assert (render_module.PRINTING_STATIC_DIR / "fonts" / "ABCWhyte-Regular-Trial.woff2").is_file()
+    # y el render las sigue incrustando
+    assert any("Whyte" in f for f in pdf_fonts(_render()))

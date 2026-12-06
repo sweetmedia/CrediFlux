@@ -4,7 +4,7 @@
 
 **Goal:** Que los PDFs de CrediFlux salgan de plantillas HTML portadas de los prototipos del canvas («12 · Impresos»), renderizadas con WeasyPrint, en lugar de ReportLab dibujado a mano.
 
-**Architecture:** Un paquete `apps/core/printing/` con `render_pdf()` (WeasyPrint + `url_fetcher` cerrado), plantillas Django bajo `templates/printing/` y CSS/fuentes bajo `static/printing/`. Cada documento es una plantilla + una función que arma su contexto con los mismos campos que hoy usa `apps/loans/reports.py`. Las URLs existentes no cambian; solo cambia qué genera el PDF.
+**Architecture:** Un paquete `apps/core/printing/` con `render_pdf()` (WeasyPrint + `url_fetcher` cerrado), plantillas Django bajo `templates/printing/` y CSS/fuentes bajo `apps/core/printing/assets/`. Cada documento es una plantilla + una función que arma su contexto con los mismos campos que hoy usa `apps/loans/reports.py`. Las URLs existentes no cambian; solo cambia qué genera el PDF.
 
 **Tech Stack:** Django/DRF, django-tenants, WeasyPrint, pypdf (solo tests), pytest-django, React/Vite (botones).
 
@@ -17,9 +17,9 @@
 ## Global Constraints
 
 - Montos siempre `RD$ 1,234.56` (símbolo RD$, separador de miles «,», 2 decimales). Ningún «USD» ni «$» suelto.
-- Fuentes: ABC Whyte (Regular/Medium/Bold/Black) y ABC Whyte Mono, incrustadas en el PDF; EB Garamond en el cuerpo `.legal` del contrato y la intimación. La familia se declara **una sola vez** en `static/printing/fonts.css` (variables `--font-display`, `--font-body`, `--font-mono`, `--font-legal`).
+- Fuentes: ABC Whyte (Regular/Medium/Bold/Black) y ABC Whyte Mono, incrustadas en el PDF; EB Garamond en el cuerpo `.legal` del contrato y la intimación. La familia se declara **una sola vez** en `apps/core/printing/assets/fonts.css` (variables `--font-display`, `--font-body`, `--font-mono`, `--font-legal`).
 - **No** se usa Dancing Script ni ninguna fuente cursiva para simular firmas.
-- Nada de recursos remotos: el `url_fetcher` solo sirve `static/printing/` y archivos del storage de media del tenant (logo, firmas). Todo lo demás lanza error y no se descarga.
+- Nada de recursos remotos: el `url_fetcher` solo sirve `apps/core/printing/assets/` y archivos del storage de media del tenant (logo, firmas). Todo lo demás lanza error y no se descarga.
 - Texto de usuario (nombres, contenido de contrato, referencias) siempre autoescapado por Django; nada de `|safe` sobre datos del usuario.
 - URLs existentes intactas: `customers/{id}/statement-pdf|statement-preview`, `loans/{id}/balance_report`, `payments/{id}/receipt-pdf|receipt-preview`, `contracts/{id}/download_pdf|view_pdf`. Mismos permisos y mismo `Content-Disposition`/nombres de archivo.
 - `?formato=media-carta|ticket` en recibo y balance; sin parámetro → recibo media carta, balance carta. Valor inválido → 400.
@@ -45,13 +45,13 @@
 - Create: `backend/apps/core/printing/__init__.py`, `render.py`, `context.py`
 - Create: `backend/apps/core/templatetags/printing.py`
 - Create: `backend/templates/printing/base.html`, `base_ticket.html`, `_letterhead.html`, `_footer.html`
-- Create: `backend/static/printing/print.css`, `fonts.css`, `fonts/*`
+- Create: `backend/apps/core/printing/assets/print.css`, `fonts.css`, `fonts/*`
 - Create: `backend/apps/core/tests/test_printing.py`, `backend/apps/core/tests/printing_utils.py`
 
 **Interfaces:**
 - Produces:
   - `render_pdf(template_name: str, context: dict) -> bytes` en `apps/core/printing/render.py`. Usa `django.template.loader.render_to_string`, `weasyprint.HTML(string=…, base_url=<static/printing dir>, url_fetcher=safe_fetcher).write_pdf()`.
-  - `safe_fetcher(url: str) -> dict` en el mismo archivo: acepta solo `file://` bajo `static/printing/` o bajo `MEDIA_ROOT`; cualquier otro esquema/ruta → `ValueError`.
+  - `safe_fetcher(url: str) -> dict` en el mismo archivo: acepta solo `file://` bajo `apps/core/printing/assets/` o bajo `MEDIA_ROOT`; cualquier otro esquema/ruta → `ValueError`.
   - `pdf_response(pdf: bytes, filename: str, inline: bool) -> HttpResponse` (`application/pdf`, `Content-Disposition: inline|attachment; filename="…"`).
   - `letterhead(tenant) -> dict` en `context.py`: claves `name`, `tax_id`, `address`, `phone`, `email`, `logo_path` (ruta de archivo o `None`), `initials` (2 letras), `primary_color` (default `#163300`). Valores vacíos → `""`, nunca `None`.
   - Filtro `{% load printing %}` → `{{ value|rd }}` → `"RD$ 1,234.56"` (acepta `Money`, `Decimal`, `float`, `None` → `"RD$ 0.00"`). Filtro `|cedula` → `XXX-XXXXXXX-X` si tiene 11 dígitos.
@@ -73,7 +73,7 @@
 
 - [ ] **Step 3: Dependencias y Docker.** `uv add weasyprint` y `uv add --dev pypdf` en `backend/`; agregar los paquetes apt al `RUN apt-get` existente del Dockerfile; `docker compose build backend celery celery-beat`.
 
-- [ ] **Step 4: Fuentes.** Copiar a `backend/static/printing/fonts/` los `.woff2` de Whyte de `frontend/app/fonts/` (`ABCWhyte-{Regular,Medium,Bold,Black}-Trial.woff2`, `ABCWhyteMonoInktrapVariable-Trial.woff2`). Si WeasyPrint no aplica bien el peso de la variable mono (comprobar el test de fuentes y un vistazo al PDF), usar los `.otf` estáticos de Whyte Mono del paquete oficial `/Users/JuanPerez/Documents/NexConnect Solutions/Crediflux/Fonts/ABC Whyte/`. EB Garamond (OFL): **pedir a Juan permiso para descargarla** de Google Fonts (archivo y tamaño) antes de bajarla; se necesita para Task 5 y 7. `fonts.css` con los `@font-face` y las 4 variables.
+- [ ] **Step 4: Fuentes.** Copiar a `backend/apps/core/printing/assets/fonts/` los `.woff2` de Whyte de `frontend/app/fonts/` (`ABCWhyte-{Regular,Medium,Bold,Black}-Trial.woff2`, `ABCWhyteMonoInktrapVariable-Trial.woff2`). Si WeasyPrint no aplica bien el peso de la variable mono (comprobar el test de fuentes y un vistazo al PDF), usar los `.otf` estáticos de Whyte Mono del paquete oficial `/Users/JuanPerez/Documents/NexConnect Solutions/Crediflux/Fonts/ABC Whyte/`. EB Garamond (OFL): **pedir a Juan permiso para descargarla** de Google Fonts (archivo y tamaño) antes de bajarla; se necesita para Task 5 y 7. `fonts.css` con los `@font-face` y las 4 variables.
 
 - [ ] **Step 5: Implementar** `render.py`, `context.py`, filtros, plantillas base y `print.css` portado de `ds/print.css`: copiar las reglas de documento (`.lh*`, `.eb`, `.mono`, `.amt`, `.big`, `.pt*`, `.legal*`, `.doc-title`, `.doc-sub`, `.sig*` salvo `.sig__drawn`) y los tokens que usen; **no** copiar `body.print-desk` ni `.desk__*` (son la mesa de la maqueta). `.lh__logo` usa `var(--tenant-primary)` = `lh.primary_color`.
 
