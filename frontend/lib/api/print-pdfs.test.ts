@@ -1,29 +1,27 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+const getResponse = vi.fn();
+
 vi.mock('./client', () => ({
-  apiClient: {},
+  apiClient: { getResponse: (...args: unknown[]) => getResponse(...args) },
   getApiUrl: () => 'http://api.test',
 }));
 
 import { collectionsAPI, loansAPI, paymentsAPI } from './loans';
 import { cashboxAPI } from './cashbox';
 
-const fetchMock = vi.fn();
-
 beforeEach(() => {
-  fetchMock.mockReset().mockResolvedValue({
-    ok: true,
-    headers: new Headers({ 'Content-Disposition': 'attachment; filename="x.pdf"' }),
-    blob: async () => new Blob(['%PDF'], { type: 'application/pdf' }),
+  getResponse.mockReset().mockResolvedValue({
+    headers: { 'content-disposition': 'attachment; filename="x.pdf"' },
+    data: new Blob(['%PDF'], { type: 'application/pdf' }),
   });
-  vi.stubGlobal('fetch', fetchMock);
   window.URL.createObjectURL = vi.fn(() => 'blob:x');
   window.URL.revokeObjectURL = vi.fn();
   HTMLAnchorElement.prototype.click = vi.fn();
-  localStorage.setItem('access_token', 't');
 });
 
-const urlLlamada = () => fetchMock.mock.calls.at(-1)?.[0] as string;
+// La descarga pasa por apiClient (con su refresh del 401): la ruta relativa es lo que se pide.
+const urlLlamada = () => `http://api.test${getResponse.mock.calls.at(-1)?.[0] as string}`;
 
 describe('descargas de impresos: URL que se llama', () => {
   it('recibo: sin formato no manda parámetro; con formato lo manda', async () => {
@@ -35,7 +33,7 @@ describe('descargas de impresos: URL que se llama', () => {
     expect(urlLlamada()).toBe('http://api.test/api/loans/payments/p-1/receipt-pdf/?formato=media-carta');
   });
 
-  it('estado de cuenta (balance): carta por defecto o ticket', async () => {
+  it('balance de cuotas: carta por defecto o ticket', async () => {
     await loansAPI.downloadBalanceReport('l-1');
     expect(urlLlamada()).toBe('http://api.test/api/loans/l-1/balance_report/');
     await loansAPI.downloadBalanceReport('l-1', 'ticket');
@@ -70,7 +68,24 @@ describe('descargas de impresos: URL que se llama', () => {
   });
 
   it('un 400 del backend sube su mensaje', async () => {
-    fetchMock.mockResolvedValue({ ok: false, json: async () => ({ error: 'La caja sigue abierta' }) });
+    const cuerpo = new Blob([JSON.stringify({ error: 'La caja sigue abierta' })], { type: 'application/json' });
+    getResponse.mockRejectedValue(Object.assign(new Error('400'), { isAxiosError: true, response: { status: 400, data: cuerpo } }));
     await expect(cashboxAPI.downloadClosePdf('s-1')).rejects.toThrow('La caja sigue abierta');
+  });
+
+  it('pide el PDF como blob por apiClient y usa el nombre de Content-Disposition', async () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click');
+    let nombre = '';
+    click.mockImplementation(function (this: HTMLAnchorElement) {
+      nombre = this.download;
+    });
+    await loansAPI.downloadAmortization('l-1');
+    expect(getResponse).toHaveBeenCalledWith('/api/loans/l-1/amortization-pdf/', { responseType: 'blob' });
+    expect(nombre).toBe('x.pdf');
+  });
+
+  it('un fallo sin cuerpo JSON usa el mensaje por defecto', async () => {
+    getResponse.mockRejectedValue(new Error('network'));
+    await expect(loansAPI.downloadAmortization('l-1')).rejects.toThrow('Error al descargar la tabla de amortización');
   });
 });

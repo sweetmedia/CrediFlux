@@ -1,32 +1,37 @@
-/** Baja un PDF del API y lo entrega como descarga (usa el nombre del Content-Disposition). */
+import { isAxiosError } from 'axios';
+import { apiClient } from './client';
+
+/** Mensaje `error` del cuerpo JSON de un fallo cuyo cuerpo llegó como Blob (responseType: 'blob'). */
+async function detalleDeError(error: unknown): Promise<string> {
+  if (!isAxiosError(error)) return '';
+  const data = error.response?.data as unknown;
+  try {
+    const body = data instanceof Blob ? JSON.parse(await data.text()) : data;
+    if (body && typeof (body as { error?: unknown }).error === 'string') return (body as { error: string }).error;
+  } catch {
+    /* sin cuerpo JSON */
+  }
+  return '';
+}
+
+/**
+ * Baja un PDF del API y lo entrega como descarga (usa el nombre del Content-Disposition).
+ * Pasa por `apiClient`, así que un 401 por token vencido se renueva y se reintenta solo.
+ */
 export async function descargarPdf(path: string, fallbackName: string, errorMsg: string): Promise<void> {
-  const { getApiUrl } = await import('./client');
-  const API_URL = getApiUrl();
-  const token = localStorage.getItem('access_token');
-
-  const response = await fetch(`${API_URL}${path}`, {
-    method: 'GET',
-    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-  });
-
-  if (!response.ok) {
-    let detalle = '';
-    try {
-      const data = await response.json();
-      if (data && typeof data.error === 'string') detalle = data.error;
-    } catch {
-      /* sin cuerpo JSON */
-    }
-    throw new Error(detalle || errorMsg);
+  let response;
+  try {
+    response = await apiClient.getResponse<Blob>(path, { responseType: 'blob' });
+  } catch (error) {
+    throw new Error((await detalleDeError(error)) || errorMsg);
   }
 
-  const contentDisposition = response.headers.get('Content-Disposition');
+  const contentDisposition = response.headers?.['content-disposition'] as string | undefined;
   let filename = fallbackName;
   const filenameMatch = contentDisposition?.match(/filename="?([^";]+)"?/);
   if (filenameMatch?.[1]) filename = filenameMatch[1];
 
-  const blob = await response.blob();
-  const url = window.URL.createObjectURL(blob);
+  const url = window.URL.createObjectURL(response.data);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
