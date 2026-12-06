@@ -4,6 +4,8 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 
 from django import template
+from django.utils.html import escape
+from django.utils.safestring import mark_safe
 
 register = template.Library()
 
@@ -46,3 +48,16 @@ def cedula(value):
 def file_uri(path):
     """Ruta local → ``file://…`` (para el logo; el fetcher valida que esté bajo el media)."""
     return Path(path).as_uri() if path else ''
+
+
+_MONTO_RD = re.compile(r'RD\$\s?[\d,]+(?:\.\d{2})?')
+
+
+@register.filter(is_safe=False)
+def legal_text(value):
+    """Texto legal de usuario: se escapa primero; luego los montos ``RD$ …`` van en ``<b>``
+    y los saltos de línea en ``<br>``. Único ``mark_safe`` sobre texto de usuario, y sólo
+    sobre lo ya escapado (el patrón no casa con ``<``, ``>``, ``&`` ni comillas)."""
+    escaped = escape('' if value is None else str(value))
+    bolded = _MONTO_RD.sub(lambda m: f'<b>{m.group(0)}</b>', escaped)
+    return mark_safe(bolded.replace('\r\n', '\n').replace('\n', '<br>'))

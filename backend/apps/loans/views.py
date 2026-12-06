@@ -2970,49 +2970,24 @@ Saludos,
 
         return Response(response_data)
 
-    @action(detail=True, methods=['get'])
-    def download_pdf(self, request, pk=None):
-        """Download contract as PDF"""
-        from django.http import FileResponse
-        from .utils_pdf import generate_contract_pdf
+    def _contract_pdf_response(self, inline: bool):
+        from apps.core.printing.render import pdf_response
+
+        from .printing.contract import render_contract
 
         contract = self.get_object()
-        tenant = getattr(request, 'tenant', None)
+        pdf = render_contract(contract, getattr(self.request, 'tenant', None))
+        return pdf_response(pdf, f'{contract.contract_number}.pdf', inline=inline)
 
-        # Generate PDF with tenant information
-        pdf_buffer = generate_contract_pdf(contract, tenant)
-
-        # Create the FileResponse
-        response = FileResponse(
-            pdf_buffer,
-            content_type='application/pdf',
-            as_attachment=True,
-            filename=f'{contract.contract_number}.pdf'
-        )
-
-        return response
+    @action(detail=True, methods=['get'])
+    def download_pdf(self, request, pk=None):
+        """Contrato en PDF (descarga)."""
+        return self._contract_pdf_response(inline=False)
 
     @action(detail=True, methods=['get'])
     def view_pdf(self, request, pk=None):
-        """View contract PDF in browser"""
-        from django.http import FileResponse
-        from .utils_pdf import generate_contract_pdf
-
-        contract = self.get_object()
-        tenant = getattr(request, 'tenant', None)
-
-        # Generate PDF with tenant information
-        pdf_buffer = generate_contract_pdf(contract, tenant)
-
-        # Create the FileResponse (for viewing, not download)
-        response = FileResponse(
-            pdf_buffer,
-            content_type='application/pdf',
-            as_attachment=False,
-            filename=f'{contract.contract_number}.pdf'
-        )
-
-        return response
+        """Contrato en PDF para ver en el navegador."""
+        return self._contract_pdf_response(inline=True)
 
 
 # Public API views (no authentication required)
