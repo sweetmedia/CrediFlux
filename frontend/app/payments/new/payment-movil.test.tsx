@@ -183,6 +183,26 @@ describe('Registrar pago en teléfono', () => {
     expect(screen.getByRole('region', { name: 'Cómo se aplica' })).toBeInTheDocument();
   });
 
+  it('móvil: «‹» vuelve al préstamo con ?loan= y a Pagos sin él', async () => {
+    movil(true);
+    await conPrestamo();
+    expect(screen.getByRole('link', { name: '‹ LN-2025-0089' })).toHaveAttribute('href', '/loans/l-1');
+    expect(screen.getByRole('button', { name: 'Cambiar' })).toBeInTheDocument();
+  });
+
+  it('móvil: sin préstamo, «‹ Pagos» lleva a /payments', async () => {
+    movil(true);
+    montar('/payments/new');
+    expect(await screen.findByRole('link', { name: '‹ Pagos' })).toHaveAttribute('href', '/payments');
+  });
+
+  it('móvil: «Cambiar» borra el préstamo elegido y no navega', async () => {
+    movil(true);
+    const user = await conPrestamo();
+    await user.click(screen.getByRole('button', { name: 'Cambiar' }));
+    expect(await screen.findByLabelText('Buscar por número, cliente o cédula')).toBeInTheDocument();
+  });
+
   it('escritorio sin cambios', async () => {
     movil(false);
     await conPrestamo();
