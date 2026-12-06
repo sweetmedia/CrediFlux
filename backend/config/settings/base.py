@@ -657,6 +657,9 @@ LOGGING = {
             'level': 'INFO',
             'propagate': False,
         },
+        # WeasyPrint registra «Step 1…6» en INFO por cada PDF; sólo avisos y errores.
+        'weasyprint': {'level': 'WARNING'},
+        'fontTools': {'level': 'WARNING'},
     },
 }
 

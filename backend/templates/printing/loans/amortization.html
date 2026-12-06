@@ -1,0 +1,51 @@
+{% extends "printing/base.html" %}
+{% load printing %}
+{% block title %}Tabla de pagos {{ doc_number }}{% endblock %}
+{% block extra_css %}
+<style>
+  .pt .paid { border-bottom: 1px solid #16330040; }
+  .sigs { align-items: end; margin-top: 22px; }
+  .sig { break-inside: avoid; page-break-inside: avoid; }
+  .sig__blank { height: 30px; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="grid2 blk">
+  <dl class="kv" style="margin:0">
+    <dt>Cliente</dt><dd>{{ customer_name }}</dd>
+    {% if customer_id_number %}<dt>Cédula</dt><dd class="mono">{{ customer_id_number|cedula }}</dd>{% endif %}
+    {% if guarantor_name %}<dt>Garante</dt><dd>{{ guarantor_name }}{% if guarantor_id_number %} · <span class="mono">{{ guarantor_id_number|cedula }}</span>{% endif %}</dd>{% endif %}
+  </dl>
+  <dl class="kv" style="margin:0">
+    <dt>Monto</dt><dd class="mono">{{ loan.principal_amount|rd }}</dd>
+    <dt>Método · tasa</dt><dd>{% if interest_type %}{{ interest_type|capfirst }} · {% endif %}<span class="mono">{{ monthly_rate }}%</span> mensual</dd>
+    <dt>Plazo</dt><dd><span class="mono">{{ count }}</span> cuotas{% if frequency %} · pago {{ frequency }}{% endif %}</dd>
+  </dl>
+</div>
+
+{% if rows %}
+<table class="pt blk">
+  <thead><tr><th class="r">#</th><th>Vence</th><th class="r">Capital</th><th class="r">Interés</th><th class="r">Cuota</th><th class="r">Saldo capital</th><th>Pagado · fecha</th></tr></thead>
+  <tbody class="mono">
+    {% for r in rows %}
+    <tr><td class="r">{{ r.number }}</td><td>{{ r.due_date|date:"d/m/Y" }}</td><td class="r">{{ r.capital|num }}</td><td class="r">{{ r.interest|num }}</td><td class="r">{{ r.total|num }}</td><td class="r">{{ r.balance|num }}</td><td class="paid">{% if r.paid_date %}{{ r.paid_date|date:"d/m/Y" }}{% endif %}</td></tr>
+    {% endfor %}
+  </tbody>
+  <tfoot class="mono"><tr><td colspan="2" style="font-family:var(--font-body)">Totales</td><td class="r">{{ tot_capital|num }}</td><td class="r">{{ tot_interest|num }}</td><td class="r">{{ tot_total|num }}</td><td></td><td></td></tr></tfoot>
+</table>
+{% else %}
+<p class="note blk">Este préstamo aún no tiene cronograma de cuotas.</p>
+{% endif %}
+
+<p class="note blk">La cuota vence en la fecha indicada; una cuota atrasada puede generar mora según las condiciones de su contrato. Los pagos adelantados se aplican a las cuotas más próximas. La columna «Pagado» queda libre para anotar a mano o para reimprimir la tabla actualizada.</p>
+
+<div class="sigs sigs--2">
+  {% for s in signers %}
+  <div class="sig">
+    <div class="sig__blank"></div>
+    <div class="sig__line">{{ s.name|default:"—" }}</div>
+    <div class="sig__role">{{ s.role }}</div>
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}

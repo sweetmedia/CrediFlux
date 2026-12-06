@@ -1,0 +1,75 @@
+{% extends "printing/base.html" %}
+{% load printing %}
+{% block title %}Estado de cuenta {{ doc_number }}{% endblock %}
+{% block extra_css %}
+<style>
+  .pt tr.late td { color: #9b1c1c; }
+  .loan { margin-top: 20px; }
+  .loan__head { page-break-after: avoid; break-after: avoid; }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 10px; page-break-inside: avoid; }
+  .kpis .amt { font-size: 14px; margin-top: 4px; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="grid2 blk">
+  <div>
+    <div class="eb">Cliente</div>
+    <div style="font-family:var(--font-display);font-size:14px;font-weight:700;margin-top:3px">{{ customer_name }}</div>
+    <div style="font-size:10.5px;line-height:1.5;color:var(--ink-2)">
+      {% if customer_id_number %}Cédula <span class="mono">{{ customer_id_number|cedula }}</span><br>{% endif %}
+      {% if customer_address %}{{ customer_address }}<br>{% endif %}
+      {% if customer_phone %}<span class="mono">{{ customer_phone }}</span>{% endif %}{% if customer_phone and customer.email %} · {% endif %}{% if customer.email %}{{ customer.email }}{% endif %}
+    </div>
+  </div>
+  <div>
+    <div class="eb">Resumen al {{ as_of|date:"d/m/Y" }}</div>
+    <dl class="kv" style="margin-top:4px">
+      <dt>Préstamos vigentes</dt><dd class="mono">{{ blocks|length }}</dd>
+      <dt>Cartera activa</dt><dd class="mono">{{ total_portfolio|rd }}</dd>
+      <dt>Pagado a la fecha</dt><dd class="mono">{{ total_paid|rd }}</dd>
+      <dt>Mora pendiente</dt><dd class="mono">{{ total_late_fee|rd }}</dd>
+      <dt>Total pendiente</dt><dd class="mono"><b>{{ total_pending|rd }}</b></dd>
+    </dl>
+  </div>
+</div>
+
+{% for b in blocks %}
+<div class="loan">
+  <div class="loan__head">
+    <div class="eb">Préstamo {{ forloop.counter }} de {{ blocks|length }}</div>
+    <div style="font-family:var(--font-display);font-size:13px;font-weight:700;margin-top:3px"><span class="mono">{{ b.loan.loan_number }}</span> · {{ b.type }}</div>
+    <dl class="kv" style="margin-top:4px">
+      <dt>Estado</dt><dd>{{ b.status }}</dd>
+      <dt>Monto</dt><dd class="mono">{{ b.loan.principal_amount|rd }}</dd>
+      <dt>Tasa</dt><dd><span class="mono">{{ b.loan.interest_rate }}%</span> mensual{% if b.interest_type %} · {{ b.interest_type }}{% endif %}</dd>
+      <dt>Plazo</dt><dd><span class="mono">{{ b.loan.term_months }}</span> meses{% if b.frequency %} · pago {{ b.frequency }}{% endif %}</dd>
+      <dt>Desembolso</dt><dd class="mono">{% if b.loan.disbursement_date %}{{ b.loan.disbursement_date|date:"d/m/Y" }}{% else %}N/D{% endif %}</dd>
+    </dl>
+    <div class="kpis">
+      <div class="box box--ink"><div class="eb">Balance pendiente</div><div class="amt">{{ b.loan.outstanding_balance|num }}</div></div>
+      <div class="box"><div class="eb">Pagado a la fecha</div><div class="amt">{{ b.tot_paid|num }}</div></div>
+      <div class="box"><div class="eb">Mora pendiente</div><div class="amt">{{ b.pending_late_fee|num }}</div></div>
+      <div class="box"><div class="eb">Próxima cuota</div>{% if b.next %}<div class="amt">{{ b.next_amount|num }}</div><div class="note">{{ b.next.due_date|date:"d/m/Y" }}</div>{% else %}<div class="amt">—</div>{% endif %}</div>
+    </div>
+  </div>
+
+  {% if b.rows %}
+  <table class="pt">
+    <thead><tr><th>Cuota</th><th>Vence</th><th class="r">Monto</th><th class="r">Capital</th><th class="r">Interés</th><th class="r">Mora</th><th class="r">Pagado</th><th class="r">Balance</th></tr></thead>
+    <tbody class="mono">
+      {% for r in b.rows %}
+      <tr{% if r.late %} class="late"{% endif %}><td>{{ r.label }}</td><td>{{ r.due_date|date:"d/m/Y" }}</td><td class="r">{{ r.total|num }}</td><td class="r">{{ r.capital|num }}</td><td class="r">{{ r.interest|num }}</td><td class="r">{{ r.late_fee|num }}</td><td class="r">{{ r.paid|num }}</td><td class="r">{{ r.balance|num }}</td></tr>
+      {% endfor %}
+    </tbody>
+    <tfoot class="mono"><tr><td colspan="3" style="font-family:var(--font-body)">Totales</td><td class="r">{{ b.tot_capital|num }}</td><td class="r">{{ b.tot_interest|num }}</td><td class="r">{{ b.tot_late_fee|num }}</td><td class="r">{{ b.tot_paid|num }}</td><td class="r"></td></tr></tfoot>
+  </table>
+  {% else %}
+  <p class="note blk">Este préstamo aún no tiene cronograma de cuotas.</p>
+  {% endif %}
+</div>
+{% empty %}
+<p class="blk" style="font-size:11px">{{ customer_name }} no tiene préstamos activos a la fecha.</p>
+{% endfor %}
+
+<p class="note blk">Las cuotas vencidas se muestran en rojo. Este estado de cuenta es informativo; ante cualquier diferencia, verifique con la financiera.</p>
+{% endblock %}

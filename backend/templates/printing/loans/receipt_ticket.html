@@ -1,0 +1,26 @@
+{% extends "printing/base_ticket.html" %}
+{% load printing %}
+{% block title %}Recibo {{ doc_number }}{% endblock %}
+{% block content %}
+{% if void_label %}<div class="th-c"><span class="stamp" style="color:#a3231a;border-color:#a3231a;font-size:14px">{{ void_label }}</span></div>
+{% if void_date %}<div class="th-row"><span>{{ void_label|title }} el</span><span>{{ void_date|date:"d/m/Y H:i" }}</span></div>{% endif %}
+<div class="th-rule"></div>{% endif %}
+<div class="th-row"><span>Fecha de pago</span><span>{{ payment.payment_date|date:"d/m/Y" }}</span></div>
+<div class="th-row"><span>Cliente</span><span>{{ customer_name }}</span></div>
+{% if customer_id_number %}<div class="th-row"><span>Cédula</span><span>{{ customer_id_number|cedula }}</span></div>{% endif %}
+<div class="th-row"><span>Préstamo</span><span>{{ loan.loan_number }}</span></div>
+<div class="th-row"><span>Cuota</span><span>{{ installment }}</span></div>
+<div class="th-rule"></div>
+{% for line in lines %}<div class="th-row"><span>{{ line.title }}</span><span>{{ line.amount|rd }}</span></div>
+{% endfor %}
+<div class="th-rule"></div>
+<div class="th-c mono" style="font-size:9.5px">TOTAL RECIBIDO · {{ method|upper }}</div>
+<div class="th-big">{{ payment.amount|rd }}</div>
+{% if reference != "N/A" %}<div class="th-row"><span>Ref.</span><span>{{ reference }}</span></div>{% endif %}
+<div class="th-rule"></div>
+<div class="th-row"><span>Nuevo balance</span><span>{{ new_balance|rd }}</span></div>
+{% if served_by %}<div class="th-row"><span>Atendió</span><span>{{ served_by }}</span></div>{% endif %}
+<div class="th-rule"></div>
+<div class="th-c" style="margin-top:10px">_______________________</div>
+<div class="th-c mono" style="font-size:9px">Firma del cliente</div>
+{% endblock %}

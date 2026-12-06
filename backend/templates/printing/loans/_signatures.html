@@ -1,0 +1,14 @@
+{% load printing %}
+{# Firmas reales: imagen guardada o línea en blanco con el nombre impreso y recuadro de huella. Nunca un nombre en cursiva como firma. #}
+<div class="eb blk" style="margin-top:28px">Firmas</div>
+<div class="sigs {% if signers|length == 2 %}sigs--2{% else %}sigs--3{% endif %}">
+  {% for s in signers %}
+  <div class="sig">
+    {% if s.fingerprint %}<div class="fingerprint">huella</div>{% endif %}
+    {% if s.image %}<img class="sig__img" src="{{ s.image|file_uri }}" alt="">{% else %}<div class="sig__blank"></div>{% endif %}
+    <div class="sig__line">{{ s.name|default:"—" }}</div>
+    <div class="sig__role">{{ s.role }}</div>
+    <div class="sig__when">{% if s.signed_at %}Firmado el {{ s.signed_at|date:"d/m/Y H:i" }}{% else %}&nbsp;{% endif %}</div>
+  </div>
+  {% endfor %}
+</div>

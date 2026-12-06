@@ -3,6 +3,7 @@ import { ArrowLeft, BadgePercent, Check, FileText, Receipt, Send, X } from 'luci
 import { toast } from 'sonner';
 import { useParams } from '@/lib/navigation';
 import Link from '@/lib/navigation/link';
+import { SplitButton } from '@/components/cf/SplitButton';
 import { KpiStrip, type KpiItem } from '@/components/cf/KpiStrip';
 import { StatusTabs } from '@/components/cf/StatusTabs';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
@@ -132,11 +133,27 @@ export default function LoanDetailPage() {
     setVersion((v) => v + 1);
   };
 
-  const descargarTabla = async () => {
+  const descargarTabla = async (formato?: 'carta' | 'ticket') => {
     try {
-      await loansAPI.downloadBalanceReport(id);
+      await (formato ? loansAPI.downloadBalanceReport(id, formato) : loansAPI.downloadBalanceReport(id));
     } catch {
-      toast.error('No se pudo descargar la tabla de amortización.');
+      toast.error('No se pudo descargar el balance de cuotas.');
+    }
+  };
+
+  const imprimir = async (que: 'amortizacion' | 'intimacion' | 'desembolso') => {
+    try {
+      if (que === 'amortizacion') await loansAPI.downloadAmortization(id);
+      else if (que === 'intimacion') await loansAPI.downloadIntimacion(id);
+      else await loansAPI.downloadDisbursementTicket(id);
+    } catch {
+      toast.error(
+        que === 'amortizacion'
+          ? 'No se pudo descargar la tabla de amortización.'
+          : que === 'intimacion'
+            ? 'No se pudo descargar la intimación.'
+            : 'No se pudo descargar el comprobante de desembolso.',
+      );
     }
   };
 
@@ -310,9 +327,34 @@ export default function LoanDetailPage() {
               </Link>
             ) : null}
             {total ? (
-              <button type="button" className="cf-btn cf-btn--secondary" onClick={() => void descargarTabla()}>
+              <>
+                <SplitButton
+                  onClick={() => void descargarTabla()}
+                  menuLabel="Formato del balance de cuotas"
+                  options={[
+                    { label: 'Carta', onSelect: () => void descargarTabla('carta') },
+                    { label: 'Ticket 80 mm', onSelect: () => void descargarTabla('ticket') },
+                  ]}
+                >
+                  <FileText aria-hidden="true" />
+                  Balance de cuotas
+                </SplitButton>
+                <button type="button" className="cf-btn cf-btn--secondary" onClick={() => void imprimir('amortizacion')}>
+                  <FileText aria-hidden="true" />
+                  Tabla de amortización
+                </button>
+              </>
+            ) : null}
+            {desembolsado ? (
+              <button type="button" className="cf-btn cf-btn--secondary" onClick={() => void imprimir('desembolso')}>
+                <Receipt aria-hidden="true" />
+                Comprobante de desembolso
+              </button>
+            ) : null}
+            {ABIERTO.includes(loan.status) && can('contracts.create') ? (
+              <button type="button" className="cf-btn cf-btn--secondary" onClick={() => void imprimir('intimacion')}>
                 <FileText aria-hidden="true" />
-                Estado de cuenta
+                Intimación de pago
               </button>
             ) : null}
             {loan.status === 'pending' && can('loans.reject') ? (
