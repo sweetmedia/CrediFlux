@@ -232,6 +232,12 @@ describe('lista de préstamos', () => {
     expect(getLoans.mock.lastCall?.[0]).not.toHaveProperty('in_arrears');
   });
 
+  it('?status=pending abre la pestaña «Por aprobar»', async () => {
+    montar('/loans?status=pending');
+    await waitFor(() => expect(getLoans).toHaveBeenCalledWith(expect.objectContaining({ status: 'pending' })));
+    expect(await screen.findByRole('tab', { name: /por aprobar/i })).toHaveAttribute('aria-selected', 'true');
+  });
+
   it('«En mora» usa la regla única del servidor (in_arrears) y la fila muestra «Mora Nd»', async () => {
     const usuario = userEvent.setup();
     montar('/loans');

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { ChevronLeft, ChevronRight, FileText, Plus, Search } from 'lucide-react';
 import Link from '@/lib/navigation/link';
+import { useSearchParams } from '@/lib/navigation';
 import { PageHeader } from '@/components/cf/PageHeader';
 import { KpiStrip, type KpiItem } from '@/components/cf/KpiStrip';
 import { StatusTabs } from '@/components/cf/StatusTabs';
@@ -171,7 +172,9 @@ const COLUMNAS: ColumnDef<LoanListItem, any>[] = [
 
 export default function LoansListPage() {
   const can = useCan();
-  const [tab, setTab] = useState<Tab>('todos');
+  // `?status=pending` elige la pestaña inicial (enlace del inicio móvil); no se sincroniza después.
+  const statusInicial = useSearchParams().get('status');
+  const [tab, setTab] = useState<Tab>(() => (statusInicial === 'pending' ? 'pending' : 'todos'));
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [tipo, setTipo] = useState('');

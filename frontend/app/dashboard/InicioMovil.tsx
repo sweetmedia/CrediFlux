@@ -2,6 +2,8 @@ import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { ChevronRight } from 'lucide-react';
 import { MBar, MKpi, MKpis, MRow, MSection } from '@/components/mobile';
 import { aNumero } from '@/components/cf/charts/numbers';
+import { ErrorState } from '@/components/ui/error-state';
+import { getApiErrorMessage } from '@/lib/api/client';
 import { dashboardAPI } from '@/lib/api/loans';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { montoCorto } from '@/lib/format/montoCorto';
@@ -44,7 +46,7 @@ export default function InicioMovil() {
     ? [
         sol && sol.cantidad > 0 && {
           k: 'sol', n: sol.cantidad, titulo: 'Solicitudes por aprobar', detalle: `RD$ ${amount(aNumero(sol.monto), 2)}`,
-          href: '/loans',
+          href: '/loans?status=pending',
         },
         data.mora_sin_gestion && data.mora_sin_gestion.cantidad > 0 && {
           k: 'mora', n: data.mora_sin_gestion.cantidad, titulo: 'En mora +30 días', detalle: 'sin gestión en 7 días', href: '/collections',
@@ -66,6 +68,18 @@ export default function InicioMovil() {
         </p>
       )}
 
+      {query.isError && !data && (
+        <div className="mt-6">
+          <ErrorState
+            variant="page"
+            title="No se pudo cargar el inicio"
+            message={getApiErrorMessage(query.error, 'Revisa tu conexión e inténtalo de nuevo.')}
+            onRetry={async () => {
+              await query.refetch();
+            }}
+          />
+        </div>
+      )}
       {query.isLoading && <p role="status" className="m-vacio">Cargando indicadores…</p>}
 
       {data && (

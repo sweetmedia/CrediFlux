@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -75,6 +75,7 @@ describe('Inicio móvil', () => {
     montar();
     const sec = (await screen.findByRole('heading', { name: 'Requiere atención' })).closest('section')!;
     expect(within(sec).getByText('Solicitudes por aprobar')).toBeInTheDocument();
+    expect(within(sec).getByRole('link', { name: /Solicitudes por aprobar/ })).toHaveAttribute('href', '/loans?status=pending');
     expect(within(sec).queryByText('Promesas de pago hoy')).not.toBeInTheDocument();
   });
 
@@ -86,6 +87,15 @@ describe('Inicio móvil', () => {
     expect(screen.queryByText('Cartera activa')).not.toBeInTheDocument();
     expect(screen.queryByText('Por cobrar hoy')).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain('NaN');
+  });
+
+  it('un fallo de la API muestra el error con reintento', async () => {
+    getManager.mockRejectedValueOnce(new Error('boom')).mockResolvedValue(COMPLETA);
+    montar();
+    expect(await screen.findByText('No se pudo cargar el inicio')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /reintentar|intentar/i }));
+    expect(await screen.findByText('12.45M')).toBeInTheDocument();
+    expect(getManager).toHaveBeenCalledTimes(2);
   });
 
   it('en escritorio sigue pintando Gerencia', async () => {
