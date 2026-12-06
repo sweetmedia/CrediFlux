@@ -42,7 +42,7 @@ export interface CustomerLoan {
   created_at: string;
 }
 
-const LOAN_TYPE: Record<string, string> = {
+export const LOAN_TYPE: Record<string, string> = {
   personal: 'Personal',
   auto: 'Vehículo',
   mortgage: 'Hipotecario',
@@ -51,7 +51,7 @@ const LOAN_TYPE: Record<string, string> = {
   payday: 'Avance de salario',
 };
 
-const INTEREST_TYPE: Record<string, string> = {
+export const INTEREST_TYPE: Record<string, string> = {
   flat: 'flat',
   french: 'amortizado',
   german: 'alemán',

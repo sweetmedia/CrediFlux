@@ -167,8 +167,8 @@ export function MMas({ mostradas, total, onMas, cargando }: {
   );
 }
 
-export function MIniciales({ nombre }: { nombre: string }) {
+export function MIniciales({ nombre, grande = false }: { nombre: string; grande?: boolean }) {
   const p = nombre.trim().split(/\s+/).filter(Boolean);
   const ini = ((p[0]?.[0] ?? '') + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase();
-  return <span className="m-ini" aria-hidden="true">{ini || '·'}</span>;
+  return <span className={cn('m-ini', grande && 'm-ini--grande')} aria-hidden="true">{ini || '·'}</span>;
 }

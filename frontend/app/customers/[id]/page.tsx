@@ -26,6 +26,9 @@ import {
   SourceGate,
   type CustomerLoan,
 } from './tabs';
+import { resumenCartera } from './resumen';
+import ClienteMovil from './ClienteMovil';
+import { useIsMobile } from '@/components/layout/useIsMobile';
 
 type Tab = 'loans' | 'payments' | 'docs' | 'contracts' | 'activity' | 'notes';
 
@@ -33,8 +36,6 @@ interface Detail extends Customer {
   in_arrears?: boolean;
   guarantor_of?: { customer_id: string; customer_name: string; loan_id?: string; loan_number?: string; status?: string }[];
 }
-
-const OPEN = ['active', 'defaulted'];
 
 function Fila({ label, children, mono }: { label: string; children: ReactNode; mono?: boolean }) {
   return (
@@ -78,6 +79,7 @@ export default function CustomerDetailPage() {
   const params = useParams();
   const id = params.id as string;
   const can = useCan();
+  const movil = useIsMobile();
 
   const [customer, setCustomer] = useState<Detail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -108,7 +110,8 @@ export default function CustomerDetailPage() {
     id,
   );
   const loans = loansSrc.data;
-  const abiertos = useMemo(() => loans.filter((l) => OPEN.includes(l.status)), [loans]);
+  const resumen = useMemo(() => resumenCartera(loans), [loans]);
+  const abiertos = resumen.abiertos;
   const loansKey = `${id}:${loansSrc.status}:${loans.map((l) => l.id).join(',')}`;
 
   const schedulesSrc = useSource<Record<string, LoanSchedule[]>>(
@@ -177,12 +180,7 @@ export default function CustomerDetailPage() {
   };
 
   const kpis = useMemo<KpiItem[]>(() => {
-    const exposicion = abiertos.reduce((s, l) => s + Number(l.outstanding_balance || 0), 0);
-    const pagado = loans.reduce((s, l) => s + Number(l.total_paid || 0), 0);
-    const proxima = abiertos
-      .filter((l) => l.next_payment_date)
-      .sort((a, b) => String(a.next_payment_date).localeCompare(String(b.next_payment_date)))[0];
-    const dias = proxima?.next_payment_date ? diasHasta(proxima.next_payment_date) : 0;
+    const { exposicion, pagado, proxima, dias } = resumen;
     const score = customer?.credit_score;
     const conPagos = loans.filter((l) => Number(l.total_paid) > 0).length;
 
@@ -222,7 +220,7 @@ export default function CustomerDetailPage() {
       { label: 'Puntualidad', value: '—', hint: 'todavía no se mide en CrediFlux' },
       scoreKpi(score),
     ];
-  }, [abiertos, loans, loansSrc.status, customer?.credit_score, verPagos, paymentsTotal]);
+  }, [abiertos, resumen, loans, loansSrc.status, customer?.credit_score, verPagos, paymentsTotal]);
 
   if (error && !customer) {
     return (
@@ -247,6 +245,22 @@ export default function CustomerDetailPage() {
       <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8" aria-busy="true">
         <p className="mx-auto max-w-[1400px] py-16 text-center text-[13px] text-sage-600">Cargando cliente…</p>
       </main>
+    );
+  }
+
+  if (movil) {
+    return (
+      <ClienteMovil
+        customer={customer}
+        loans={loans}
+        loansStatus={loansSrc.status}
+        onRetryLoans={loansSrc.retry}
+        resumen={resumen}
+        canEdit={can('customers.edit')}
+        canCreateLoan={can('loans.create')}
+        canStatement={can('customers.statement')}
+        onEstadoCuenta={() => void abrirEstadoDeCuenta()}
+      />
     );
   }
 
