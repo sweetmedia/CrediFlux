@@ -186,3 +186,14 @@ def test_close_pdf_exige_cashbox_view(session, user_factory, tenant_schema):
 
     assert response.status_code == 403
     assert response.json()['required_permission'] == 'cashbox.view'
+
+
+def test_cierre_carta_firma_del_supervisor_va_en_blanco(session):
+    """closed_by suele ser el propio cajero: la línea «Supervisor · recibe» no lleva nombre impreso."""
+    texto = pdf_text(_pdf(session))
+
+    firmas = texto[texto.upper().index('CAJERO · ENTREGA') - 40:]
+    assert firmas.count('María Fernández') == 1            # solo la firma del cajero
+    antes = texto[:texto.upper().index('SUPERVISOR · RECIBE')]
+    assert antes.rstrip().splitlines()[-1].strip() != 'María Fernández'
+    assert 'Cierra' in texto                                # el encabezado conserva quién cerró
