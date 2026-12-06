@@ -25,6 +25,7 @@ export function SplitButton({
 }) {
   const [open, setOpen] = useState(false);
   const raiz = useRef<HTMLSpanElement>(null);
+  const flecha = useRef<HTMLButtonElement>(null);
   const menuId = useId();
 
   useEffect(() => {
@@ -33,7 +34,10 @@ export function SplitButton({
       if (raiz.current && !raiz.current.contains(e.target as Node)) setOpen(false);
     };
     const tecla = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key === 'Escape') {
+        setOpen(false);
+        flecha.current?.focus();
+      }
     };
     document.addEventListener('mousedown', fuera);
     document.addEventListener('keydown', tecla);
@@ -44,15 +48,21 @@ export function SplitButton({
   }, [open]);
 
   return (
-    <span ref={raiz} className="relative inline-flex">
+    <span
+      ref={raiz}
+      className="relative inline-flex"
+      onBlur={(e) => {
+        if (open && !raiz.current?.contains(e.relatedTarget as Node | null)) setOpen(false);
+      }}
+    >
       <button type="button" className="cf-btn cf-btn--secondary rounded-r-none" onClick={onClick}>
         {children}
       </button>
       <button
+        ref={flecha}
         type="button"
         className="cf-btn cf-btn--secondary rounded-l-none border-l-0 px-2"
         aria-label={menuLabel}
-        aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         onClick={() => setOpen((v) => !v)}
@@ -62,17 +72,16 @@ export function SplitButton({
       {open ? (
         <div
           id={menuId}
-          role="menu"
           className="absolute right-0 top-full z-20 mt-1 min-w-[10rem] rounded-md border border-sage-200 bg-white py-1 shadow-md"
         >
           {options.map((o) => (
             <button
               key={o.label}
               type="button"
-              role="menuitem"
               className="block w-full px-3 py-1.5 text-left text-[12px] text-forest-900 hover:bg-sage-50"
               onClick={() => {
                 setOpen(false);
+                flecha.current?.focus();
                 o.onSelect();
               }}
             >

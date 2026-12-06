@@ -321,7 +321,7 @@ describe('impresos del préstamo', () => {
     await usuario.click(await screen.findByRole('button', { name: 'Estado de cuenta' }));
     expect(downloadBalanceReport).toHaveBeenLastCalledWith('l-1');
     await usuario.click(screen.getByRole('button', { name: 'Formato del estado de cuenta' }));
-    await usuario.click(screen.getByRole('menuitem', { name: 'Ticket 80 mm' }));
+    await usuario.click(screen.getByRole('button', { name: 'Ticket 80 mm' }));
     expect(downloadBalanceReport).toHaveBeenLastCalledWith('l-1', 'ticket');
   });
 
