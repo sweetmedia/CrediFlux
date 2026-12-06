@@ -93,3 +93,15 @@ def test_intimacion_exige_el_permiso_de_generar_contratos(api_client, user_facto
 
     assert response.status_code == 403
     assert response.json()['required_permission'] == 'contracts.create'
+
+
+def test_intimacion_sin_oficial_no_imprime_na_y_con_oficial_tampoco(active_loan, admin_user):
+    assert active_loan.loan_officer is None
+    assert 'N/A' not in pdf_text(_render(active_loan))
+
+    # Aun con oficial, el presidente de la empresa no es el oficial del préstamo: va en blanco.
+    active_loan.loan_officer = admin_user
+    active_loan.save()
+    texto = pdf_text(_render(active_loan))
+    assert 'N/A' not in texto
+    assert admin_user.get_full_name() not in texto or admin_user.get_full_name() == ''

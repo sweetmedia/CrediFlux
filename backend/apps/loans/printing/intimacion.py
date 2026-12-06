@@ -5,6 +5,7 @@ párrafos con las mismas reglas que el contrato. Nada se marca como seguro (la p
 sólo ``legal_text`` pone en negrita los montos ``RD$ …`` ya escapados).
 """
 import re
+from decimal import Decimal
 from pathlib import Path
 
 from django.db import connection
@@ -13,7 +14,7 @@ from django.utils import timezone
 from apps.core.printing.context import letterhead
 from apps.core.printing.render import render_pdf
 from apps.loans.services.payment_allocation import atajos, open_installments, politica_actual
-from apps.loans.utils_contracts import _money_str, replace_contract_variables
+from apps.loans.utils_contracts import BLANK, _money_str, replace_contract_variables
 
 from .contract import contract_blocks
 
@@ -22,7 +23,7 @@ MODEL_FILE = Path(__file__).resolve().parents[1] / 'contract_templates' / 'intim
 _ITEM = re.compile(r'^(?P<label>[a-z]\))\s+(?P<text>.*)\Z', re.DOTALL)
 
 
-def amount_due(loan) -> str:
+def amount_due(loan) -> Decimal:
     """Lo que el deudor debe pagar para saldar hoy: la misma cifra («saldar») del balance y los pagos."""
     saldar = atajos(open_installments(loan, timezone.localdate()), politica_actual())['saldar']
     return saldar
@@ -43,7 +44,11 @@ def intimacion_context(loan, tenant=None) -> dict:
     currency = getattr(tenant, 'currency_symbol', None) or 'RD$'
     total = _money_str(amount_due(loan), currency)
     text = replace_contract_variables(
-        MODEL_FILE.read_text(encoding='utf-8'), loan, tenant, overrides={'total_amount': total},
+        MODEL_FILE.read_text(encoding='utf-8'), loan, tenant, overrides={
+            'total_amount': total,
+            # Quien firma por la empresa es su presidente, no el oficial del préstamo: va en blanco para llenarlo a mano.
+            'loan_officer': BLANK,
+        },
     )
     return {
         'lh': letterhead(tenant),
