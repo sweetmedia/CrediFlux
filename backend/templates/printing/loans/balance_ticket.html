@@ -10,7 +10,7 @@
 <div class="th-row"><span>Pagado</span><span>{{ paid_amount|rd }}</span></div>
 <div class="th-row" style="font-weight:700"><span>Balance capital</span><span>{{ loan.outstanding_balance|rd }}</span></div>
 <div class="th-row"><span>Vencido</span><span>{{ overdue_balance|rd }}</span></div>
-<div class="th-row"><span>Mora</span><span>{{ tot_late_fee|rd }}</span></div>
+<div class="th-row"><span>Mora</span><span>{{ pending_late_fee|rd }}</span></div>
 <div class="th-rule"></div>
 {% if next_rows %}
 <div class="mono" style="font-size:10.5px;font-weight:700">PRÓXIMAS CUOTAS</div>
@@ -18,6 +18,6 @@
 {% endfor %}
 <div class="th-rule"></div>
 {% endif %}
-<div class="th-row"><span>Para saldar hoy</span><span>{{ loan.outstanding_balance|rd }}</span></div>
+<div class="th-row"><span>Para saldar hoy</span><span>{{ payoff|rd }}</span></div>
 <div class="th-c" style="margin-top:6px;font-size:9.5px">Este ticket no es un recibo</div>
 {% endblock %}

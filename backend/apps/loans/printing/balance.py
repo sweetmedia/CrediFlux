@@ -7,6 +7,7 @@ from django.utils import timezone
 from apps.core.printing.context import letterhead
 from apps.core.printing.render import render_pdf
 from apps.loans.printing import FREQUENCY_LABELS, INTEREST_TYPE_LABELS, LOAN_TYPE_LABELS, loan_status_label
+from apps.loans.services.payment_allocation import atajos, open_installments, politica_actual
 
 TEMPLATES = {
     'carta': 'printing/loans/balance.html',
@@ -68,6 +69,7 @@ def balance_context(loan) -> dict:
             'late': vencida,
             'pending': s.status in PENDING,
         })
+    abiertas = open_installments(loan, today)
     unit = PERIOD_UNITS.get(loan.payment_frequency, 'Períodos')
     return {
         'lh': letterhead(connection.tenant),
@@ -96,6 +98,8 @@ def balance_context(loan) -> dict:
         'tot_late_fee': mora,
         'tot_balance': saldo_total,
         'overdue_balance': vencido,
+        'pending_late_fee': sum((c.mora for c in abiertas), ZERO),
+        'payoff': atajos(abiertas, politica_actual())['saldar'],
         'paid_amount': _amount(loan.total_paid),
     }
 

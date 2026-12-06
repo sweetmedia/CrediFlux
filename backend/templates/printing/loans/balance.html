@@ -38,7 +38,7 @@
   <div class="box box--ink"><div class="eb">Balance / capital</div><div class="amt">{{ loan.outstanding_balance|num }}</div></div>
   <div class="box"><div class="eb">Balance / cuotas</div><div class="amt">{{ tot_balance|num }}</div></div>
   <div class="box"><div class="eb">Vencido</div><div class="amt">{{ overdue_balance|num }}</div></div>
-  <div class="box"><div class="eb">Mora</div><div class="amt">{{ tot_late_fee|num }}</div></div>
+  <div class="box"><div class="eb">Mora pendiente</div><div class="amt">{{ pending_late_fee|num }}</div></div>
 </div>
 
 {% if rows %}
