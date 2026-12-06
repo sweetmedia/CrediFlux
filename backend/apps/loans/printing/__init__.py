@@ -9,3 +9,20 @@ def parse_formato(request, default: str, allowed: set[str]) -> str:
         opciones = ', '.join(sorted(allowed))
         raise ValidationError({'formato': f'Formato no válido. Use uno de: {opciones}.'})
     return formato
+
+
+# Mismo texto que `ESTADO_PRESTAMO` del frontend (app/loans/[id]/tabs.tsx).
+LOAN_STATUS_LABELS = {
+    'pending': 'Por aprobar',
+    'approved': 'Aprobado',
+    'active': 'Activo',
+    'paid': 'Liquidado',
+    'defaulted': 'En mora',
+    'written_off': 'Castigado',
+    'rejected': 'Rechazado',
+}
+
+
+def loan_status_label(loan) -> str:
+    """Estado del préstamo en español para los impresos (sin cambiar los choices del modelo)."""
+    return LOAN_STATUS_LABELS.get(loan.status) or loan.get_status_display()

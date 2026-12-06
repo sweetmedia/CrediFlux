@@ -1,6 +1,7 @@
 """Recibo de pago: media carta (oficina) y ticket de 80 mm."""
 from apps.core.printing.context import letterhead
 from apps.core.printing.render import render_pdf
+from apps.loans.printing import loan_status_label
 from apps.loans.services.payment_allocation import politica_actual
 from apps.loans.services.payment_summary import balance_de_capital
 
@@ -92,7 +93,7 @@ def receipt_context(payment) -> dict:
         'installment': (
             f'{schedule.installment_number} de {loan.payment_schedules.count()}' if schedule else 'Aplicación general'
         ),
-        'loan_status': loan.get_status_display(),
+        'loan_status': loan_status_label(loan),
         'lines': _lines(payment),
         'new_balance': nuevo_balance,
         'balance_paid_off': nuevo_balance <= 0,

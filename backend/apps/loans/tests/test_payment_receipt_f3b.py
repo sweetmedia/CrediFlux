@@ -12,6 +12,7 @@ import pytest
 from django.utils import timezone
 from moneyed import Money
 
+from apps.core.templatetags.printing import cedula
 from apps.core.tests.printing_utils import pdf_text
 from apps.loans.tests.test_payment_allocation_flow import _pago_ok, _pagar, politica, prototipo  # noqa: F401
 
@@ -46,6 +47,49 @@ def test_recibo_lista_cuotas(auth_client, prototipo):  # noqa: F811
     assert 'RD$ 30,000.00' in texto
 
 
+@pytest.mark.parametrize('formato', ['media-carta', 'ticket'])
+def test_recibo_trae_los_datos_del_pago(auth_client, prototipo, formato):  # noqa: F811
+    pago = _pago_ok(auth_client, prototipo, '11200.00')
+    texto = _texto(pago, formato)
+    cliente = prototipo.customer
+
+    assert cliente.get_full_name() in texto
+    assert cedula(cliente.id_number) in texto
+    assert prototipo.loan_number in texto
+    assert pago.payment_number in texto
+    assert 'Cuota 3 · mora' in texto and 'Cuota 4 · capital' in texto
+    assert 'RD$ 30,000.00' in texto  # nuevo balance
+    assert pago.created_by.get_full_name() in texto  # Atendió
+    assert 'Atendió' in texto
+    if formato == 'media-carta':
+        assert 'Efectivo' in texto and 'Referencia' in texto
+        assert 'Estado del préstamo' in texto
+    else:
+        assert 'EFECTIVO' in texto
+
+
+def test_recibo_con_referencia_y_estado_en_espanol(auth_client, prototipo):  # noqa: F811
+    pago = _pago_ok(auth_client, prototipo, '5600.00')
+    pago.reference_number = 'REF-778899'
+    pago.save()
+    assert 'REF-778899' in _texto(pago)
+    assert 'REF-778899' in _texto(pago, 'ticket')
+    texto = _texto(pago)
+    assert 'Activo' in texto and 'Active' not in texto
+
+
+def test_estados_del_prestamo_en_espanol():
+    from types import SimpleNamespace
+
+    from apps.loans.printing import loan_status_label
+
+    assert loan_status_label(SimpleNamespace(status='paid')) == 'Liquidado'
+    assert loan_status_label(SimpleNamespace(status='written_off')) == 'Castigado'
+    assert loan_status_label(SimpleNamespace(status='defaulted')) == 'En mora'
+    desconocido = SimpleNamespace(status='x', get_status_display=lambda: 'Raro')
+    assert loan_status_label(desconocido) == 'Raro'
+
+
 def test_recibo_con_abono_a_capital(auth_client, prototipo):  # noqa: F811
     pago = _pago_ok(auth_client, prototipo, '20000.00')
     assert 'Abono a capital' in _texto(pago)
@@ -62,6 +106,8 @@ def test_recibo_sin_cronograma_sigue_igual(loan_factory, auth_client):
     texto = _texto(pago)
     assert 'Capital pagado' in texto and 'Mora pagada' in texto
     assert 'Aplicación general' in texto
+    ticket = _texto(pago, 'ticket')
+    assert 'Capital pagado' in ticket and 'Aplicación general' in ticket
     assert 'Nuevo balance' in texto
 
 
