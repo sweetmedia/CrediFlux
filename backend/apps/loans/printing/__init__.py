@@ -1,4 +1,6 @@
 """Impresos de préstamos (WeasyPrint)."""
+from decimal import Decimal
+
 from rest_framework.exceptions import ValidationError
 
 
@@ -54,3 +56,26 @@ FREQUENCY_LABELS = {
 def loan_status_label(loan) -> str:
     """Estado del préstamo en español para los impresos (sin cambiar los choices del modelo)."""
     return LOAN_STATUS_LABELS.get(loan.status) or loan.get_status_display()
+
+
+def saldo_de_cuota(schedule) -> Decimal:
+    """Saldo de la cuota. Un `balance` en cero es cero (una Money en cero es «falsa»):
+    sólo cae al total de la cuota si el saldo no existe."""
+    if schedule.balance is not None:
+        return schedule.balance.amount
+    return schedule.total_amount.amount
+
+
+_CONCEPTO_RECIBO = {'late_fee': 'la mora', 'interest': 'el interés', 'principal': 'el capital'}
+
+
+def nota_de_reparto(politica) -> str:
+    """Frase del recibo que dice cómo se reparte un pago con la política de la financiera."""
+    a, b, c = (_CONCEPTO_RECIBO[k] for k in politica.orden)
+    if politica.modo == 'por_concepto':
+        return f'El pago cubre primero {a} de las cuotas vencidas y la siguiente, luego {b} y luego {c}.'
+    sin_articulo = ', '.join(x.split(' ', 1)[1] for x in (a, b))
+    return (
+        'El pago se reparte cuota por cuota, de la más vieja a la más nueva: '
+        f"{sin_articulo} y {c.split(' ', 1)[1]}."
+    )

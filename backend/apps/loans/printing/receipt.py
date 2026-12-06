@@ -1,7 +1,7 @@
 """Recibo de pago: media carta (oficina) y ticket de 80 mm."""
 from apps.core.printing.context import letterhead
 from apps.core.printing.render import render_pdf
-from apps.loans.printing import loan_status_label
+from apps.loans.printing import loan_status_label, nota_de_reparto
 from apps.loans.services.payment_allocation import politica_actual
 from apps.loans.services.payment_summary import balance_de_capital
 
@@ -69,8 +69,6 @@ def _lines(payment) -> list[dict]:
 
 def receipt_context(payment) -> dict:
     from django.db import connection
-
-    from apps.loans.reports import nota_de_reparto  # import diferido: reports importa este módulo
 
     loan = payment.loan
     customer = loan.customer

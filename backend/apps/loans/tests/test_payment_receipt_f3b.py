@@ -157,7 +157,8 @@ def test_receipt_pdf_formato_invalido_400(auth_client, prototipo):  # noqa: F811
 
 def test_cuota_pagada_no_imprime_el_monto_completo_como_saldo(prototipo):  # noqa: F811
     """Un `balance` en cero es cero: no cae al total de la cuota."""
-    from apps.loans.reports import LoanBalanceReport, saldo_de_cuota
+    from apps.loans.printing import saldo_de_cuota
+    from apps.loans.printing.balance import balance_context
 
     cuotas = list(prototipo.payment_schedules.order_by('installment_number'))
     pagada, abierta = cuotas[0], cuotas[4]
@@ -166,7 +167,7 @@ def test_cuota_pagada_no_imprime_el_monto_completo_como_saldo(prototipo):  # noq
     assert saldo_de_cuota(abierta) == abierta.balance.amount
 
     esperado = sum((c.balance.amount for c in cuotas), D('0'))
-    assert D(str(LoanBalanceReport(prototipo)._calculate_total_balance())) == esperado
+    assert D(str(balance_context(prototipo)['tot_balance'])) == esperado
 
 
 def test_alta_con_whatsapp_no_falla_si_el_servicio_falla(auth_client, prototipo):  # noqa: F811

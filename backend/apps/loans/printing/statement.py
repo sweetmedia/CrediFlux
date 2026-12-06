@@ -6,7 +6,13 @@ from django.utils import timezone
 
 from apps.core.printing.context import letterhead
 from apps.core.printing.render import render_pdf
-from apps.loans.printing import FREQUENCY_LABELS, INTEREST_TYPE_LABELS, LOAN_TYPE_LABELS, loan_status_label
+from apps.loans.printing import (
+    FREQUENCY_LABELS,
+    INTEREST_TYPE_LABELS,
+    LOAN_TYPE_LABELS,
+    loan_status_label,
+    saldo_de_cuota,
+)
 
 TEMPLATE = 'printing/loans/statement.html'
 ACTIVE_STATUSES = ('active', 'approved', 'disbursed')
@@ -18,8 +24,6 @@ def _amount(value) -> Decimal:
 
 
 def _loan_block(loan, today) -> dict:
-    from apps.loans.reports import saldo_de_cuota  # import diferido: reports importa este módulo
-
     schedules = list(loan.payment_schedules.order_by('installment_number'))
     count = len(schedules)
     rows = []

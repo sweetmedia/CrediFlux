@@ -3,7 +3,7 @@
 Cubre: el contenido del contrato y los datos del cliente/préstamo llegan escapados a la
 plantilla de WeasyPrint (ninguna etiqueta `<img>`/`<font>`/`<a>` del usuario se interpreta:
 sale como texto en el PDF), el cargador de recursos nunca recibe la ruta inyectada,
-reportlab sigue sin confiar en ningún esquema/host para recursos remotos, y el alta de un
+y el alta de un
 cliente rechaza un `id_number` con caracteres de fórmula o con longitud inválida.
 """
 
@@ -56,14 +56,6 @@ def test_contract_pdf_escapes_user_markup(contract):
     urls = [call.args[1] for call in fetch.call_args_list]
     assert not any("passwd" in u or "evil.test" in u for u in urls)
     assert all(len(page.images) == 0 for page in PdfReader(io.BytesIO(pdf)).pages)
-
-
-def test_reportlab_trusts_no_remote_schemes():
-    """Fijado en `LoansConfig.ready()`: vale tras `django.setup()`, sin importar utils_pdf."""
-    from reportlab import rl_config
-
-    assert rl_config.trustedSchemes == []
-    assert rl_config.trustedHosts == []
 
 
 def _customer_payload(id_type, id_number):
