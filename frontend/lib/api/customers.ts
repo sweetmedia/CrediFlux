@@ -100,6 +100,7 @@ export interface CustomerListItem {
   total_balance: number;
   last_payment_date: string | null;
   in_arrears: boolean;
+  days_in_arrears: number;
   created_at: string;
 }
 

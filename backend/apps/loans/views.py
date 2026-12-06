@@ -25,7 +25,7 @@ from .models_collections import CollectionReminder, CollectionContact
 from .models_guarantors import Guarantor
 from .services.guarantors import guarantor_of
 from .services.arrears import (
-    arrears_since_expr, customer_in_arrears, customer_in_arrears_q, loan_in_arrears_expr, loans_in_arrears,
+    arrears_since_expr, customer_arrears_since_expr, customer_in_arrears, customer_in_arrears_q, loan_in_arrears_expr, loans_in_arrears,
     pending_late_fees_expr, unpaid_past_due_schedules,
 )
 from .services.contracts import (
@@ -123,6 +123,7 @@ class CustomerViewSet(viewsets.ModelViewSet):
                 .order_by('-payment_date').values('payment_date')[:1]
             ),
             _in_arrears=customer_in_arrears(),
+            _arrears_since=customer_arrears_since_expr(),
         )
 
     def _search(self, queryset):

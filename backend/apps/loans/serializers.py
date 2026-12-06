@@ -235,6 +235,7 @@ class CustomerListSerializer(SignedFilesModelSerializer):
     total_balance = serializers.SerializerMethodField()
     last_payment_date = serializers.SerializerMethodField()
     in_arrears = serializers.SerializerMethodField()
+    days_in_arrears = serializers.SerializerMethodField()
     monthly_income = MoneyAmountField(
         max_digits=14, decimal_places=2, coerce_to_string=False, allow_null=True, read_only=True,
     )
@@ -246,7 +247,7 @@ class CustomerListSerializer(SignedFilesModelSerializer):
             'email', 'phone', 'id_type', 'id_number', 'address_line1', 'address_line2',
             'city', 'state', 'country', 'postal_code', 'monthly_income',
             'status', 'total_loans', 'active_loans',
-            'total_balance', 'last_payment_date', 'in_arrears', 'created_at'
+            'total_balance', 'last_payment_date', 'in_arrears', 'days_in_arrears', 'created_at'
         ]
 
     def get_total_loans(self, obj):
@@ -283,6 +284,21 @@ class CustomerListSerializer(SignedFilesModelSerializer):
             return bool(obj._in_arrears)
         from .services.arrears import loans_in_arrears
         return loans_in_arrears().filter(customer=obj).exists()
+
+    def get_days_in_arrears(self, obj):
+        """Días desde el vencimiento sin saldar más viejo de sus préstamos en mora; 0 si al día."""
+        from django.utils import timezone
+        from .services.arrears import loans_in_arrears, unpaid_past_due_schedules
+        if not self.get_in_arrears(obj):
+            return 0
+        if hasattr(obj, '_arrears_since'):
+            since = obj._arrears_since
+        else:
+            first = unpaid_past_due_schedules().filter(
+                loan__in=loans_in_arrears().filter(customer=obj)
+            ).order_by('due_date').first()
+            since = first.due_date if first else None
+        return (timezone.localdate() - since).days if since else 0
 
 
 class CollateralSerializer(SignedFilesModelSerializer):

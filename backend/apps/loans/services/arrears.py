@@ -61,6 +61,17 @@ def arrears_since_expr(today=None):
     )
 
 
+def customer_arrears_since_expr(today=None):
+    """Para anotar clientes (`_arrears_since`): vencimiento sin saldar más antiguo entre
+    los préstamos en mora del cliente (OuterRef al cliente). Mismo criterio de días que
+    `loan_arrears_days`: hoy − esa fecha, sólo si el cliente está en mora."""
+    return Subquery(
+        unpaid_past_due_schedules(today)
+        .filter(loan__in=loans_in_arrears(today).filter(customer=OuterRef(OuterRef('pk'))))
+        .order_by('due_date').values('due_date')[:1]
+    )
+
+
 def loan_arrears_days(loan, today=None):
     """Días de mora: desde la cuota vencida sin saldar más antigua; 0 si no está en mora."""
     today = today or timezone.localdate()
