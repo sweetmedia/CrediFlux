@@ -3315,18 +3315,18 @@ class LoanCalculatorPdfView(LoanCalculatorView):
     POST /api/loans/calculate/pdf/
 
     Mismo cuerpo, la misma validación y el mismo cálculo que `/calculate/`; devuelve la
-    «Simulación de préstamo» en PDF (`SimulationReport`). No guarda nada.
+    «Simulación de préstamo» en PDF (`apps.loans.printing.simulation`). No guarda nada.
     """
 
     def post(self, request, *args, **kwargs):
-        from .reports import SimulationReport
+        from .printing.simulation import render_simulation
 
         serializer = LoanCalculatorInputSerializer(data=request.data)
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
         data = serializer.validated_data
-        pdf_data = SimulationReport(data, self._calculate(data)).generate()
+        pdf_data = render_simulation(data, self._calculate(data))
         filename = f"simulacion-{data['principal_amount']:.2f}-{data['start_date'].isoformat()}.pdf"
         response = HttpResponse(pdf_data, content_type='application/pdf')
         response['Content-Disposition'] = f'attachment; filename="{filename}"'

@@ -1,0 +1,49 @@
+{% extends "printing/base.html" %}
+{% load printing %}
+{% block title %}Simulación de préstamo{% endblock %}
+{% block extra_css %}
+<style>
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-top: 10px; page-break-inside: avoid; }
+  .kpis .amt { font-size: 14px; margin-top: 4px; }
+  .kpis .hint { font-size: 9px; color: var(--ink-3); margin-top: 3px; }
+  .sec { font-family: var(--font-display); font-size: 12px; font-weight: 700; margin: 16px 0 6px; }
+  .leyenda { font-style: italic; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="grid2 blk">
+  <dl class="kv" style="margin:0">
+    <dt>Monto</dt><dd class="mono">{{ principal|rd }}</dd>
+    <dt>Método · tasa</dt><dd>{{ method }} · <span class="mono">{{ monthly_rate }}</span> % mensual</dd>
+    <dt>Plazo</dt><dd><span class="mono">{{ count }}</span> cuotas{% if frequency %} {{ frequency }}{% endif %}</dd>
+  </dl>
+  <dl class="kv" style="margin:0">
+    <dt>Fecha de inicio</dt><dd class="mono">{{ start_date|date:"d/m/Y" }}</dd>
+    <dt>Gastos legales</dt><dd>{{ legal_fees_text }}</dd>
+    <dt>Emitida</dt><dd class="mono">{{ as_of|date:"d/m/Y" }}</dd>
+  </dl>
+</div>
+
+<div class="kpis blk">
+  {% for k in kpis %}
+  <div class="box{% if forloop.counter == 2 %} box--ink{% endif %}">
+    <div class="eb">{{ k.label }}</div>
+    <div class="amt">{{ k.value|rd }}</div>
+    {% if k.hint %}<div class="hint">{{ k.hint }}</div>{% endif %}
+  </div>
+  {% endfor %}
+</div>
+
+<h2 class="sec">Tabla de amortización</h2>
+<table class="pt blk">
+  <thead><tr><th class="r">#</th><th>Vence</th><th class="r">Capital</th><th class="r">Interés</th><th class="r">Cuota</th><th class="r">Saldo capital</th></tr></thead>
+  <tbody class="mono">
+    {% for r in rows %}
+    <tr><td class="r">{{ r.number }}</td><td>{{ r.due_date|date:"d/m/Y" }}</td><td class="r">{{ r.capital|num }}</td><td class="r">{{ r.interest|num }}</td><td class="r">{{ r.total|num }}</td><td class="r">{{ r.balance|num }}</td></tr>
+    {% endfor %}
+  </tbody>
+  <tfoot class="mono"><tr><td colspan="2" style="font-family:var(--font-body)">Totales</td><td class="r">{{ tot_capital|num }}</td><td class="r">{{ tot_interest|num }}</td><td class="r">{{ tot_total|num }}</td><td></td></tr></tfoot>
+</table>
+
+<p class="note leyenda blk">{{ leyenda }}</p>
+{% endblock %}
