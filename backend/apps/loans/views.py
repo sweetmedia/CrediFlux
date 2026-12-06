@@ -471,6 +471,7 @@ class LoanViewSet(viewsets.ModelViewSet):
         'schedule': 'loans.view',
         'payments': 'payments.view',
         'balance_report': 'loans.view',
+        'amortization_pdf': 'loans.view',
         'statistics': 'loans.view',
         'stats': 'loans.view',
         'dashboard_statistics': 'loans.view',
@@ -792,6 +793,17 @@ class LoanViewSet(viewsets.ModelViewSet):
         loan = self.get_object()
         formato = parse_formato(request, 'carta', {'carta', 'ticket'})
         return pdf_response(render_balance(loan, formato), f'balance_cuotas_{loan.loan_number}.pdf', inline=False)
+
+    @action(detail=True, methods=['get'], url_path='amortization-pdf')
+    def amortization_pdf(self, request, pk=None):
+        """Tabla de amortización en PDF (se entrega al desembolsar). ``?inline=1`` la abre en el navegador."""
+        from apps.core.printing.render import pdf_response
+
+        from .printing.amortization import render_amortization
+
+        loan = self.get_object()
+        inline = request.query_params.get('inline') == '1'
+        return pdf_response(render_amortization(loan), f'amortizacion_{loan.loan_number}.pdf', inline=inline)
 
     # --- Condonación de mora (F3b-1b) --------------------------------------------------
     # Condonar y anular exigen `late_fees.waive`, motivo y el TOTP de un dueño o administrador
