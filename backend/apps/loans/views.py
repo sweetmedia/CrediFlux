@@ -472,6 +472,8 @@ class LoanViewSet(viewsets.ModelViewSet):
         'payments': 'payments.view',
         'balance_report': 'loans.view',
         'amortization_pdf': 'loans.view',
+        # Un acto legal que se redacta a partir del préstamo: el mismo permiso que generar contratos.
+        'intimacion_pdf': 'contracts.create',
         'statistics': 'loans.view',
         'stats': 'loans.view',
         'dashboard_statistics': 'loans.view',
@@ -804,6 +806,17 @@ class LoanViewSet(viewsets.ModelViewSet):
         loan = self.get_object()
         inline = request.query_params.get('inline') == '1'
         return pdf_response(render_amortization(loan), f'amortizacion_{loan.loan_number}.pdf', inline=inline)
+
+    @action(detail=True, methods=['get'], url_path='intimacion-pdf')
+    def intimacion_pdf(self, request, pk=None):
+        """Acto de intimación de pago en PDF (por el saldo para saldar hoy). ``?inline=1`` lo abre en el navegador."""
+        from apps.core.printing.render import pdf_response
+
+        from .printing.intimacion import render_intimacion
+
+        loan = self.get_object()
+        inline = request.query_params.get('inline') == '1'
+        return pdf_response(render_intimacion(loan, request.tenant), f'intimacion_{loan.loan_number}.pdf', inline=inline)
 
     # --- Condonación de mora (F3b-1b) --------------------------------------------------
     # Condonar y anular exigen `late_fees.waive`, motivo y el TOTP de un dueño o administrador
