@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
-import { MBar, MChip, MChips, MRow, MSeg, MSticky } from './index';
+import { MBar, MChip, MChips, MRow, MSeg, MSection, MSticky } from './index';
 
 function conRouter(ui: React.ReactNode) {
   const router = createMemoryRouter([{ path: '*', element: ui }]);
@@ -57,5 +57,12 @@ describe('piezas móviles', () => {
     );
     expect(screen.getByRole('tab', { name: /Todos/ })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tab', { name: /Activos/ })).toHaveAttribute('aria-selected', 'false');
+  });
+
+  it('MSection pinta la acción como enlace dentro de .m-sec__t (regla de 44 px)', () => {
+    conRouter(<MSection titulo="Por cobrar hoy" accion={{ label: 'Mesa', href: '/collections' }}>x</MSection>);
+    const enlace = screen.getByRole('link', { name: 'Mesa' });
+    expect(enlace).toHaveAttribute('href', '/collections');
+    expect(enlace.parentElement).toHaveClass('m-sec__t');
   });
 });

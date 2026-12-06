@@ -14,7 +14,7 @@
 .m-sec { margin-top: 26px; }
 .m-sec__t { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 6px; }
 .m-sec__t h2 { font-family: var(--font-display); font-size: 17px; font-weight: 700; color: rgb(var(--fg-forest-900)); }
-.m-sec__t a { font-size: 12px; color: rgb(var(--fg-sage-600)); }
+.m-sec__t a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; margin-block: -14px; font-size: 12px; color: rgb(var(--fg-sage-600)); }
 
 .m-row {
   display: flex; align-items: center; gap: 12px; padding: 12px 0; min-height: 44px; min-width: 0;
