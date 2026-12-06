@@ -315,12 +315,12 @@ describe('impresos del préstamo', () => {
     expect(downloadAmortization).toHaveBeenCalledWith('l-1');
   });
 
-  it('«Estado de cuenta» baja carta por defecto y ofrece ticket', async () => {
+  it('«Balance de cuotas» baja carta por defecto y ofrece ticket', async () => {
     const usuario = userEvent.setup();
     montar();
-    await usuario.click(await screen.findByRole('button', { name: 'Estado de cuenta' }));
+    await usuario.click(await screen.findByRole('button', { name: 'Balance de cuotas' }));
     expect(downloadBalanceReport).toHaveBeenLastCalledWith('l-1');
-    await usuario.click(screen.getByRole('button', { name: 'Formato del estado de cuenta' }));
+    await usuario.click(screen.getByRole('button', { name: 'Formato del balance de cuotas' }));
     await usuario.click(screen.getByRole('button', { name: 'Ticket 80 mm' }));
     expect(downloadBalanceReport).toHaveBeenLastCalledWith('l-1', 'ticket');
   });

@@ -137,7 +137,7 @@ export default function LoanDetailPage() {
     try {
       await (formato ? loansAPI.downloadBalanceReport(id, formato) : loansAPI.downloadBalanceReport(id));
     } catch {
-      toast.error('No se pudo descargar el estado de cuenta.');
+      toast.error('No se pudo descargar el balance de cuotas.');
     }
   };
 
@@ -330,14 +330,14 @@ export default function LoanDetailPage() {
               <>
                 <SplitButton
                   onClick={() => void descargarTabla()}
-                  menuLabel="Formato del estado de cuenta"
+                  menuLabel="Formato del balance de cuotas"
                   options={[
                     { label: 'Carta', onSelect: () => void descargarTabla('carta') },
                     { label: 'Ticket 80 mm', onSelect: () => void descargarTabla('ticket') },
                   ]}
                 >
                   <FileText aria-hidden="true" />
-                  Estado de cuenta
+                  Balance de cuotas
                 </SplitButton>
                 <button type="button" className="cf-btn cf-btn--secondary" onClick={() => void imprimir('amortizacion')}>
                   <FileText aria-hidden="true" />
