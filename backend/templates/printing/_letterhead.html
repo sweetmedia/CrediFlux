@@ -1,7 +1,7 @@
 {% load printing %}<div class="lh">
   <div class="lh__brand">
-    {% if lh.logo_path %}<img class="lh__logo lh__logo--img" src="{{ lh.logo_path|file_uri }}" alt="">{% else %}<div class="lh__logo">{{ lh.initials }}</div>{% endif %}
-    <div>
+    <div class="lh__mark">{% if lh.logo_path %}<img class="lh__logo lh__logo--img" src="{{ lh.logo_path|file_uri }}" alt="">{% else %}<div class="lh__logo">{{ lh.initials }}</div>{% endif %}</div>
+    <div class="lh__text">
       <div class="lh__name">{{ lh.name }}</div>
       <div class="lh__sub">{% for line in lh.sub_lines %}{{ line }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</div>
     </div>

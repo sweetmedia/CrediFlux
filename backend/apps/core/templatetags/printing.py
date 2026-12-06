@@ -26,6 +26,12 @@ def rd(value):
 
 
 @register.filter
+def num(value):
+    """``1,234.56`` sin prefijo de moneda (columnas de tablas)."""
+    return f'{_to_decimal(value).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP):,.2f}'
+
+
+@register.filter
 def cedula(value):
     """``XXX-XXXXXXX-X`` si tiene 11 dígitos; si no, el valor tal cual."""
     if value is None:

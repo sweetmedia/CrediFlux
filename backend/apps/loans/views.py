@@ -224,31 +224,23 @@ class CustomerViewSet(viewsets.ModelViewSet):
 
         return Response(stats)
 
-    @action(detail=True, methods=['get'], url_path='statement-pdf')
-    def statement_pdf(self, request, pk=None):
-        """Generate and download customer statement PDF (attachment)."""
-        from .reports import CustomerStatementReport
+    def _statement_response(self, inline: bool):
+        from apps.core.printing.render import pdf_response
+
+        from .printing.statement import render_statement
 
         customer = self.get_object()
-        report = CustomerStatementReport(customer)
-        pdf_data = report.generate()
+        return pdf_response(render_statement(customer), f'estado_cuenta_{customer.customer_id}.pdf', inline=inline)
 
-        response = HttpResponse(pdf_data, content_type='application/pdf')
-        response['Content-Disposition'] = f'attachment; filename="estado_cuenta_{customer.customer_id}.pdf"'
-        return response
+    @action(detail=True, methods=['get'], url_path='statement-pdf')
+    def statement_pdf(self, request, pk=None):
+        """Estado de cuenta del cliente en PDF (descarga)."""
+        return self._statement_response(inline=False)
 
     @action(detail=True, methods=['get'], url_path='statement-preview')
     def statement_preview(self, request, pk=None):
-        """Generate and preview customer statement PDF inline in browser."""
-        from .reports import CustomerStatementReport
-
-        customer = self.get_object()
-        report = CustomerStatementReport(customer)
-        pdf_data = report.generate()
-
-        response = HttpResponse(pdf_data, content_type='application/pdf')
-        response['Content-Disposition'] = f'inline; filename="estado_cuenta_{customer.customer_id}.pdf"'
-        return response
+        """Estado de cuenta del cliente en PDF (vista en el navegador)."""
+        return self._statement_response(inline=True)
 
 
 class CustomerDocumentViewSet(viewsets.ModelViewSet):

@@ -8,17 +8,20 @@ html,body{margin:0}
 body{background:var(--paper);font-family:var(--font-body);font-size:11px;color:var(--ink)}
 
 /* Membrete */
-.lh{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;padding-bottom:14px;border-bottom:2px solid var(--ink)}
-/* Marca como tabla, no como flex anidado: WeasyPrint calculaba el alto del flex interno con una línea de
-   más y dejaba un hueco grande sobre el borde inferior del membrete. */
-.lh__brand{display:table;flex:1 1 auto;width:100%}
+.lh{display:table;width:100%;border-bottom:2px solid var(--ink)}
+.lh>*{display:table-cell;vertical-align:top;padding-bottom:14px}
+/* Marca y tipo de documento son celdas de una misma tabla: el nombre del tenant se parte
+   en renglones sin pisar el tipo de documento, aunque sea largo. Dentro, la celda de la
+   marca se encoge a su contenido (1 %) y el texto toma el resto. */
+.lh__brand{width:100%}
 .lh__brand>*{display:table-cell;vertical-align:middle}
-.lh__brand>div:last-child{padding-left:12px}
+.lh__mark{width:1%;white-space:nowrap}
+.lh__text{padding-left:12px}
 .lh__logo{width:44px;min-width:44px;height:44px;border-radius:6px;background:var(--tenant-primary);color:#fff;text-align:center;line-height:44px;font-family:var(--font-display);font-weight:900;font-size:15px;letter-spacing:-.02em}
-.lh__logo--img{background:none;object-fit:contain}
+.lh__logo--img{display:block;background:none;width:auto;min-width:0;max-width:150px;height:auto;max-height:44px;border-radius:0}
 .lh__name{font-family:var(--font-display);font-size:14px;font-weight:700;line-height:1.2}
 .lh__sub{font-size:9.5px;color:var(--ink-3);line-height:1.45;margin-top:2px}
-.lh__doc{text-align:right;flex:none}
+.lh__doc{text-align:right;white-space:nowrap;padding-left:20px;width:1%}
 .lh__type{font-family:var(--font-display);font-size:18px;font-weight:900;letter-spacing:-.01em;text-transform:uppercase}
 .lh__num{font-family:var(--font-mono);font-size:11px;margin-top:2px}
 .lh__date{font-size:10px;color:var(--ink-3);margin-top:2px}
