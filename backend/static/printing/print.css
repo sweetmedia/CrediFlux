@@ -9,9 +9,12 @@ body{background:var(--paper);font-family:var(--font-body);font-size:11px;color:v
 
 /* Membrete */
 .lh{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;padding-bottom:14px;border-bottom:2px solid var(--ink)}
-.lh__brand{display:flex;gap:12px;align-items:center;flex:1 1 auto}
-.lh__brand>div:last-child{flex:1 1 auto}
-.lh__logo{width:44px;height:44px;border-radius:6px;background:var(--tenant-primary);color:#fff;display:flex;align-items:center;justify-content:center;font-family:var(--font-display);font-weight:900;font-size:15px;letter-spacing:-.02em;flex-shrink:0}
+/* Marca como tabla, no como flex anidado: WeasyPrint calculaba el alto del flex interno con una línea de
+   más y dejaba un hueco grande sobre el borde inferior del membrete. */
+.lh__brand{display:table;flex:1 1 auto;width:100%}
+.lh__brand>*{display:table-cell;vertical-align:middle}
+.lh__brand>div:last-child{padding-left:12px}
+.lh__logo{width:44px;min-width:44px;height:44px;border-radius:6px;background:var(--tenant-primary);color:#fff;text-align:center;line-height:44px;font-family:var(--font-display);font-weight:900;font-size:15px;letter-spacing:-.02em}
 .lh__logo--img{background:none;object-fit:contain}
 .lh__name{font-family:var(--font-display);font-size:14px;font-weight:700;line-height:1.2}
 .lh__sub{font-size:9.5px;color:var(--ink-3);line-height:1.45;margin-top:2px}

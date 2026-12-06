@@ -1,0 +1,54 @@
+{% extends "printing/base.html" %}
+{% load printing %}
+{% block title %}Recibo {{ doc_number }}{% endblock %}
+{% block page_size %}5.5in 8.5in{% endblock %}
+{% block extra_css %}
+<style>
+  @page { margin: .4in .45in .55in; }
+  .lh__type { font-size: 15px; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="blk" style="display:flex;justify-content:space-between;align-items:flex-start">
+  <div>
+    <div class="eb">Recibimos de</div>
+    <div style="font-family:var(--font-display);font-size:15px;font-weight:700;margin-top:3px">{{ customer_name }}</div>
+    <div class="mono" style="font-size:10px;color:var(--ink-3)">{% if customer_id_number %}Cédula {{ customer_id_number|cedula }}{% endif %}{% if customer_id_number and customer_phone %} · {% endif %}{% if customer_phone %}Tel. {{ customer_phone }}{% endif %}</div>
+  </div>
+  <span class="copy-tag">Original · cliente</span>
+</div>
+
+<div class="blk box box--ink" style="text-align:center;padding:12px">
+  <div class="eb">Monto recibido</div>
+  <div class="big" style="margin-top:4px">{{ payment.amount|rd }}</div>
+  <div style="font-size:10px;color:var(--ink-2);margin-top:2px">Préstamo {{ loan.loan_number }} · {{ payment.payment_date|date:"d/m/Y" }}</div>
+</div>
+
+<table class="pt blk">
+  <thead><tr><th>Concepto</th><th>Descripción</th><th class="r">Monto</th></tr></thead>
+  <tbody>
+    {% for line in lines %}
+    <tr><td>{{ line.title }}</td><td class="note">{{ line.desc }}</td><td class="r amt">{{ line.amount|rd }}</td></tr>
+    {% endfor %}
+  </tbody>
+  <tfoot><tr><td colspan="2">TOTAL</td><td class="r amt">{{ payment.amount|rd }}</td></tr></tfoot>
+</table>
+
+<dl class="kv blk">
+  <dt>Método</dt><dd>{{ method }}</dd>
+  <dt>Referencia</dt><dd class="mono">{{ reference }}</dd>
+  <dt>Cuota aplicada</dt><dd>{{ installment }}</dd>
+  <dt>Estado del préstamo</dt><dd>{{ loan_status }}</dd>
+  <dt>Total abonado acumulado</dt><dd class="mono">{{ total_paid|rd }}</dd>
+  <dt>Interés acumulado pagado</dt><dd class="mono">{{ total_interest_paid|rd }}</dd>
+  <dt>Nuevo balance</dt><dd class="mono"><b>{{ new_balance|rd }}</b></dd>
+  {% if served_by %}<dt>Atendió</dt><dd>{{ served_by }}</dd>{% endif %}
+</dl>
+
+<p class="note blk">{{ allocation_note }} Solo la porción aplicada a capital reduce el balance pendiente del préstamo.</p>
+
+<div class="sigs sigs--2" style="margin-top:26px">
+  <div class="sig"><div class="sig__space"></div><div class="sig__line">Firma del cliente</div></div>
+  <div class="sig"><div class="sig__space"></div><div class="sig__line">Caja / oficial</div></div>
+</div>
+{% endblock %}

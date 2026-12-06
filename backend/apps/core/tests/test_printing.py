@@ -187,6 +187,14 @@ def test_membrete_completo(tenant_schema):
     assert "Página 1 de 1" in text
 
 
+def test_membrete_sub_lines_sin_vacios(tenant_schema):
+    t = _tenant_copy(tenant_schema)
+    t.tax_id, t.phone, t.address, t.email = "1-31-24587-3", "", "", "a@b.do"
+    assert letterhead(t)["sub_lines"] == ["RNC 1-31-24587-3", "a@b.do"]
+    t.tax_id, t.phone, t.address, t.email = "", "", "", ""
+    assert letterhead(t)["sub_lines"] == []
+
+
 def test_pdf_response_inline_y_attachment():
     r = pdf_response(b"%PDF-x", "recibo.pdf", inline=True)
     assert r["Content-Type"] == "application/pdf"

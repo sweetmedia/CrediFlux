@@ -11,30 +11,34 @@ from unittest import mock
 import pytest
 from django.utils import timezone
 from moneyed import Money
-from reportlab import rl_config
 
+from apps.core.tests.printing_utils import pdf_text
 from apps.loans.tests.test_payment_allocation_flow import _pago_ok, _pagar, politica, prototipo  # noqa: F401
 
 D = Decimal
 
 
-@pytest.fixture
-def pdf_en_claro(monkeypatch):
-    monkeypatch.setattr(rl_config, 'pageCompression', 0)
+def _texto(pago, formato: str = 'media-carta') -> str:
+    from apps.loans.printing.receipt import render_receipt
+
+    return pdf_text(render_receipt(pago, formato))
 
 
-def _texto(pago) -> str:
-    from apps.loans.reports import PaymentReceiptReport
+def _tamano_pagina(pdf: bytes):
+    import io
 
-    return PaymentReceiptReport(pago).generate().decode('latin-1')
+    from pypdf import PdfReader
+
+    box = PdfReader(io.BytesIO(pdf)).pages[0].mediabox
+    return float(box.width), float(box.height)
 
 
-def test_recibo_lista_cuotas(pdf_en_claro, auth_client, prototipo):  # noqa: F811
+def test_recibo_lista_cuotas(auth_client, prototipo):  # noqa: F811
     pago = _pago_ok(auth_client, prototipo, '11200.00')
     texto = _texto(pago)
 
     assert 'Cuota 3' in texto and 'Cuota 4' in texto
-    assert 'Cuota 3 \\267 mora' in texto  # la «·» sale escapada en octal (WinAnsi)
+    assert 'Cuota 3 · mora' in texto
     assert 'TOTAL' in texto
     assert 'Nuevo balance' in texto
     assert 'Atendi' in texto
@@ -42,12 +46,12 @@ def test_recibo_lista_cuotas(pdf_en_claro, auth_client, prototipo):  # noqa: F81
     assert 'RD$ 30,000.00' in texto
 
 
-def test_recibo_con_abono_a_capital(pdf_en_claro, auth_client, prototipo):  # noqa: F811
+def test_recibo_con_abono_a_capital(auth_client, prototipo):  # noqa: F811
     pago = _pago_ok(auth_client, prototipo, '20000.00')
     assert 'Abono a capital' in _texto(pago)
 
 
-def test_recibo_sin_cronograma_sigue_igual(pdf_en_claro, loan_factory, auth_client):
+def test_recibo_sin_cronograma_sigue_igual(loan_factory, auth_client):
     loan = loan_factory(principal_amount=Money(D('10000.00'), 'DOP'))
     loan.status = 'active'
     loan.save()
@@ -57,7 +61,52 @@ def test_recibo_sin_cronograma_sigue_igual(pdf_en_claro, loan_factory, auth_clie
 
     texto = _texto(pago)
     assert 'Capital pagado' in texto and 'Mora pagada' in texto
+    assert 'Aplicación general' in texto
     assert 'Nuevo balance' in texto
+
+
+def test_recibo_ticket(auth_client, prototipo):  # noqa: F811
+    from apps.loans.printing.receipt import render_receipt
+
+    pago = _pago_ok(auth_client, prototipo, '11200.00')
+    pdf = render_receipt(pago, 'ticket')
+    ancho, _alto = _tamano_pagina(pdf)
+    assert abs(ancho - 226.8) <= 1
+    texto = pdf_text(pdf)
+    assert pago.payment_number in texto
+    assert 'RD$ 11,200.00' in texto
+
+
+def test_formato_desconocido_es_value_error(auth_client, prototipo):  # noqa: F811
+    from apps.loans.printing.receipt import render_receipt
+
+    pago = _pago_ok(auth_client, prototipo, '5600.00')
+    with pytest.raises(ValueError):
+        render_receipt(pago, 'a4')
+
+
+def test_receipt_pdf_formato_por_defecto_media_carta(auth_client, prototipo):  # noqa: F811
+    pago = _pago_ok(auth_client, prototipo, '5600.00')
+    for ruta, disposicion in (('receipt-pdf', 'attachment'), ('receipt-preview', 'inline')):
+        response = auth_client.get(f'/api/loans/payments/{pago.id}/{ruta}/')
+        assert response.status_code == 200
+        assert response['Content-Type'] == 'application/pdf'
+        assert response['Content-Disposition'].startswith(disposicion)
+        ancho, alto = _tamano_pagina(response.content)
+        assert abs(ancho - 396) <= 1 and abs(alto - 612) <= 1
+
+
+def test_receipt_pdf_formato_ticket(auth_client, prototipo):  # noqa: F811
+    pago = _pago_ok(auth_client, prototipo, '5600.00')
+    response = auth_client.get(f'/api/loans/payments/{pago.id}/receipt-pdf/?formato=ticket')
+    assert response.status_code == 200
+    assert abs(_tamano_pagina(response.content)[0] - 226.8) <= 1
+
+
+def test_receipt_pdf_formato_invalido_400(auth_client, prototipo):  # noqa: F811
+    pago = _pago_ok(auth_client, prototipo, '5600.00')
+    response = auth_client.get(f'/api/loans/payments/{pago.id}/receipt-pdf/?formato=a4')
+    assert response.status_code == 400
 
 
 def test_cuota_pagada_no_imprime_el_monto_completo_como_saldo(prototipo):  # noqa: F811
@@ -130,19 +179,19 @@ def test_alta_devuelve_id_y_numero_del_pago(auth_client, prototipo):  # noqa: F8
     assert response.data['payment_number'] == pago.payment_number
 
 
-def test_nota_del_recibo_por_cuota(pdf_en_claro, auth_client, prototipo):  # noqa: F811
+def test_nota_del_recibo_por_cuota(auth_client, prototipo):  # noqa: F811
     pago = _pago_ok(auth_client, prototipo, '5600.00')
     texto = _texto(pago)
 
     assert 'cuota por cuota' in texto
-    assert 'mora, inter\\351s y capital' in texto  # «é» en octal (WinAnsi)
+    assert 'mora, interés y capital' in texto
 
 
-def test_nota_del_recibo_por_concepto(pdf_en_claro, auth_client, prototipo, politica):  # noqa: F811
+def test_nota_del_recibo_por_concepto(auth_client, prototipo, politica):  # noqa: F811
     politica(payment_allocation_mode='por_concepto', payment_concept_order='interest,late_fee,principal')
     pago = _pago_ok(auth_client, prototipo, '5600.00')
     texto = _texto(pago)
 
     assert 'cuota por cuota' not in texto
-    assert 'El pago cubre primero el inter\\351s de las cuotas vencidas y la siguiente' in texto
+    assert 'El pago cubre primero el interés de las cuotas vencidas y la siguiente' in texto
     assert 'luego la mora y luego el capital' in texto

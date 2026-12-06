@@ -3,7 +3,7 @@
     {% if lh.logo_path %}<img class="lh__logo lh__logo--img" src="{{ lh.logo_path|file_uri }}" alt="">{% else %}<div class="lh__logo">{{ lh.initials }}</div>{% endif %}
     <div>
       <div class="lh__name">{{ lh.name }}</div>
-      <div class="lh__sub">{% if lh.tax_id %}RNC {{ lh.tax_id }}{% endif %}{% if lh.tax_id and lh.phone %} · {% endif %}{% if lh.phone %}{{ lh.phone }}{% endif %}{% if lh.address %}<br>{{ lh.address }}{% endif %}{% if lh.email %}<br>{{ lh.email }}{% endif %}</div>
+      <div class="lh__sub">{% for line in lh.sub_lines %}{{ line }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</div>
     </div>
   </div>
   <div class="lh__doc">

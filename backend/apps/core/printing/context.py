@@ -36,12 +36,19 @@ def letterhead(tenant) -> dict:
     """Membrete del tenant. Los valores vacíos son ``""``, nunca ``None``."""
     name = (tenant.business_name or tenant.name or '').strip()
     color = (tenant.primary_color or '').strip()
+    tax_id = (tenant.tax_id or '').strip()
+    phone = (tenant.phone or '').strip()
+    address = (tenant.address or '').strip()
+    email = (tenant.email or '').strip()
+    identity = ' · '.join(p for p in (f'RNC {tax_id}' if tax_id else '', phone) if p)
     return {
         'name': name,
-        'tax_id': (tenant.tax_id or '').strip(),
-        'address': (tenant.address or '').strip(),
-        'phone': (tenant.phone or '').strip(),
-        'email': (tenant.email or '').strip(),
+        'tax_id': tax_id,
+        'address': address,
+        'phone': phone,
+        'email': email,
+        # Líneas del membrete ya sin vacíos (el membrete las separa con <br>).
+        'sub_lines': [line for line in (identity, address, email) if line],
         'logo_path': _logo_path(tenant),
         'initials': _initials(name),
         # Va dentro de un <style>: sólo se acepta #rrggbb.

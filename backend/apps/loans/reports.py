@@ -22,6 +22,7 @@ import os
 from .models import Loan, LoanPayment, Customer
 from .services.payment_allocation import politica_actual
 from .services.payment_summary import balance_de_capital
+from .printing.receipt import PAYMENT_METHOD_LABELS
 
 
 def saldo_de_cuota(schedule) -> Decimal:
@@ -417,13 +418,7 @@ class PaymentReceiptReport:
     Generates a professional payment receipt (Recibo de Pago) PDF in portrait format.
     """
 
-    PAYMENT_METHOD_LABELS = {
-        'cash': 'Efectivo',
-        'check': 'Cheque',
-        'bank_transfer': 'Transferencia',
-        'card': 'Tarjeta',
-        'mobile_payment': 'Pago Móvil',
-    }
+    PAYMENT_METHOD_LABELS = PAYMENT_METHOD_LABELS
 
     def __init__(self, payment: LoanPayment):
         self.payment = payment

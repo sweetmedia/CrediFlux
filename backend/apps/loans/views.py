@@ -1656,31 +1656,27 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
             record_payment_inflow(payment, self.request.user)
         self._pago_creado = payment
 
-    @action(detail=True, methods=['get'], url_path='receipt-pdf')
-    def receipt_pdf(self, request, pk=None):
-        """Generate and download payment receipt PDF (attachment)."""
-        from .reports import PaymentReceiptReport
+    def _receipt_response(self, request, inline: bool):
+        from apps.core.printing.render import pdf_response
+
+        from .printing import parse_formato
+        from .printing.receipt import render_receipt
 
         payment = self.get_object()
-        report = PaymentReceiptReport(payment)
-        pdf_data = report.generate()
+        formato = parse_formato(request, 'media-carta', {'media-carta', 'ticket'})
+        return pdf_response(
+            render_receipt(payment, formato), f'recibo-{payment.payment_number}.pdf', inline=inline
+        )
 
-        response = HttpResponse(pdf_data, content_type='application/pdf')
-        response['Content-Disposition'] = f'attachment; filename="recibo-{payment.payment_number}.pdf"'
-        return response
+    @action(detail=True, methods=['get'], url_path='receipt-pdf')
+    def receipt_pdf(self, request, pk=None):
+        """Recibo de pago en PDF (descarga). ``?formato=media-carta|ticket``."""
+        return self._receipt_response(request, inline=False)
 
     @action(detail=True, methods=['get'], url_path='receipt-preview')
     def receipt_preview(self, request, pk=None):
-        """Generate and preview payment receipt PDF inline in browser."""
-        from .reports import PaymentReceiptReport
-
-        payment = self.get_object()
-        report = PaymentReceiptReport(payment)
-        pdf_data = report.generate()
-
-        response = HttpResponse(pdf_data, content_type='application/pdf')
-        response['Content-Disposition'] = f'inline; filename="recibo-{payment.payment_number}.pdf"'
-        return response
+        """Recibo de pago en PDF (vista en el navegador). ``?formato=media-carta|ticket``."""
+        return self._receipt_response(request, inline=True)
 
     @action(detail=True, methods=['post'])
     def confirm(self, request, pk=None):
