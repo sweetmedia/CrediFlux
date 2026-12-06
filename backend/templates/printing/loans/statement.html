@@ -27,7 +27,7 @@
       <dt>Préstamos vigentes</dt><dd class="mono">{{ blocks|length }}</dd>
       <dt>Cartera activa</dt><dd class="mono">{{ total_portfolio|rd }}</dd>
       <dt>Pagado a la fecha</dt><dd class="mono">{{ total_paid|rd }}</dd>
-      <dt>Mora</dt><dd class="mono">{{ total_late_fee|rd }}</dd>
+      <dt>Mora pendiente</dt><dd class="mono">{{ total_late_fee|rd }}</dd>
       <dt>Total pendiente</dt><dd class="mono"><b>{{ total_pending|rd }}</b></dd>
     </dl>
   </div>
@@ -48,7 +48,7 @@
     <div class="kpis">
       <div class="box box--ink"><div class="eb">Balance pendiente</div><div class="amt">{{ b.loan.outstanding_balance|num }}</div></div>
       <div class="box"><div class="eb">Pagado a la fecha</div><div class="amt">{{ b.tot_paid|num }}</div></div>
-      <div class="box"><div class="eb">Mora</div><div class="amt">{{ b.tot_late_fee|num }}</div></div>
+      <div class="box"><div class="eb">Mora pendiente</div><div class="amt">{{ b.pending_late_fee|num }}</div></div>
       <div class="box"><div class="eb">Próxima cuota</div>{% if b.next %}<div class="amt">{{ b.next_amount|num }}</div><div class="note">{{ b.next.due_date|date:"d/m/Y" }}</div>{% else %}<div class="amt">—</div>{% endif %}</div>
     </div>
   </div>

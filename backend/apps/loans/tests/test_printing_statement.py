@@ -76,3 +76,17 @@ def test_filtro_num_sin_prefijo_de_moneda():
 
     assert num(Money(Decimal('1234.5'), 'DOP')) == '1,234.50'
     assert num(None) == '0.00'
+
+
+def test_estado_cuenta_mora_es_la_pendiente(active_loan):
+    """El KPI y el resumen dicen «Mora pendiente» (sin la pagada ni la condonada); la tabla sigue en bruto."""
+    from apps.loans.tests.test_printing_balance import _con_mora
+
+    loan = _con_mora(active_loan)
+    texto = _texto(loan.customer)
+
+    resumen = next(x for x in texto.splitlines() if 'Mora pendiente' in x)
+    assert rd(Decimal('300.00')) in resumen and '800.00' not in resumen
+    assert 'MORA PENDIENTE' in texto.upper()
+    # la cifra bruta (300 + 500) sigue en el pie de la tabla, junto a «Pagado»
+    assert '800.00' in texto

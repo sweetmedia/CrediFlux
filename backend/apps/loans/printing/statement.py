@@ -13,6 +13,7 @@ from apps.loans.printing import (
     loan_status_label,
     saldo_de_cuota,
 )
+from apps.loans.services.payment_allocation import open_installments
 
 TEMPLATE = 'printing/loans/statement.html'
 ACTIVE_STATUSES = ('active', 'approved', 'disbursed')
@@ -58,6 +59,7 @@ def _loan_block(loan, today) -> dict:
         'tot_capital': cap,
         'tot_interest': inte,
         'tot_late_fee': mora,
+        'pending_late_fee': sum((c.mora for c in open_installments(loan, today)), ZERO),
         'tot_paid': pagado,
         'next': next_due,
         'next_amount': saldo_de_cuota(next_due) if next_due else None,
@@ -83,7 +85,7 @@ def statement_context(customer) -> dict:
         'total_portfolio': sum((_amount(b['loan'].principal_amount) for b in blocks), ZERO),
         'total_paid': sum((b['tot_paid'] for b in blocks), ZERO),
         'total_pending': sum((_amount(b['loan'].outstanding_balance) for b in blocks), ZERO),
-        'total_late_fee': sum((b['tot_late_fee'] for b in blocks), ZERO),
+        'total_late_fee': sum((b['pending_late_fee'] for b in blocks), ZERO),
     }
 
 
