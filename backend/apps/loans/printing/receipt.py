@@ -1,4 +1,6 @@
 """Recibo de pago: media carta (oficina) y ticket de 80 mm."""
+from django.utils import timezone
+
 from apps.core.printing.context import letterhead
 from apps.core.printing.render import render_pdf
 from apps.loans.printing import loan_status_label, nota_de_reparto
@@ -12,6 +14,8 @@ PAYMENT_METHOD_LABELS = {
     'card': 'Tarjeta',
     'mobile_payment': 'Pago Móvil',
 }
+
+VOID_LABELS = {'reversed': 'REVERSADO', 'cancelled': 'ANULADO'}
 
 TEMPLATES = {
     'media-carta': 'printing/loans/receipt_half_letter.html',
@@ -99,6 +103,8 @@ def receipt_context(payment) -> dict:
         'total_interest_paid': loan.total_interest_paid,
         'allocation_note': nota_de_reparto(politica_actual()),
         'served_by': atendio,
+        'void_label': VOID_LABELS.get(payment.status, ''),
+        'void_date': timezone.localtime(payment.reversed_at) if payment.reversed_at else None,
     }
 
 

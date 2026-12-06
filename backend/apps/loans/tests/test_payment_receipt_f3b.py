@@ -242,3 +242,29 @@ def test_nota_del_recibo_por_concepto(auth_client, prototipo, politica):  # noqa
     assert 'cuota por cuota' not in texto
     assert 'El pago cubre primero el interés de las cuotas vencidas y la siguiente' in texto
     assert 'luego la mora y luego el capital' in texto
+
+
+def test_ticket_muestra_la_fecha_del_pago(auth_client, prototipo):  # noqa: F811
+    from datetime import timedelta
+
+    pago = _pago_ok(auth_client, prototipo, '11200.00')
+    ayer = timezone.localdate() - timedelta(days=3)
+    type(pago).objects.filter(pk=pago.pk).update(payment_date=ayer)
+    pago.refresh_from_db()
+    texto = _texto(pago, 'ticket')
+
+    linea = next(x for x in texto.splitlines() if 'Fecha de pago' in x)
+    assert ayer.strftime('%d/%m/%Y') in linea
+
+
+@pytest.mark.parametrize('formato', ['media-carta', 'ticket'])
+@pytest.mark.parametrize('estado,sello', [('reversed', 'REVERSADO'), ('cancelled', 'ANULADO')])
+def test_recibo_de_pago_anulado_lleva_sello(auth_client, prototipo, formato, estado, sello):  # noqa: F811
+    pago = _pago_ok(auth_client, prototipo, '11200.00')
+    assert sello not in _texto(pago, formato)
+    type(pago).objects.filter(pk=pago.pk).update(status=estado, reversed_at=timezone.now())
+    pago.refresh_from_db()
+    texto = _texto(pago, formato)
+
+    assert sello in texto
+    assert timezone.localtime(pago.reversed_at).strftime('%d/%m/%Y') in texto
