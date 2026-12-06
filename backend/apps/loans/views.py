@@ -2222,6 +2222,7 @@ class CollectionContactViewSet(viewsets.ModelViewSet):
         'promises_due_today': 'collections.view',
         'broken_promises': 'collections.view',
         'by_collector': 'collections.view',
+        'promise_ticket': 'collections.view',
         'create': 'collections.contacts',
         'update': 'collections.contacts',
         'partial_update': 'collections.contacts',
@@ -2316,6 +2317,18 @@ class CollectionContactViewSet(viewsets.ModelViewSet):
         contacts = self.get_queryset().filter(promise_kept=False)
         serializer = self.get_serializer(contacts, many=True)
         return Response(serializer.data)
+
+    @action(detail=True, methods=['get'], url_path='promise-ticket')
+    def promise_ticket(self, request, pk=None):
+        """Compromiso de pago en ticket de 80 mm (sólo contactos con promesa de monto y fecha)."""
+        from apps.core.printing.render import pdf_response
+
+        from .printing.promise import render_promise
+
+        contact = self.get_object()
+        if not contact.promise_date or not contact.promise_amount:
+            return Response({'error': 'El contacto no tiene una promesa de pago'}, status=status.HTTP_400_BAD_REQUEST)
+        return pdf_response(render_promise(contact), f'compromiso_{contact.loan.loan_number}.pdf', inline=False)
 
     @action(detail=False, methods=['get'])
     def by_collector(self, request):
