@@ -16,6 +16,13 @@ import '@/components/mobile/mobile.css';
 
 // Páginas con su propia barra fija abajo: sin barra inferior (D8).
 const SIN_BARRA_INFERIOR = ['/payments/new', '/loans/new', '/collector'];
+// El detalle del préstamo (/loans/:id) lleva su barra de acciones fija abajo.
+const DETALLE_PRESTAMO = /^\/loans\/(?!new\/?$)[^/]+\/?$/;
+
+/** Rutas con su propia barra fija abajo: la barra inferior de navegación no se muestra. */
+export function sinBarraInferior(pathname: string): boolean {
+  return SIN_BARRA_INFERIOR.includes(pathname) || DETALLE_PRESTAMO.test(pathname);
+}
 
 function esCampoDeTexto(el: EventTarget | null) {
   return el instanceof HTMLElement && el.matches('input:not([type=checkbox]):not([type=radio]):not([type=button]):not([type=submit]), textarea, select, [contenteditable=true]');
@@ -122,7 +129,7 @@ export function AppLayout({ children }: AppLayoutProps) {
   }
 
   if (isAuthenticated) {
-    const conBarraInferior = isMobile && !escribiendo && !SIN_BARRA_INFERIOR.includes(pathname);
+    const conBarraInferior = isMobile && !escribiendo && !sinBarraInferior(pathname);
     return (
       <div
         className="min-h-[100dvh] bg-background"

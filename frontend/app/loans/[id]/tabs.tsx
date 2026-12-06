@@ -3,6 +3,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { FileText } from 'lucide-react';
 import Link from '@/lib/navigation/link';
+import { MEstado, MRow } from '@/components/mobile';
 import { DataTable } from '@/components/ui/data-table';
 import type { AuditLog } from '@/lib/api/audit';
 import type { LoanGuarantor } from '@/lib/api/loans';
@@ -11,7 +12,7 @@ import type { Collateral, LateFeeWaiver, LoanPayment, LoanSchedule } from '@/typ
 import { PAYMENT_METHOD } from '../../customers/format';
 import { Empty } from '../../customers/[id]/tabs';
 import { COLLATERAL_TYPES } from '../new/schema';
-import { METHOD_DESC, SCHEDULE_STATUS, amount, diaMes, fecha, fechaCelda, iniciales, money, telRD } from '../format';
+import { METHOD_DESC, SCHEDULE_STATUS, amount, diaMes, diasHasta, fecha, fechaCelda, iniciales, money, telRD } from '../format';
 
 export interface LoanContract {
   id: string;
@@ -177,6 +178,50 @@ export function AmortizationPanel({
   );
 }
 
+/** Cuotas en teléfono: una fila por cuota. `metodoDe` = método del pago que la saldó (si los pagos cargaron). */
+export function CuotasFilas({ schedules, metodoDe, status }: { schedules: LoanSchedule[]; metodoDe: Record<string, string>; status: string }) {
+  const orden = useMemo(() => [...schedules].sort((a, b) => a.installment_number - b.installment_number), [schedules]);
+  if (!orden.length) {
+    return (
+      <p className="m-lista-vacio">
+        {status === 'pending' || status === 'approved' ? 'Las cuotas se generan al desembolsar.' : 'Este préstamo no tiene cuotas registradas.'}
+      </p>
+    );
+  }
+  const proxima = orden.find((s) => s.status !== 'paid' && s.status !== 'written_off');
+  return (
+    <ul className="m-lista">
+      {orden.map((s) => {
+        const pagada = s.status === 'paid';
+        const pagadaEl = s.paid_date ?? s.actual_payment_date ?? null;
+        const metodo = metodoDe[s.id];
+        const condonada = Number(s.late_fee_waived) || 0;
+        const detalle = pagada
+          ? ['pagada', pagadaEl ? diaMes(pagadaEl) : null, metodo ? `· ${metodo}` : null].filter(Boolean).join(' ')
+          : `capital ${amount(s.principal_amount)} · interés ${amount(s.interest_amount)}`;
+        let fin: React.ReactNode;
+        if (pagada) fin = <MEstado tono="ok">PAGADA</MEstado>;
+        else if (s.status === 'overdue') fin = <MEstado tono="mora">{`${s.days_overdue || Math.max(1, -diasHasta(s.due_date))} D`}</MEstado>;
+        else if (s === proxima) fin = <MEstado tono="info">PRÓXIMA</MEstado>;
+        else if (s.status === 'partial') fin = <MEstado tono="neutro">Parcial</MEstado>;
+        else if (s.status === 'written_off') fin = <MEstado tono="neutro">Castigada</MEstado>;
+        else fin = <span className="m-prog">Programada</span>;
+        return (
+          <li key={s.id}>
+            <MRow
+              inicio={<span className="m-cuota__n">{s.installment_number}</span>}
+              titulo={<span className="font-mono">{fechaCelda(s.due_date)}</span>}
+              detalle={condonada > 0 ? `${detalle} · mora condonada ${amount(condonada)}` : detalle}
+              fin={<>{!pagada && <small>RD$</small>}{amount(s.total_amount)}</>}
+              finDetalle={fin}
+            />
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 // ------------------------------------------------------------------- pagos
 
 const PAYMENT_STATUS: Record<string, { label: string; cls: string }> = {
@@ -230,6 +275,31 @@ export function PaymentsPanel({ payments, cuotaDe }: { payments: LoanPayment[]; 
     <div className="cf-table-scroll">
       <DataTable columns={columns} data={payments} initialSort={{ id: 'fecha', desc: true }} />
     </div>
+  );
+}
+
+/** Pagos en teléfono: una fila por pago, con enlace al recibo. */
+export function PagosFilas({ payments, cuotaDe }: { payments: LoanPayment[]; cuotaDe: Record<string, number> }) {
+  if (!payments.length) return <p className="m-lista-vacio">Sin pagos todavía.</p>;
+  const orden = [...payments].sort((a, b) => b.payment_date.localeCompare(a.payment_date));
+  return (
+    <ul className="m-lista">
+      {orden.map((p) => {
+        const st = PAYMENT_STATUS[p.status]?.label ?? p.status;
+        const cuota = p.schedule ? cuotaDe[p.schedule] : undefined;
+        return (
+          <li key={p.id}>
+            <MRow
+              href={`/payments/${p.id}`}
+              titulo={<span className="font-mono">{p.payment_number}</span>}
+              detalle={[fechaCelda(p.payment_date), PAYMENT_METHOD[p.payment_method] ?? p.payment_method, cuota ? `cuota ${cuota}` : null].filter(Boolean).join(' · ')}
+              fin={<><small>RD$</small>{amount(p.amount, 2)}</>}
+              finDetalle={<MEstado tono={p.status === 'completed' ? 'ok' : p.status === 'pending' ? 'info' : 'neutro'}>{st}</MEstado>}
+            />
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

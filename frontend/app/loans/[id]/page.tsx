@@ -13,24 +13,20 @@ import { guarantorsAPI, loansAPI, type LoanGuarantor } from '@/lib/api/loans';
 import { auditAPI, type AuditLog } from '@/lib/api/audit';
 import { apiFieldErrors } from '@/lib/api/errors';
 import { useCan } from '@/lib/permissions';
+import { useIsMobile } from '@/components/layout/useIsMobile';
 import { formatDisplayIDNumber } from '@/lib/utils/id-formatter';
 import type { LateFeeWaiver, Loan, LoanPayment } from '@/types';
 import { useSource } from '../../customers/[id]/use-source';
 import { SourceGate } from '../../customers/[id]/tabs';
 import { LOAN_LABELS } from '../new/schema';
 import { FREQUENCY_LABEL, LOAN_TYPE_LABEL, METHOD_DESC, amount, cuandoVence, diasHasta, fecha, loanBadge, money, tasa } from '../format';
-import { ActivityPanel, AmortizationPanel, DocumentsPanel, GuaranteesPanel, PaymentsPanel, WaiversPanel, type LoanContract } from './tabs';
+import { ActivityPanel, AmortizationPanel, DocumentsPanel, GuaranteesPanel, PaymentsPanel, WaiversPanel } from './tabs';
+import PrestamoMovil, { type AccionPrestamo, type PrestamoDetalle } from './PrestamoMovil';
 
 type Tab = 'amort' | 'pays' | 'guar' | 'docs' | 'act';
-type Accion = 'approve' | 'reject' | 'disburse';
+type Accion = AccionPrestamo;
 
-interface LoanDetail extends Omit<Loan, 'customer_details'> {
-  customer_details?: { id: string; customer_id: string; full_name: string; id_number?: string; id_type?: string; phone?: string } | null;
-  total_interest?: number | string;
-  days_overdue?: number;
-  in_arrears?: boolean;
-  contract?: LoanContract | null;
-}
+type LoanDetail = PrestamoDetalle;
 
 const ABIERTO = ['active', 'defaulted'];
 
@@ -65,6 +61,7 @@ export default function LoanDetailPage() {
   const params = useParams();
   const id = params.id as string;
   const can = useCan();
+  const movil = useIsMobile();
 
   const [loan, setLoan] = useState<LoanDetail | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -272,6 +269,108 @@ export default function LoanDetailPage() {
   const eyebrow = loan.disbursement_date && desembolsado
     ? `desembolsado ${fecha(loan.disbursement_date)}`
     : `solicitado ${fecha(loan.application_date)}`;
+
+  const dialogos = (
+    <>
+      <WaiveLateFeeDialog
+        open={condonar}
+        onOpenChange={setCondonar}
+        loanId={loan.id}
+        loanNumber={loan.loan_number}
+        cuotas={conMora}
+        onDone={async (r) => {
+          const total = r.waivers.reduce((sum, w) => sum + Number(w.amount || 0), 0);
+          toast.success(`Mora condonada · ${money(total)}`);
+          await refrescar();
+        }}
+      />
+      <VoidLateFeeWaiverDialog
+        open={anular !== null}
+        onOpenChange={(open) => !open && setAnular(null)}
+        loanId={loan.id}
+        waiver={anular}
+        onDone={async () => {
+          toast.success('Condonación anulada');
+          await refrescar();
+        }}
+      />
+      <ConfirmDialog
+        open={accion === 'approve'}
+        onOpenChange={(open) => !open && setAccion(null)}
+        title="¿Aprobar este préstamo?"
+        description={`Se aprobará ${loan.loan_number}. Después, con el contrato firmado por el cliente, se podrá desembolsar.`}
+        customer={nombre}
+        amount={loan.principal_amount}
+        confirmLabel="Aprobar préstamo"
+        onConfirm={() => ejecutar('approve')}
+      />
+      <ConfirmDialog
+        open={accion === 'disburse'}
+        onOpenChange={(open) => !open && setAccion(null)}
+        title="¿Desembolsar este préstamo?"
+        description={`${loan.loan_number} pasará a activo y se generarán sus cuotas. Esta acción no se puede deshacer.`}
+        customer={nombre}
+        amount={loan.principal_amount}
+        confirmLabel="Desembolsar"
+        onConfirm={() => ejecutar('disburse')}
+      />
+      <ConfirmDialog
+        open={accion === 'reject'}
+        onOpenChange={(open) => {
+          if (!open) {
+            setAccion(null);
+            setMotivo('');
+          }
+        }}
+        title="¿Rechazar este préstamo?"
+        description={`${loan.loan_number} quedará rechazado. Esta acción no se puede deshacer.`}
+        customer={nombre}
+        amount={loan.principal_amount}
+        confirmLabel="Rechazar préstamo"
+        variant="destructive"
+        confirmDisabled={!motivo.trim()}
+        onConfirm={() => ejecutar('reject')}
+      >
+        <div className="space-y-2">
+          <Label htmlFor="rejection-notes">
+            Motivo del rechazo <span className="font-normal text-fg-muted">(obligatorio)</span>
+          </Label>
+          <Textarea
+            id="rejection-notes"
+            value={motivo}
+            onChange={(e) => setMotivo(e.target.value)}
+            rows={3}
+            placeholder="Ej.: ingresos insuficientes para la cuota solicitada"
+          />
+        </div>
+      </ConfirmDialog>
+    </>
+  );
+
+  if (movil) {
+    return (
+      <>
+        <PrestamoMovil
+          loan={loan}
+          schedules={schedules}
+          payments={paymentsSrc}
+          guarantors={guarantorsSrc}
+          logs={logsSrc}
+          waivers={waiversSrc}
+          cuotaDe={cuotaDe}
+          can={can}
+          hayMora={conMora.length > 0}
+          firmadoCliente={firmadoCliente}
+          accionError={accionError}
+          onAccion={setAccion}
+          onCondonar={() => setCondonar(true)}
+          onAnular={setAnular}
+          onEstadoCuenta={() => void descargarTabla()}
+        />
+        {dialogos}
+      </>
+    );
+  }
 
   return (
     <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8">
@@ -499,78 +598,7 @@ export default function LoanDetailPage() {
         </div>
       </div>
 
-      <WaiveLateFeeDialog
-        open={condonar}
-        onOpenChange={setCondonar}
-        loanId={loan.id}
-        loanNumber={loan.loan_number}
-        cuotas={conMora}
-        onDone={async (r) => {
-          const total = r.waivers.reduce((sum, w) => sum + Number(w.amount || 0), 0);
-          toast.success(`Mora condonada · ${money(total)}`);
-          await refrescar();
-        }}
-      />
-      <VoidLateFeeWaiverDialog
-        open={anular !== null}
-        onOpenChange={(open) => !open && setAnular(null)}
-        loanId={loan.id}
-        waiver={anular}
-        onDone={async () => {
-          toast.success('Condonación anulada');
-          await refrescar();
-        }}
-      />
-      <ConfirmDialog
-        open={accion === 'approve'}
-        onOpenChange={(open) => !open && setAccion(null)}
-        title="¿Aprobar este préstamo?"
-        description={`Se aprobará ${loan.loan_number}. Después, con el contrato firmado por el cliente, se podrá desembolsar.`}
-        customer={nombre}
-        amount={loan.principal_amount}
-        confirmLabel="Aprobar préstamo"
-        onConfirm={() => ejecutar('approve')}
-      />
-      <ConfirmDialog
-        open={accion === 'disburse'}
-        onOpenChange={(open) => !open && setAccion(null)}
-        title="¿Desembolsar este préstamo?"
-        description={`${loan.loan_number} pasará a activo y se generarán sus cuotas. Esta acción no se puede deshacer.`}
-        customer={nombre}
-        amount={loan.principal_amount}
-        confirmLabel="Desembolsar"
-        onConfirm={() => ejecutar('disburse')}
-      />
-      <ConfirmDialog
-        open={accion === 'reject'}
-        onOpenChange={(open) => {
-          if (!open) {
-            setAccion(null);
-            setMotivo('');
-          }
-        }}
-        title="¿Rechazar este préstamo?"
-        description={`${loan.loan_number} quedará rechazado. Esta acción no se puede deshacer.`}
-        customer={nombre}
-        amount={loan.principal_amount}
-        confirmLabel="Rechazar préstamo"
-        variant="destructive"
-        confirmDisabled={!motivo.trim()}
-        onConfirm={() => ejecutar('reject')}
-      >
-        <div className="space-y-2">
-          <Label htmlFor="rejection-notes">
-            Motivo del rechazo <span className="font-normal text-fg-muted">(obligatorio)</span>
-          </Label>
-          <Textarea
-            id="rejection-notes"
-            value={motivo}
-            onChange={(e) => setMotivo(e.target.value)}
-            rows={3}
-            placeholder="Ej.: ingresos insuficientes para la cuota solicitada"
-          />
-        </div>
-      </ConfirmDialog>
+      {dialogos}
     </main>
   );
 }

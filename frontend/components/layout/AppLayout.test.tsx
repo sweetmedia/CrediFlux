@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppearanceProvider } from '@/lib/design-system/AppearanceProvider';
-import { AppLayout } from './AppLayout';
+import { AppLayout, sinBarraInferior } from './AppLayout';
 
 const auth = vi.hoisted(() => ({
   isAuthenticated: true,
@@ -124,6 +124,11 @@ describe('AppLayout en móvil', () => {
     expect(barraInferior()).not.toBeInTheDocument();
   });
 
+  it('el detalle de un préstamo no lleva barra inferior, pero la lista sí', () => {
+    montar('/loans/9f1c');
+    expect(barraInferior()).not.toBeInTheDocument();
+  });
+
   it('marca el layout para subir el asistente por encima de la barra inferior', () => {
     montar('/dashboard');
     expect(document.querySelector('[data-bottom-nav]')).toBeInTheDocument();
@@ -172,5 +177,22 @@ describe('asistente IA', () => {
     auth.user.permissions = ['customers.view', 'loans.view'];
     montar('/dashboard');
     expect(screen.queryByTestId('ai-bubble')).not.toBeInTheDocument();
+  });
+});
+
+describe('sinBarraInferior', () => {
+  it.each([
+    ['/payments/new', true],
+    ['/loans/new', true],
+    ['/collector', true],
+    ['/loans/9f1c', true],
+    ['/loans/9f1c/', true],
+    ['/loans', false],
+    ['/loans/', false],
+    ['/loans/9f1c/edit', false],
+    ['/customers/9f1c', false],
+    ['/dashboard', false],
+  ])('%s → %s', (ruta, esperado) => {
+    expect(sinBarraInferior(ruta)).toBe(esperado);
   });
 });
