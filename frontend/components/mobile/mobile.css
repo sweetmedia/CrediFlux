@@ -63,3 +63,14 @@
   .cf-ai-panel.cf-ai-panel { bottom: calc(152px + env(safe-area-inset-bottom)); max-width: calc(100vw - 32px); }
   body[data-m-sticky] .cf-ai-bubble, body[data-m-sticky] .cf-ai-panel { display: none; }
 }
+
+/* Inicio móvil */
+.m-inicio__h1 { margin-top: 6px; font-family: var(--font-display); font-size: 26px; font-weight: 900; line-height: 1.1; color: rgb(var(--fg-forest-900)); }
+.m-inicio__lead { margin: 8px 0 18px; font-size: 14px; line-height: 1.45; color: rgb(var(--fg-sage-700)); }
+.m-inicio__lead b { font-family: var(--font-mono); font-weight: 500; color: rgb(var(--fg-forest-900)); }
+.m-avance { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; font-family: var(--font-mono); font-size: 12px; color: rgb(var(--fg-sage-700)); }
+.m-avance b { font-weight: 500; color: rgb(var(--fg-forest-900)); }
+.m-hora { display: inline-block; min-width: 40px; font-family: var(--font-mono); font-size: 11px; color: rgb(var(--fg-sage-600)); }
+.m-num { display: inline-block; min-width: 36px; font-family: var(--font-mono); font-size: 22px; font-weight: 500; color: rgb(var(--fg-forest-900)); font-variant-numeric: tabular-nums; }
+.m-chev { color: rgb(var(--fg-sage-600)); }
+.m-vacio { padding: 14px 0; font-size: 13px; color: rgb(var(--fg-sage-600)); border-bottom: 1px solid var(--hairline); }

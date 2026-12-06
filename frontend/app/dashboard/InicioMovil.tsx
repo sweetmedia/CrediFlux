@@ -1,0 +1,138 @@
+import { useQuery, keepPreviousData } from '@tanstack/react-query';
+import { ChevronRight } from 'lucide-react';
+import { MBar, MKpi, MKpis, MRow, MSection } from '@/components/mobile';
+import { aNumero } from '@/components/cf/charts/numbers';
+import { dashboardAPI } from '@/lib/api/loans';
+import { useAuth } from '@/lib/contexts/AuthContext';
+import { montoCorto } from '@/lib/format/montoCorto';
+import { amount } from '../customers/format';
+import { cuenta, diaSemana, hoyLocal, MESES_CORTO, partes, saludo } from './comun';
+
+/** «MIÉRCOLES 10 · ABR · 2026». */
+function ceja(ahora: string): string {
+  const { d, m, y } = partes(ahora);
+  return `${diaSemana(ahora)} ${d} · ${MESES_CORTO[m - 1]} · ${y}`.toUpperCase();
+}
+
+const Rd = () => <span className="m-kpi__c">RD$</span>;
+
+/** Inicio en teléfono: lo mismo que Gerencia, recortado por los bloques que mande el servidor. */
+export default function InicioMovil() {
+  const { user } = useAuth();
+  const query = useQuery({
+    queryKey: ['dashboard', 'manager', 'month'],
+    queryFn: () => dashboardAPI.getManager('month'),
+    placeholderData: keepPreviousData,
+  });
+  const data = query.data;
+
+  const ahora = data?.generado ?? hoyLocal();
+  const hora = Number(ahora.slice(11, 13));
+  const mes = MESES_CORTO[partes(ahora).m - 1];
+  const nombre = user?.first_name;
+
+  const hoy = data?.cuotas_hoy;
+  const sol = data?.solicitudes;
+  const lead: React.ReactNode[] = [];
+  if (hoy) lead.push(<span key="c"><b>{hoy.cuotas - hoy.cobradas}</b> {hoy.cuotas - hoy.cobradas === 1 ? 'cuota por cobrar hoy' : 'cuotas por cobrar hoy'}</span>);
+  if (sol) lead.push(<span key="s"><b>{sol.cantidad}</b> {sol.cantidad === 1 ? 'préstamo esperando aprobación' : 'préstamos esperando aprobación'}</span>);
+
+  const total = hoy ? aNumero(hoy.total) : 0;
+  const pctHoy = hoy && total > 0 ? Math.round((aNumero(hoy.cobrado) / total) * 100) : 0;
+
+  const atencion = data
+    ? [
+        sol && sol.cantidad > 0 && {
+          k: 'sol', n: sol.cantidad, titulo: 'Solicitudes por aprobar', detalle: `RD$ ${amount(aNumero(sol.monto), 2)}`,
+          href: '/loans',
+        },
+        data.mora_sin_gestion && data.mora_sin_gestion.cantidad > 0 && {
+          k: 'mora', n: data.mora_sin_gestion.cantidad, titulo: 'En mora +30 días', detalle: 'sin gestión en 7 días', href: '/collections',
+        },
+        data.promesas && data.promesas.hoy > 0 && {
+          k: 'prom', n: data.promesas.hoy, titulo: 'Promesas de pago hoy', detalle: undefined, href: '/collections',
+        },
+      ].filter(Boolean) as { k: string; n: number; titulo: string; detalle?: string; href: string }[]
+    : [];
+  const hayBloqueAtencion = !!data && (!!sol || !!data.mora_sin_gestion || !!data.promesas);
+
+  return (
+    <main className="px-4 pb-8 pt-4">
+      <div className="m-eyebrow">{ceja(ahora)}</div>
+      <h1 className="m-inicio__h1">{nombre ? `${saludo(hora)}, ${nombre}` : saludo(hora)}</h1>
+      {lead.length > 0 && (
+        <p className="m-inicio__lead">
+          {lead[0]}{lead.length > 1 && <> y </>}{lead[1]}.
+        </p>
+      )}
+
+      {query.isLoading && <p role="status" className="m-vacio">Cargando indicadores…</p>}
+
+      {data && (
+        <>
+          <MKpis>
+            {data.cartera && (
+              <MKpi etiqueta="Cartera activa" valor={<><Rd />{montoCorto(data.cartera.bruta)}</>} nota={cuenta(data.cartera.prestamos, 'préstamo', 'préstamos')} />
+            )}
+            {data.eficiencia && (
+              <MKpi
+                etiqueta={`Cobrado · ${mes}`}
+                valor={<><Rd />{montoCorto(data.eficiencia.cobrado)}</>}
+                nota={data.eficiencia.pct != null ? `${aNumero(data.eficiencia.pct).toFixed(1)} % de lo exigible` : undefined}
+              />
+            )}
+            {data.par?.['30'] && (
+              <MKpi etiqueta="Vencido +30" tono="alerta" valor={<><Rd />{montoCorto(data.par['30'].saldo)}</>} nota={cuenta(data.par['30'].prestamos, 'préstamo', 'préstamos')} />
+            )}
+            {data.clientes && (
+              <MKpi etiqueta="Clientes activos" valor={data.clientes.activos.toLocaleString('es-DO')} nota={`+${data.clientes.nuevos_mes} este mes`} />
+            )}
+          </MKpis>
+
+          {hoy && (
+            <MSection titulo="Por cobrar hoy" accion={{ label: 'Mesa →', href: '/collections' }}>
+              <div className="m-avance">
+                <span><b>RD$ {amount(aNumero(hoy.cobrado), 2)}</b> de {amount(total, 2)}</span>
+                <span>{pctHoy}%</span>
+              </div>
+              <MBar pct={pctHoy} />
+              {hoy.filas.length === 0 ? (
+                <p className="m-vacio">No vence ninguna cuota hoy</p>
+              ) : (
+                hoy.filas.map((f) => (
+                  <MRow
+                    key={f.loan_id}
+                    href={`/loans/${f.loan_id}`}
+                    inicio={<span className="m-hora">{f.cobrada_a ? f.cobrada_a.slice(0, 5) : ''}</span>}
+                    titulo={<span style={f.cobrada_a ? { textDecoration: 'line-through' } : undefined}>{f.cliente}</span>}
+                    detalle={f.numero}
+                    fin={amount(aNumero(f.monto), 2)}
+                  />
+                ))
+              )}
+            </MSection>
+          )}
+
+          {hayBloqueAtencion && (
+            <MSection titulo="Requiere atención">
+              {atencion.length === 0 ? (
+                <p className="m-vacio">Nada pendiente</p>
+              ) : (
+                atencion.map((a) => (
+                  <MRow
+                    key={a.k}
+                    href={a.href}
+                    inicio={<span className="m-num">{a.n}</span>}
+                    titulo={a.titulo}
+                    detalle={a.detalle}
+                    fin={<ChevronRight className="m-chev" size={18} aria-hidden="true" />}
+                  />
+                ))
+              )}
+            </MSection>
+          )}
+        </>
+      )}
+    </main>
+  );
+}

@@ -3,6 +3,8 @@ import { useAuth } from '@/lib/contexts/AuthContext';
 import { useCan } from '@/lib/permissions';
 import Cobranza from './Cobranza';
 import Gerencia from './Gerencia';
+import InicioMovil from './InicioMovil';
+import { useIsMobile } from '@/components/layout/useIsMobile';
 import { elegirDashboard, puedeAlternar, type VistaDashboard } from './elegir';
 
 /**
@@ -13,6 +15,7 @@ export default function DashboardPage() {
   const { user } = useAuth();
   const can = useCan();
   const vistaUrl = useSearchParams().get('vista');
+  const movil = useIsMobile();
 
   if (!user) {
     return (
@@ -23,6 +26,8 @@ export default function DashboardPage() {
       </main>
     );
   }
+
+  if (movil) return <InicioMovil />;
 
   const alterna = puedeAlternar(user, can);
   let vista: VistaDashboard = elegirDashboard(user, can);
