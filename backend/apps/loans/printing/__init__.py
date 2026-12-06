@@ -23,6 +23,34 @@ LOAN_STATUS_LABELS = {
 }
 
 
+LOAN_TYPE_LABELS = {
+    'personal': 'Personal',
+    'auto': 'Vehículo',
+    'mortgage': 'Hipotecario',
+    'business': 'Comercial',
+    'student': 'Estudiantil',
+    'payday': 'Adelanto de sueldo',
+}
+
+INTEREST_TYPE_LABELS = {
+    'flat': 'interés plano',
+    'fixed': 'interés plano',
+    'saldo_insoluto': 'saldo insoluto',
+    'variable': 'saldo insoluto',
+    'french': 'francés (cuota fija)',
+    'german': 'alemán (capital fijo)',
+    'variable_rd': 'variable (RD)',
+}
+
+FREQUENCY_LABELS = {
+    'daily': 'diaria',
+    'weekly': 'semanal',
+    'biweekly': 'quincenal',
+    'monthly': 'mensual',
+    'quarterly': 'trimestral',
+}
+
+
 def loan_status_label(loan) -> str:
     """Estado del préstamo en español para los impresos (sin cambiar los choices del modelo)."""
     return LOAN_STATUS_LABELS.get(loan.status) or loan.get_status_display()

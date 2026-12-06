@@ -6,38 +6,11 @@ from django.utils import timezone
 
 from apps.core.printing.context import letterhead
 from apps.core.printing.render import render_pdf
-from apps.loans.printing import loan_status_label
+from apps.loans.printing import FREQUENCY_LABELS, INTEREST_TYPE_LABELS, LOAN_TYPE_LABELS, loan_status_label
 
 TEMPLATE = 'printing/loans/statement.html'
 ACTIVE_STATUSES = ('active', 'approved', 'disbursed')
 ZERO = Decimal('0.00')
-
-LOAN_TYPE_LABELS = {
-    'personal': 'Personal',
-    'auto': 'Vehículo',
-    'mortgage': 'Hipotecario',
-    'business': 'Comercial',
-    'student': 'Estudiantil',
-    'payday': 'Adelanto de sueldo',
-}
-
-INTEREST_TYPE_LABELS = {
-    'flat': 'interés plano',
-    'fixed': 'interés plano',
-    'saldo_insoluto': 'saldo insoluto',
-    'variable': 'saldo insoluto',
-    'french': 'francés (cuota fija)',
-    'german': 'alemán (capital fijo)',
-    'variable_rd': 'variable (RD)',
-}
-
-FREQUENCY_LABELS = {
-    'daily': 'diaria',
-    'weekly': 'semanal',
-    'biweekly': 'quincenal',
-    'monthly': 'mensual',
-    'quarterly': 'trimestral',
-}
 
 
 def _amount(value) -> Decimal:

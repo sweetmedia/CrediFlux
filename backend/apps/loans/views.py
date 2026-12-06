@@ -783,22 +783,15 @@ class LoanViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['get'])
     def balance_report(self, request, pk=None):
-        """
-        Generate and download Balance de Cuotas PDF report for a loan
-        """
-        from .reports import LoanBalanceReport
+        """Balance de cuotas en PDF (descarga). ``?formato=carta|ticket``."""
+        from apps.core.printing.render import pdf_response
+
+        from .printing import parse_formato
+        from .printing.balance import render_balance
 
         loan = self.get_object()
-
-        # Generate PDF
-        report = LoanBalanceReport(loan)
-        pdf_data = report.generate()
-
-        # Create HTTP response with PDF
-        response = HttpResponse(pdf_data, content_type='application/pdf')
-        response['Content-Disposition'] = f'attachment; filename="balance_cuotas_{loan.loan_number}.pdf"'
-
-        return response
+        formato = parse_formato(request, 'carta', {'carta', 'ticket'})
+        return pdf_response(render_balance(loan, formato), f'balance_cuotas_{loan.loan_number}.pdf', inline=False)
 
     # --- Condonación de mora (F3b-1b) --------------------------------------------------
     # Condonar y anular exigen `late_fees.waive`, motivo y el TOTP de un dueño o administrador
