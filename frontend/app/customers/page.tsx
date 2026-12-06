@@ -9,7 +9,9 @@ import { DataTable, type DataTableSort } from '@/components/ui/data-table';
 import { customersAPI, type CustomerListItem, type CustomerStats } from '@/lib/api/customers';
 import { apiFieldErrors } from '@/lib/api/errors';
 import { formatDisplayIDNumber } from '@/lib/utils/id-formatter';
+import { useIsMobile } from '@/components/layout/useIsMobile';
 import { CUSTOMER_STATUS, amount, fecha, telRD } from './format';
+import ClientesMovil from './ClientesMovil';
 
 const PAGE_SIZE = 20;
 
@@ -97,6 +99,9 @@ const COLUMNAS: ColumnDef<CustomerListItem, any>[] = [
 ];
 
 export default function CustomersListPage() {
+  const movil = useIsMobile();
+  const movilRef = useRef(movil);
+  movilRef.current = movil;
   const [tab, setTab] = useState<Tab>('todos');
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
@@ -132,7 +137,9 @@ export default function CustomersListPage() {
         ...filtroDe(tab),
       });
       if (id !== ultima.current) return;
-      setRows(res.results ?? []);
+      const nuevas = res.results ?? [];
+      // En móvil «Ver más» acumula páginas; cualquier cambio de filtro/orden vuelve a la página 1 y reemplaza.
+      setRows((prev) => (movilRef.current && page > 1 ? [...prev, ...nuevas.filter((n) => !prev.some((r) => r.id === n.id))] : nuevas));
       setCount(res.count ?? 0);
     } catch (err) {
       if (id !== ultima.current) return;
@@ -179,6 +186,32 @@ export default function CustomersListPage() {
     },
     { label: 'Nuevos este mes', value: stats ? `+${stats.new_this_month.toLocaleString('es-DO')}` : '—' },
   ];
+
+  if (movil) {
+    return (
+      <ClientesMovil
+        filas={rows}
+        total={count}
+        busqueda={search}
+        setBusqueda={setSearch}
+        filtro={tab}
+        setFiltro={(f) => {
+          setTab(f);
+          setPage(1);
+        }}
+        conteos={{ todos: stats?.total, active: stats?.active, mora: stats?.in_arrears }}
+        orden={sort}
+        setOrden={(o) => {
+          setSort(o);
+          setPage(1);
+        }}
+        cargarMas={rows.length < count ? () => setPage((n) => n + 1) : undefined}
+        cargando={loading}
+        error={error}
+        reintentar={() => void cargar()}
+      />
+    );
+  }
 
   const pages = Math.max(1, Math.ceil(count / PAGE_SIZE));
   const desde = count === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;

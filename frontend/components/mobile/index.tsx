@@ -115,3 +115,60 @@ export function MSticky({ children }: { children: ReactNode }) {
 export function MEstado({ tono, children }: { tono: 'ok' | 'mora' | 'neutro' | 'info'; children: ReactNode }) {
   return <span className={`m-estado m-estado--${tono}`}>{children}</span>;
 }
+
+export function MBuscar({ valor, onChange, placeholder, label }: {
+  valor: string; onChange: (v: string) => void; placeholder: string; label: string;
+}) {
+  return (
+    <input type="search" className="m-search" aria-label={label} placeholder={placeholder} value={valor} onChange={(e) => onChange(e.target.value)} />
+  );
+}
+
+/** Cabecera de orden de una lista: «Cliente ↑ · Balance ↕». El orden es el mismo que el de la tabla de escritorio. */
+export function MOrden({ columnas, orden, onChange }: {
+  columnas: { id: string; label: string }[];
+  orden: { id: string; desc: boolean } | undefined;
+  onChange: (o: { id: string; desc: boolean }) => void;
+}) {
+  return (
+    <div className="m-orden">
+      {columnas.map((c) => {
+        const activo = orden?.id === c.id;
+        return (
+          <button
+            key={c.id}
+            type="button"
+            className="m-orden__b"
+            aria-label={c.label}
+            aria-pressed={activo}
+            onClick={() => onChange({ id: c.id, desc: activo ? !orden!.desc : false })}
+          >
+            {c.label} <span aria-hidden="true">{activo ? (orden!.desc ? '↓' : '↑') : '↕'}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Pie de lista: «{n} de {total}» y «Ver más» si hay otra página. */
+export function MMas({ mostradas, total, onMas, cargando }: {
+  mostradas: number; total: number; onMas?: () => void; cargando?: boolean;
+}) {
+  return (
+    <div className="m-mas">
+      <span className="m-eyebrow">{total ? `${mostradas} de ${total}` : 'Sin resultados'}</span>
+      {onMas && (
+        <button type="button" className="m-mas__b" disabled={cargando} onClick={onMas}>
+          {cargando ? 'Cargando…' : 'Ver más'}
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function MIniciales({ nombre }: { nombre: string }) {
+  const p = nombre.trim().split(/\s+/).filter(Boolean);
+  const ini = ((p[0]?.[0] ?? '') + (p.length > 1 ? p[p.length - 1][0] : '')).toUpperCase();
+  return <span className="m-ini" aria-hidden="true">{ini || '·'}</span>;
+}

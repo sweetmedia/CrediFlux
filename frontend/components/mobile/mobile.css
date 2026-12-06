@@ -74,3 +74,34 @@
 .m-num { display: inline-block; min-width: 36px; font-family: var(--font-mono); font-size: 22px; font-weight: 500; color: rgb(var(--fg-forest-900)); font-variant-numeric: tabular-nums; }
 .m-chev { color: rgb(var(--fg-sage-600)); }
 .m-vacio { padding: 14px 0; font-size: 13px; color: rgb(var(--fg-sage-600)); border-bottom: 1px solid var(--hairline); }
+
+/* Listas (clientes, préstamos) */
+.m-lista-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.m-lista-h h1 { font-family: var(--font-display); font-size: 28px; font-weight: 900; color: rgb(var(--fg-forest-900)); }
+.m-btn {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 0 18px; border-radius: 22px; font-size: 14px; font-weight: 600;
+  background: rgb(var(--bg-forest-900)); color: rgb(var(--fg-white)); text-decoration: none;
+}
+.m-search {
+  width: 100%; min-height: 44px; padding: 0 14px; border-radius: 10px; font-size: 15px; color: rgb(var(--fg-forest-900));
+  background: rgb(var(--bg-white)); border: 1px solid var(--hairline-control);
+}
+.m-search::placeholder { color: rgb(var(--fg-sage-600)); }
+.m-orden { display: flex; justify-content: space-between; border-bottom: 1px solid var(--hairline); }
+.m-orden__b {
+  min-height: 44px; padding: 0 2px; font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase;
+  color: rgb(var(--fg-sage-600)); background: none; border: 0; cursor: pointer;
+}
+.m-orden__b[aria-pressed='true'] { color: rgb(var(--fg-forest-900)); }
+.m-ini {
+  display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; font-family: var(--font-mono); font-size: 12px;
+  background: rgb(var(--bg-sage-500) / 0.141); color: rgb(var(--fg-sage-700));
+}
+.m-row__fin-t small { margin-right: 3px; font-size: 10px; color: rgb(var(--fg-sage-600)); }
+.m-mas { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; }
+.m-mas__b {
+  min-height: 44px; padding: 0 18px; border-radius: 22px; font-size: 14px; color: rgb(var(--fg-forest-900));
+  background: rgb(var(--bg-white)); border: 1px solid var(--hairline-control); cursor: pointer;
+}
+.m-mas__b:disabled { opacity: 0.6; }
+.m-vacio { padding: 28px 0; text-align: center; font-size: 14px; color: rgb(var(--fg-sage-600)); }

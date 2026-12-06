@@ -11,6 +11,8 @@ import { loansAPI, type LoanListItem, type LoanStats } from '@/lib/api/loans';
 import { apiFieldErrors } from '@/lib/api/errors';
 import { useCan } from '@/lib/permissions';
 import { formatDisplayIDNumber } from '@/lib/utils/id-formatter';
+import { useIsMobile } from '@/components/layout/useIsMobile';
+import PrestamosMovil from './PrestamosMovil';
 import { LOAN_TYPES } from './new/schema';
 import { LOAN_TYPE_LABEL, METHOD_LABEL, amount, diasHasta, fecha, loanBadge, tasa } from './format';
 
@@ -171,6 +173,9 @@ const COLUMNAS: ColumnDef<LoanListItem, any>[] = [
 ];
 
 export default function LoansListPage() {
+  const movil = useIsMobile();
+  const movilRef = useRef(movil);
+  movilRef.current = movil;
   const can = useCan();
   // `?status=pending` elige la pestaña inicial (enlace del inicio móvil); no se sincroniza después.
   const statusInicial = useSearchParams().get('status');
@@ -215,7 +220,9 @@ export default function LoansListPage() {
         ...filtroDe(tab),
       });
       if (id !== ultima.current) return;
-      setRows(res.results ?? []);
+      const nuevas = res.results ?? [];
+      // En móvil «Ver más» acumula páginas; cualquier cambio de filtro/orden vuelve a la página 1 y reemplaza.
+      setRows((prev) => (movilRef.current && page > 1 ? [...prev, ...nuevas.filter((n) => !prev.some((r) => r.id === n.id))] : nuevas));
       setCount(res.count ?? 0);
     } catch (err) {
       if (id !== ultima.current) return;
@@ -313,6 +320,34 @@ export default function LoansListPage() {
     ];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stats, statsError]);
+
+  if (movil) {
+    return (
+      <PrestamosMovil
+        filas={rows}
+        total={count}
+        busqueda={search}
+        setBusqueda={setSearch}
+        filtro={tab}
+        setFiltro={(f) => cambiar(() => setTab(f))}
+        conteos={{
+          todos: stats?.total_count,
+          pending: stats?.pending_count,
+          approved: stats?.approved_count,
+          active: stats?.active_count,
+          mora: stats?.overdue_count,
+          paid: stats?.paid_count,
+          rejected: stats?.rejected_count,
+        }}
+        orden={sort}
+        setOrden={(o) => cambiar(() => setSort(o))}
+        cargarMas={rows.length < count ? () => setPage((n) => n + 1) : undefined}
+        cargando={loading}
+        error={error}
+        reintentar={() => void cargar()}
+      />
+    );
+  }
 
   const pages = Math.max(1, Math.ceil(count / PAGE_SIZE));
   const desde = count === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
