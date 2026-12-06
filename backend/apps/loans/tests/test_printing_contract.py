@@ -176,6 +176,52 @@ def test_plantilla_con_firmas_propias_omite_bloque(contract_factory):
     assert 'FIRMAS' not in texto.upper()
     assert 'huella' not in texto.lower()
     assert 'POR EL DEUDOR' in texto.upper()
+    assert 'FIRMAS ELECTRÓNICAS' not in texto.upper()  # nadie firmó: no se añade nada
+
+
+def _plantilla_con_firmas():
+    from apps.loans.models_contracts import ContractTemplate
+
+    return ContractTemplate.objects.create(name='Modelo', content='x', is_active=True, includes_signatures=True)
+
+
+def test_plantilla_con_firmas_propias_incluye_firmas_electronicas(contract_factory, tmp_path, settings):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from PIL import Image
+
+    settings.MEDIA_ROOT = tmp_path
+    (tmp_path / 'firmas').mkdir()
+    Image.new('RGB', (10, 10), '#1d2a12').save(tmp_path / 'firmas' / 'cliente.png')
+    firmado = datetime(2026, 11, 20, 10, 15, tzinfo=ZoneInfo(settings.TIME_ZONE))
+    contract = contract_factory(
+        content='CONTRATO\n\nPRIMERO: Paga.\n\nPOR EL DEUDOR:\n\n___\nAna',
+        template=_plantilla_con_firmas(),
+        customer_signature='firmas/cliente.png', customer_signed_at=firmado,
+    )
+
+    pdf = _render(contract)
+    texto = pdf_text(pdf)
+
+    assert 'FIRMAS ELECTRÓNICAS' in texto.upper()
+    assert sum(len(p.images) for p in PdfReader(io.BytesIO(pdf)).pages) >= 1
+    assert contract.loan.customer.get_full_name() in texto
+    assert 'Firmado el 20/11/2026' in texto
+    # Sólo quien firmó: ni el oficial sin firma, ni huella, ni el bloque genérico.
+    assert 'OFICIAL' not in texto.upper()
+    assert 'huella' not in texto.lower()
+
+
+def test_plantilla_con_firmas_propias_sin_firmas_no_añade_bloque(contract_factory, tmp_path, settings):
+    settings.MEDIA_ROOT = tmp_path
+    contract = contract_factory(
+        template=_plantilla_con_firmas(), customer_signature='firmas/no-existe.png',
+    )
+    pdf = _render(contract)
+
+    assert 'FIRMAS ELECTRÓNICAS' not in pdf_text(pdf).upper()
+    assert sum(len(p.images) for p in PdfReader(io.BytesIO(pdf)).pages) == 0
 
 
 def test_contrato_largo_pagina_y_folio(contract_factory):

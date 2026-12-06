@@ -99,6 +99,9 @@ def contract_context(contract, tenant=None) -> dict:
         title = blocks.pop(0)['text']
     own_signatures = bool(contract.template and contract.template.includes_signatures)
     signers = [] if own_signatures else _signers(contract)
+    # La plantilla trae sus propias líneas «____»: sólo se añaden las firmas electrónicas
+    # reales (quien firmó, con imagen guardada), nunca huecos ni huella.
+    e_signers = [s for s in _signers(contract) if s['image']] if own_signatures else []
     return {
         'lh': letterhead(tenant or connection.tenant),
         'doc_type': 'Pagaré' if title.upper().startswith('PAGARÉ') else 'Contrato',
@@ -111,7 +114,8 @@ def contract_context(contract, tenant=None) -> dict:
         'has_content': bool((contract.content or '').strip()),
         'blocks': blocks,
         'signers': signers,
-        'signature_media': [s['image'] for s in signers if s['image']],
+        'e_signers': e_signers,
+        'signature_media': [s['image'] for s in [*signers, *e_signers] if s['image']],
     }
 
 

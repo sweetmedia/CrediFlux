@@ -13,6 +13,8 @@
   .sig { break-inside: avoid; page-break-inside: avoid; }
   .sig__when { font-family: var(--font-mono); font-size: 8px; color: var(--ink-3); margin-top: 2px; }
   .sig__blank { height: 30px; }
+  .esigs { break-inside: avoid; page-break-inside: avoid; margin-top: 28px; }
+  .esigs .sigs { margin-top: 14px; }
 </style>
 {% endblock %}
 {% block content %}
@@ -36,4 +38,19 @@
 </div>
 
 {% if signers %}{% include "printing/loans/_signatures.html" %}{% endif %}
+{% if e_signers %}
+<div class="esigs blk">
+  <div class="eb">Firmas electrónicas</div>
+  <div class="sigs sigs--3">
+    {% for s in e_signers %}
+    <div class="sig">
+      <img class="sig__img" src="{{ s.image|file_uri }}" alt="">
+      <div class="sig__line">{{ s.name|default:"—" }}</div>
+      <div class="sig__role">{{ s.role }}</div>
+      {% if s.signed_at %}<div class="sig__when">Firmado el {{ s.signed_at|date:"d/m/Y H:i" }}</div>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
 {% endblock %}
