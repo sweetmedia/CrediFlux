@@ -472,6 +472,7 @@ class LoanViewSet(viewsets.ModelViewSet):
         'payments': 'payments.view',
         'balance_report': 'loans.view',
         'amortization_pdf': 'loans.view',
+        'disbursement_ticket': 'loans.view',
         # Un acto legal que se redacta a partir del préstamo: el mismo permiso que generar contratos.
         'intimacion_pdf': 'contracts.create',
         'statistics': 'loans.view',
@@ -806,6 +807,18 @@ class LoanViewSet(viewsets.ModelViewSet):
         loan = self.get_object()
         inline = request.query_params.get('inline') == '1'
         return pdf_response(render_amortization(loan), f'amortizacion_{loan.loan_number}.pdf', inline=inline)
+
+    @action(detail=True, methods=['get'], url_path='disbursement-ticket')
+    def disbursement_ticket(self, request, pk=None):
+        """Comprobante de desembolso en ticket de 80 mm (sólo préstamos ya desembolsados)."""
+        from apps.core.printing.render import pdf_response
+
+        from .printing.disbursement import render_disbursement
+
+        loan = self.get_object()
+        if not loan.disbursement_date:
+            return Response({'error': 'El préstamo aún no se ha desembolsado'}, status=status.HTTP_400_BAD_REQUEST)
+        return pdf_response(render_disbursement(loan), f'desembolso_{loan.loan_number}.pdf', inline=False)
 
     @action(detail=True, methods=['get'], url_path='intimacion-pdf')
     def intimacion_pdf(self, request, pk=None):
