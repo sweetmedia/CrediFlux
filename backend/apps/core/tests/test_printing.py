@@ -140,6 +140,15 @@ def test_render_pdf_media_files_declarado_se_sirve(tmp_path):
     assert len(visto) == 1 and visto[0] == otro.as_uri()
 
 
+def test_markup_de_usuario_es_texto():
+    """El markup del usuario sale como texto y el fetcher del render no ve /etc/passwd."""
+    original = render_module.SafeFetcher.fetch
+    with mock.patch.object(render_module.SafeFetcher, "fetch", autospec=True, side_effect=original) as spy:
+        pdf = _render(texto='<img src="file:///etc/passwd">')
+    assert "<img" in pdf_text(pdf)
+    assert not any("/etc/passwd" in str(c.args[1]) for c in spy.call_args_list)
+
+
 def _tenant_copy(tenant_schema):
     """Copia en memoria: el tenant de la fixture es de sesión y no se debe mutar."""
     return copy.copy(tenant_schema)
