@@ -1,0 +1,65 @@
+/* Piezas móviles m-* (F3c). Sólo tokens: se ven igual en tema oscuro. */
+.m-eyebrow { font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; color: rgb(var(--fg-sage-600)); }
+
+.m-kpis { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid var(--hairline); }
+.m-kpi { padding: 14px 0; border-bottom: 1px solid var(--hairline); min-width: 0; }
+.m-kpi:nth-child(odd) { padding-right: 12px; border-right: 1px solid var(--hairline); }
+.m-kpi:nth-child(even) { padding-left: 14px; }
+.m-kpi__v { margin-top: 4px; }
+.m-kpi__n { font-family: var(--font-mono); font-size: 21px; font-weight: 500; letter-spacing: -0.01em; color: rgb(var(--fg-forest-900)); font-variant-numeric: tabular-nums; }
+.m-kpi__n--alerta { color: rgb(var(--fg-flame-600)); }
+.m-kpi__c { font-family: var(--font-mono); font-size: 11px; color: rgb(var(--fg-sage-600)); margin-right: 3px; }
+.m-kpi__nota { margin-top: 2px; font-size: 11px; color: rgb(var(--fg-sage-600)); }
+
+.m-sec { margin-top: 26px; }
+.m-sec__t { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 6px; }
+.m-sec__t h2 { font-family: var(--font-display); font-size: 17px; font-weight: 700; color: rgb(var(--fg-forest-900)); }
+.m-sec__t a { font-size: 12px; color: rgb(var(--fg-sage-600)); }
+
+.m-row {
+  display: flex; align-items: center; gap: 12px; padding: 12px 0; min-height: 44px; min-width: 0;
+  border-bottom: 1px solid var(--hairline); color: inherit; text-decoration: none;
+}
+.m-row__ini { flex-shrink: 0; }
+.m-row__cuerpo { flex: 1; min-width: 0; }
+.m-row__t { display: block; font-size: 15px; color: rgb(var(--fg-forest-900)); }
+.m-row__d { display: block; font-family: var(--font-mono); font-size: 11px; color: rgb(var(--fg-sage-600)); }
+.m-row__fin { flex-shrink: 0; text-align: right; }
+.m-row__fin-t { display: block; font-family: var(--font-mono); font-size: 13px; color: rgb(var(--fg-forest-900)); }
+
+.m-chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 2px; }
+.m-chip {
+  flex-shrink: 0; min-height: 44px; padding: 0 14px; border-radius: 22px; display: inline-flex; align-items: center; gap: 6px;
+  font-size: 13px; color: rgb(var(--fg-forest-900)); background: rgb(var(--bg-white)); border: 1px solid var(--hairline-control); cursor: pointer;
+}
+.m-chip[aria-selected='true'], .m-chip.on { background: rgb(var(--bg-forest-900)); color: rgb(var(--fg-white)); border-color: rgb(var(--bd-forest-900)); }
+.m-chip__n { font-family: var(--font-mono); font-size: 11px; opacity: 0.7; }
+
+.m-bar { height: 4px; border-radius: 2px; background: var(--hairline); overflow: hidden; }
+.m-bar i { display: block; height: 100%; background: rgb(var(--bg-forest-900)); }
+
+.m-seg { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, 1fr)); gap: 6px; }
+.m-seg__op {
+  min-height: 44px; display: grid; place-items: center; border-radius: 8px; border: 1px solid var(--hairline-control);
+  font-size: 13px; color: rgb(var(--fg-forest-900)); background: rgb(var(--bg-white)); cursor: pointer;
+}
+.m-seg__op[aria-checked='true'] { border-color: rgb(var(--bd-forest-900)); box-shadow: inset 0 0 0 1px rgb(var(--bd-forest-900)); font-weight: 600; }
+
+.m-sticky {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; padding: 12px 16px calc(20px + env(safe-area-inset-bottom));
+  background: rgb(var(--bg-cream)); border-top: 1px solid var(--hairline);
+}
+.m-sticky-gap { height: calc(84px + env(safe-area-inset-bottom)); }
+
+.m-estado { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: var(--radius-xs); font-family: var(--font-mono); font-size: 10px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; line-height: 1.6; white-space: nowrap; }
+.m-estado--ok { background: rgb(var(--bg-forest-500) / 0.102); color: rgb(var(--fg-forest-700)); }
+.m-estado--mora { background: rgb(var(--bg-flame-500) / 0.122); color: rgb(var(--fg-flame-700)); }
+.m-estado--neutro { background: rgb(var(--bg-sage-500) / 0.141); color: rgb(var(--fg-sage-700)); }
+.m-estado--info { background: var(--tint-active); color: rgb(var(--fg-sage-700)); }
+
+/* Asistente de IA: sobre la barra inferior en móvil, oculto bajo una barra fija. */
+@media (max-width: 767px) {
+  .cf-ai-bubble.cf-ai-bubble { bottom: calc(88px + env(safe-area-inset-bottom)); }
+  .cf-ai-panel.cf-ai-panel { bottom: calc(152px + env(safe-area-inset-bottom)); max-width: calc(100vw - 32px); }
+  body[data-m-sticky] .cf-ai-bubble, body[data-m-sticky] .cf-ai-panel { display: none; }
+}

@@ -12,6 +12,7 @@ import { AIChatBubble } from '@/components/AIChatBubble';
 import { useCan } from '@/lib/permissions';
 import { esPaginaPublica } from './public-pages';
 import './shell.css';
+import '@/components/mobile/mobile.css';
 
 // Páginas con su propia barra fija abajo: sin barra inferior (D8).
 const SIN_BARRA_INFERIOR = ['/payments/new', '/loans/new', '/collector'];
