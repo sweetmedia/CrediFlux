@@ -84,8 +84,10 @@ export default function PrestamoMovil({
   const pagadas = schedules.filter((s) => s.status === 'paid').length;
   const avance = total ? Math.round((pagadas / total) * 100) : 0;
   const principal = Number(loan.principal_amount) || 0;
-  // Capital que todavía se debe: lo prestado menos el capital de las cuotas ya pagadas.
-  const capital = Math.max(0, principal - schedules.filter((s) => s.status === 'paid').reduce((sum, s) => sum + Number(s.principal_amount || 0), 0));
+  // Capital que todavía se debe: misma fórmula del backend (lo prestado menos el capital de los pagos completados).
+  const capital = payments.status === 'ok'
+    ? Math.max(0, principal - payments.data.filter((p) => p.status === 'completed').reduce((sum, p) => sum + Number(p.principal_paid || 0), 0))
+    : null;
   const metodoDe = useMemo(() => {
     const m: Record<string, string> = {};
     if (payments.status === 'ok') {
@@ -128,7 +130,8 @@ export default function PrestamoMovil({
       ) : null,
     ];
   } else {
-    fija = [botonEstado ? estadoCuenta : null];
+    // Cerrado, rechazado o liquidado: Estado de cuenta si hay cuotas; si no, volver a la ficha del cliente.
+    fija = [botonEstado ? estadoCuenta : <Link key="vol" href={`/customers/${loan.customer}`} className="m-btn m-btn--sec">Volver a {loan.customer_name}</Link>];
     enPagina = [contratoBtn];
   }
   const botonesFijos = fija.filter(Boolean);
@@ -150,13 +153,13 @@ export default function PrestamoMovil({
 
       <div className="m-balance">
         <div className="m-eyebrow">Balance de capital</div>
-        <div className="m-balance__v">{desembolsado && total ? <Rd n={capital} /> : '—'}</div>
+        <div className="m-balance__v">{desembolsado && capital !== null ? <Rd n={capital} /> : '—'}</div>
         <div className="m-balance__d">
-          {desembolsado && total
-            ? `de RD$ ${amount(principal)} prestados · ${pagadas} de ${total} cuotas`
+          {desembolsado && capital !== null
+            ? `de RD$ ${amount(principal)} prestados${total ? ` · ${pagadas} de ${total} cuotas` : ''}`
             : `de RD$ ${amount(principal)} solicitados · se fija al desembolsar`}
         </div>
-        {desembolsado && total ? <MBar pct={avance} /> : null}
+        {desembolsado && capital !== null && total ? <MBar pct={avance} /> : null}
       </div>
 
       {accionError ? <div role="alert" className="m-error">{accionError}</div> : null}

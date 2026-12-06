@@ -27,8 +27,8 @@ const activo = {
 const ok = <T,>(data: T): Source<T> => ({ status: 'ok', data, retry: vi.fn() });
 
 const pagos = [
-  { id: 'p-1', payment_number: 'PAG-1', payment_date: '2099-01-14', amount: 5000, payment_method: 'cash', status: 'completed', schedule: 's-1' },
-  { id: 'p-2', payment_number: 'PAG-2', payment_date: '2099-01-20', amount: 100, payment_method: 'bank_transfer', status: 'completed' },
+  { id: 'p-1', payment_number: 'PAG-1', payment_date: '2099-01-14', amount: 5000, principal_paid: 4000, payment_method: 'cash', status: 'completed', schedule: 's-1' },
+  { id: 'p-2', payment_number: 'PAG-2', payment_date: '2099-01-20', amount: 100, principal_paid: 0, payment_method: 'bank_transfer', status: 'completed' },
 ] as unknown as never[];
 
 function montar(over: Partial<PrestamoMovilProps> = {}) {
@@ -56,8 +56,31 @@ describe('Préstamo móvil', () => {
     expect(screen.getByRole('link', { name: '‹ Ana María Ramírez' })).toHaveAttribute('href', '/customers/c-1');
     expect(screen.getByText(/Personal · desembolsado/i)).toBeInTheDocument();
     expect(screen.getByText('Balance de capital')).toBeInTheDocument();
-    expect(screen.getByText('8,000')).toBeInTheDocument(); // 12,000 - 4,000 de la cuota pagada
+    expect(screen.getByText('8,000')).toBeInTheDocument(); // 12,000 - 4,000 de principal_paid
     expect(screen.getByText(/de RD\$ 12,000 prestados · 1 de 3 cuotas/)).toBeInTheDocument();
+  });
+
+  it('balance de capital = principal - principal_paid de pagos completados (parcial y abono a capital)', () => {
+    const mk = (id: string, principal_paid: number, status = 'completed') => ({ id, payment_number: id, payment_date: '2099-01-14', amount: principal_paid, principal_paid, payment_method: 'cash', status });
+    montar({ payments: ok([mk('a', 1500), mk('b', 3000), mk('c', 999, 'reversed')] as never) });
+    expect(screen.getByText('7,500')).toBeInTheDocument(); // 12,000 - 1,500 - 3,000; el revertido no cuenta
+  });
+
+  it('sin pagos cargados el balance de capital es «—»', () => {
+    montar({ payments: { status: 'denied', data: [], retry: vi.fn() } });
+    expect(screen.queryByText('8,000')).not.toBeInTheDocument();
+    expect(document.querySelector('.m-balance__v')).toHaveTextContent('—');
+  });
+
+  it('liquidado sin cuotas: barra con Volver al cliente', () => {
+    montar({ loan: { ...activo, status: 'paid' } as PrestamoDetalle, schedules: [] });
+    expect(document.querySelector('.m-sticky')).toContainElement(screen.getByRole('link', { name: 'Volver a Ana María Ramírez' }));
+    expect(screen.getByRole('link', { name: 'Volver a Ana María Ramírez' })).toHaveAttribute('href', '/customers/c-1');
+  });
+
+  it('liquidado con cuotas: barra con Estado de cuenta', () => {
+    montar({ loan: { ...activo, status: 'paid' } as PrestamoDetalle });
+    expect(screen.getByRole('button', { name: 'Estado de cuenta' })).toBeInTheDocument();
   });
 
   it('aprobado sin desembolsar: barra con Desembolsar, sin Registrar pago', () => {

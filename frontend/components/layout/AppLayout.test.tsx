@@ -124,9 +124,16 @@ describe('AppLayout en móvil', () => {
     expect(barraInferior()).not.toBeInTheDocument();
   });
 
-  it('el detalle de un préstamo no lleva barra inferior, pero la lista sí', () => {
+  it('el detalle de un préstamo no lleva barra inferior', () => {
     montar('/loans/9f1c');
     expect(barraInferior()).not.toBeInTheDocument();
+  });
+
+  it('la lista de préstamos y los vencidos sí llevan barra inferior', () => {
+    montar('/loans');
+    expect(barraInferior()).toBeInTheDocument();
+    montar('/loans/overdue');
+    expect(screen.getAllByRole('navigation', { name: 'Navegación inferior' }).length).toBeGreaterThan(0);
   });
 
   it('marca el layout para subir el asistente por encima de la barra inferior', () => {
@@ -189,6 +196,8 @@ describe('sinBarraInferior', () => {
     ['/loans/9f1c/', true],
     ['/loans', false],
     ['/loans/', false],
+    ['/loans/overdue', false],
+    ['/loans/overdue/', false],
     ['/loans/9f1c/edit', false],
     ['/customers/9f1c', false],
     ['/dashboard', false],

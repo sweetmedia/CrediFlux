@@ -16,8 +16,8 @@ import '@/components/mobile/mobile.css';
 
 // Páginas con su propia barra fija abajo: sin barra inferior (D8).
 const SIN_BARRA_INFERIOR = ['/payments/new', '/loans/new', '/collector'];
-// El detalle del préstamo (/loans/:id) lleva su barra de acciones fija abajo.
-const DETALLE_PRESTAMO = /^\/loans\/(?!new\/?$)[^/]+\/?$/;
+// El detalle del préstamo (/loans/:id) lleva su barra de acciones fija abajo; `new` y `overdue` son rutas propias de app/loans/.
+const DETALLE_PRESTAMO = /^\/loans\/(?!(?:new|overdue)\/?$)[^/]+\/?$/;
 
 /** Rutas con su propia barra fija abajo: la barra inferior de navegación no se muestra. */
 export function sinBarraInferior(pathname: string): boolean {
