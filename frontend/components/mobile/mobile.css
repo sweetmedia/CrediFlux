@@ -142,3 +142,15 @@
 .m-sticky__acc { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; }
 .m-sticky__acc .m-btn { justify-content: center; }
 .m-btn:disabled { opacity: 0.5; }
+
+/* Registrar pago */
+.m-btn--sun { background: rgb(var(--bg-sun-500)); color: rgb(var(--fg-forest-900)); width: 100%; justify-content: center; }
+.m-btn--sun:hover { background: rgb(var(--bg-sun-400)); }
+.m-pago { padding: 16px 16px 32px; }
+.m-pago .m-volver { background: none; border: 0; padding: 0; cursor: pointer; }
+.m-pago__t { font-family: var(--font-display); font-size: 28px; font-weight: 900; color: rgb(var(--fg-forest-900)); }
+.m-pago__sub { margin-top: 2px; font-size: 13px; color: rgb(var(--fg-sage-600)); }
+.m-pago__datos { margin-top: 12px; font-family: var(--font-mono); font-size: 11px; color: rgb(var(--fg-sage-600)); }
+.m-pago .m-pago__monto { font-family: var(--font-mono); font-size: 28px; min-height: 56px; }
+.m-pago__nota { margin-top: 6px; text-align: center; }
+.m-pago__nota p { font-size: 11px; }

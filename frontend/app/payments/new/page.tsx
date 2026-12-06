@@ -14,6 +14,8 @@ import { cashboxAPI, type CashSession } from '@/lib/api/cashbox';
 import { apiFieldErrors } from '@/lib/api/errors';
 import { parseMoney } from '@/app/customers/new/schema';
 import { amount, diasHasta, fechaCelda, iniciales, money, telRD } from '@/app/customers/format';
+import { MChip, MChips, MSeg, MSticky } from '@/components/mobile';
+import { useIsMobile } from '@/components/layout/useIsMobile';
 import { usePreview } from './usePreview';
 
 // ----------------------------------------------------------------------------- tipos
@@ -210,16 +212,17 @@ function lineasDe(p: PaymentPreview): LineaVista[] {
 
 // --------------------------------------------------------------------------- página
 
-const METODOS: { value: Metodo; title: string; desc: (caja: CashSession | null) => string }[] = [
-  { value: 'cash', title: 'Efectivo', desc: (caja) => (caja ? `Entra a ${caja.register_name}` : 'Entra a la caja') },
-  { value: 'bank_transfer', title: 'Transferencia', desc: () => 'Con referencia' },
-  { value: 'check', title: 'Cheque', desc: () => 'Número y banco' },
-  { value: 'card', title: 'Tarjeta', desc: () => 'Últimos 4' },
-  { value: 'mobile_payment', title: 'Pago móvil', desc: () => 'tPago, Popular' },
+const METODOS: { value: Metodo; title: string; corto: string; desc: (caja: CashSession | null) => string }[] = [
+  { value: 'cash', title: 'Efectivo', corto: 'Efectivo', desc: (caja) => (caja ? `Entra a ${caja.register_name}` : 'Entra a la caja') },
+  { value: 'bank_transfer', title: 'Transferencia', corto: 'Transf.', desc: () => 'Con referencia' },
+  { value: 'check', title: 'Cheque', corto: 'Cheque', desc: () => 'Número y banco' },
+  { value: 'card', title: 'Tarjeta', corto: 'Tarjeta', desc: () => 'Últimos 4' },
+  { value: 'mobile_payment', title: 'Pago móvil', corto: 'Móvil', desc: () => 'tPago, Popular' },
 ];
 
 export default function NewPaymentPage() {
   const router = useRouter();
+  const mobile = useIsMobile();
   const params = useSearchParams();
   const { user } = useAuth();
   const can = useCan();
@@ -430,6 +433,353 @@ export default function NewPaymentPage() {
     return { id, 'aria-invalid': errores[id] ? true : undefined, 'aria-describedby': ids || undefined } as const;
   };
   const avisoMonto = bloqueo ? 'amount-preview' : undefined;
+
+  const railSecciones = (
+    <>
+    <section aria-label="Cómo se aplica">
+      <div className="rail-h">
+        <span>Cómo se aplica</span>
+        <span className="cf-mono">{montoValido ? money(montoN) : ''}</span>
+      </div>
+      {lineas.length && conReparto ? (
+        <ol className="mt-1" aria-busy={pv.loading || undefined}>
+          {lineas.map((l) => (
+            <li key={l.key} className="cf-dist">
+              <span className="cf-dist__what">{l.que}</span>
+              <span className="cf-mono">{amount(l.monto, 2)}</span>
+              <span className="cf-dist__sub">{l.sub}</span>
+            </li>
+          ))}
+        </ol>
+      ) : bloqueo ? (
+        <p className="mt-3 text-[12px] text-flame-700">{bloqueo}</p>
+      ) : pv.error && loan ? (
+        <p role="alert" className="mt-3 text-[12px] text-sage-700 flex flex-wrap items-center gap-2">
+          {pv.error}
+          <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" onClick={pv.retry}>
+            <RotateCw aria-hidden="true" /> Reintentar
+          </button>
+        </p>
+      ) : (
+        <p className="mt-3 text-[12px] text-sage-600">
+          {!loan ? 'Elige el préstamo.' : pv.loading && montoValido ? 'Calculando…' : 'Escribe el monto recibido para ver el reparto.'}
+        </p>
+      )}
+    </section>
+    <section aria-label="Después del pago">
+      <div className="rail-h">
+        <span>Después del pago</span>
+      </div>
+      <dl className="dl">
+        <div>
+          <dt>Balance de capital</dt>
+          <dd className="cf-mono">
+            {p && conReparto ? (
+              <>
+                <s className="text-sage-500 mr-2">{amount(balanceAntes, 2)}</s>
+                {amount(p.despues.balance_capital, 2)}
+              </>
+            ) : loan ? (
+              amount(balanceAntes, 2)
+            ) : (
+              '—'
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt>Vencido pendiente</dt>
+          <dd className="cf-mono">{p ? money(p.despues.vencido_pendiente) : '—'}</dd>
+        </div>
+        <div>
+          <dt>Estado</dt>
+          <dd>
+            {p ? (
+              p.despues.al_dia ? (
+                <span className="cf-badge cf-badge--activo">Al día</span>
+              ) : (
+                <span className="cf-badge cf-badge--vencido">Vencido</span>
+              )
+            ) : (
+              '—'
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt>Cuotas</dt>
+          <dd className="cf-mono">
+            {p ? `${p.despues.pagadas} pagadas${p.despues.parcial ? ` · ${p.despues.parcial} parcial` : ''}` : '—'}
+          </dd>
+        </div>
+      </dl>
+    </section>
+    </>
+  );
+
+
+  const notaRecibo = (
+    <p className="text-[12px] text-sage-600">
+      Se genera el recibo del pago
+      {datos.payment_method === 'cash' && caja ? ` y la entrada queda en la bitácora de ${caja.register_name}` : ''}.
+    </p>
+  );
+
+  if (mobile) {
+    const vencidas = cubrir.filter((c) => c.vencida).length;
+    const subtitulo = loan
+      ? [loan.customer_name, vencidas > 0 ? `${vencidas} ${vencidas === 1 ? 'cuota vencida' : 'cuotas vencidas'}` : null, moraPendiente > 0 ? `mora ${money(moraPendiente)}` : null]
+          .filter(Boolean)
+          .join(' · ')
+      : 'Elige el préstamo para registrar el cobro.';
+    const atajos = p && p.cuotas.length > 0
+      ? [
+          { label: 'Al día', v: p.atajos.al_dia, nota: false },
+          { label: 'Cuota vieja', v: p.atajos.cuota_mas_vieja, nota: false },
+          { label: 'Saldar', v: p.atajos.saldar, nota: saldarMinimo > 0 },
+        ]
+      : [];
+    return (
+      <main className="cf-root cf-screen m-pago">
+        {loan ? (
+          <button type="button" className="m-volver" onClick={cambiar} disabled={saving}>
+            ‹ {loanParam ? 'Cambiar préstamo' : 'Préstamo'}
+          </button>
+        ) : (
+          <Link href="/payments" className="m-volver">‹ Pagos</Link>
+        )}
+        <h1 className="m-pago__t">Registrar pago</h1>
+        <p className="m-pago__sub">{subtitulo}</p>
+        {caja ? <p className="m-eyebrow">Caja abierta · {caja.register_name}</p> : null}
+
+        {banner ? (
+          <div role="alert" className="rounded border border-flame-500/30 bg-flame-100 p-4 mt-4 flex items-start gap-2 text-[12px] text-forest-900">
+            <AlertTriangle aria-hidden="true" className="h-4 w-4 mt-0.5 shrink-0 text-flame-600" />
+            <div className="min-w-0 break-words">
+              <strong className="font-display font-semibold">No se pudo registrar el pago.</strong> <span>{banner}</span>
+            </div>
+          </div>
+        ) : null}
+
+        {loanStatus === 'loading' ? (
+          <p className="text-[12px] text-sage-600 mt-4" aria-live="polite">Cargando el préstamo…</p>
+        ) : loanStatus === 'error' && !loan ? (
+          <p role="alert" className="mt-4 text-[12px] text-sage-700 flex flex-wrap items-center gap-2">
+            No se pudo cargar el préstamo.
+            <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" onClick={() => setIntentoLoan((n) => n + 1)}>
+              <RotateCw aria-hidden="true" /> Reintentar
+            </button>
+          </p>
+        ) : null}
+
+        {!loan && loanStatus !== 'loading' ? (
+          <div className="mt-4">
+            <div className="cf-field">
+              <label className="cf-label" htmlFor="q">Buscar por número, cliente o cédula</label>
+              <input
+                id="q"
+                className="cf-input"
+                autoComplete="off"
+                value={q}
+                placeholder="LN-2025-0089, nombre o cédula"
+                aria-invalid={errores.loan ? true : undefined}
+                aria-describedby={errores.loan ? 'loan-error' : undefined}
+                onChange={(e) => setQ(e.target.value)}
+              />
+              {errores.loan ? <p id="loan-error" className="cf-error">{errores.loan}</p> : null}
+            </div>
+            <div className="mt-3 space-y-2" role="radiogroup" aria-label="Préstamos encontrados">
+              {buscando === 'loading' ? <p className="text-[12px] text-sage-600" aria-live="polite">Buscando…</p> : null}
+              {buscando === 'error' ? (
+                <p role="alert" className="text-[12px] text-sage-700">
+                  No se pudo buscar.{' '}
+                  <button type="button" className="underline" onClick={() => setIntentoBusqueda((n) => n + 1)}>Reintentar</button>
+                </p>
+              ) : null}
+              {buscando === 'ok' && resultados.length === 0 ? (
+                <p className="text-[12px] text-sage-600">Ningún préstamo activo coincide con «{q.trim()}».</p>
+              ) : null}
+              {resultados.map((l) => (
+                <label key={l.id} className="opt">
+                  <input type="radio" name="loan" value={l.id} onChange={() => elegir(l)} />
+                  <div className="flex items-center gap-4">
+                    <span className="cf-avatar cf-avatar--md">{iniciales(l.customer_name)}</span>
+                    <div className="flex-1 min-w-0">
+                      <div className="opt__title truncate">{l.customer_name}</div>
+                      <div className="opt__desc cf-mono truncate">
+                        {[l.loan_number, l.customer_id_number, money(l.outstanding_balance)].filter(Boolean).join(' · ')}
+                      </div>
+                    </div>
+                    {l.in_arrears ? <span className="cf-badge cf-badge--mora">Mora</span> : null}
+                  </div>
+                </label>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {loan ? (
+          <>
+            <div className="m-pago__datos">{[loan.loan_number, loan.id_number, loan.phone ? telRD(loan.phone) : null].filter(Boolean).join(' · ')}</div>
+
+            <div className="cf-field mt-4">
+              <label className="cf-label" htmlFor="amount">Monto recibido</label>
+              <div className="cf-input-group">
+                <span className="cf-prefix" aria-hidden="true">RD$</span>
+                <input
+                  {...fieldA11y('amount', avisoMonto ?? (conReparto ? 'amount-hint' : undefined))}
+                  aria-invalid={errores.amount || bloqueo ? true : undefined}
+                  className="cf-input cf-input--large m-pago__monto"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  placeholder="0.00"
+                  value={datos.amount}
+                  disabled={saving}
+                  onChange={(e) => set('amount', e.target.value)}
+                />
+              </div>
+              {errores.amount ? <p id="amount-error" className="cf-error">{errores.amount}</p> : null}
+              {bloqueo ? (
+                <p id="amount-preview" className="cf-error">{bloqueo}</p>
+              ) : conReparto && p ? (
+                <p id="amount-hint" className="cf-hint">
+                  {p.despues.al_dia ? 'Queda al día' : `Faltan ${money(p.despues.vencido_pendiente)} para quedar al día`}
+                </p>
+              ) : null}
+            </div>
+
+            {atajos.length > 0 ? (
+              <div className="mt-3">
+                <MChips label="Atajos de monto">
+                  {atajos.map((a) => (
+                    <MChip
+                      key={a.label}
+                      activo={montoValido && montoN!.toFixed(2) === num(a.v).toFixed(2)}
+                      onClick={() => { if (num(a.v) > 0 && !saving) atajo(a.v); }}
+                    >
+                      <span aria-describedby={a.nota ? 'saldar-minimo' : undefined}>{a.label} · {amount(a.v, 2)}</span>
+                    </MChip>
+                  ))}
+                </MChips>
+                {saldarMinimo > 0 ? (
+                  <p id="saldar-minimo" className="cf-hint mt-2">
+                    Incluye el interés de {saldarMinimo} {saldarMinimo === 1 ? 'cuota' : 'cuotas'} por saldo anticipado.
+                  </p>
+                ) : null}
+              </div>
+            ) : p && p.error ? (
+              <p className="mt-3 text-[12px] text-sage-700">{p.error}</p>
+            ) : pv.error ? (
+              <p role="alert" className="mt-3 text-[12px] text-sage-700 flex flex-wrap items-center gap-2">
+                {pv.error}
+                <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" onClick={pv.retry}>
+                  <RotateCw aria-hidden="true" /> Reintentar
+                </button>
+              </p>
+            ) : (
+              <p className="mt-3 text-[12px] text-sage-600" aria-live="polite">Cargando las cuotas…</p>
+            )}
+            {moraPendiente > 0 && can('late_fees.waive') ? (
+              <p className="mt-2 text-[12px] text-sage-600">
+                Mora pendiente <span className="cf-mono">{money(moraPendiente)}</span> ·{' '}
+                <button type="button" className="cf-link-btn" disabled={saving || pv.loading} onClick={() => setCondonar(true)}>
+                  Condonar mora
+                </button>
+              </p>
+            ) : null}
+          </>
+        ) : null}
+
+        <div className="mt-6">{railSecciones}</div>
+
+        <div className="cf-label mt-6" id="lbl-metodo">Método</div>
+        <div className="mt-1">
+          <MSeg<Metodo>
+            label="Método"
+            valor={datos.payment_method}
+            onChange={(v) => { if (!saving) set('payment_method', v); }}
+            opciones={METODOS.map((m) => ({ valor: m.value, label: m.corto }))}
+          />
+        </div>
+        {errores.payment_method ? <p id="payment_method-error" className="cf-error mt-2">{errores.payment_method}</p> : null}
+
+        <div className="cf-field mt-4">
+          <label className="cf-label" htmlFor="payment_date">Fecha del pago</label>
+          <input
+            {...fieldA11y('payment_date')}
+            type="date"
+            className="cf-input cf-input--mono"
+            max={hoyISO()}
+            value={datos.payment_date}
+            disabled={saving}
+            onChange={(e) => set('payment_date', e.target.value)}
+          />
+          {errores.payment_date ? <p id="payment_date-error" className="cf-error">{errores.payment_date}</p> : null}
+        </div>
+
+        <div className="cf-field mt-4">
+          <label className="cf-label" htmlFor="reference_number">
+            Referencia{' '}
+            <span className="text-sage-500 normal-case tracking-normal">
+              {datos.payment_method === 'bank_transfer' ? 'obligatoria en transferencia' : `opcional en ${metodo.title.toLowerCase()}`}
+            </span>
+          </label>
+          <input
+            {...fieldA11y('reference_number')}
+            className="cf-input cf-input--mono"
+            placeholder="ej: TRX-12345"
+            autoComplete="off"
+            value={datos.reference_number}
+            disabled={saving}
+            onChange={(e) => set('reference_number', e.target.value)}
+          />
+          {errores.reference_number ? <p id="reference_number-error" className="cf-error">{errores.reference_number}</p> : null}
+        </div>
+
+        <div className="cf-field mt-4">
+          <label className="cf-label" htmlFor="notes">Notas</label>
+          <input
+            {...fieldA11y('notes')}
+            className="cf-input"
+            value={datos.notes}
+            disabled={saving}
+            onChange={(e) => set('notes', e.target.value)}
+          />
+          {errores.notes ? <p id="notes-error" className="cf-error">{errores.notes}</p> : null}
+        </div>
+
+        {loan?.phone ? (
+          <div className="mt-4">
+            <label className="cf-check-label">
+              <input
+                type="checkbox"
+                className="cf-checkbox"
+                checked={datos.send_whatsapp}
+                disabled={saving}
+                onChange={(e) => set('send_whatsapp', e.target.checked)}
+              />{' '}
+              Enviar recibo por WhatsApp a {telRD(loan.phone)}
+            </label>
+          </div>
+        ) : null}
+
+        <MSticky>
+          <button
+            type="button"
+            className="m-btn m-btn--sun"
+            disabled={!listo}
+            aria-describedby={bloqueo ? 'amount-preview' : undefined}
+            onClick={registrar}
+          >
+            {textoBoton}
+          </button>
+          <div className="m-pago__nota">{notaRecibo}</div>
+        </MSticky>
+
+        {loan ? (
+          <WaiveLateFeeDialog open={condonar} onOpenChange={setCondonar} loanId={loan.id} loanNumber={loan.loan_number} cuotas={conMora} onDone={trasCondonar} />
+        ) : null}
+      </main>
+    );
+  }
 
   return (
     <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8">
@@ -790,82 +1140,7 @@ export default function NewPaymentPage() {
 
           {/* Rail */}
           <aside className="lg:sticky lg:top-20 self-start space-y-8 min-w-0">
-            <section aria-label="Cómo se aplica">
-              <div className="rail-h">
-                <span>Cómo se aplica</span>
-                <span className="cf-mono">{montoValido ? money(montoN) : ''}</span>
-              </div>
-              {lineas.length && conReparto ? (
-                <ol className="mt-1" aria-busy={pv.loading || undefined}>
-                  {lineas.map((l) => (
-                    <li key={l.key} className="cf-dist">
-                      <span className="cf-dist__what">{l.que}</span>
-                      <span className="cf-mono">{amount(l.monto, 2)}</span>
-                      <span className="cf-dist__sub">{l.sub}</span>
-                    </li>
-                  ))}
-                </ol>
-              ) : bloqueo ? (
-                <p className="mt-3 text-[12px] text-flame-700">{bloqueo}</p>
-              ) : pv.error && loan ? (
-                <p role="alert" className="mt-3 text-[12px] text-sage-700 flex flex-wrap items-center gap-2">
-                  {pv.error}
-                  <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" onClick={pv.retry}>
-                    <RotateCw aria-hidden="true" /> Reintentar
-                  </button>
-                </p>
-              ) : (
-                <p className="mt-3 text-[12px] text-sage-600">
-                  {!loan ? 'Elige el préstamo.' : pv.loading && montoValido ? 'Calculando…' : 'Escribe el monto recibido para ver el reparto.'}
-                </p>
-              )}
-            </section>
-            <section aria-label="Después del pago">
-              <div className="rail-h">
-                <span>Después del pago</span>
-              </div>
-              <dl className="dl">
-                <div>
-                  <dt>Balance de capital</dt>
-                  <dd className="cf-mono">
-                    {p && conReparto ? (
-                      <>
-                        <s className="text-sage-500 mr-2">{amount(balanceAntes, 2)}</s>
-                        {amount(p.despues.balance_capital, 2)}
-                      </>
-                    ) : loan ? (
-                      amount(balanceAntes, 2)
-                    ) : (
-                      '—'
-                    )}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Vencido pendiente</dt>
-                  <dd className="cf-mono">{p ? money(p.despues.vencido_pendiente) : '—'}</dd>
-                </div>
-                <div>
-                  <dt>Estado</dt>
-                  <dd>
-                    {p ? (
-                      p.despues.al_dia ? (
-                        <span className="cf-badge cf-badge--activo">Al día</span>
-                      ) : (
-                        <span className="cf-badge cf-badge--vencido">Vencido</span>
-                      )
-                    ) : (
-                      '—'
-                    )}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Cuotas</dt>
-                  <dd className="cf-mono">
-                    {p ? `${p.despues.pagadas} pagadas${p.despues.parcial ? ` · ${p.despues.parcial} parcial` : ''}` : '—'}
-                  </dd>
-                </div>
-              </dl>
-            </section>
+            {railSecciones}
             <button
               type="button"
               className="cf-btn cf-btn--sun cf-btn--lg w-full"
@@ -875,10 +1150,7 @@ export default function NewPaymentPage() {
             >
               {textoBoton}
             </button>
-            <p className="text-[12px] text-sage-600">
-              Se genera el recibo del pago
-              {datos.payment_method === 'cash' && caja ? ` y la entrada queda en la bitácora de ${caja.register_name}` : ''}.
-            </p>
+            {notaRecibo}
           </aside>
         </div>
       </div>
