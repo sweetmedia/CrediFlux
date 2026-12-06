@@ -104,4 +104,4 @@
   background: rgb(var(--bg-white)); border: 1px solid var(--hairline-control); cursor: pointer;
 }
 .m-mas__b:disabled { opacity: 0.6; }
-.m-vacio { padding: 28px 0; text-align: center; font-size: 14px; color: rgb(var(--fg-sage-600)); }
+.m-lista-vacio { padding: 28px 0; text-align: center; font-size: 14px; color: rgb(var(--fg-sage-600)); }

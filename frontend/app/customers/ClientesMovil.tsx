@@ -59,7 +59,7 @@ export default function ClientesMovil(p: ClientesMovilProps) {
       </div>
 
       {p.error ? (
-        <div role="alert" className="m-vacio">
+        <div role="alert" className="m-lista-vacio">
           <p>{p.error}</p>
           <button type="button" className="m-mas__b mt-3" onClick={p.reintentar}>Reintentar</button>
         </div>
@@ -82,7 +82,7 @@ export default function ClientesMovil(p: ClientesMovilProps) {
             );
           })}
           {p.filas.length === 0 && (
-            <p className="m-vacio">
+            <p className="m-lista-vacio">
               {p.cargando ? 'Cargando clientes…' : p.busqueda || p.filtro !== 'todos' ? 'Ningún cliente coincide' : 'Todavía no hay clientes'}
             </p>
           )}

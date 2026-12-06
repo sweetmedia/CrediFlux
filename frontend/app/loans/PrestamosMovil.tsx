@@ -67,7 +67,7 @@ export default function PrestamosMovil(p: PrestamosMovilProps) {
       </div>
 
       {p.error ? (
-        <div role="alert" className="m-vacio">
+        <div role="alert" className="m-lista-vacio">
           <p>{p.error}</p>
           <button type="button" className="m-mas__b mt-3" onClick={p.reintentar}>Reintentar</button>
         </div>
@@ -87,7 +87,7 @@ export default function PrestamosMovil(p: PrestamosMovilProps) {
             );
           })}
           {p.filas.length === 0 && (
-            <p className="m-vacio">
+            <p className="m-lista-vacio">
               {p.cargando ? 'Cargando préstamos…' : p.busqueda || p.filtro !== 'todos' ? 'Ningún préstamo coincide' : 'Todavía no hay préstamos'}
             </p>
           )}
