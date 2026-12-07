@@ -16,7 +16,7 @@ export default function NewProjectPage() {
       <Link href="/constructora/projects" className="mb-5 inline-flex text-[13px] text-sage-600 hover:text-forest-900">‹ Proyectos</Link>
       <ProjectForm
         onSaved={(project) => {
-          toast.success('Proyecto creado');
+          toast.success(project.status === 'planificado' ? 'Borrador guardado' : 'Proyecto creado');
           router.push(`/constructora/projects/${project.id}`);
         }}
       />

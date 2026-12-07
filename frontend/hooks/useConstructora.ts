@@ -56,6 +56,12 @@ export const useSale = (id: string | undefined, o?: Opts) =>
 export const useUnit = (id: string | undefined | null, o?: Opts) =>
   useRead(['unit', id], () => constructoraAPI.getUnit(id as string), { enabled: !!id && o?.enabled !== false });
 
+/** Pagos de una venta (para confirmar depósitos desde «Separadas por confirmar»). */
+export const useSalePayments = (saleId: string | undefined, o?: Opts) =>
+  useRead(['sale-payments', saleId], () => constructoraAPI.listPayments(saleId as string), {
+    enabled: !!saleId && o?.enabled !== false,
+  });
+
 export const useSellers = (o?: Opts) => useRead(['sellers'], () => constructoraAPI.listSellers(), o);
 
 export const useSaleDrafts = (o?: Opts) => useRead(['sale-drafts'], () => constructoraAPI.listSaleDrafts(), o);

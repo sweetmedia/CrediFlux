@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { FieldRow, fieldErrorsFrom } from '@/components/constructora/FieldRow';
@@ -50,7 +50,7 @@ function initial(p?: Project): Values {
     code: p?.code ?? '',
     location: p?.location ?? '',
     currency: p?.currency ?? 'USD',
-    status: p?.status ?? 'planificado',
+    status: p?.status ?? 'en_venta',
     delivery_date: p?.delivery_date ?? '',
     default_initial_pct: trimZeros(p?.default_initial_pct ?? '25'),
     default_reservation: p?.default_reservation ?? '1000.00',
@@ -71,13 +71,16 @@ export function ProjectForm({ project, onSaved }: ProjectFormProps) {
   const summary = useProjectsSummary({ enabled: !!project });
   const hasUnits = !!project && (summary.isPending || (summary.data?.find((r) => r.project === project.id)?.units.total ?? 0) > 0);
 
+  const submitting = useRef(false);
   const save = useConstructoraMutation((body: FormData) => constructoraAPI.saveProject(project?.id ?? null, body));
 
   const set = (name: keyof Values) => (e: { target: { value: string } }) =>
     setValues((v) => ({ ...v, [name]: e.target.value }));
 
-  function submit(e: React.FormEvent) {
-    e.preventDefault();
+  /** `draft`: «Guardar como borrador» crea el proyecto `planificado` (sin unidades; se completa después). */
+  function submit(e: React.FormEvent | null, draft = false) {
+    e?.preventDefault();
+    if (submitting.current || save.isPending) return;
     const missing: Partial<Record<FieldName, string>> = {};
     if (!values.name.trim()) missing.name = 'Indica el nombre del proyecto.';
     if (!values.code.trim()) missing.code = 'Indica el código del proyecto.';
@@ -90,7 +93,7 @@ export function ProjectForm({ project, onSaved }: ProjectFormProps) {
     body.append('code', values.code.trim().toUpperCase());
     body.append('location', values.location.trim());
     if (!hasUnits) body.append('currency', values.currency);
-    body.append('status', values.status);
+    body.append('status', draft && !project ? 'planificado' : values.status);
     body.append('delivery_date', values.delivery_date);
     body.append('default_initial_pct', values.default_initial_pct);
     body.append('default_reservation', values.default_reservation);
@@ -101,7 +104,9 @@ export function ProjectForm({ project, onSaved }: ProjectFormProps) {
     body.append('min_installment', values.min_installment);
     if (photo) body.append('photo', photo);
 
+    submitting.current = true;
     save.mutate(body, {
+      onSettled: () => { submitting.current = false; },
       onSuccess: (saved) => onSaved(saved),
       onError: (err) => {
         const byField = fieldErrorsFrom(err, FIELDS);
@@ -214,6 +219,11 @@ export function ProjectForm({ project, onSaved }: ProjectFormProps) {
           {save.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
           {save.isPending ? 'Guardando…' : project ? 'Guardar cambios' : 'Crear proyecto'}
         </button>
+        {!project && (
+          <button type="button" className="cf-btn cf-btn--secondary" disabled={save.isPending} onClick={() => submit(null, true)}>
+            Guardar como borrador
+          </button>
+        )}
         <Link href="/constructora/projects" className="cf-btn cf-btn--secondary">Cancelar</Link>
       </div>
     </form>

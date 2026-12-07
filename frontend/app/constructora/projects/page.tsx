@@ -1,22 +1,25 @@
 import { useMemo, useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { BlockedUnitsTable } from '@/components/constructora/BlockedUnitsTable';
+import { CancelSaleDialog } from '@/components/constructora/CancelSaleDialog';
+import { ConfirmHeldDepositDialog } from '@/components/constructora/ConfirmHeldDepositDialog';
+import { HeldSalesTable } from '@/components/constructora/HeldSalesTable';
 import { ConstructoraPage } from '@/components/constructora/ConstructoraPage';
 import { KpiStrip, type KpiItem } from '@/components/constructora/KpiStrip';
 import { MoneyText } from '@/components/constructora/MoneyText';
 import { ProjectCard } from '@/components/constructora/ProjectCard';
-import { useProjects, useProjectsSummary, useSales } from '@/hooks/useConstructora';
+import { useProjects, useProjectsSummary, useRules, useSales } from '@/hooks/useConstructora';
 import { constructoraError } from '@/lib/constructora/errors';
+import { localIsoDate } from '@/lib/constructora/dates';
 import { formatMoneyIn, sumAmounts } from '@/lib/constructora/money';
 import { PROJECT_STATUS_LABELS } from '@/lib/constructora/labels';
 import { useCan } from '@/lib/permissions';
 import Link from '@/lib/navigation/link';
-import type { Currency, Project, ProjectStatus, ProjectSummary } from '@/types/constructora';
+import type { Currency, Project, ProjectStatus, ProjectSummary, Sale } from '@/types/constructora';
 
-const TABS: ProjectStatus[] = ['en_venta', 'planificado', 'cerrado'];
+const TABS: ProjectStatus[] = ['en_venta', 'cerrado', 'planificado'];
 const TAB_LABELS: Record<ProjectStatus, string> = {
   en_venta: 'En venta',
-  planificado: 'Planificados',
+  planificado: 'Borradores',
   cerrado: PROJECT_STATUS_LABELS.cerrado + 's',
 };
 const SYMBOL: Record<Currency, string> = { USD: 'US$', DOP: 'RD$' };
@@ -56,11 +59,25 @@ function totalsByCurrency(rows: ProjectSummary[]): CurrencyTotal[] {
 
 const sum = (rows: ProjectSummary[], pick: (r: ProjectSummary) => number) => rows.reduce((n, r) => n + pick(r), 0);
 
-function ProjectsContent({ canManage, canSales, canCreateSale }: { canManage: boolean; canSales: boolean; canCreateSale: boolean }) {
+interface ContentProps {
+  canManage: boolean;
+  canSales: boolean;
+  canCreateSale: boolean;
+  canCancel: boolean;
+  canConfirmDeposit: boolean;
+}
+
+function ProjectsContent({ canManage, canSales, canCreateSale, canCancel, canConfirmDeposit }: ContentProps) {
   const [tab, setTab] = useState<ProjectStatus>('en_venta');
+  const [onlyExpired, setOnlyExpired] = useState(false);
+  const [releasing, setReleasing] = useState<Sale | null>(null);
+  const [confirming, setConfirming] = useState<Sale | null>(null);
   const projectsQ = useProjects({ page_size: 500 });
   const summaryQ = useProjectsSummary();
   const blockedQ = useSales({ status: 'separada', page_size: 500 }, { enabled: canSales });
+  // Un solo «hoy» por carga de datos (el «vence en N días» sale de aquí).
+  const today = useMemo(() => localIsoDate(Date.now()), [blockedQ.dataUpdatedAt]); // eslint-disable-line react-hooks/exhaustive-deps, react-hooks/purity
+  const rulesQ = useRules({ enabled: canSales && canCancel });
 
   const projects: Project[] = projectsQ.data?.results ?? [];
   const summaries = summaryQ.data ?? [];
@@ -124,7 +141,10 @@ function ProjectsContent({ canManage, canSales, canCreateSale }: { canManage: bo
   }
 
   const totals = totalsByCurrency(visibleRows);
-  const blocked = blockedQ.data?.results ?? [];
+  const held = blockedQ.data?.results ?? [];
+  const expiredCount = held.filter((s) => s.hold_expired).length;
+  const blocked = onlyExpired ? held.filter((s) => s.hold_expired) : held;
+  const showHold = held.some((s) => s.hold_expires_on !== null);
 
   return (
     <>
@@ -190,26 +210,53 @@ function ProjectsContent({ canManage, canSales, canCreateSale }: { canManage: bo
 
       {canSales && (
         <section className="mt-12" aria-labelledby="pj-blk-t">
-          <div className="mb-4">
-            <h2 id="pj-blk-t" className="cf-sec__title" style={{ fontSize: 18 }}>
-              Unidades bloqueadas <span className="cf-mono text-[13px] font-normal text-sage-600">{blockedQ.data?.count ?? 0}</span>
-            </h2>
-            <p className="mt-1 text-[13px] text-sage-600">Separaron la unidad y falta saldar la separación. Al saldarla, la venta pasa a activa.</p>
+          <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <h2 id="pj-blk-t" className="cf-sec__title" style={{ fontSize: 18 }}>
+                Separadas por confirmar <span className="cf-mono text-[13px] font-normal text-sage-600">{blockedQ.data?.count ?? 0}</span>
+              </h2>
+              <p className="mt-1 text-[13px] text-sage-600">
+                Separaron la unidad y falta saldar la separación. Al saldarla, la venta pasa a activa.
+                {showHold && ' Un bloqueo vencido no se libera solo si ya recibió dinero: lo decides tú.'}
+              </p>
+            </div>
+            {expiredCount > 0 && (
+              <button type="button" className={`cf-filter${onlyExpired ? ' active' : ''}`} aria-pressed={onlyExpired} onClick={() => setOnlyExpired((v) => !v)}>
+                Vencidas ({expiredCount})
+              </button>
+            )}
           </div>
           {blockedQ.error ? (
-            <Alert variant="destructive"><AlertDescription>{constructoraError(blockedQ.error, 'No se pudieron cargar las unidades bloqueadas.')}</AlertDescription></Alert>
+            <Alert variant="destructive"><AlertDescription>{constructoraError(blockedQ.error, 'No se pudieron cargar las separaciones.')}</AlertDescription></Alert>
           ) : blockedQ.isLoading ? (
             <p role="status" aria-busy="true">Cargando…</p>
           ) : (
             <>
-              {blockedQ.data && blockedQ.data.count > blocked.length && (
-                <p className="mb-3 text-[12px] text-sage-600">Mostrando {blocked.length} de {blockedQ.data.count} — filtra para ver el resto</p>
+              {blockedQ.data && blockedQ.data.count > held.length && (
+                <p className="mb-3 text-[12px] text-sage-600">Mostrando {held.length} de {blockedQ.data.count} — filtra para ver el resto</p>
               )}
-              <BlockedUnitsTable sales={blocked} />
+              <HeldSalesTable
+                sales={blocked}
+                today={today}
+                showHold={showHold}
+                onRelease={canCancel && !rulesQ.isPending ? setReleasing : undefined}
+                onConfirmDeposit={canConfirmDeposit ? setConfirming : undefined}
+              />
             </>
           )}
         </section>
       )}
+
+      {releasing && (
+        <CancelSaleDialog
+          sale={releasing}
+          requiresTotp={rulesQ.data?.cancel_requires_totp === true}
+          release
+          initialReason="Separación liberada"
+          onClose={() => setReleasing(null)}
+        />
+      )}
+      {confirming && <ConfirmHeldDepositDialog sale={confirming} onClose={() => setConfirming(null)} />}
     </>
   );
 }
@@ -225,7 +272,13 @@ export default function ProjectsPage() {
       description="Cada proyecto tiene su inventario de unidades. Una unidad vendida queda amarrada a su comprador: nadie más la puede vender."
       actions={canManage ? <Link href="/constructora/projects/new" className="cf-btn cf-btn--primary">Nuevo proyecto</Link> : undefined}
     >
-      <ProjectsContent canManage={canManage} canSales={can('constructora.sales.view')} canCreateSale={can('constructora.sales.create')} />
+      <ProjectsContent
+        canManage={canManage}
+        canSales={can('constructora.sales.view')}
+        canCreateSale={can('constructora.sales.create')}
+        canCancel={can('constructora.sales.cancel')}
+        canConfirmDeposit={can('constructora.payments.confirm_deposit')}
+      />
     </ConstructoraPage>
   );
 }

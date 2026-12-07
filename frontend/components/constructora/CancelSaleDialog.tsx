@@ -7,10 +7,13 @@ import { MoneyText } from '@/components/constructora/MoneyText';
 import { useConstructoraMutation } from '@/hooks/useConstructora';
 import { constructoraAPI } from '@/lib/api/constructora';
 import { constructoraError } from '@/lib/constructora/errors';
-import type { CancelSaleResult, SaleDetail, TotpAuthorization } from '@/types/constructora';
+import type { CancelSaleResult, Sale, TotpAuthorization } from '@/types/constructora';
+
+/** Lo que el diálogo usa de la venta: sirve la fila de la lista y el detalle. */
+type CancelableSale = Pick<Sale, 'id' | 'number' | 'customer_name' | 'currency'>;
 
 interface CancelSaleDialogProps {
-  sale: SaleDetail;
+  sale: CancelableSale;
   /** `cancel_requires_totp` del tenant: pide quién autoriza y su código. */
   requiresTotp: boolean;
   /** Motivo con el que arranca el campo (editable): «Separación liberada» al liberar la unidad. */
@@ -87,7 +90,7 @@ export function CancelSaleDialog({ sale, requiresTotp, initialReason = '', relea
 }
 
 function PlainCancel({ title, sale, initialReason, release, pending, onRun, onClose }: {
-  title: string; sale: SaleDetail; initialReason: string; release: boolean; pending: boolean;
+  title: string; sale: CancelableSale; initialReason: string; release: boolean; pending: boolean;
   onRun: (reason: string) => Promise<void>; onClose: () => void;
 }) {
   const [reason, setReason] = useState(initialReason);

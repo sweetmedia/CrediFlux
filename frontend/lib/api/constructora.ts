@@ -14,7 +14,7 @@ import type {
   Building, BulkUnitsBody, BulkUnitsResult, CancelSaleResult, Commission, CommissionSummaryRow,
   CommissionsParams, ConstructoraRules, ConstructoraSettings, InventoryParams, Lead, LeadsListParams, ManualRate,
   NotificationChannel, PayCommissionBody, PlanPreview, PlanPreviewBody,
-  PlanRevision, Project, ProjectSummary, RateBody, RegisterPaymentBody, ReplanBody, ReplanPreview,
+  PlanRevision, Project, ProjectPhoto, ProjectSummary, RateBody, RegisterPaymentBody, ReplanBody, ReplanPreview,
   ReplanResult, Sale, SaleCreateBody, SaleDetail, SaleDraft, SaleDraftBody, SaleNotification, SalePayment, SalesListParams, Seller,
   TodayRate, TotpAuthorization, Unit, UnitType, VoidPaymentBody,
 } from '@/types/constructora';
@@ -64,6 +64,20 @@ export const constructoraAPI = {
       ? apiClient.post<Project>(`${BASE}/projects/`, body, multipart)
       : apiClient.patch<Project>(`${BASE}/projects/${id}/`, body, multipart),
   deleteProject: (id: string) => apiClient.delete<void>(`${BASE}/projects/${id}/`, WRITE),
+  /** Foto nueva al final de la galería (multipart: `image` + `caption`). */
+  uploadProjectPhoto: (projectId: string, file: File, caption = '') => {
+    const form = new FormData();
+    form.append('image', file);
+    if (caption) form.append('caption', caption);
+    return apiClient.post<ProjectPhoto>(`${BASE}/projects/${projectId}/photos/`, form, multipart);
+  },
+  updateProjectPhoto: (projectId: string, photoId: string, caption: string) =>
+    apiClient.patch<ProjectPhoto>(`${BASE}/projects/${projectId}/photos/${photoId}/`, { caption }, WRITE),
+  deleteProjectPhoto: (projectId: string, photoId: string) =>
+    apiClient.delete<void>(`${BASE}/projects/${projectId}/photos/${photoId}/`, WRITE),
+  /** `ids`: todas las fotos del proyecto en el orden nuevo (la primera queda de portada). */
+  reorderProjectPhotos: (projectId: string, ids: string[]) =>
+    apiClient.post<ProjectPhoto[]>(`${BASE}/projects/${projectId}/photos/reorder/`, { ids }, WRITE),
   projectUnits: (id: string) => apiClient.get<Unit[]>(`${BASE}/projects/${id}/units/`, WRITE),
 
   // Edificios, tipos de unidad y unidades
@@ -174,6 +188,8 @@ export const constructoraAPI = {
   getLead: (id: string) => apiClient.get<Lead>(`${BASE}/leads/${id}/`, WRITE),
   createLead: (body: Partial<Lead>) => apiClient.post<Lead>(`${BASE}/leads/`, body, WRITE),
   updateLead: (id: string, body: Partial<Lead>) => apiClient.patch<Lead>(`${BASE}/leads/${id}/`, body, WRITE),
+  /** Ruta del CSV de prospectos (mismos filtros que la lista): se baja con `downloadFile`. */
+  leadsExportUrl: () => `${BASE}/leads/export/`,
 
   // Comisiones
   listCommissions: (params?: CommissionsParams) => list<Commission>('commissions', params),

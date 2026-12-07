@@ -43,6 +43,9 @@ export const CODE_MESSAGES: Record<string, string> = {
   no_es_deposito: 'Sólo se confirman los pagos que entraron al banco.',
   ya_confirmado: 'El depósito ya estaba confirmado.',
   sin_comprobante: 'El pago no tiene comprobante.',
+  demasiadas_fotos: 'Un proyecto admite como máximo 12 fotos en la galería. Quita alguna para subir otra.',
+  orden_invalido: 'El orden de las fotos ya no coincide con la galería. Recarga e intenta de nuevo.',
+  demasiadas_filas: 'Hay demasiadas filas para exportar. Filtra por proyecto, estado o búsqueda y vuelve a intentar.',
 };
 
 type ErrorBody = { code?: unknown; detail?: unknown };

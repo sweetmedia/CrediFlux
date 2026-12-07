@@ -32,7 +32,7 @@ const project: Project = {
   default_initial_pct: '25.00', default_reservation: '1000.00', default_signing: '2000.00',
   default_installments: 40, base_price: '150000.00', price_per_floor: '2500.00', min_installment: null,
   publish_price: true, notify_channel: 'ambos', commission_enabled: false, commission_type: '',
-  commission_value: null, commission_earned_on: '', notify_buyer: true, created_at: '', updated_at: '',
+  commission_value: null, commission_earned_on: '', notify_buyer: true, photos: [], created_at: '', updated_at: '',
 };
 const building: Building = { id: 'b1', project: 'p1', name: 'Ed. 1', floors: 6, created_at: '', updated_at: '' };
 const type: UnitType = {

@@ -19,7 +19,7 @@ const base: Project = {
   default_initial_pct: '25.00', default_reservation: '1000.00', default_signing: '2000.00',
   default_installments: 40, base_price: '156000.00', price_per_floor: '3000.00', min_installment: '400.00',
   publish_price: false, notify_channel: 'email', commission_enabled: true, commission_type: 'porcentaje',
-  commission_value: '3.00', commission_earned_on: 'al_firmar', notify_buyer: false,
+  commission_value: '3.00', commission_earned_on: 'al_firmar', notify_buyer: false, photos: [],
   created_at: '2025-01-01T00:00:00Z', updated_at: '2025-01-01T00:00:00Z',
 };
 
@@ -122,5 +122,36 @@ describe('ProjectForm', () => {
     show(base);
     await waitFor(() => expect(constructoraAPI.projectsSummary).toHaveBeenCalled());
     await waitFor(() => expect(screen.getByLabelText('Moneda')).toBeEnabled());
+  });
+
+  it('«Crear proyecto» lo crea en venta y «Guardar como borrador» lo crea planificado', async () => {
+    vi.mocked(constructoraAPI.saveProject).mockResolvedValue({ ...base, id: 'new' } as never);
+    show();
+    fireEvent.change(screen.getByLabelText('Nombre'), { target: { value: 'Torre Nueva' } });
+    fireEvent.change(screen.getByLabelText('Código'), { target: { value: 'tn' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Crear proyecto' }));
+    await waitFor(() => expect(constructoraAPI.saveProject).toHaveBeenCalledTimes(1));
+    expect((vi.mocked(constructoraAPI.saveProject).mock.calls[0][1] as FormData).get('status')).toBe('en_venta');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar como borrador' }));
+    await waitFor(() => expect(constructoraAPI.saveProject).toHaveBeenCalledTimes(2));
+    const [id, body] = vi.mocked(constructoraAPI.saveProject).mock.calls[1];
+    expect(id).toBeNull();
+    expect((body as FormData).get('status')).toBe('planificado');
+  });
+
+  it('el borrador exige nombre y código, y editar no ofrece «Guardar como borrador»', async () => {
+    const first = show();
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar como borrador' }));
+    expect(await screen.findByText('Indica el nombre del proyecto.')).toBeInTheDocument();
+    expect(constructoraAPI.saveProject).not.toHaveBeenCalled();
+    void first;
+  });
+});
+
+describe('ProjectForm — edición', () => {
+  it('editar no ofrece «Guardar como borrador»', () => {
+    show(base);
+    expect(screen.queryByRole('button', { name: 'Guardar como borrador' })).not.toBeInTheDocument();
   });
 });

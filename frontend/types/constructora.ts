@@ -26,6 +26,14 @@ export type NotificationKind = 'pago' | 'balance' | 'recordatorio';
 export type NotificationChannel = 'email' | 'whatsapp';
 export type NotificationStatus = 'enviado' | 'fallido' | 'omitido';
 
+/** Foto de la galería del proyecto; `url` va firmada y caduca (se vuelve a pedir el proyecto). */
+export interface ProjectPhoto {
+  id: string;
+  url: string;
+  caption: string;
+  order: number;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -49,6 +57,8 @@ export interface Project {
   commission_value: string | null;
   commission_earned_on: CommissionEarnedOn | '';
   notify_buyer: boolean;
+  /** Galería en orden; la primera es la portada de la galería (`photo` es la portada del proyecto). */
+  photos: ProjectPhoto[];
   created_at: string;
   updated_at: string;
 }

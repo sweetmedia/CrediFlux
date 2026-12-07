@@ -6,6 +6,7 @@ import { DataTable } from '@/components/ui/data-table';
 import { ConstructoraPage } from '@/components/constructora/ConstructoraPage';
 import { KpiStrip, type KpiItem } from '@/components/constructora/KpiStrip';
 import { MoneyText } from '@/components/constructora/MoneyText';
+import { ProjectGallery } from '@/components/constructora/ProjectGallery';
 import { ProjectInventory } from '@/components/constructora/ProjectInventory';
 import { StatusBadge } from '@/components/constructora/StatusBadge';
 import { UnitMap } from '@/components/constructora/UnitMap';
@@ -262,7 +263,12 @@ function ProjectBody({ id, canManage, canSales, canCreateSale }: { id: string; c
   if (error || !data) {
     return <Alert variant="destructive"><AlertDescription>{constructoraError(error, 'No se pudo cargar el proyecto.')}</AlertDescription></Alert>;
   }
-  return <ProjectDetail project={data} canManage={canManage} canSales={canSales} canCreateSale={canCreateSale} />;
+  return (
+    <>
+      <ProjectGallery project={data} canManage={canManage} />
+      <ProjectDetail project={data} canManage={canManage} canSales={canSales} canCreateSale={canCreateSale} />
+    </>
+  );
 }
 
 export default function ProjectDetailPage() {

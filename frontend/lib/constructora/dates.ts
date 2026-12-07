@@ -65,3 +65,10 @@ export function daysBetween(fromIso: string, toIso: string): number {
   };
   return day(toIso) - day(fromIso);
 }
+
+/** «vence hoy», «vence en 3 días» o «venció hace 2 días» según `today` («AAAA-MM-DD»). */
+export function holdCountdown(expiresOn: string, today: string): string {
+  const days = daysBetween(today, expiresOn);
+  if (days === 0) return 'vence hoy';
+  return days > 0 ? `vence en ${plural(days, 'día', 'días')}` : `venció hace ${plural(-days, 'día', 'días')}`;
+}

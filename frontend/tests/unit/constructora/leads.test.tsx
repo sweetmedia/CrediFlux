@@ -7,13 +7,18 @@ import type { Lead, Project } from '@/types/constructora';
 const auth = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock('@/lib/contexts/AuthContext', () => ({ useAuth: () => auth.current }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/lib/api/download', () => ({ downloadFile: vi.fn() }));
 vi.mock('@/lib/api/constructora', () => ({
-  constructoraAPI: { listLeads: vi.fn(), listProjects: vi.fn(), createLead: vi.fn(), updateLead: vi.fn(), listTeam: vi.fn() },
+  constructoraAPI: { listLeads: vi.fn(), listProjects: vi.fn(), createLead: vi.fn(), updateLead: vi.fn(), listTeam: vi.fn(),
+    leadsExportUrl: () => '/api/constructora/leads/export/',
+  },
 }));
 
 import LeadsPage from '@/app/constructora/leads/page';
 import { constructoraAPI } from '@/lib/api/constructora';
 import { timeAgo } from '@/lib/constructora/dates';
+import { downloadFile } from '@/lib/api/download';
+import { toast } from 'sonner';
 
 const NOW = new Date('2026-04-10T15:00:00Z');
 const VIEW = ['constructora.leads.view'];
@@ -284,5 +289,40 @@ describe('Prospectos', () => {
     show();
     expect(await screen.findByText('No tienes permiso para ver esta sección.')).toBeInTheDocument();
     expect(constructoraAPI.listLeads).not.toHaveBeenCalled();
+  });
+});
+
+describe('Prospectos — exportar', () => {
+  it('descarga el CSV con proyecto, búsqueda y el estado de la pestaña (sin page_size)', async () => {
+    vi.mocked(downloadFile).mockResolvedValue(undefined);
+    mockLeads([lead()]);
+    show();
+    await screen.findByText('Miguel Ángel Rosario');
+    fireEvent.click(screen.getByRole('button', { name: 'Exportar' }));
+    await waitFor(() => expect(downloadFile).toHaveBeenCalledWith('/api/constructora/leads/export/', {}, 'prospectos.csv'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Residencial Gabriel III' }));
+    fireEvent.click(screen.getByRole('tab', { name: /Convertidos/ }));
+    await waitFor(() => expect(constructoraAPI.listLeads).toHaveBeenCalledWith(expect.objectContaining({ project: 'p1', status: 'convertido' })));
+    fireEvent.click(screen.getByRole('button', { name: 'Exportar' }));
+    await waitFor(() =>
+      expect(downloadFile).toHaveBeenLastCalledWith('/api/constructora/leads/export/', { project: 'p1', status: 'convertido' }, 'prospectos.csv'),
+    );
+  });
+
+  it('se deshabilita mientras descarga y un 400 demasiadas_filas se muestra', async () => {
+    let reject: (e: Error) => void = () => {};
+    vi.mocked(downloadFile).mockReturnValue(new Promise((_, r) => { reject = r; }));
+    mockLeads([lead()]);
+    show();
+    await screen.findByText('Miguel Ángel Rosario');
+    fireEvent.click(screen.getByRole('button', { name: 'Exportar' }));
+    const busy = await screen.findByRole('button', { name: 'Exportando…' });
+    expect(busy).toBeDisabled();
+    fireEvent.click(busy);
+    expect(downloadFile).toHaveBeenCalledTimes(1);
+    reject(new Error('Hay más de 5,000 filas: filtra para exportar.'));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Hay más de 5,000 filas: filtra para exportar.'));
+    expect(await screen.findByRole('button', { name: 'Exportar' })).toBeEnabled();
   });
 });

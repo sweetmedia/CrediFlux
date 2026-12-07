@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { ConstructoraPage } from '@/components/constructora/ConstructoraPage';
@@ -7,6 +7,7 @@ import { KpiStrip } from '@/components/constructora/KpiStrip';
 import { LeadsTable, type LeadActions } from '@/components/constructora/LeadsTable';
 import { useConstructoraMutation, useLeads, useProjects } from '@/hooks/useConstructora';
 import { constructoraAPI } from '@/lib/api/constructora';
+import { downloadFile } from '@/lib/api/download';
 import { constructoraError } from '@/lib/constructora/errors';
 import { isStale } from '@/lib/constructora/leads';
 import { useCan } from '@/lib/permissions';
@@ -44,6 +45,8 @@ function LeadsContent({ canManage, canCreateSale, canViewSale }: { canManage: bo
   const [search, setSearch] = useState('');
   const [assigning, setAssigning] = useState<Lead | null>(null);
   const [discarding, setDiscarding] = useState<Lead | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const exportingRef = useRef(false);
 
   const term = useDebounced(search.trim(), 300);
   const projectsQ = useProjects({ page_size: 500 });
@@ -97,6 +100,26 @@ function LeadsContent({ canManage, canCreateSale, canViewSale }: { canManage: bo
 
   const projects = projectsQ.data?.results ?? [];
 
+  /** El CSV lleva los filtros de la lista (proyecto y búsqueda); el estado sólo si la pestaña es de uno solo («Abiertos» son dos). */
+  async function exportCsv() {
+    if (exportingRef.current) return;
+    exportingRef.current = true;
+    setExporting(true);
+    try {
+      const { page_size: _pageSize, ...filters } = base;
+      await downloadFile(
+        constructoraAPI.leadsExportUrl(),
+        { ...filters, ...(active.statuses.length === 1 ? { status: active.statuses[0] } : {}) },
+        'prospectos.csv',
+      );
+    } catch (err) {
+      toast.error(constructoraError(err, 'No se pudo exportar los prospectos.'));
+    } finally {
+      exportingRef.current = false;
+      setExporting(false);
+    }
+  }
+
   return (
     <>
       <KpiStrip items={kpis} />
@@ -119,14 +142,25 @@ function LeadsContent({ canManage, canCreateSale, canViewSale }: { canManage: bo
           </div>
         </div>
 
-        <input
-          type="search"
-          aria-label="Buscar prospecto"
-          placeholder="Buscar por nombre, teléfono o correo"
-          className="cf-input mb-4 max-w-sm"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <input
+            type="search"
+            aria-label="Buscar prospecto"
+            placeholder="Buscar por nombre, teléfono o correo"
+            className="cf-input max-w-sm"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          <button
+            type="button"
+            className="cf-btn cf-btn--secondary"
+            onClick={() => void exportCsv()}
+            disabled={exporting}
+            title={active.statuses.length > 1 ? 'Exporta los prospectos de todos los estados con el proyecto y la búsqueda elegidos' : undefined}
+          >
+            {exporting ? 'Exportando…' : 'Exportar'}
+          </button>
+        </div>
 
         {leadsQ.error || tabError ? (
           <Alert variant="destructive"><AlertDescription>{constructoraError(leadsQ.error ?? tabError, 'No se pudieron cargar los prospectos.')}</AlertDescription></Alert>
