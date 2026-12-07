@@ -26,13 +26,15 @@ from .models import (
     PlanRevision,
     Project,
     Sale,
+    SaleDraft,
     SaleNotification,
     SalePayment,
     Unit,
     UnitType,
 )
+from .drafts import DraftError, validate_data as validate_draft_data
 from .plan import PlanError, PlanLine, _add_months, build_plan, validate_delivery, validate_plan
-from .sales import MIN_DATE, MIN_DATE_MESSAGE, arrears_from_plan, initial_for
+from .sales import CO_BUYER_SAME, MIN_DATE, MIN_DATE_MESSAGE, arrears_from_plan, initial_for
 from .settings_api import normalize_origins
 from .validators import validate_upload
 
@@ -402,6 +404,22 @@ class SaleCreateSerializer(PlanParamsSerializer):
     # Prospecto que se convierte con esta venta (Q10); el estado y el proyecto se validan en
     # `convert_lead`, dentro de la transacción de la venta.
     lead = serializers.PrimaryKeyRelatedField(queryset=Lead.objects.all(), required=False, allow_null=True)
+    # Segundo comprador (opcional) y borrador del asistente que esta venta reemplaza (se borra al crearla).
+    co_buyer = serializers.PrimaryKeyRelatedField(queryset=Customer.objects.all(), required=False, allow_null=True)
+    draft = serializers.PrimaryKeyRelatedField(queryset=SaleDraft.objects.all(), required=False, allow_null=True)
+
+    def validate_draft(self, value):
+        request = self.context.get('request')
+        if value is not None and (request is None or value.owner_id != request.user.pk):
+            raise serializers.ValidationError('El borrador no existe.')
+        return value
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        co_buyer = attrs.get('co_buyer')
+        if co_buyer is not None and co_buyer.pk == attrs['customer'].pk:
+            raise serializers.ValidationError({'co_buyer': [CO_BUYER_SAME]})
+        return attrs
 
     def validate_seller(self, value):
         tenant = getattr(self.context.get('request'), 'tenant', None)
@@ -443,17 +461,31 @@ class SaleSerializer(serializers.ModelSerializer):
     overdue_amount = serializers.SerializerMethodField()
     overdue_count = serializers.SerializerMethodField()
     next_due_date = serializers.SerializerMethodField()
+    co_buyer_detail = serializers.SerializerMethodField()
 
     class Meta:
         model = Sale
         fields = [
-            'id', 'number', 'customer', 'customer_name', 'unit', 'unit_number', 'building_name',
+            'id', 'number', 'customer', 'customer_name', 'co_buyer', 'co_buyer_detail', 'promise_signed_on', 'unit', 'unit_number', 'building_name',
             'project', 'project_code', 'seller', 'seller_name', 'reservation_date', 'agreed_price',
             'initial_pct', 'initial_amount', 'delivery_balance', 'currency', 'status',
             'paid_total', 'pending_total', 'overdue_amount', 'overdue_count', 'next_due_date',
             'cancel_reason', 'cancelled_at', 'cancelled_by', 'created_at', 'updated_at',
         ]
         read_only_fields = fields
+
+    def get_co_buyer_detail(self, obj):
+        co_buyer = obj.co_buyer
+        if co_buyer is None:
+            return None
+        return {
+            'id': str(co_buyer.pk),
+            'name': co_buyer.get_full_name(),
+            'id_type': co_buyer.id_type,
+            'id_number': co_buyer.id_number,
+            'phone': str(co_buyer.phone) if co_buyer.phone else '',
+            'email': co_buyer.email or '',
+        }
 
     def _total(self, obj, name):
         # El listado anota los totales (una consulta); el detalle los calcula del plan.
@@ -722,6 +754,37 @@ class SaleCancelSerializer(serializers.Serializer):
     reason = serializers.CharField(required=False, allow_blank=True, default='')
 
 
+class CoBuyerSerializer(serializers.Serializer):
+    """`PATCH sales/{id}/co-buyer/`: el cliente a poner o `null` para quitarlo."""
+
+    co_buyer = serializers.PrimaryKeyRelatedField(queryset=Customer.objects.all(), allow_null=True)
+
+
+class PromiseSignedSerializer(serializers.Serializer):
+    """`POST sales/{id}/promise-signed/`: fecha de firma de la promesa o `null` para borrarla."""
+
+    date = serializers.DateField(allow_null=True)
+
+
+class SaleDraftSerializer(serializers.ModelSerializer):
+    """Borrador del asistente de venta; `data` es JSON opaco (un objeto de a lo sumo 20 KB)."""
+
+    label = serializers.CharField(max_length=120, required=False, allow_blank=True, default='')
+    data = serializers.JSONField()
+    lead = serializers.PrimaryKeyRelatedField(queryset=Lead.objects.all(), required=False, allow_null=True)
+
+    class Meta:
+        model = SaleDraft
+        fields = ['id', 'label', 'data', 'lead', 'created_at', 'updated_at']
+        read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def validate_data(self, value):
+        try:
+            return validate_draft_data(value)
+        except DraftError as exc:
+            raise serializers.ValidationError(str(exc)) from exc
+
+
 class ExchangeRateSerializer(serializers.ModelSerializer):
     """Tasa manual del tenant (compra y venta, 4 decimales, mayores que 0)."""
 
@@ -771,11 +834,14 @@ class ConstructoraSettingsSerializer(serializers.ModelSerializer):
         error_messages={'empty': 'Debe aceptarse al menos una moneda.'},
     )
 
+    promise_clauses = serializers.CharField(max_length=20000, allow_blank=True, required=False, trim_whitespace=False)
+
     class Meta:
         model = ConstructoraSettings
         fields = [
             'public_key', 'public_key_rotated_at', 'allowed_origins', 'inquiry_emails', 'inquiry_phones',
             'accepted_currencies', 'allocate_oldest_first', 'rate_side',
+            'promise_clauses', 'cancel_requires_totp', 'replan_requires_reason',
         ]
         read_only_fields = ['public_key', 'public_key_rotated_at']
 

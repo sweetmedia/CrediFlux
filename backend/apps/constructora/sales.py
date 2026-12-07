@@ -186,14 +186,19 @@ def create_sale(
     reservation_date: date,
     user,
     lead=None,
+    co_buyer=None,
+    draft=None,
 ) -> Sale:
     """Crea la venta `separada` con su plan y deja la unidad `bloqueada`.
 
     Bloquea la unidad con `select_for_update` y exige que esté disponible: de dos altas
     simultáneas sobre la misma unidad, la segunda espera y encuentra la unidad ya bloqueada.
     Con `lead`, lo convierte en la misma transacción: si no se puede (otro proyecto, ya
-    convertido o descartado), no se crea la venta.
+    convertido o descartado), no se crea la venta. Con `draft`, lo borra en la misma transacción
+    (si la venta falla, el borrador sigue).
     """
+    if co_buyer is not None and co_buyer.pk == customer.pk:
+        raise SaleError(CO_BUYER_SAME)
     if agreed_price <= 0:
         raise SaleError('El precio pactado debe ser mayor que cero.')
     if _money(agreed_price) != agreed_price:
@@ -223,6 +228,7 @@ def create_sale(
                 sale = Sale.objects.create(
                     number=next_sale_number(reservation_date.year),
                     customer=customer,
+                    co_buyer=co_buyer,
                     unit=locked,
                     seller=seller,
                     reservation_date=reservation_date,
@@ -250,6 +256,7 @@ def create_sale(
         _audit(
             sale, user, 'create', None, unit_status=unit_status,
             customer=str(customer.pk), seller=str(seller.pk),
+            co_buyer=str(co_buyer.pk) if co_buyer is not None else None,
             agreed_price=str(sale.agreed_price.amount), initial_amount=str(initial), currency=currency,
         )
         from .commissions import create_for_sale
@@ -262,6 +269,78 @@ def create_sale(
                 convert_lead(lead, sale, user)
             except LeadError as exc:
                 raise SaleError(str(exc)) from exc
+        if draft is not None:
+            # Último paso: si algo falló arriba, la transacción se deshace y el borrador sigue.
+            draft.delete()
+    return sale
+
+
+# ---------------------------------------------------------------------------
+# Co-comprador y promesa
+# ---------------------------------------------------------------------------
+
+CO_BUYER_SAME = 'El co-comprador no puede ser el mismo cliente que el comprador.'
+_CO_BUYER_CLOSED = (Sale.Status.ENTREGADA, Sale.Status.CANCELADA)
+
+
+def set_co_buyer(sale, co_buyer, *, user) -> Sale:
+    """Pone o quita (`None`) el co-comprador mientras la venta no esté entregada ni cancelada."""
+    with transaction.atomic():
+        locked = _lock_sale(sale)
+        if locked.status in _CO_BUYER_CLOSED:
+            raise SaleError(f'Una venta {locked.get_status_display().lower()} no admite cambiar el co-comprador.')
+        if co_buyer is not None and co_buyer.pk == locked.customer_id:
+            raise SaleError(CO_BUYER_SAME)
+        old = locked.co_buyer_id
+        if old != (co_buyer.pk if co_buyer is not None else None):
+            locked.co_buyer = co_buyer
+            locked.updated_by = user
+            locked.save(update_fields=['co_buyer', 'updated_by', 'updated_at'])
+            AuditLog.log(
+                tenant=_tenant(),
+                user=user,
+                action='update',
+                model_name='Sale',
+                object_id=locked.pk,
+                object_repr=str(locked),
+                changes={'co_buyer': {
+                    'old': str(old) if old else None,
+                    'new': str(co_buyer.pk) if co_buyer is not None else None,
+                }},
+            )
+    sale.refresh_from_db()
+    return sale
+
+
+def set_promise_signed(sale, signed_on, *, user) -> Sale:
+    """Registra (o borra, con `None`) la fecha de firma de la promesa de compraventa."""
+    if signed_on is not None:
+        if signed_on > timezone.localdate():
+            raise SaleError('La fecha de firma de la promesa no puede ser futura.')
+        if signed_on < sale.reservation_date:
+            raise SaleError('La promesa no puede firmarse antes de la fecha de separación de la venta.')
+    with transaction.atomic():
+        locked = _lock_sale(sale)
+        if locked.status == Sale.Status.CANCELADA:
+            raise SaleError('Una venta cancelada no admite promesa de compraventa.')
+        old = locked.promise_signed_on
+        if old != signed_on:
+            locked.promise_signed_on = signed_on
+            locked.updated_by = user
+            locked.save(update_fields=['promise_signed_on', 'updated_by', 'updated_at'])
+            AuditLog.log(
+                tenant=_tenant(),
+                user=user,
+                action='update',
+                model_name='Sale',
+                object_id=locked.pk,
+                object_repr=str(locked),
+                changes={'promise_signed_on': {
+                    'old': old.isoformat() if old else None,
+                    'new': signed_on.isoformat() if signed_on else None,
+                }},
+            )
+    sale.refresh_from_db()
     return sale
 
 
@@ -333,10 +412,21 @@ def refresh_sale_status(sale, *, user=None) -> None:
     sale.status = locked.status
 
 
-def cancel_sale(sale, *, reason: str, user) -> Decimal:
+def check_cancelable(sale, reason: str) -> str:
+    """Valida motivo y estado sin tocar nada (para hacerlo antes de gastar un código TOTP); devuelve el motivo."""
+    reason = (reason or '').strip()
+    if not reason:
+        raise SaleError('Indique el motivo de la cancelación.')
+    if sale.status not in _CANCELABLE:
+        raise SaleError(f'Una venta {sale.get_status_display().lower()} no se puede cancelar.')
+    return reason
+
+
+def cancel_sale(sale, *, reason: str, user, authorizer=None) -> Decimal:
     """Cancela la venta con motivo y libera la unidad. Los pagos no se anulan (P8): devuelve lo
     cobrado del inicial para registrar la devolución aparte. La comisión `pendiente` se cancela;
-    `ganada` y `pagada` quedan como están."""
+    `ganada` y `pagada` quedan como están. `authorizer` (dueño o administrador que dio su código)
+    queda en la auditoría."""
     reason = (reason or '').strip()
     if not reason:
         raise SaleError('Indique el motivo de la cancelación.')
@@ -358,6 +448,7 @@ def cancel_sale(sale, *, reason: str, user) -> Decimal:
         _audit(
             locked, user, 'update', old_status, unit_status=unit_status,
             reason=reason, collected=str(_money(collected)),
+            **({'authorized_by': {'id': authorizer.pk, 'name': authorizer.get_full_name()}} if authorizer else {}),
         )
         from .commissions import cancel_for_sale
 

@@ -1,4 +1,4 @@
-"""Impresos PDF de una venta: balance de cuotas, estado del cliente y recibo de pago.
+"""Impresos PDF de una venta: balance de cuotas, estado del cliente, recibo de pago y promesa de compraventa.
 
 Dos capas:
 
@@ -118,7 +118,7 @@ def _pct(value) -> str:
 def sale_queryset():
     """Venta con todo lo que leen los impresos, en un número fijo de consultas."""
     return Sale.objects.select_related(
-        'customer', 'unit__building__project', 'unit__unit_type',
+        'customer', 'co_buyer', 'unit__building__project', 'unit__unit_type',
     ).prefetch_related(
         'items',
         Prefetch('payments', queryset=SalePayment.objects.select_related('bank_account')),
@@ -404,6 +404,8 @@ S = {
     'void': ParagraphStyle('cf-void', parent=_BASE, fontName='Helvetica-Bold', fontSize=26, leading=30,
                            textColor=VOID, alignment=TA_CENTER),
     'voidnote': ParagraphStyle('cf-voidnote', parent=_BASE, textColor=VOID, alignment=TA_CENTER),
+    'mark': ParagraphStyle('cf-mark', parent=_BASE, fontName='Helvetica-Bold', fontSize=12, leading=15,
+                           textColor=VOID, alignment=TA_CENTER),
 }
 
 
@@ -525,6 +527,14 @@ def _parties(sale):
             f'{id_label} {_e(customer.id_number)}', _e(address), _e(contact),
         ) if x), 'muted'),
     ]
+    co_buyer = sale.co_buyer
+    if co_buyer is not None:
+        buyer += [
+            Spacer(1, 5),
+            P('CO-COMPRADOR', 'eb'),
+            P(_e(co_buyer.get_full_name()), 'name'),
+            P(f"{ID_TYPES.get(co_buyer.id_type, 'Documento')} {_e(co_buyer.id_number)}", 'muted'),
+        ]
     project = sale.unit.building.project
     delivery = next((i for i in sale.items.all() if i.kind == PlanItem.Kind.ENTREGA), None)
     delivery_text = fmt_money(sale.delivery_balance.amount, cur)
@@ -906,3 +916,173 @@ def render_receipt(payment, *, user, tenant=None) -> bytes:
     return _build(
         story, title=f'Recibo {payment.number}', user=user, watermark='ANULADO' if data['voided'] else None,
     )
+
+
+# ---------------------------------------------------------------------------
+# Promesa de compraventa
+# ---------------------------------------------------------------------------
+
+MODEL_MARK = 'MODELO — revisar con su abogado'
+CURRENCY_WORDS = {'USD': 'DÓLAR ESTADOUNIDENSE', 'DOP': 'PESO DOMINICANO'}
+CURRENCY_WORDS_PLURAL = {'USD': 'DÓLARES ESTADOUNIDENSES', 'DOP': 'PESOS DOMINICANOS'}
+
+
+def price_in_words(amount, currency: str) -> str:
+    """Monto en letras de cheque: `CIENTO TREINTA Y TRES MIL … DÓLARES ESTADOUNIDENSES CON 00/100`."""
+    from apps.loans.utils_contracts import amount_to_words_es
+
+    amount = _q(getattr(amount, 'amount', amount))
+    names = CURRENCY_WORDS if int(amount) == 1 else CURRENCY_WORDS_PLURAL
+    return amount_to_words_es(amount, names.get(str(currency), CURRENCY_WORDS_PLURAL['DOP']))
+
+
+def model_clauses(sale, *, seller: str) -> list[tuple[str, str]]:
+    """Cláusulas genéricas (título, texto) cuando el tenant no cargó las suyas. Sin porcentajes ni
+    penalidades inventadas: el abogado de la empresa las completa."""
+    project = sale.unit.building.project
+    cur = sale.currency
+    delivery = next((i for i in sale.items.all() if i.kind == PlanItem.Kind.ENTREGA), None)
+    when = delivery.due_date if delivery else project.delivery_date
+    entrega = (
+        f'EL VENDEDOR entregará la unidad en la fecha prevista de {fmt_long_date(when)}, contra el pago del saldo '
+        f'a la entrega de {fmt_money(sale.delivery_balance.amount, cur)}.'
+        if when else
+        f'EL VENDEDOR entregará la unidad en la fecha que se acuerde, contra el pago del saldo a la entrega de '
+        f'{fmt_money(sale.delivery_balance.amount, cur)}.'
+    )
+    return [
+        ('Objeto', f'{seller} (EL VENDEDOR) promete vender y EL COMPRADOR promete comprar la unidad descrita '
+                   f'arriba, del proyecto {project.name}, en las condiciones de esta promesa.'),
+        ('Precio y forma de pago',
+         f'El precio es de {fmt_money(sale.agreed_price.amount, cur)}. EL COMPRADOR pagará el inicial de '
+         f'{fmt_money(sale.initial_amount.amount, cur)} en los vencimientos del plan de pagos de este documento '
+         'y el resto, a la entrega.'),
+        ('Monedas', 'Los pagos pueden hacerse en las monedas que EL VENDEDOR acepte y se convierten a la moneda '
+                    'del precio a la tasa aplicada en cada pago, que consta en su recibo.'),
+        ('Entrega', entrega),
+        ('Incumplimiento', 'Si una de las partes incumple sus obligaciones, la otra podrá exigir su cumplimiento '
+                           'o dar por terminada esta promesa, conforme a la ley y a lo que acuerden las partes.'),
+        ('Contrato definitivo', 'Cumplidas las condiciones de esta promesa, las partes otorgarán el contrato '
+                                'definitivo de compraventa.'),
+        ('Gastos e impuestos', 'Los gastos e impuestos de la transferencia se pagarán como establezca el '
+                               'contrato definitivo.'),
+        ('Jurisdicción', 'Lo no previsto se rige por las leyes de la República Dominicana y las partes se '
+                         'someten a sus tribunales competentes.'),
+    ]
+
+
+def _custom_clauses(text: str) -> list[str]:
+    """Cláusulas propias del tenant: un párrafo por bloque separado por línea en blanco."""
+    blocks = [' '.join(line.strip() for line in block.splitlines() if line.strip())
+              for block in text.replace('\r\n', '\n').split('\n\n')]
+    return [b for b in blocks if b]
+
+
+def promise_data(sale, *, clauses: str = '', tenant=None) -> dict:
+    """Datos de la promesa: partes, unidad, precio en letras, plan completo, saldo y cláusulas."""
+    cur = sale.currency
+    items = ordered_items(sale)
+    labels = _labels(items)
+    plan = [
+        {'label': labels[i.pk], 'due_date': i.due_date, 'amount': i.amount.amount, 'kind': i.kind}
+        for i in items if i.kind != PlanItem.Kind.ENTREGA
+    ]
+    buyers = [sale.customer] + ([sale.co_buyer] if sale.co_buyer_id else [])
+    seller = business_name(tenant)
+    custom = _custom_clauses(clauses or '')
+    return {
+        'seller': seller,
+        'buyers': [
+            {'name': b.get_full_name(), 'id_label': ID_TYPES.get(b.id_type, 'Documento'), 'id_number': b.id_number}
+            for b in buyers
+        ],
+        'price': sale.agreed_price.amount,
+        'price_words': price_in_words(sale.agreed_price.amount, cur),
+        'initial': sale.initial_amount.amount,
+        'plan': plan,
+        'delivery_balance': sale.delivery_balance.amount,
+        'is_model': not custom,
+        'clauses': [(None, c) for c in custom] if custom else model_clauses(sale, seller=seller or 'La empresa'),
+    }
+
+
+def render_promise(sale, *, today: date, user, tenant=None, clauses: str = '') -> bytes:
+    """Promesa de compraventa de la venta (no se genera para una cancelada: lo valida la vista)."""
+    tenant = tenant if tenant is not None else _tenant_from_connection()
+    data = promise_data(sale, clauses=clauses, tenant=tenant)
+    cur = sale.currency
+    project = sale.unit.building.project
+    story = [_letterhead(tenant, 'Promesa de compraventa', sale.number, f'Al {fmt_long_date(today)}'), Spacer(1, 12)]
+    if data['is_model']:
+        banner = Table([[[P(_e(MODEL_MARK), 'mark'), P(
+            'Cláusulas genéricas: cargue las de su empresa en Configuración.', 'voidnote')]]], colWidths=[CONTENT_W])
+        banner.setStyle(TableStyle([
+            ('BOX', (0, 0), (-1, -1), 1.5, VOID),
+            ('TOPPADDING', (0, 0), (-1, -1), 6), ('BOTTOMPADDING', (0, 0), (-1, -1), 6),
+        ]))
+        story += [banner, Spacer(1, 12)]
+
+    parties = [[P('VENDEDOR', 'eb'), P(f"<b>{_e(data['seller'])}</b>" + (
+        f'<br/>RNC {_e(tenant.tax_id)}' if getattr(tenant, 'tax_id', None) else ''))]]
+    for n, buyer in enumerate(data['buyers']):
+        parties.append([
+            P('COMPRADOR' if n == 0 else 'CO-COMPRADOR', 'eb'),
+            P(f"<b>{_e(buyer['name'])}</b><br/>{_e(buyer['id_label'])} {_e(buyer['id_number'])}"),
+        ])
+    story.append(_grid_plain(parties, [90, CONTENT_W - 90]))
+    story += [Spacer(1, 10), P('UNIDAD', 'eb'), Spacer(1, 2), _kv([
+        ('Proyecto', P(_e(project.name) + (f' · {_e(project.location)}' if project.location else ''))),
+        ('Unidad', P(_unit_text(sale.unit))),
+        ('Precio', P(f"<b>{fmt_money(data['price'], cur)}</b><br/>({_e(data['price_words'])})")),
+        (f'Inicial {_pct(sale.initial_pct)} %', P(fmt_money(data['initial'], cur))),
+        ('Saldo a la entrega', P(fmt_money(data['delivery_balance'], cur))),
+    ], [90, CONTENT_W - 90]), Spacer(1, 12)]
+
+    story += [P(f"PLAN DE PAGOS · {len(data['plan'])} VENCIMIENTOS", 'eb'), Spacer(1, 3)]
+    rows = [[fmt_date(r['due_date']), r['label'], fmt_amount(r['amount'])] for r in data['plan']]
+    total = len(rows) + 1
+    rows.append(['', 'Total del inicial', fmt_amount(data['initial'])])
+    rows.append(['', 'Saldo a la entrega', fmt_amount(data['delivery_balance'])])
+    story.append(_grid(
+        ['Vence', 'Concepto', f'Monto {symbol(cur)}'], rows, [90, 200, 90], right_cols=(2,),
+        extra_style=[('LINEABOVE', (0, total), (-1, total), 1.2, INK), ('FONTNAME', (0, total), (-1, total), 'Helvetica-Bold')],
+    ))
+
+    story += [Spacer(1, 14), P('CLÁUSULAS' + (f' · {_e(MODEL_MARK).upper()}' if data['is_model'] else ''), 'eb'),
+              Spacer(1, 3)]
+    for n, (title, text) in enumerate(data['clauses'], start=1):
+        head = f'<b>{n}. {_e(title).upper()}.</b> ' if title else f'<b>{n}.</b> '
+        story += [P(head + _e(text)), Spacer(1, 4)]
+
+    def line(label):
+        return [P(_e(label), 'muted')]
+
+    cells = [[line(f"{data['seller']} (VENDEDOR)")] + [line(f"{b['name']} ({'COMPRADOR' if n == 0 else 'CO-COMPRADOR'})")
+                                                       for n, b in enumerate(data['buyers'])]]
+    count = len(cells[0])
+    width = (CONTENT_W - 30 * (count - 1)) / count
+    widths, row = [], []
+    for n, cell in enumerate(cells[0]):
+        if n:
+            row.append('')
+            widths.append(30)
+        row.append(cell)
+        widths.append(width)
+    signatures = Table([['' for _ in widths], row], colWidths=widths, rowHeights=[40, None])
+    signatures.setStyle(TableStyle([
+        ('LINEBELOW', (c, 0), (c, 0), 0.75, INK) for c in range(0, len(widths), 2)
+    ] + [('LEFTPADDING', (0, 0), (-1, -1), 0), ('VALIGN', (0, 1), (-1, 1), 'TOP')]))
+    story += [Spacer(1, 22), KeepTogether([P('FIRMAS', 'eb'), signatures, Spacer(1, 8),
+                                           P('Lugar y fecha: ______________________________', 'muted')])]
+    return _build(story, title=f'Promesa de compraventa {sale.number}', user=user)
+
+
+def _grid_plain(rows, widths):
+    """Tabla sin encabezado ni rejilla: etiqueta | contenido."""
+    table = Table(rows, colWidths=widths)
+    table.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0), ('RIGHTPADDING', (0, 0), (-1, -1), 6),
+        ('TOPPADDING', (0, 0), (-1, -1), 2), ('BOTTOMPADDING', (0, 0), (-1, -1), 2),
+    ]))
+    return table

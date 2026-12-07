@@ -45,6 +45,7 @@ from .models import (
     Unit,
     UnitType,
 )
+from .drafts import DraftError, create_draft, drafts_for
 from .inventory import BulkUnitsError, bulk_create_units
 from .notifications import (
     BALANCE_CLOSED,
@@ -65,9 +66,12 @@ from .sales import (
     SaleError,
     _tenant,
     cancel_sale,
+    check_cancelable,
     create_sale,
     initial_for,
     mark_delivered,
+    set_co_buyer,
+    set_promise_signed,
 )
 from .serializers import (
     PROJECT_SETTINGS_FIELDS,
@@ -78,6 +82,7 @@ from .serializers import (
     CommissionAmountSerializer,
     CommissionPaySerializer,
     CommissionReasonSerializer,
+    CoBuyerSerializer,
     CommissionSerializer,
     LeadSerializer,
     NotifyBuyerSerializer,
@@ -85,10 +90,12 @@ from .serializers import (
     PlanPreviewLineSerializer,
     PlanRevisionSerializer,
     ProjectSerializer,
+    PromiseSignedSerializer,
     ReplanSerializer,
     SaleCancelSerializer,
     SaleCreateSerializer,
     SaleDetailSerializer,
+    SaleDraftSerializer,
     SaleNotificationSerializer,
     SalePaymentCreateSerializer,
     SalePaymentSerializer,
@@ -416,13 +423,18 @@ class SaleViewSet(
         'notifications': SALES_VIEW,
         'send_balance': PAYMENTS_CREATE,
         'notify_buyer': SALES_CREATE,
+        'co_buyer': SALES_CREATE,
+        'promise_signed': SALES_CREATE,
     }
     filterset_fields = ['status', 'unit', 'unit__building__project', 'customer', 'seller']
-    search_fields = ['number', 'customer__first_name', 'customer__last_name', 'customer__customer_id']
+    search_fields = [
+        'number', 'customer__first_name', 'customer__last_name', 'customer__customer_id',
+        'co_buyer__first_name', 'co_buyer__last_name', 'co_buyer__customer_id',
+    ]
     ordering_fields = ['reservation_date', 'number']
 
     def get_queryset(self):
-        qs = Sale.objects.select_related('customer', 'seller', 'unit__building__project')
+        qs = Sale.objects.select_related('customer', 'co_buyer', 'seller', 'unit__building__project')
         if self.action == 'list':
             # Con agregados Django ignora Meta.ordering: el orden va explícito.
             qs = qs.order_by('-reservation_date', '-number')
@@ -467,6 +479,8 @@ class SaleViewSet(
                 reservation_date=data['reservation_date'],
                 user=request.user,
                 lead=data.get('lead'),
+                co_buyer=data.get('co_buyer'),
+                draft=data.get('draft'),
             )
         except SaleError as exc:
             raise _sale_error(exc) from exc
@@ -474,7 +488,7 @@ class SaleViewSet(
 
     def _detail(self, sale):
         sale = Sale.objects.select_related(
-            'customer', 'seller', 'unit__building__project', 'commission'
+            'customer', 'co_buyer', 'seller', 'unit__building__project', 'commission'
         ).prefetch_related('items', _payments_prefetch()).get(pk=sale.pk)
         return SaleDetailSerializer(sale, context=self.get_serializer_context()).data
 
@@ -543,7 +557,8 @@ class SaleViewSet(
         if not _body_is_object(request):
             return _not_an_object()
         reason = str(request.data.get('reason') or '').strip()
-        if not reason:
+        require_reason = get_settings().replan_requires_reason
+        if not reason and require_reason:
             return Response({'reason': ['Indica el motivo del reacomodo.']}, status=status.HTTP_400_BAD_REQUEST)
         serializer = ReplanSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -551,7 +566,7 @@ class SaleViewSet(
         try:
             revision = apply_replan(
                 sale, **self._replan_input(data), reason=reason,
-                confirm_warnings=data['confirm_warnings'], user=request.user,
+                confirm_warnings=data['confirm_warnings'], user=request.user, require_reason=require_reason,
             )
         except ReplanWarnings as exc:
             return Response({'warnings': exc.warnings}, status=status.HTTP_409_CONFLICT)
@@ -569,16 +584,80 @@ class SaleViewSet(
         revisions = sale.plan_revisions.select_related('created_by').order_by('version')
         return Response(PlanRevisionSerializer(revisions, many=True).data)
 
+    def _log_cancel_auth_failed(self, request, sale, authorizer, attempts):
+        """Traza de un código de autorización fallido al cancelar (nunca el código)."""
+        from apps.audit.middleware import get_client_ip, get_user_agent
+
+        AuditLog.log(
+            tenant=_tenant() or getattr(request, 'tenant', None),
+            user=request.user,
+            action='update',
+            model_name='Sale',
+            object_id=sale.pk,
+            object_repr=str(sale),
+            ip_address=get_client_ip(request),
+            user_agent=get_user_agent(request),
+            extra_data={
+                'event': 'sale_cancel_auth_failed',
+                'authorizer_id': authorizer.id,
+                'authorizer_name': authorizer.get_full_name(),
+                'attempts': attempts,
+                'number': sale.number,
+            },
+        )
+
     @action(detail=True, methods=['post'])
     def cancel(self, request, pk=None):
+        """Cancela la venta con motivo. Con `cancel_requires_totp` exige además `authorizer_id` + `code`
+        (TOTP de un dueño o administrador): motivo y estado se validan antes de gastar el código."""
         sale = self.get_object()
         serializer = SaleCancelSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        reason = serializer.validated_data['reason']
+        authorizer = None
+        if get_settings().cancel_requires_totp:
+            try:
+                reason = check_cancelable(sale, reason)
+            except SaleError as exc:
+                raise _sale_error(exc) from exc
+            authorizer, error = authorize_with_totp(
+                request, lambda authorizer, attempts: self._log_cancel_auth_failed(request, sale, authorizer, attempts),
+            )
+            if error is not None:
+                return error
         try:
-            collected = cancel_sale(sale, reason=serializer.validated_data['reason'], user=request.user)
+            collected = cancel_sale(sale, reason=reason, user=request.user, authorizer=authorizer)
         except SaleError as exc:
             raise _sale_error(exc) from exc
         return Response({'sale': self._detail(sale), 'monto_cobrado': f'{collected:.2f}'})
+
+    @action(detail=True, methods=['patch'], url_path='co-buyer')
+    def co_buyer(self, request, pk=None):
+        """Pone o quita el co-comprador (`{co_buyer: <uuid>|null}`) mientras la venta no esté cerrada."""
+        sale = self.get_object()
+        if not _body_is_object(request):
+            return _not_an_object()
+        serializer = CoBuyerSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            set_co_buyer(sale, serializer.validated_data['co_buyer'], user=request.user)
+        except SaleError as exc:
+            raise _sale_error(exc) from exc
+        return Response(self._detail(sale))
+
+    @action(detail=True, methods=['post'], url_path='promise-signed')
+    def promise_signed(self, request, pk=None):
+        """Registra la fecha de firma de la promesa (`{date}`); `{date: null}` la borra."""
+        sale = self.get_object()
+        if not _body_is_object(request):
+            return _not_an_object()
+        serializer = PromiseSignedSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            set_promise_signed(sale, serializer.validated_data['date'], user=request.user)
+        except SaleError as exc:
+            raise _sale_error(exc) from exc
+        return Response(self._detail(sale))
 
     @action(detail=True, methods=['post'])
     def deliver(self, request, pk=None):
@@ -655,6 +734,40 @@ class SaleViewSet(
                     changes={'notify_buyer': {'old': old, 'new': enabled}},
                 )
         return Response(self._detail(sale))
+
+
+class SaleDraftViewSet(viewsets.ModelViewSet):
+    """Borradores del asistente «Nueva venta»: cada usuario ve y toca sólo los suyos (los ajenos dan 404)."""
+
+    permission_classes = PERMISSION_CLASSES
+    permission_codes = {
+        'list': SALES_CREATE,
+        'retrieve': SALES_CREATE,
+        'create': SALES_CREATE,
+        'partial_update': SALES_CREATE,
+        'destroy': SALES_CREATE,
+    }
+    http_method_names = ['get', 'post', 'patch', 'delete', 'head', 'options']
+    serializer_class = SaleDraftSerializer
+    pagination_class = None
+
+    def get_queryset(self):
+        return drafts_for(self.request.user)
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        try:
+            draft = create_draft(
+                owner=request.user, label=data.get('label', ''), data=data['data'], lead=data.get('lead'),
+            )
+        except DraftError as exc:
+            return Response({'detail': str(exc), 'code': exc.code}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(self.get_serializer(draft).data, status=status.HTTP_201_CREATED)
+
+    def perform_update(self, serializer):
+        serializer.save(updated_by=self.request.user)
 
 
 class SalePaymentViewSet(viewsets.GenericViewSet):
@@ -1203,3 +1316,21 @@ class PaymentReceiptPdfView(_PdfView):
         payment = get_object_or_404(printouts.payment_queryset(), pk=pk)
         content = printouts.render_receipt(payment, user=request.user, tenant=getattr(request, 'tenant', None))
         return self._pdf(request, content, f'recibo-{payment.number}.pdf')
+
+
+class SalePromisePdfView(_PdfView):
+    """Promesa de compraventa de la venta; no se genera para una cancelada (400)."""
+
+    def get(self, request, pk):
+        sale = get_object_or_404(printouts.sale_queryset(), pk=pk)
+        if sale.status == Sale.Status.CANCELADA:
+            return Response(
+                {'detail': f'La venta {sale.number} está cancelada: no se genera la promesa de compraventa.',
+                 'code': 'venta_cancelada'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        content = printouts.render_promise(
+            sale, today=timezone.localdate(), user=request.user, tenant=getattr(request, 'tenant', None),
+            clauses=get_settings().promise_clauses,
+        )
+        return self._pdf(request, content, f'promesa-{sale.number}.pdf')

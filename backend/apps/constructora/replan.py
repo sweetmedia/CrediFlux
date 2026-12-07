@@ -250,11 +250,21 @@ def _snapshot(item) -> dict:
     }
 
 
-def apply_replan(sale, *, tramos=None, lines=None, reason: str, confirm_warnings: bool, user) -> PlanRevision:
-    """Reacomoda el plan con la venta bloqueada, guarda la versión anterior y deja `AuditLog`."""
+NO_REASON = 'Sin motivo'
+
+
+def apply_replan(
+    sale, *, tramos=None, lines=None, reason: str, confirm_warnings: bool, user, require_reason: bool = True,
+) -> PlanRevision:
+    """Reacomoda el plan con la venta bloqueada, guarda la versión anterior y deja `AuditLog`.
+
+    Con `require_reason=False` (ajuste del tenant) el motivo puede venir vacío y se guarda «Sin motivo».
+    """
     reason = (reason or '').strip()
     if not reason:
-        raise ReplanError('sin_motivo', 'Indica el motivo del reacomodo.')
+        if require_reason:
+            raise ReplanError('sin_motivo', 'Indica el motivo del reacomodo.')
+        reason = NO_REASON
     with transaction.atomic():
         locked = _lock_sale(sale)
         plan = _plan(locked, tramos=tramos, lines=lines)

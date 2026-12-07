@@ -17,7 +17,9 @@ from .views import (
     ProjectViewSet,
     RotatePublicKeyView,
     SaleBalancePdfView,
+    SaleDraftViewSet,
     SalePaymentViewSet,
+    SalePromisePdfView,
     SaleStatementPdfView,
     SaleViewSet,
     UnitTypeViewSet,
@@ -40,6 +42,7 @@ router.register(r'buildings', BuildingViewSet, basename='building')
 router.register(r'unit-types', UnitTypeViewSet, basename='unit-type')
 router.register(r'units', UnitViewSet, basename='unit')
 router.register(r'sales', SaleViewSet, basename='sale')
+router.register(r'sale-drafts', SaleDraftViewSet, basename='sale-draft')
 router.register(r'payments', SalePaymentViewSet, basename='sale-payment')
 router.register(r'leads', LeadViewSet, basename='lead')
 router.register(r'commissions', CommissionViewSet, basename='commission')
@@ -55,6 +58,7 @@ urlpatterns = [
     # Impresos: rutas literales antes del router (su `sales/<pk>/…` no las alcanza).
     path('sales/<uuid:pk>/balance.pdf', SaleBalancePdfView.as_view(), name='sale-balance-pdf'),
     path('sales/<uuid:pk>/statement.pdf', SaleStatementPdfView.as_view(), name='sale-statement-pdf'),
+    path('sales/<uuid:pk>/promise.pdf', SalePromisePdfView.as_view(), name='sale-promise-pdf'),
     path('payments/<uuid:pk>/receipt.pdf', PaymentReceiptPdfView.as_view(), name='payment-receipt-pdf'),
     path('', include(router.urls)),
 ]

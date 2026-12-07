@@ -217,6 +217,13 @@ class Sale(UUIDModel, AuditModel):
     )
     # Aviso automático al comprador al recibir un pago (además del interruptor del proyecto).
     notify_buyer = models.BooleanField(default=True)
+    # Segundo comprador (opcional): sale en balance, estado de cuenta y promesa. Nunca el mismo que `customer`.
+    co_buyer = models.ForeignKey(
+        'loans.Customer', on_delete=models.PROTECT, null=True, blank=True,
+        related_name='constructora_co_buyer_sales',
+    )
+    # Fecha en que se firmó la promesa de compraventa (la registra el usuario; el PDF no la lleva).
+    promise_signed_on = models.DateField(null=True, blank=True)
 
     class Meta:
         db_table = 'constructora_sales'
@@ -452,6 +459,12 @@ class ConstructoraSettings(UUIDModel, AuditModel):
     accepted_currencies = models.JSONField(default=default_accepted_currencies)
     allocate_oldest_first = models.BooleanField(default=True)
     rate_side = models.CharField(max_length=10, choices=RateSide.choices, default=RateSide.AUTO)
+    # Promesa de compraventa: texto de las cláusulas (vacío = cláusulas modelo marcadas «MODELO»).
+    promise_clauses = models.TextField(blank=True, default='')
+    # Cancelar una venta pide el código TOTP de un dueño o administrador (como anular un pago).
+    cancel_requires_totp = models.BooleanField(default=False)
+    # Reacomodar el plan exige motivo; en False se guarda «Sin motivo».
+    replan_requires_reason = models.BooleanField(default=True)
 
     class Meta:
         db_table = 'constructora_settings'
@@ -606,3 +619,26 @@ class SaleNotification(UUIDModel, AuditModel):
 
     def __str__(self):
         return f'{self.get_kind_display()} · {self.get_channel_display()} · {self.sale}'
+
+
+class SaleDraft(UUIDModel, AuditModel):
+    """Borrador del asistente «Nueva venta», guardado en el servidor y sólo visible para su dueño.
+
+    `data` es JSON opaco del frontend (un objeto). No bloquea la unidad ni consume número de venta.
+    """
+
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='constructora_sale_drafts',
+    )
+    label = models.CharField(max_length=120, blank=True)
+    data = models.JSONField(default=dict)
+    lead = models.ForeignKey(
+        Lead, on_delete=models.SET_NULL, null=True, blank=True, related_name='sale_drafts',
+    )
+
+    class Meta:
+        db_table = 'constructora_sale_drafts'
+        ordering = ['-updated_at']
+
+    def __str__(self):
+        return self.label or f'Borrador {self.pk}'
