@@ -290,7 +290,7 @@ export default function ProjectDetailPage() {
     setCopying(true);
     try {
       const { public_key } = await constructoraAPI.getSettings();
-      await navigator.clipboard.writeText(`${window.location.origin}/disponibilidad?key=${public_key}`);
+      await navigator.clipboard.writeText(`${window.location.origin}/disponibilidad?key=${public_key}${data?.code ? `&project=${encodeURIComponent(data.code)}` : ''}`);
       toast.success('Link de disponibilidad copiado');
     } catch (err) {
       toast.error(constructoraError(err, 'No se pudo copiar el link.'));

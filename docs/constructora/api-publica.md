@@ -287,3 +287,49 @@ página debe estar en la lista de orígenes permitidos.
 </body>
 </html>
 ```
+
+## 8. Página lista para usar
+
+Si no quiere programar nada, CrediFlux ya trae una página pública de disponibilidad. Está en el
+dominio de la constructora en CrediFlux y se abre con la clave en el enlace:
+
+```
+https://<su-empresa>.crediflux.com.do/disponibilidad?key=pk_live_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+https://<su-empresa>.crediflux.com.do/disponibilidad?key=pk_live_…&project=GAB3
+```
+
+- `key` (obligatoria): la clave pública de la sección 1. Sin ella, o con una clave rotada, la página
+  dice «Enlace no válido».
+- `project` (opcional): el código del proyecto (`GAB3`; no distingue mayúsculas). Sin él se abre el
+  primer proyecto en venta, y si hay varios se puede cambiar de proyecto en la propia página.
+
+El administrador copia el enlace con «Copiar link de disponibilidad» (en Proyectos, con el código del
+proyecto ya puesto, y en Configuración › Constructora).
+
+**Qué muestra.** La marca de la empresa, los proyectos en venta, la galería de fotos del proyecto
+(sin avance automático; se mueve con botones o con las flechas del teclado), el mapa de unidades con
+sólo dos estados (**Disponible** y **No disponible**), el plano y el precio de la unidad elegida
+(el precio sólo si el proyecto publica precios, con `US$` o `RD$` según su moneda) y el formulario
+«Pida información» (nombre, teléfono, correo y mensaje; con el campo trampa ya incluido). Una unidad
+no disponible no se puede elegir. Es la misma información y los mismos límites de la API de las
+secciones anteriores, y la página se ve igual con o sin sesión abierta en CrediFlux: nunca usa la sesión.
+
+**Orígenes permitidos.** La página se sirve desde el propio dominio de su empresa en CrediFlux, que
+cuenta como origen permitido sin registrarlo (sección 1), así que **no tiene que añadir nada** a la
+lista de orígenes para usarla. La clave se exige igual.
+
+**Cómo ponerla en su web.**
+
+- **Enlazarla** desde su sitio (botón «Ver disponibilidad» con el enlace de arriba): funciona sin
+  más.
+- **Incrustarla** con `<iframe src="…/disponibilidad?key=…">`: la propia aplicación de CrediFlux no
+  envía `X-Frame-Options` ni `Content-Security-Policy: frame-ancestors` al servir esta página (sólo
+  la API de Django, en producción, lleva `X-Frame-Options: DENY`, y eso no afecta a la página). El
+  servidor que haya delante de la aplicación en su instalación (proxy, CDN) sí podría añadirlos:
+  pruebe el `iframe` en su web antes de publicarlo, y si el navegador lo bloquea, use el enlace o la
+  API de las secciones anteriores.
+- **Hacer su propia página** con la API (sección 7): es lo que conviene si necesita su propio diseño.
+
+La clave va en el enlace y es pública, pero no la ponga donde no haga falta; si la rota, actualice
+todos los enlaces y los `iframe`. La aplicación envía `Referrer-Policy: no-referrer`, así que la clave
+no sale en la cabecera `Referer` hacia otros sitios.

@@ -188,14 +188,15 @@ describe('Proyecto — detalle', () => {
     expect(api.deleteUnit).toHaveBeenCalledWith('u101');
   });
 
-  it('«Copiar link de disponibilidad» arma el link con la clave pública y avisa', async () => {
+  it('«Copiar link de disponibilidad» arma el link con la clave pública y el código del proyecto, y avisa', async () => {
     setup([...MANAGE, 'constructora.settings']);
     api.getSettings.mockResolvedValue({ public_key: 'KEY123' } as never);
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     show();
+    await screen.findByRole('heading', { name: 'Residencial Gabriel III' });
     fireEvent.click(await screen.findByRole('button', { name: 'Copiar link de disponibilidad' }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/disponibilidad?key=KEY123`));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/disponibilidad?key=KEY123&project=GAB`));
     expect(toast.success).toHaveBeenCalledWith('Link de disponibilidad copiado');
   });
 
