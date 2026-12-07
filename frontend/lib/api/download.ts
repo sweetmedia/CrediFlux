@@ -73,6 +73,33 @@ export async function openPdf(path: string): Promise<void> {
   }
 }
 
+/**
+ * Abre en una pestaña nueva un archivo que pide el JWT y que no tiene por qué ser PDF (el comprobante
+ * de un pago es PDF o imagen). Una respuesta JSON es un error: rechaza con su `detail`.
+ */
+export async function openFile(path: string): Promise<void> {
+  const tab = window.open('', '_blank');
+  if (!tab) throw new Error('El navegador bloqueó la ventana del archivo. Permite las ventanas emergentes e intenta de nuevo.');
+  try {
+    let response;
+    try {
+      response = await apiClient.getResponse<Blob>(path, { responseType: 'blob', skipForbiddenRedirect: true });
+    } catch (err) {
+      const detail = await detailOf((err as { response?: { data?: unknown } })?.response?.data);
+      if (detail) throw new Error(detail);
+      throw err;
+    }
+    const type = (header(response.headers, 'content-type') || response.data.type).toLowerCase();
+    if (type.startsWith('application/json')) throw new Error((await detailOf(response.data)) ?? 'No se pudo abrir el archivo.');
+    const url = URL.createObjectURL(response.data);
+    tab.location.href = url;
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  } catch (err) {
+    tab.close();
+    throw err;
+  }
+}
+
 function saveBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');

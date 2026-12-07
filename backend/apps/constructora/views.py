@@ -45,6 +45,7 @@ from .commissions import (
 from .models import (
     Building,
     Commission,
+    ConstructoraSettings,
     ExchangeRate,
     Lead,
     PaymentAllocation,
@@ -1202,6 +1203,25 @@ class ConstructoraSettingsView(APIView):
                     changes=changes,
                 )
         return Response(ConstructoraSettingsSerializer(settings).data)
+
+
+RULE_FIELDS = (
+    'accepted_currencies', 'allocate_oldest_first', 'rate_side', 'show_rate_credit', 'cancel_requires_totp',
+    'replan_requires_reason', 'commission_pay_requires_totp', 'hold_days', 'reminder_enabled', 'reminder_days',
+)
+
+
+class ConstructoraRulesView(APIView):
+    """GET: las reglas de comportamiento del tenant que las pantallas de ventas necesitan, sin la clave
+    pública, los orígenes ni los destinatarios (eso es `settings/`, sólo con `constructora.settings`).
+    No crea la fila de configuración: sin ella devuelve los valores por defecto."""
+
+    permission_classes = PERMISSION_CLASSES
+    permission_codes = {'GET': SALES_VIEW}
+
+    def get(self, request):
+        row = ConstructoraSettings.objects.filter(singleton=1).first() or ConstructoraSettings()
+        return Response({field: getattr(row, field) for field in RULE_FIELDS})
 
 
 class RotatePublicKeyView(APIView):

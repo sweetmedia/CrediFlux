@@ -91,6 +91,19 @@ describe('constructoraAPI', () => {
     );
     await constructoraAPI.cancelSale('s1', 'Se desistió');
     expect(post).toHaveBeenLastCalledWith(`${BASE}/sales/s1/cancel/`, { reason: 'Se desistió' }, SKIP);
+    await constructoraAPI.cancelSale('s1', 'Desistió', { authorizer_id: 7, code: '123456' });
+    expect(post).toHaveBeenLastCalledWith(
+      `${BASE}/sales/s1/cancel/`, { reason: 'Desistió', authorizer_id: 7, code: '123456' }, SKIP,
+    );
+    await constructoraAPI.setCoBuyer('s1', 'c2');
+    expect(patch).toHaveBeenLastCalledWith(`${BASE}/sales/s1/co-buyer/`, { co_buyer: 'c2' }, SKIP);
+    await constructoraAPI.setCoBuyer('s1', null);
+    expect(patch).toHaveBeenLastCalledWith(`${BASE}/sales/s1/co-buyer/`, { co_buyer: null }, SKIP);
+    await constructoraAPI.setPromiseSigned('s1', '2025-09-30');
+    expect(post).toHaveBeenLastCalledWith(`${BASE}/sales/s1/promise-signed/`, { date: '2025-09-30' }, SKIP);
+    await constructoraAPI.getRules();
+    expect(get).toHaveBeenLastCalledWith(`${BASE}/settings/rules/`, SKIP);
+    expect(constructoraAPI.voucherUrl('p1')).toBe(`${BASE}/payments/p1/voucher/`);
     await constructoraAPI.deliverSale('s1');
     expect(post).toHaveBeenLastCalledWith(`${BASE}/sales/s1/deliver/`, {}, SKIP);
     await constructoraAPI.sendBalance('s1', ['email']);

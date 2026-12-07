@@ -86,6 +86,7 @@ export function canonSale(over: Partial<SaleDetail> = {}): SaleDetail {
     created_at: '2025-09-15T12:00:00Z',
     updated_at: '2026-03-01T12:00:00Z',
     notify_buyer: true,
+    next_reminder: null,
     items: canonItems(),
     payments: [],
     commission: null,

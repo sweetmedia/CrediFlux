@@ -6,6 +6,7 @@ from rest_framework.routers import APIRootView, DefaultRouter
 from apps.core.permissions import ModuleEnabled
 
 from .views import (
+    ConstructoraRulesView,
     ConstructoraSettingsView,
     ExchangeRateTodayView,
     ExchangeRateView,
@@ -58,6 +59,7 @@ urlpatterns = [
     path('sellers/', SellerListView.as_view(), name='sellers'),
     path('sellers/<str:user_id>/', SellerDetailView.as_view(), name='seller-detail'),
     path('settings/', ConstructoraSettingsView.as_view(), name='settings'),
+    path('settings/rules/', ConstructoraRulesView.as_view(), name='settings-rules'),
     path('settings/rotate-key/', RotatePublicKeyView.as_view(), name='settings-rotate-key'),
     # Impresos: rutas literales antes del router (su `sales/<pk>/…` no las alcanza).
     path('sales/<uuid:pk>/balance.pdf', SaleBalancePdfView.as_view(), name='sale-balance-pdf'),

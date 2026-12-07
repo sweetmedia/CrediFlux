@@ -15,14 +15,14 @@ export type SellerKind = 'externo' | 'oficina';
 export type SaleStatus = 'borrador' | 'separada' | 'activa' | 'inicial_saldado' | 'entregada' | 'cancelada';
 export type PlanItemKind = 'separacion' | 'firma' | 'adicional' | 'cuota' | 'entrega';
 export type PlanItemStatus = 'pendiente' | 'parcial' | 'pagado';
-export type PaymentMethod = 'cash' | 'transfer' | 'deposit' | 'check' | 'card';
+export type PaymentMethod = 'cash' | 'transfer' | 'deposit' | 'check' | 'card' | 'zelle';
 export type PaymentDestination = 'caja' | 'banco';
 export type PaymentStatus = 'completado' | 'anulado';
 export type RateSource = 'bcrd' | 'manual' | 'none';
 export type LeadSource = 'web' | 'oficina' | 'whatsapp' | 'otro';
 export type LeadStatus = 'nuevo' | 'contactado' | 'convertido' | 'descartado';
 export type CommissionStatus = 'pendiente' | 'ganada' | 'pagada' | 'cancelada';
-export type NotificationKind = 'pago' | 'balance';
+export type NotificationKind = 'pago' | 'balance' | 'recordatorio';
 export type NotificationChannel = 'email' | 'whatsapp';
 export type NotificationStatus = 'enviado' | 'fallido' | 'omitido';
 
@@ -163,6 +163,9 @@ export interface SalePayment {
   allocations: PaymentAllocation[];
   created_by: number | null;
   created_at: string;
+  has_voucher: boolean;
+  /** Sólo el nombre del archivo; se baja por `payments/{id}/voucher/`. */
+  voucher_name: string | null;
 }
 
 export interface SaleCommissionSummary {
@@ -256,8 +259,17 @@ export interface Sale {
   updated_at: string;
 }
 
+/** Próximo recordatorio al comprador; `null` si está apagado o no queda nada por avisar. */
+export interface NextReminder {
+  item: string;
+  item_label: string | null;
+  /** Fecha en que se envía (`due_date` − `reminder_days`). */
+  date: string;
+}
+
 export interface SaleDetail extends Sale {
   notify_buyer: boolean;
+  next_reminder: NextReminder | null;
   items: PlanItem[];
   payments: SalePayment[];
   /** null sin `constructora.commissions.view` o sin comisión. */
@@ -279,6 +291,9 @@ export interface SaleNotification {
   sale: string;
   payment: string | null;
   payment_number: string | null;
+  /** Cuota del recordatorio (sólo `kind` `recordatorio`). */
+  item: string | null;
+  item_label: string | null;
   kind: NotificationKind;
   channel: NotificationChannel;
   status: NotificationStatus;
@@ -360,6 +375,23 @@ export interface ConstructoraSettings {
   allowed_origins: string[];
   inquiry_emails: string[];
   inquiry_phones: string[];
+}
+
+/**
+ * Reglas de comportamiento del tenant que ven los roles con `constructora.sales.view`
+ * (`settings/rules/`); sin la clave pública, los orígenes ni los destinatarios.
+ */
+export interface ConstructoraRules {
+  accepted_currencies: Currency[];
+  allocate_oldest_first: boolean;
+  rate_side: 'auto' | 'sell' | 'buy' | 'manual';
+  show_rate_credit: boolean;
+  cancel_requires_totp: boolean;
+  replan_requires_reason: boolean;
+  commission_pay_requires_totp: boolean;
+  hold_days: number;
+  reminder_enabled: boolean;
+  reminder_days: number;
 }
 
 export interface ManualRate {
@@ -458,6 +490,12 @@ export interface RegisterPaymentBody {
 
 export interface VoidPaymentBody {
   reason: string;
+  authorizer_id: number;
+  code: string;
+}
+
+/** Autorización TOTP de un dueño o administrador (`authorizer_id` + `code`). */
+export interface TotpAuthorization {
   authorizer_id: number;
   code: string;
 }

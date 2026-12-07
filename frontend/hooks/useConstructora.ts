@@ -78,6 +78,9 @@ export const useCommissionsSummary = (params?: Parameters<typeof constructoraAPI
 
 export const useConstructoraSettings = (o?: Opts) => useRead(['settings'], () => constructoraAPI.getSettings(), o);
 
+/** Reglas del tenant (`settings/rules/`, permiso de ventas): sin ellas no se sabe si la anulación pide código. */
+export const useRules = (o?: Opts) => useRead(['rules'], () => constructoraAPI.getRules(), o);
+
 export const useBankAccounts = (params: { active?: boolean } = {}, o?: Opts) =>
   useRead(['bank-accounts', params], () => bankAccountsAPI.list(params), o);
 

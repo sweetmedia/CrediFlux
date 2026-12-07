@@ -23,6 +23,8 @@ interface TotpAuthorizationDialogProps {
   onSuccess?: () => void | Promise<void>;
   reasonLabel?: string;
   reasonPlaceholder?: string;
+  /** Motivo con el que arranca el campo (editable); al cerrar vuelve a él. */
+  initialReason?: string;
   /** Mensaje si el error no trae nada que mostrar. */
   errorFallback?: string;
   /** Resumen de lo afectado que muestra el diálogo (cliente y monto). */
@@ -69,13 +71,14 @@ export function TotpAuthorizationDialog({
   onSuccess,
   reasonLabel = 'Motivo',
   reasonPlaceholder,
+  initialReason = '',
   errorFallback = 'No se pudo completar la acción',
   customer,
   amount,
   variant = 'destructive',
 }: TotpAuthorizationDialogProps) {
   const uid = useId();
-  const [reason, setReason] = useState('');
+  const [reason, setReason] = useState(initialReason);
   const [authorizerId, setAuthorizerId] = useState('');
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
@@ -103,7 +106,7 @@ export function TotpAuthorizationDialog({
   }, [open]);
 
   const reset = () => {
-    setReason('');
+    setReason(initialReason);
     setAuthorizerId('');
     setCode('');
     setError('');

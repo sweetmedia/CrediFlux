@@ -11,11 +11,11 @@ import { apiClient } from './client';
 import type { PaginatedResponse } from '@/types';
 import type {
   Building, BulkUnitsBody, BulkUnitsResult, CancelSaleResult, Commission, CommissionSummaryRow,
-  CommissionsParams, ConstructoraSettings, InventoryParams, Lead, LeadsListParams, ManualRate,
+  CommissionsParams, ConstructoraRules, ConstructoraSettings, InventoryParams, Lead, LeadsListParams, ManualRate,
   NotificationChannel, PayCommissionBody, PlanPreview, PlanPreviewBody,
   PlanRevision, Project, ProjectSummary, RateBody, RegisterPaymentBody, ReplanBody, ReplanPreview,
   ReplanResult, Sale, SaleCreateBody, SaleDetail, SaleDraft, SaleDraftBody, SaleNotification, SalePayment, SalesListParams, Seller,
-  TodayRate, Unit, UnitType, VoidPaymentBody,
+  TodayRate, TotpAuthorization, Unit, UnitType, VoidPaymentBody,
 } from '@/types/constructora';
 
 const BASE = '/api/constructora';
@@ -94,8 +94,15 @@ export const constructoraAPI = {
   listSales: (params?: SalesListParams) => list<Sale>('sales', params),
   getSale: (id: string) => apiClient.get<SaleDetail>(`${BASE}/sales/${id}/`),
   createSale: (body: SaleCreateBody) => apiClient.post<SaleDetail>(`${BASE}/sales/`, body, WRITE),
-  cancelSale: (saleId: string, reason: string) =>
-    apiClient.post<CancelSaleResult>(`${BASE}/sales/${saleId}/cancel/`, { reason }, WRITE),
+  /** Con `cancel_requires_totp` el servidor pide además `authorizer_id` + `code` (como anular un pago). */
+  cancelSale: (saleId: string, reason: string, authorization?: TotpAuthorization) =>
+    apiClient.post<CancelSaleResult>(`${BASE}/sales/${saleId}/cancel/`, { reason, ...authorization }, WRITE),
+  /** Pone el co-comprador (id de cliente) o lo quita (`null`). */
+  setCoBuyer: (saleId: string, coBuyer: string | null) =>
+    apiClient.patch<SaleDetail>(`${BASE}/sales/${saleId}/co-buyer/`, { co_buyer: coBuyer }, WRITE),
+  /** Fecha de firma de la promesa (`AAAA-MM-DD`) o `null` para borrarla. */
+  setPromiseSigned: (saleId: string, date: string | null) =>
+    apiClient.post<SaleDetail>(`${BASE}/sales/${saleId}/promise-signed/`, { date }, WRITE),
   deliverSale: (saleId: string) => apiClient.post<SaleDetail>(`${BASE}/sales/${saleId}/deliver/`, {}, WRITE),
   /** Ruta del CSV de la lista (mismos filtros): se baja con `downloadFile`. */
   salesExportUrl: () => `${BASE}/sales/export/`,
@@ -140,6 +147,8 @@ export const constructoraAPI = {
   setRate: (body: RateBody) => apiClient.post<ManualRate>(`${BASE}/exchange-rates/`, body, WRITE),
 
   // Configuración del módulo
+  /** Reglas de comportamiento (sin secretos) para quien ve ventas; lo usan detalle, pago y reacomodo. */
+  getRules: () => apiClient.get<ConstructoraRules>(`${BASE}/settings/rules/`, WRITE),
   getSettings: () => apiClient.get<ConstructoraSettings>(`${BASE}/settings/`),
   patchSettings: (body: Partial<Pick<ConstructoraSettings, 'allowed_origins' | 'inquiry_emails' | 'inquiry_phones'>>) =>
     apiClient.patch<ConstructoraSettings>(`${BASE}/settings/`, body, WRITE),
@@ -168,4 +177,6 @@ export const constructoraAPI = {
   statementPdfUrl: (saleId: string) => `${BASE}/sales/${saleId}/statement.pdf`,
   promisePdfUrl: (saleId: string) => `${BASE}/sales/${saleId}/promise.pdf`,
   receiptPdfUrl: (paymentId: string) => `${BASE}/payments/${paymentId}/receipt.pdf`,
+  /** Comprobante del pago (PDF o imagen): se abre con `openFile`. */
+  voucherUrl: (paymentId: string) => `${BASE}/payments/${paymentId}/voucher/`,
 };

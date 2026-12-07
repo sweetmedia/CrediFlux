@@ -8,7 +8,7 @@ interface ConstructoraPageProps {
   /** Código de permiso para ver la página (`constructora.sales.view`). */
   permission: string;
   eyebrow?: string;
-  title: string;
+  title: ReactNode;
   description?: string;
   actions?: ReactNode;
   children: ReactNode;

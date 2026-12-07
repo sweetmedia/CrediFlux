@@ -2,7 +2,7 @@ import type { AxiosResponse } from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { apiClient } from '@/lib/api/client';
-import { downloadFile, downloadPdf, openPdf } from '@/lib/api/download';
+import { downloadFile, downloadPdf, openFile, openPdf } from '@/lib/api/download';
 
 const PATH = '/api/constructora/sales/s1/balance.pdf';
 
@@ -123,5 +123,21 @@ describe('descarga de PDF con el JWT', () => {
       }),
     );
     await expect(downloadFile('/api/constructora/sales/export/', {}, 'ventas.csv')).rejects.toThrow('Hay más de 5,000 filas: filtra para exportar.');
+  });
+
+  it('openFile abre en la pestaña cualquier tipo de archivo (el comprobante puede ser una imagen)', async () => {
+    getResponse.mockResolvedValue(respuesta('PNG', 'image/png'));
+    await openFile('/api/constructora/payments/p1/voucher/');
+    expect(getResponse).toHaveBeenCalledWith(
+      '/api/constructora/payments/p1/voucher/',
+      expect.objectContaining({ responseType: 'blob', skipForbiddenRedirect: true }),
+    );
+    expect(ventana.location.href).toBe('blob:pdf-1');
+  });
+
+  it('openFile con un error JSON rechaza con el detail y cierra la pestaña', async () => {
+    getResponse.mockResolvedValue(respuesta(JSON.stringify({ detail: 'El pago no tiene comprobante.' }), 'application/json'));
+    await expect(openFile('/api/constructora/payments/p1/voucher/')).rejects.toThrow('El pago no tiene comprobante.');
+    expect(ventana.close).toHaveBeenCalled();
   });
 });

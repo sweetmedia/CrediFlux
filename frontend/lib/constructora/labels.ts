@@ -52,6 +52,7 @@ export const METHOD_LABELS: Record<PaymentMethod, string> = {
   deposit: 'Depósito',
   check: 'Cheque',
   card: 'Tarjeta',
+  zelle: 'Zelle',
 };
 
 export const DESTINATION_LABELS: Record<PaymentDestination, string> = {
@@ -111,6 +112,7 @@ export const CHANNEL_LABELS: Record<NotificationChannel, string> = {
 export const NOTIFICATION_KIND_LABELS: Record<NotificationKind, string> = {
   pago: 'Pago recibido',
   balance: 'Balance de cuotas',
+  recordatorio: 'Recordatorio de vencimiento',
 };
 
 export const NOTIFICATION_STATUS_LABELS: Record<NotificationStatus, string> = {

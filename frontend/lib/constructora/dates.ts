@@ -56,3 +56,12 @@ export function formatArrival(iso: string | null | undefined, now: number): stri
   if (diff === 1) return `ayer ${time}`;
   return `${String(d.getDate()).padStart(2, '0')} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
 }
+
+/** Días de calendario de `fromIso` a `toIso` («AAAA-MM-DD»); negativo si `toIso` es anterior. Sin pasar por la zona horaria. */
+export function daysBetween(fromIso: string, toIso: string): number {
+  const day = (iso: string) => {
+    const p = parts(iso);
+    return p ? Math.floor(Date.UTC(p[0], p[1] - 1, p[2]) / 86_400_000) : NaN;
+  };
+  return day(toIso) - day(fromIso);
+}

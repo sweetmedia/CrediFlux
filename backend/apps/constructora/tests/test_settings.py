@@ -448,3 +448,48 @@ def test_admin_apaga_el_aviso_y_queda_auditado(auth_client, constructora_on, pro
     log = AuditLog.objects.get(model_name='Project')
     assert log.action == 'config_change'
     assert log.changes == {'notify_buyer': {'old': True, 'new': False}}
+
+
+# ---------------------------------------------------------------------------
+# settings/rules/: reglas de comportamiento para quien ve ventas (sin `constructora.settings`)
+# ---------------------------------------------------------------------------
+
+RULES_URL = f'{BASE}/settings/rules/'
+CAMPOS_REGLAS = {
+    'accepted_currencies', 'allocate_oldest_first', 'rate_side', 'show_rate_credit', 'cancel_requires_totp',
+    'replan_requires_reason', 'commission_pay_requires_totp', 'hold_days', 'reminder_enabled', 'reminder_days',
+}
+
+
+def test_reglas_devuelven_solo_las_banderas_y_sin_crear_la_fila(auth_client, constructora_on):
+    assert ConstructoraSettings.objects.count() == 0
+    r = auth_client.get(RULES_URL)
+    assert r.status_code == 200
+    datos = r.json()
+    assert set(datos) == CAMPOS_REGLAS  # ni clave pública, ni orígenes, ni destinatarios, ni cláusulas
+    assert sorted(datos['accepted_currencies']) == ['DOP', 'USD']
+    assert datos['cancel_requires_totp'] is False and datos['reminder_enabled'] is False
+    assert datos['hold_days'] == 0 and datos['reminder_days'] == 3 and datos['allocate_oldest_first'] is True
+    assert ConstructoraSettings.objects.count() == 0  # un GET no escribe
+
+
+def test_reglas_reflejan_la_configuracion_guardada(auth_client, constructora_on):
+    auth_client.patch(SETTINGS_URL, {
+        'cancel_requires_totp': True, 'replan_requires_reason': True, 'reminder_enabled': True,
+        'reminder_days': 5, 'hold_days': 10, 'accepted_currencies': ['USD'],
+    }, format='json')
+    datos = auth_client.get(RULES_URL).json()
+    assert datos['cancel_requires_totp'] is True and datos['replan_requires_reason'] is True
+    assert datos['reminder_enabled'] is True and datos['reminder_days'] == 5
+    assert datos['hold_days'] == 10 and datos['accepted_currencies'] == ['USD']
+
+
+def test_reglas_las_ve_el_gerente_aunque_no_pueda_leer_los_ajustes(gerente_client, constructora_on):
+    assert gerente_client.get(SETTINGS_URL).status_code == 403
+    r = gerente_client.get(RULES_URL)
+    assert r.status_code == 200 and 'public_key' not in r.json()
+
+
+def test_reglas_sin_permiso_de_ventas_da_403(api_client, user_factory, constructora_on):
+    api_client.force_authenticate(user=user_factory(role='viewer'))
+    assert api_client.get(RULES_URL).status_code == 403
