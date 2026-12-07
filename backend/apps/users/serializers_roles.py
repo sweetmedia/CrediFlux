@@ -3,7 +3,7 @@ from django.utils.text import slugify
 from rest_framework import serializers
 
 from .models_roles import Role
-from .permissions_catalog import ALL_CODES, SYSTEM_ROLES
+from .permissions_catalog import ALL_CODES, DEFAULT_ROLE_PERMISSIONS, SYSTEM_ROLES
 
 LARGO_CLAVE = Role._meta.get_field('key').max_length  # 30, igual que User.role
 
@@ -17,11 +17,30 @@ class RoleSerializer(serializers.ModelSerializer):
 
     permissions = serializers.ListField(child=serializers.CharField(), allow_empty=True)
     user_count = serializers.IntegerField(read_only=True)
+    default_permissions = serializers.SerializerMethodField()
+    is_modified = serializers.SerializerMethodField()
 
     class Meta:
         model = Role
-        fields = ['key', 'name', 'description', 'is_system', 'permissions', 'user_count']
+        fields = [
+            'key', 'name', 'description', 'is_system', 'permissions', 'user_count',
+            'default_permissions', 'is_modified',
+        ]
         read_only_fields = ['key', 'is_system']
+
+    @staticmethod
+    def _fabrica(role):
+        """Permisos de fábrica del rol de sistema (ordenados), o None en un rol propio."""
+        if not role.is_system or role.key not in DEFAULT_ROLE_PERMISSIONS:
+            return None
+        return sorted(DEFAULT_ROLE_PERMISSIONS[role.key])
+
+    def get_default_permissions(self, role):
+        return self._fabrica(role)
+
+    def get_is_modified(self, role):
+        fabrica = self._fabrica(role)
+        return fabrica is not None and sorted(set(role.permissions)) != fabrica
 
     def validate_name(self, value):
         value = value.strip()

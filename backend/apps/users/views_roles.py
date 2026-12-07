@@ -22,7 +22,8 @@ from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Count, IntegerField, OuterRef, Subquery, Value
 from django.db.models.functions import Coalesce
-from rest_framework import status, viewsets
+from rest_framework import serializers, status, viewsets
+from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -40,7 +41,8 @@ from .authz import (
     user_permissions,
 )
 from .models_roles import Role
-from .permissions_catalog import ALL_CODES
+from .permissions_catalog import ALL_CODES, DEFAULT_ROLE_PERMISSIONS
+from .serializers import validar_asignacion_de_rol
 from .serializers_roles import RoleSerializer, catalogo, clave_libre
 
 User = get_user_model()
@@ -52,6 +54,9 @@ ADMIN_INTOCABLE = 'El rol Administrador no se edita ni se elimina.'
 SISTEMA_NO_SE_BORRA = 'Un rol de sistema no se elimina.'
 ROL_PROPIO = 'No puedes editar el rol que tienes asignado.'
 SIN_FINANCIERA = 'Debes pertenecer a una financiera.'
+SOLO_DE_FABRICA = 'Sólo los roles de sistema (menos Administrador) se restablecen de fábrica.'
+REASIGNAR_AL_MISMO = 'El rol al que pasan los usuarios debe ser otro.'
+REASIGNAR_A_ADMIN = 'Los usuarios no se reasignan al rol Administrador al borrar un rol.'
 CON_USUARIOS = 'No se puede eliminar un rol con usuarios asignados. Cámbiales el rol primero.'
 
 
@@ -91,6 +96,7 @@ class RoleViewSet(viewsets.ModelViewSet):
         'create': 'team.assign_roles',
         'partial_update': 'team.assign_roles',
         'destroy': 'team.assign_roles',
+        'reset': 'team.assign_roles',
     }
     # Sin PUT: la clave y (en los de sistema) el nombre no cambian; se edita con PATCH.
     http_method_names = ['get', 'post', 'patch', 'delete', 'head', 'options']
@@ -172,19 +178,67 @@ class RoleViewSet(viewsets.ModelViewSet):
         invalidate_permissions(actor)
         return self._respuesta(role, status.HTTP_200_OK)
 
+    @action(detail=True, methods=['post'], url_path='reset')
+    def reset(self, request, *args, **kwargs):
+        """Devuelve los permisos del rol de sistema a los de fábrica (misma regla R14 que PATCH)."""
+        actor = request.user
+        with transaction.atomic():
+            role = self.get_object()
+            role = Role.objects.select_for_update().get(pk=role.pk)
+            if role.key == 'admin':
+                return _rechazo(ADMIN_INTOCABLE)
+            if not role.is_system or role.key not in DEFAULT_ROLE_PERMISSIONS:
+                return _rechazo(SOLO_DE_FABRICA)
+            if actor.role == role.key and not puede_dar_admin(actor):
+                raise PermissionDenied({'detail': ROL_PROPIO})
+            antes = set(role.permissions)
+            despues = set(DEFAULT_ROLE_PERMISSIONS[role.key])
+            exigir_r14(actor, antes | despues)
+            if antes != despues:
+                role.permissions = sorted(despues)
+                role.save(update_fields=['permissions'])
+                self._auditar('role_change', role, {
+                    'added': sorted(despues - antes), 'removed': sorted(antes - despues),
+                    'reset': True,
+                })
+        invalidate_permissions(actor)
+        return self._respuesta(role, status.HTTP_200_OK)
+
     def destroy(self, request, *args, **kwargs):
+        actor = request.user
+        destino = (request.query_params.get('reassign_to') or '').strip()
         with transaction.atomic():
             role = self.get_object()
             if role.key == 'admin':
                 return _rechazo(ADMIN_INTOCABLE)
             if role.is_system:
                 return _rechazo(SISTEMA_NO_SE_BORRA)
-            exigir_r14(request.user, role.permissions)
+            exigir_r14(actor, role.permissions)
             role = Role.objects.select_for_update().get(pk=role.pk)
-            n = User.objects.filter(tenant_id=role.tenant_id, role=role.key).count()
-            if n:
-                return Response({'detail': CON_USUARIOS, 'user_count': n}, status=status.HTTP_409_CONFLICT)
+            usuarios = User.objects.select_for_update().filter(tenant_id=role.tenant_id, role=role.key)
+            miembros = list(usuarios)
+            if miembros and not destino:
+                return Response(
+                    {'detail': CON_USUARIOS, 'user_count': len(miembros)},
+                    status=status.HTTP_409_CONFLICT,
+                )
+            if miembros:
+                if destino == role.key:
+                    return _rechazo(REASIGNAR_AL_MISMO)
+                if destino == 'admin':
+                    return _rechazo(REASIGNAR_A_ADMIN)
+                try:
+                    validar_asignacion_de_rol(actor, role.tenant_id, destino)
+                except serializers.ValidationError as exc:
+                    return _rechazo(str(exc.detail[0]))
+                for miembro in miembros:
+                    miembro.role = destino
+                    miembro.save(update_fields=['role'])
+                    # El cambio de rol de cada usuario lo audita la señal de User (changes.role).
             cambios = {'key': role.key, 'permissions': role.permissions}
+            if miembros:
+                cambios['reassigned_to'] = destino
+                cambios['reassigned_users'] = len(miembros)
             self._auditar('delete', role, cambios)
             role.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
