@@ -315,3 +315,81 @@ def test_la_lista_de_ventas_no_suma_consultas_por_el_recordatorio(venta, auth_cl
         auth_client.get(f'{BASE}/sales/')
     assert len(con_recordatorio) == len(sin)
     assert 'next_reminder' not in auth_client.get(f'{BASE}/sales/').json()['results'][0]
+
+
+# ---------------------------------------------------------------------------
+# Reclamo antes de enviar (corridas superpuestas) y next_reminder tras el envío
+# ---------------------------------------------------------------------------
+
+
+def test_con_el_reclamo_tomado_no_envia_ni_registra(venta, mailoutbox):
+    _ajustes(reminder_enabled=True)
+    _canal(venta, 'email')
+    cuota = _cuota(venta, 7)
+    hoy = _hoy_para(cuota)
+    assert notifications.claim_reminder(venta.pk, cuota.pk, 'email', hoy)
+    assert notifications.send_due_reminders(today=hoy) == {'sent': 0, 'skipped': 1, 'failed': 0}
+    assert len(mailoutbox) == 0 and not _registros().exists()
+
+
+def test_corridas_superpuestas_envian_una_sola_vez(venta, mailoutbox, monkeypatch):
+    _ajustes(reminder_enabled=True)
+    _canal(venta, 'email')
+    hoy = _hoy_para(_cuota(venta, 7))
+    original = notifications._send_email
+    anidado = []
+
+    def enviando(*args, **kwargs):
+        if not anidado:  # mientras la primera corrida envía, arranca la segunda
+            anidado.append(notifications.send_due_reminders(today=hoy))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(notifications, '_send_email', enviando)
+    primera = notifications.send_due_reminders(today=hoy)
+    assert anidado == [{'sent': 0, 'skipped': 1, 'failed': 0}]
+    assert primera['sent'] == 1
+    assert len(mailoutbox) == 1 and _registros().count() == 1
+
+
+def test_tras_un_fallido_se_suelta_el_reclamo_y_otra_corrida_reintenta(venta, mailoutbox, monkeypatch):
+    _ajustes(reminder_enabled=True)
+    _canal(venta, 'email')
+    cuota = _cuota(venta, 7)
+    hoy = _hoy_para(cuota)
+    monkeypatch.setattr(notifications, '_send_email', lambda *a, **k: ('fallido', 'laura@correo.do', 'caído'))
+    assert notifications.send_due_reminders(today=hoy)['failed'] == 1
+    assert cache.add(notifications.reminder_claim_key(venta.pk, cuota.pk, 'email', hoy), 1)  # sin reclamo
+    cache.delete(notifications.reminder_claim_key(venta.pk, cuota.pk, 'email', hoy))
+    monkeypatch.undo()
+    assert notifications.send_due_reminders(today=hoy)['sent'] == 1
+    assert len(mailoutbox) == 1
+
+
+def test_un_enviado_en_bd_no_se_repite_aunque_se_vacie_el_cache(venta, mailoutbox):
+    _ajustes(reminder_enabled=True)
+    _canal(venta, 'email')
+    hoy = _hoy_para(_cuota(venta, 7))
+    notifications.send_due_reminders(today=hoy)
+    cache.clear()
+    assert notifications.send_due_reminders(today=hoy) == {'sent': 0, 'skipped': 1, 'failed': 0}
+    assert len(mailoutbox) == 1
+
+
+def test_next_reminder_salta_la_cuota_ya_avisada_por_todos_los_canales(venta, auth_client, mailoutbox):
+    _ajustes(reminder_enabled=True)
+    _canal(venta, 'email')
+    hoy = notifications.timezone.localdate()
+    candidata = next(
+        i for i in venta.items.exclude(kind=PlanItem.Kind.ENTREGA).order_by('due_date', 'order')
+        if i.due_date - timedelta(days=3) >= hoy
+    )
+    assert auth_client.get(f'{BASE}/sales/{venta.pk}/').json()['next_reminder']['item'] == str(candidata.pk)
+    # Ya se avisó por correo (el único canal del proyecto): el próximo es otro.
+    SaleNotification.objects.create(
+        sale=venta, item=candidata, kind='recordatorio', channel='email', status='enviado', to='x@y.do',
+    )
+    siguiente = auth_client.get(f'{BASE}/sales/{venta.pk}/').json()['next_reminder']
+    assert siguiente['item'] != str(candidata.pk)
+    # Con un canal más aplicable y sin enviar por él, la cuota sigue siendo la próxima.
+    _canal(venta, 'ambos')
+    assert auth_client.get(f'{BASE}/sales/{venta.pk}/').json()['next_reminder']['item'] == str(candidata.pk)

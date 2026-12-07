@@ -333,11 +333,37 @@ def next_reminder(sale, *, today=None):
         return None
     today = today or timezone.localdate()
     items = sorted((i for i in sale.items.all() if _collectable(i)), key=lambda i: (i.due_date, i.order))
+    channels = set(channels_for(sale))
+    sent = None  # una sola consulta, y sólo si hay un candidato
     for item in items:
         remind_on = item.due_date - timedelta(days=days)
         if remind_on >= today:
+            if sent is None:
+                sent = {}
+                for item_id, channel in SaleNotification.objects.filter(
+                    sale=sale, kind=SaleNotification.Kind.RECORDATORIO, status=SaleNotification.Status.ENVIADO,
+                ).values_list('item_id', 'channel'):
+                    sent.setdefault(item_id, set()).add(channel)
+            if channels <= sent.get(item.pk, set()):
+                continue  # ya se avisó por todos los canales
             return {'item': item.pk, 'item_label': plan_labels(sale).get(item.pk), 'date': remind_on}
     return None
+
+
+REMINDER_CLAIM_TTL = 36 * 60 * 60
+
+
+def reminder_claim_key(sale_id, item_id, channel, day) -> str:
+    return f'constructora:reminder:{connection.schema_name}:{sale_id}:{item_id}:{channel}:{day.isoformat()}'
+
+
+def claim_reminder(sale_id, item_id, channel, day) -> bool:
+    """Reclama (cuota, canal, día) con `cache.add`; False si otra corrida ya lo reclamó."""
+    return cache.add(reminder_claim_key(sale_id, item_id, channel, day), 1, timeout=REMINDER_CLAIM_TTL)
+
+
+def release_reminder(sale_id, item_id, channel, day) -> None:
+    cache.delete(reminder_claim_key(sale_id, item_id, channel, day))
 
 
 def _send_reminders_for(sale, items, today, tenant, counts):
@@ -362,22 +388,30 @@ def _send_reminders_for(sale, items, today, tenant, counts):
             _first_name(sale.customer), _business(tenant), label, unit_short(sale.unit),
             fmt_long_date(item.due_date), amount,
         ]
-        records = _dispatch(
-            sale, pending_channels, kind=SaleNotification.Kind.RECORDATORIO, payment=None, item=item, user=None,
-            tenant=tenant,
-            email=lambda item=item, label=label: (
-                *_reminder_email(sale, item, label, item.pending.amount, tenant),
-                lambda: render_balance(sale, today=today, user=None, tenant=tenant),
-            ),
-            whatsapp=lambda values=values: ('venta_recordatorio', values),
-        )
-        for record in records:
+        for channel in pending_channels:
+            # Reclamo atómico antes de enviar: dos corridas a la vez no mandan el mismo aviso.
+            if not claim_reminder(sale.pk, item.pk, channel, today):
+                counts['skipped'] += 1
+                continue
+            try:
+                record = _dispatch(
+                    sale, [channel], kind=SaleNotification.Kind.RECORDATORIO, payment=None, item=item, user=None,
+                    tenant=tenant,
+                    email=lambda item=item, label=label: (
+                        *_reminder_email(sale, item, label, item.pending.amount, tenant),
+                        lambda: render_balance(sale, today=today, user=None, tenant=tenant),
+                    ),
+                    whatsapp=lambda values=values: ('venta_recordatorio', values),
+                )[0]
+            except BaseException:
+                release_reminder(sale.pk, item.pk, channel, today)
+                raise
             if record.status == SaleNotification.Status.ENVIADO:
                 counts['sent'] += 1
-            elif record.status == SaleNotification.Status.FALLIDO:
-                counts['failed'] += 1
-            else:
-                counts['skipped'] += 1
+                continue
+            # Omitido o fallido: se suelta el reclamo para que otra corrida del día pueda reintentar.
+            release_reminder(sale.pk, item.pk, channel, today)
+            counts['failed' if record.status == SaleNotification.Status.FALLIDO else 'skipped'] += 1
 
 
 def send_due_reminders(today=None) -> dict:
