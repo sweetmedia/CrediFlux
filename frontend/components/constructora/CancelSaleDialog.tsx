@@ -7,10 +7,11 @@ import { MoneyText } from '@/components/constructora/MoneyText';
 import { useConstructoraMutation } from '@/hooks/useConstructora';
 import { constructoraAPI } from '@/lib/api/constructora';
 import { constructoraError } from '@/lib/constructora/errors';
+import { formatMoneyIn, toCents } from '@/lib/constructora/money';
 import type { CancelSaleResult, Sale, TotpAuthorization } from '@/types/constructora';
 
 /** Lo que el diálogo usa de la venta: sirve la fila de la lista y el detalle. */
-type CancelableSale = Pick<Sale, 'id' | 'number' | 'customer_name' | 'currency'>;
+type CancelableSale = Pick<Sale, 'id' | 'number' | 'customer_name' | 'currency' | 'paid_total'>;
 
 interface CancelSaleDialogProps {
   sale: CancelableSale;
@@ -25,6 +26,14 @@ interface CancelSaleDialogProps {
 
 const NOTE =
   'Los pagos no se anulan al cancelar: si hay que devolver dinero, la devolución se registra anulando esos pagos.';
+
+/** Qué hace «Cancelar»/«Liberar»: cancela la venta y su comisión pendiente, libera la unidad y deja los pagos como están. */
+function cancelCopy(sale: CancelableSale): string {
+  const received = toCents(sale.paid_total) > 0
+    ? `Ya se recibieron ${formatMoneyIn(sale.paid_total, sale.currency)}: no se anulan al cancelar.`
+    : 'Todavía no se ha recibido dinero.';
+  return `Esto cancela la venta ${sale.number} y su comisión pendiente. La unidad vuelve a estar disponible. ${received} Si hay que devolver dinero, la devolución se registra aparte, anulando esos pagos.`;
+}
 
 /**
  * Cancela la venta (libera la unidad). Pide el motivo y, con `cancel_requires_totp`, el autorizador
@@ -74,7 +83,7 @@ export function CancelSaleDialog({ sale, requiresTotp, initialReason = '', relea
           if (!open && !done.current) onClose();
         }}
         title={`${title}: ${sale.number}`}
-        description={`La unidad vuelve a estar disponible. ${NOTE} Lo autoriza el dueño o un administrador con su código de verificación.`}
+        description={`${cancelCopy(sale)} Lo autoriza el dueño o un administrador con su código de verificación.`}
         customer={buyer}
         confirmLabel={release ? 'Liberar unidad' : 'Cancelar venta'}
         reasonLabel="Motivo"
@@ -120,7 +129,7 @@ function PlainCancel({ title, sale, initialReason, release, pending, onRun, onCl
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>{sale.number} · {sale.customer_name}. La unidad vuelve a estar disponible. {NOTE}</DialogDescription>
+          <DialogDescription>{sale.customer_name}. {cancelCopy(sale)}</DialogDescription>
         </DialogHeader>
         <form onSubmit={submit} noValidate className="space-y-4">
           {error && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}

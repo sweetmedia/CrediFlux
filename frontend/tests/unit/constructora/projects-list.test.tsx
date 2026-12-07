@@ -259,4 +259,76 @@ describe('Proyectos — borradores y separadas por confirmar', () => {
     expect(screen.queryByRole('button', { name: /Confirmar depósito/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Liberar 504/ })).toBeInTheDocument();
   });
+
+  it('liberar la última vencida con «Vencidas» activo muestra las demás separaciones', async () => {
+    const expired = held({ id: 's-e', customer_name: 'Ana Rosario', hold_expires_on: '2026-03-20', hold_expired: true });
+    const live = held();
+    vi.mocked(constructoraAPI.listSales).mockResolvedValue({ count: 2, next: null, previous: null, results: [live, expired] } as never);
+    vi.mocked(constructoraAPI.projectsSummary).mockResolvedValue([summary()] as never);
+    vi.mocked(constructoraAPI.listProjects).mockResolvedValue({ count: 1, next: null, previous: null, results: [project()] } as never);
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Vencidas (1)' }));
+    expect(screen.queryByText('Zoila Peña')).not.toBeInTheDocument();
+    vi.mocked(constructoraAPI.listSales).mockResolvedValue({ count: 1, next: null, previous: null, results: [live] } as never);
+    vi.mocked(constructoraAPI.cancelSale).mockResolvedValue({ sale: expired, monto_cobrado: '1000.00' } as never);
+    fireEvent.click(screen.getByRole('button', { name: /Liberar 504/ }));
+    // la única fila visible es la vencida (Ana Rosario, unidad 504 en el fixture): se libera
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Liberar unidad' }));
+    await waitFor(() => expect(constructoraAPI.cancelSale).toHaveBeenCalled());
+    fireEvent.click(await screen.findByRole('button', { name: 'Entendido' }));
+    expect(await screen.findByText('Zoila Peña')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Vencidas/ })).not.toBeInTheDocument();
+  });
+
+  it('las filas sin vencimiento quedan al final al ordenar por «Vence»', async () => {
+    mockData([project()], [summary()], [
+      held({ id: 's-n', customer_name: 'Sin Venc', hold_expires_on: null }),
+      held({ id: 's-a', customer_name: 'Con Venc', hold_expires_on: '2026-04-20' }),
+    ]);
+    show();
+    await screen.findByText('Con Venc');
+    const names = () => screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell')[1].textContent);
+    fireEvent.click(screen.getByRole('button', { name: /Vence/ }));
+    expect(names()[0]).toMatch(/Con Venc/);
+    fireEvent.click(screen.getByRole('button', { name: /Vence/ }));
+    expect(names()[0]).toMatch(/Con Venc/);
+  });
+
+  it('liberar dice que cancela la venta y muestra lo recibido antes de confirmar', async () => {
+    mockData([project()], [summary()], [held({ currency: 'USD', paid_total: '1500.00' })]);
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: /Liberar 504/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/Esto cancela la venta VT-0001/)).toHaveTextContent('Ya se recibieron US$ 1,500.00: no se anulan al cancelar');
+    expect(within(dialog).getByText(/Esto cancela la venta/)).toHaveTextContent('la devolución se registra aparte');
+  });
+
+  it('con las reglas caídas no se ofrece «Liberar» y se muestra el error', async () => {
+    vi.mocked(constructoraAPI.getRules).mockRejectedValue({ response: { status: 500, data: { detail: 'Reglas caídas' } } });
+    mockData([project()], [summary()], [held()]);
+    show();
+    expect(await screen.findByText(/Reglas caídas/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Liberar/ })).not.toBeInTheDocument();
+  });
+
+  it('un depósito sin pendientes lo dice y un ya_confirmado se explica', async () => {
+    mockData([project()], [summary()], [held()]);
+    vi.mocked(constructoraAPI.listPayments).mockResolvedValue([] as never);
+    const first = show();
+    fireEvent.click(await screen.findByRole('button', { name: /Confirmar depósito de 504/ }));
+    expect(await screen.findByText('Esta separación no tiene depósitos por confirmar.')).toBeInTheDocument();
+    first.unmount();
+
+    vi.mocked(constructoraAPI.listPayments).mockResolvedValue([
+      { id: 'pay-1', number: 'PG-1', amount: '1000.00', currency: 'USD', date: '2026-04-02', status: 'completado', destination: 'banco', deposit_confirmed: false },
+    ] as never);
+    vi.mocked(constructoraAPI.confirmDeposit).mockRejectedValue({ response: { status: 400, data: { code: 'ya_confirmado', detail: 'x' } } });
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: /Confirmar depósito de 504/ }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(await within(dialog).findByRole('button', { name: 'Confirmar depósito' }));
+    const { toast } = await import('sonner');
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('El depósito ya estaba confirmado.'));
+  });
 });

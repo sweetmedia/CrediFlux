@@ -65,10 +65,11 @@ function notice(over: Partial<SaleNotification> = {}): SaleNotification {
 }
 
 let current: SaleDetail;
-function show(sale: Partial<SaleDetail> = {}, rules: Partial<ConstructoraRules> = {}) {
+function show(sale: Partial<SaleDetail> = {}, rules: Partial<ConstructoraRules> | 'error' = {}) {
   current = canonSale(sale);
   api.getSale.mockImplementation(async () => current);
-  api.getRules.mockResolvedValue({ ...RULES, ...rules });
+  if (rules === 'error') api.getRules.mockRejectedValue({ response: { status: 500, data: { detail: 'Reglas caídas' } } });
+  else api.getRules.mockResolvedValue({ ...RULES, ...rules });
   return renderWithQuery(
     <MemoryRouter initialEntries={['/constructora/sales/sale-42']}>
       <Routes>
@@ -468,6 +469,23 @@ describe('Venta — liberar o cancelar', () => {
     unmount();
     show({ ...separada, hold_expires_on: '2026-04-01', hold_expired: true });
     expect(await screen.findByText('bloqueo vencido el 1 abr')).toBeInTheDocument();
+  });
+
+  it('el diálogo dice que cancela la venta y cuánto se recibió, antes de confirmar', async () => {
+    show({ ...separada, paid_total: '1000.00' });
+    await loaded();
+    menu();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Liberar unidad' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/Esto cancela la venta VT-2025-0042/)).toHaveTextContent('Ya se recibieron US$ 1,000.00: no se anulan al cancelar');
+  });
+
+  it('con las reglas caídas se muestra el error y no se puede cancelar ni liberar', async () => {
+    show(separada, 'error');
+    await loaded();
+    expect(await screen.findByText(/Reglas caídas/)).toBeInTheDocument();
+    menu();
+    expect(screen.getByRole('menuitem', { name: 'Liberar unidad' })).toBeDisabled();
   });
 
   it('«Liberar unidad» precarga «Separación liberada», cancela con el mismo endpoint y muestra lo cobrado', async () => {

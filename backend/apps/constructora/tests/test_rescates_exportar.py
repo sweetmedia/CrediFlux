@@ -186,6 +186,18 @@ def test_exportar_prospectos(auth_client, admin):
     assert [f['Nombre'] for f in _leer(auth_client.get(f'{BASE}/leads/export/?search=Ana'))] == ['Ana Pérez']
 
 
+def test_exportar_prospectos_con_varios_estados(auth_client, admin):
+    proyecto = ProjectFactory()
+    LeadFactory(project=proyecto, name='Nuevo Uno', status=Lead.Status.NUEVO)
+    LeadFactory(project=proyecto, name='Contactado Dos', status=Lead.Status.CONTACTADO)
+    LeadFactory(project=proyecto, name='Descartado Tres', status=Lead.Status.DESCARTADO, discard_reason='x')
+    abiertos = _leer(auth_client.get(f'{BASE}/leads/export/?status=nuevo,contactado'))
+    assert sorted(f['Nombre'] for f in abiertos) == ['Contactado Dos', 'Nuevo Uno']
+    lista = auth_client.get(f'{BASE}/leads/?status=nuevo,contactado').json()
+    assert lista['count'] == 2
+    assert auth_client.get(f'{BASE}/leads/?status=nuevo').json()['count'] == 1
+
+
 def test_prospectos_sin_permiso_y_sin_consultas_por_fila(auth_client, admin, user_factory):
     assert _cliente(user_factory(role='cashier')).get(f'{BASE}/leads/export/').status_code == 403
     proyecto = ProjectFactory()

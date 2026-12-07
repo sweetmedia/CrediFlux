@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import Image from '@/components/ui/image';
-import { useConstructoraMutation } from '@/hooks/useConstructora';
+import { CONSTRUCTORA_KEY, useConstructoraMutation } from '@/hooks/useConstructora';
 import { constructoraAPI } from '@/lib/api/constructora';
 import { constructoraError } from '@/lib/constructora/errors';
 import { MAX_PHOTOS, movedIds, validatePhoto } from '@/lib/constructora/photos';
@@ -60,7 +61,7 @@ export function ProjectGallery({ project, canManage }: { project: Project; canMa
   if (photos.length === 0 && !canManage) return null;
 
   return (
-    <section className="-mt-2 mb-8" aria-labelledby="gal-t">
+    <section className="mb-8" aria-labelledby="gal-t">
       <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
         <h2 id="gal-t" className="cf-sec__title" style={{ fontSize: 18 }}>
           Fotos del proyecto <span className="cf-mono text-[13px] font-normal text-sage-600">{photos.length}/{MAX_PHOTOS}</span>
@@ -100,7 +101,7 @@ export function ProjectGallery({ project, canManage }: { project: Project; canMa
             return (
               <li key={photo.id} className="w-[200px]">
                 <div className="relative">
-                  <Image
+                  <GalleryImage
                     src={photo.url}
                     alt={photo.caption ? `${photo.caption} — ${project.name}` : `Foto ${index + 1} de ${project.name}`}
                     className="h-[150px] w-[200px] rounded border border-forest-900/10 object-cover"
@@ -156,17 +157,20 @@ function CaptionField({ photo, projectId, disabled }: { photo: ProjectPhoto; pro
   const [value, setValue] = useState(photo.caption);
   const save = useConstructoraMutation((caption: string) => constructoraAPI.updateProjectPhoto(projectId, photo.id, caption));
   const saving = useRef(false);
+  /** Último pie guardado (o recibido): Enter y luego blur no mandan el mismo PATCH dos veces. */
+  const saved = useRef(photo.caption);
 
   async function commit() {
     const caption = value.trim();
-    if (caption === photo.caption || saving.current) return;
+    if (caption === saved.current || saving.current) return;
     saving.current = true;
     try {
       await save.mutateAsync(caption);
+      saved.current = caption;
       toast.success('Pie de foto guardado');
     } catch (err) {
       toast.error(constructoraError(err, 'No se pudo guardar el pie de foto.'));
-      setValue(photo.caption);
+      setValue(saved.current);
     } finally {
       saving.current = false;
     }
@@ -183,6 +187,34 @@ function CaptionField({ photo, projectId, disabled }: { photo: ProjectPhoto; pro
       onChange={(e) => setValue(e.target.value)}
       onBlur={() => void commit()}
       onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void commit(); } }}
+    />
+  );
+}
+
+/** La URL firmada caduca: si la imagen no carga se muestra un recuadro neutro y se vuelve a pedir el proyecto una vez. */
+function GalleryImage({ src, alt, className }: { src: string; alt: string; className: string }) {
+  const queryClient = useQueryClient();
+  const [failed, setFailed] = useState<string | null>(null);
+  const refetched = useRef(false);
+  if (failed === src) {
+    return (
+      <div role="img" aria-label={alt} className={`${className} flex items-center justify-center bg-forest-50 p-2 text-center text-[12px] text-sage-600`}>
+        {alt}
+      </div>
+    );
+  }
+  return (
+    <Image
+      src={src}
+      alt={alt}
+      className={className}
+      onError={() => {
+        setFailed(src);
+        if (!refetched.current) {
+          refetched.current = true;
+          void queryClient.invalidateQueries({ queryKey: CONSTRUCTORA_KEY });
+        }
+      }}
     />
   );
 }

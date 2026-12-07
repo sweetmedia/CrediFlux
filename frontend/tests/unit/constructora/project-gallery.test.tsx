@@ -106,4 +106,22 @@ describe('Galería del proyecto', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Quitar foto' }));
     await waitFor(() => expect(api.deleteProjectPhoto).toHaveBeenCalledWith('p1', 'ph2'));
   });
+
+  it('Enter y luego blur mandan un solo PATCH', async () => {
+    api.updateProjectPhoto.mockResolvedValue(photo(1, 'Nueva') as never);
+    show([photo(1, 'Vieja')]);
+    const caption = screen.getByLabelText('Pie de foto de Vieja');
+    fireEvent.change(caption, { target: { value: 'Nueva' } });
+    fireEvent.keyDown(caption, { key: 'Enter' });
+    await waitFor(() => expect(api.updateProjectPhoto).toHaveBeenCalledTimes(1));
+    fireEvent.blur(caption);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(api.updateProjectPhoto).toHaveBeenCalledTimes(1);
+  });
+
+  it('una imagen que no carga (URL caducada) se cambia por un recuadro con su texto', () => {
+    show([photo(1, 'Fachada')], false);
+    fireEvent.error(screen.getByRole('img'));
+    expect(screen.getByRole('img', { name: 'Fachada — Torre La Palma' }).tagName).toBe('DIV');
+  });
 });

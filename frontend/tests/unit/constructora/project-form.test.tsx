@@ -124,20 +124,33 @@ describe('ProjectForm', () => {
     await waitFor(() => expect(screen.getByLabelText('Moneda')).toBeEnabled());
   });
 
-  it('«Crear proyecto» lo crea en venta y «Guardar como borrador» lo crea planificado', async () => {
+  it('un proyecto nuevo nace planificado; «Guardar como borrador» fuerza planificado aunque se haya elegido otro estado', async () => {
     vi.mocked(constructoraAPI.saveProject).mockResolvedValue({ ...base, id: 'new' } as never);
     show();
     fireEvent.change(screen.getByLabelText('Nombre'), { target: { value: 'Torre Nueva' } });
     fireEvent.change(screen.getByLabelText('Código'), { target: { value: 'tn' } });
+    expect(screen.getByLabelText('Estado')).toHaveValue('planificado');
+    expect(screen.queryByText(/API pública desde que se crea/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Crear proyecto' }));
     await waitFor(() => expect(constructoraAPI.saveProject).toHaveBeenCalledTimes(1));
-    expect((vi.mocked(constructoraAPI.saveProject).mock.calls[0][1] as FormData).get('status')).toBe('en_venta');
+    expect((vi.mocked(constructoraAPI.saveProject).mock.calls[0][1] as FormData).get('status')).toBe('planificado');
 
+    fireEvent.change(screen.getByLabelText('Estado'), { target: { value: 'en_venta' } });
     fireEvent.click(screen.getByRole('button', { name: 'Guardar como borrador' }));
     await waitFor(() => expect(constructoraAPI.saveProject).toHaveBeenCalledTimes(2));
-    const [id, body] = vi.mocked(constructoraAPI.saveProject).mock.calls[1];
-    expect(id).toBeNull();
-    expect((body as FormData).get('status')).toBe('planificado');
+    expect((vi.mocked(constructoraAPI.saveProject).mock.calls[1][1] as FormData).get('status')).toBe('planificado');
+  });
+
+  it('elegir «En venta» en un proyecto nuevo avisa que se publica desde que se crea y «Crear proyecto» manda en_venta', async () => {
+    vi.mocked(constructoraAPI.saveProject).mockResolvedValue({ ...base, id: 'new' } as never);
+    show();
+    fireEvent.change(screen.getByLabelText('Nombre'), { target: { value: 'Torre Nueva' } });
+    fireEvent.change(screen.getByLabelText('Código'), { target: { value: 'tn' } });
+    fireEvent.change(screen.getByLabelText('Estado'), { target: { value: 'en_venta' } });
+    expect(screen.getByText('En venta: el proyecto aparece en la página de disponibilidad y en la API pública desde que se crea.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Crear proyecto' }));
+    await waitFor(() => expect(constructoraAPI.saveProject).toHaveBeenCalled());
+    expect((vi.mocked(constructoraAPI.saveProject).mock.calls[0][1] as FormData).get('status')).toBe('en_venta');
   });
 
   it('el borrador exige nombre y código, y editar no ofrece «Guardar como borrador»', async () => {
@@ -150,8 +163,9 @@ describe('ProjectForm', () => {
 });
 
 describe('ProjectForm — edición', () => {
-  it('editar no ofrece «Guardar como borrador»', () => {
+  it('editar no ofrece «Guardar como borrador» ni el aviso de publicación', () => {
     show(base);
+    expect(screen.queryByText(/API pública desde que se crea/)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Guardar como borrador' })).not.toBeInTheDocument();
   });
 });

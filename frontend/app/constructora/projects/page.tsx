@@ -143,7 +143,8 @@ function ProjectsContent({ canManage, canSales, canCreateSale, canCancel, canCon
   const totals = totalsByCurrency(visibleRows);
   const held = blockedQ.data?.results ?? [];
   const expiredCount = held.filter((s) => s.hold_expired).length;
-  const blocked = onlyExpired ? held.filter((s) => s.hold_expired) : held;
+  const filterExpired = onlyExpired && expiredCount > 0;
+  const blocked = filterExpired ? held.filter((s) => s.hold_expired) : held;
   const showHold = held.some((s) => s.hold_expires_on !== null);
 
   return (
@@ -221,7 +222,7 @@ function ProjectsContent({ canManage, canSales, canCreateSale, canCancel, canCon
               </p>
             </div>
             {expiredCount > 0 && (
-              <button type="button" className={`cf-filter${onlyExpired ? ' active' : ''}`} aria-pressed={onlyExpired} onClick={() => setOnlyExpired((v) => !v)}>
+              <button type="button" className={`cf-filter${filterExpired ? ' active' : ''}`} aria-pressed={filterExpired} onClick={() => setOnlyExpired((v) => !v)}>
                 Vencidas ({expiredCount})
               </button>
             )}
@@ -235,11 +236,14 @@ function ProjectsContent({ canManage, canSales, canCreateSale, canCancel, canCon
               {blockedQ.data && blockedQ.data.count > held.length && (
                 <p className="mb-3 text-[12px] text-sage-600">Mostrando {held.length} de {blockedQ.data.count} — filtra para ver el resto</p>
               )}
+              {canCancel && rulesQ.isError && (
+                <Alert variant="destructive" className="mb-3"><AlertDescription>{constructoraError(rulesQ.error, 'No se pudieron cargar las reglas de la empresa.')} «Liberar» no está disponible hasta que carguen.</AlertDescription></Alert>
+              )}
               <HeldSalesTable
                 sales={blocked}
                 today={today}
                 showHold={showHold}
-                onRelease={canCancel && !rulesQ.isPending ? setReleasing : undefined}
+                onRelease={canCancel && rulesQ.isSuccess ? setReleasing : undefined}
                 onConfirmDeposit={canConfirmDeposit ? setConfirming : undefined}
               />
             </>

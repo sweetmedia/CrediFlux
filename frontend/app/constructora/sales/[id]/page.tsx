@@ -199,7 +199,7 @@ export default function SaleDetailPage() {
           </span>
         ) : 'Venta'
       }
-      actions={data ? <SaleActions sale={data} can={can} rulesReady={!rules.isLoading} onOpen={setDialog} /> : undefined}
+      actions={data ? <SaleActions sale={data} can={can} rulesReady={rules.isSuccess} onOpen={setDialog} /> : undefined}
     >
       {sale.error ? (
         <Alert variant="destructive"><AlertDescription>{isNotFound(sale.error) ? 'La venta no existe o fue eliminada.' : constructoraError(sale.error, 'No se pudo cargar la venta.')}</AlertDescription></Alert>
@@ -207,6 +207,9 @@ export default function SaleDetailPage() {
         <p role="status" aria-busy="true">Cargando…</p>
       ) : (
         <>
+          {rules.isError && (
+            <Alert variant="destructive" className="mb-6"><AlertDescription>{constructoraError(rules.error, 'No se pudieron cargar las reglas de la empresa.')} Cancelar y liberar quedan deshabilitados hasta que carguen.</AlertDescription></Alert>
+          )}
           <SaleBody sale={data} today={today} />
           {dialog === 'balance' && <SendBalanceDialog saleId={data.id} buyer={data.customer_name} onClose={() => setDialog(null)} />}
           {(dialog === 'cancel' || dialog === 'release') && (

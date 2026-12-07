@@ -50,7 +50,7 @@ function initial(p?: Project): Values {
     code: p?.code ?? '',
     location: p?.location ?? '',
     currency: p?.currency ?? 'USD',
-    status: p?.status ?? 'en_venta',
+    status: p?.status ?? 'planificado',
     delivery_date: p?.delivery_date ?? '',
     default_initial_pct: trimZeros(p?.default_initial_pct ?? '25'),
     default_reservation: p?.default_reservation ?? '1000.00',
@@ -147,7 +147,10 @@ export function ProjectForm({ project, onSaved }: ProjectFormProps) {
               </select>
             )}
           </FieldRow>
-          <FieldRow id="project-status" label="Estado" error={e.status}>
+          <FieldRow
+            id="project-status" label="Estado" error={e.status}
+            hint={!project && values.status === 'en_venta' ? 'En venta: el proyecto aparece en la página de disponibilidad y en la API pública desde que se crea.' : undefined}
+          >
             {(p) => (
               <select {...p} className="cf-select-line" value={values.status} onChange={set('status')}>
                 {(Object.keys(PROJECT_STATUS_LABELS) as ProjectStatus[]).map((s) => <option key={s} value={s}>{PROJECT_STATUS_LABELS[s]}</option>)}

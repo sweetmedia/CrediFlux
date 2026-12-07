@@ -26,6 +26,7 @@ from rest_framework.renderers import BaseRenderer, JSONRenderer
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+import django_filters
 from apps.audit.models import AuditLog
 from apps.cashbox.services import find_open_session
 from apps.core.permissions import ModuleEnabled
@@ -1253,6 +1254,20 @@ class RotatePublicKeyView(APIView):
         return Response({'public_key': rotate_public_key(request.user)})
 
 
+class LeadFilter(django_filters.FilterSet):
+    """`status` admite uno o varios estados separados por coma (`?status=nuevo,contactado`): la
+    pestaña «Abiertos» de Prospectos los pide juntos, en la lista y en la exportación."""
+
+    class _InFilter(django_filters.BaseInFilter, django_filters.CharFilter):
+        pass
+
+    status = _InFilter(field_name='status', lookup_expr='in')
+
+    class Meta:
+        model = Lead
+        fields = ['status', 'project', 'assigned_to']
+
+
 class LeadViewSet(
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
@@ -1276,7 +1291,7 @@ class LeadViewSet(
     http_method_names = ['get', 'post', 'patch', 'head', 'options']
     queryset = Lead.objects.select_related('project', 'unit__building', 'assigned_to', 'sale')
     serializer_class = LeadSerializer
-    filterset_fields = ['status', 'project', 'assigned_to']
+    filterset_class = LeadFilter
     search_fields = ['name', 'phone', 'email']
 
     @action(detail=False, methods=['get'], url_path='export', pagination_class=None)

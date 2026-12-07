@@ -100,7 +100,7 @@ function LeadsContent({ canManage, canCreateSale, canViewSale }: { canManage: bo
 
   const projects = projectsQ.data?.results ?? [];
 
-  /** El CSV lleva los filtros de la lista (proyecto y búsqueda); el estado sólo si la pestaña es de uno solo («Abiertos» son dos). */
+  /** El CSV lleva los filtros de la lista: proyecto, búsqueda y los estados de la pestaña (`nuevo,contactado` en «Abiertos»). */
   async function exportCsv() {
     if (exportingRef.current) return;
     exportingRef.current = true;
@@ -109,7 +109,7 @@ function LeadsContent({ canManage, canCreateSale, canViewSale }: { canManage: bo
       const { page_size: _pageSize, ...filters } = base;
       await downloadFile(
         constructoraAPI.leadsExportUrl(),
-        { ...filters, ...(active.statuses.length === 1 ? { status: active.statuses[0] } : {}) },
+        { ...filters, ...(active.statuses.length > 0 ? { status: active.statuses.join(',') } : {}) },
         'prospectos.csv',
       );
     } catch (err) {
@@ -156,7 +156,6 @@ function LeadsContent({ canManage, canCreateSale, canViewSale }: { canManage: bo
             className="cf-btn cf-btn--secondary"
             onClick={() => void exportCsv()}
             disabled={exporting}
-            title={active.statuses.length > 1 ? 'Exporta los prospectos de todos los estados con el proyecto y la búsqueda elegidos' : undefined}
           >
             {exporting ? 'Exportando…' : 'Exportar'}
           </button>

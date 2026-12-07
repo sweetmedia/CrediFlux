@@ -325,4 +325,17 @@ describe('Prospectos — exportar', () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Hay más de 5,000 filas: filtra para exportar.'));
     expect(await screen.findByRole('button', { name: 'Exportar' })).toBeEnabled();
   });
+
+  it('en «Abiertos» el CSV pide los dos estados (nuevo,contactado) y no hay texto aclaratorio', async () => {
+    vi.mocked(downloadFile).mockResolvedValue(undefined);
+    mockLeads([lead()]);
+    show();
+    await screen.findByText('Miguel Ángel Rosario');
+    fireEvent.click(screen.getByRole('tab', { name: /Abiertos/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Exportar' }));
+    await waitFor(() =>
+      expect(downloadFile).toHaveBeenLastCalledWith('/api/constructora/leads/export/', { status: 'nuevo,contactado' }, 'prospectos.csv'),
+    );
+    expect(screen.getByRole('button', { name: 'Exportar' })).not.toHaveAttribute('title');
+  });
 });
