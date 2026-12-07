@@ -467,7 +467,7 @@ class LoanViewSet(viewsets.ModelViewSet):
     ViewSet for managing loans
     """
     queryset = Loan.objects.select_related(
-        'customer', 'loan_officer', 'approved_by', 'rejected_by'
+        'customer', 'loan_officer', 'collector', 'approved_by', 'rejected_by'
     ).prefetch_related(
         'payment_schedules', 'payments', 'collaterals'
     ).all()
@@ -522,6 +522,17 @@ class LoanViewSet(viewsets.ModelViewSet):
             lock_loan_contracts([loan.pk])
             loan.delete()
 
+    def _filter_collector(self, queryset):
+        """`?collector=<id>` o `?collector=none` (sin cobrador asignado)."""
+        raw = (self.request.query_params.get('collector') or '').strip()
+        if not raw:
+            return queryset
+        if raw == 'none':
+            return queryset.filter(collector__isnull=True)
+        if not raw.isdigit():
+            raise ValidationError({'collector': 'Debe ser el id de un usuario o «none».'})
+        return queryset.filter(collector_id=int(raw))
+
     def get_queryset(self):
         queryset = super().get_queryset()
         if self.action in ('list', 'retrieve'):
@@ -534,6 +545,8 @@ class LoanViewSet(viewsets.ModelViewSet):
         if self.action in ('list', 'stats'):
             if self.request.query_params.get('in_arrears') in ('1', 'true', 'True'):
                 queryset = queryset.filter(pk__in=loans_in_arrears().values('pk'))
+        if self.action in ('list', 'stats'):
+            queryset = self._filter_collector(queryset)
         queryset = queryset.annotate(
             normalized_customer_id_number=Replace(
                 Replace(

@@ -682,6 +682,9 @@ class LoanSerializer(SignedFilesModelSerializer):
     customer_details = CustomerListSerializer(source='customer', read_only=True)
     loan_officer = TenantUserField(required=False, allow_null=True)
     loan_officer_name = serializers.CharField(source='loan_officer.get_full_name', read_only=True)
+    # El cobrador sólo cambia por POST /api/loans/assign-collector/ (collections.supervise).
+    collector = serializers.PrimaryKeyRelatedField(read_only=True)
+    collector_name = serializers.SerializerMethodField()
     approved_by_name = serializers.CharField(source='approved_by.get_full_name', read_only=True, allow_null=True)
     rejected_by_name = serializers.CharField(source='rejected_by.get_full_name', read_only=True, allow_null=True)
 
@@ -716,7 +719,7 @@ class LoanSerializer(SignedFilesModelSerializer):
             'approval_date', 'rejection_date', 'disbursement_date', 'first_payment_date',
             'maturity_date', 'status', 'outstanding_balance', 'total_paid',
             'total_interest_paid', 'late_fees', 'loan_officer',
-            'loan_officer_name', 'approved_by', 'approved_by_name',
+            'loan_officer_name', 'collector', 'collector_name', 'approved_by', 'approved_by_name',
             'rejected_by', 'rejected_by_name', 'approval_notes',
             'purpose', 'notes', 'terms_accepted',
             'contract_document', 'total_amount', 'total_interest', 'is_overdue', 'days_overdue',
@@ -736,6 +739,10 @@ class LoanSerializer(SignedFilesModelSerializer):
     TERM_FIELDS = LOAN_TERM_FIELDS
     # Lo que queda congelado con loan_terms_locked: los términos más el documento del contrato.
     LOCKED_FIELDS = LOAN_LOCKED_FIELDS
+
+    def get_collector_name(self, obj):
+        collector = obj.collector
+        return (collector.get_full_name() or collector.email) if collector else None
 
     def _ensure_terms_editable(self, attrs):
         """Tras aprobar o firmar el contrato, deudor, términos y documento ya no cambian por PATCH/PUT."""
@@ -852,6 +859,8 @@ class LoanListSerializer(SignedFilesModelSerializer):
     contract_status = serializers.SerializerMethodField()
     contract_is_signed = serializers.SerializerMethodField()
     loan_officer_name = serializers.SerializerMethodField()
+    collector = serializers.PrimaryKeyRelatedField(read_only=True)
+    collector_name = serializers.SerializerMethodField()
     in_arrears = serializers.SerializerMethodField()
     customer_id_number = serializers.CharField(source='customer.id_number', read_only=True)
     customer_id_type = serializers.CharField(source='customer.id_type', read_only=True)
@@ -871,7 +880,7 @@ class LoanListSerializer(SignedFilesModelSerializer):
             'status', 'disbursement_date', 'first_payment_date', 'maturity_date',
             'next_payment_date', 'is_overdue', 'days_overdue', 'late_fees',
             'contract_id', 'contract_status', 'contract_is_signed',
-            'total_installments', 'paid_installments', 'loan_officer_name', 'in_arrears', 'created_at'
+            'total_installments', 'paid_installments', 'loan_officer_name', 'collector', 'collector_name', 'in_arrears', 'created_at'
         ]
 
     def get_in_arrears(self, obj):
@@ -885,6 +894,10 @@ class LoanListSerializer(SignedFilesModelSerializer):
     def get_loan_officer_name(self, obj):
         officer = obj.loan_officer
         return officer.get_full_name() if officer else None
+
+    def get_collector_name(self, obj):
+        collector = obj.collector
+        return (collector.get_full_name() or collector.email) if collector else None
 
     def get_principal_amount(self, obj):
         return float(obj.principal_amount.amount) if obj.principal_amount else 0

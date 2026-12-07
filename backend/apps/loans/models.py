@@ -426,6 +426,16 @@ class Loan(UUIDModel, AuditModel):
         related_name='managed_loans'
     )
 
+    # Cobrador asignado (F4a): quien visita y cobra este préstamo. Distinto del oficial.
+    collector = models.ForeignKey(
+        'users.User',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='collected_loans',
+        help_text='Cobrador asignado al préstamo.',
+    )
+
     # Approval/Rejection tracking
     approved_by = models.ForeignKey(
         'users.User',
