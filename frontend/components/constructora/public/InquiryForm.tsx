@@ -3,13 +3,13 @@ import { Loader2 } from 'lucide-react';
 import { FieldRow } from '@/components/constructora/FieldRow';
 import { publicAPI, PublicApiError, type PublicInquiryBody } from '@/lib/api/constructora-public';
 import { inquiryErrorsFrom, validateInquiry, type InquiryErrors } from '@/lib/constructora/public-inquiry';
-import { INVALID_LINK, RATE_LIMITED } from '@/lib/constructora/public-messages';
+import { INVALID_LINK, rateLimitedMessage } from '@/lib/constructora/public-messages';
 
 const EMPTY = { name: '', phone: '', email: '', message: '' };
 
 /** Texto del aviso general según el estado de la respuesta. */
-function generalMessage(status: number): string {
-  if (status === 429) return RATE_LIMITED;
+function generalMessage(status: number, retryAfter: number | null): string {
+  if (status === 429) return rateLimitedMessage(retryAfter);
   if (status === 401) return INVALID_LINK;
   if (status === 404) return 'Este proyecto ya no está disponible.';
   if (status === 0) return 'No se pudo conectar. Revise su conexión e intente de nuevo.';
@@ -58,7 +58,7 @@ export function InquiryForm({ apiKey, projectCode, unitId, unitLabel }: {
     } catch (err) {
       const status = err instanceof PublicApiError ? err.status : 0;
       const fromServer = status === 400 && err instanceof PublicApiError ? inquiryErrorsFrom(err.data) : {};
-      setErrors(Object.keys(fromServer).length > 0 ? fromServer : { general: generalMessage(status) });
+      setErrors(Object.keys(fromServer).length > 0 ? fromServer : { general: generalMessage(status, err instanceof PublicApiError ? err.retryAfter : null) });
     } finally {
       sending.current = false;
       setPending(false);
@@ -102,7 +102,9 @@ export function InquiryForm({ apiKey, projectCode, unitId, unitLabel }: {
       <div aria-hidden="true" style={{ position: 'absolute', left: '-10000px', width: 1, height: 1, overflow: 'hidden' }}>
         <label>
           No llene este campo
-          <input name="website" tabIndex={-1} autoComplete="off" value={trap} onChange={(e) => setTrap(e.target.value)} />
+          <input
+            name="website" tabIndex={-1} autoComplete="off" data-lpignore="true" data-1p-ignore="true" data-form-type="other"
+            value={trap} onChange={(e) => setTrap(e.target.value)} />
         </label>
       </div>
       <button type="submit" className="cf-btn cf-btn--primary w-full justify-center" disabled={pending}>

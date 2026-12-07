@@ -4,13 +4,14 @@ import { renderWithQuery } from './helpers';
 import type { PublicProject, PublicUnit } from '@/lib/api/constructora-public';
 
 const nav = vi.hoisted(() => ({ search: '' }));
+const cfg = vi.hoisted(() => ({ isDefault: false, name: 'Martinsa' }));
 vi.mock('@/lib/navigation', () => ({
   useSearchParams: () => new URLSearchParams(nav.search),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   usePathname: () => '/disponibilidad',
 }));
 vi.mock('@/lib/contexts/ConfigContext', () => ({
-  useConfig: () => ({ config: { company_name: 'Martinsa', currency: 'DOP', currency_symbol: 'RD$', decimal_places: 2 }, isLoading: false }),
+  useConfig: () => ({ config: { company_name: cfg.name, currency: 'DOP', currency_symbol: 'RD$', decimal_places: 2 }, isLoading: false, isDefault: cfg.isDefault }),
 }));
 vi.mock('@/lib/contexts/AuthContext', () => ({
   useAuth: () => { throw new Error('la página pública no usa la sesión'); },
@@ -49,6 +50,9 @@ const err = (status: number, data: unknown = {}, retryAfter: number | null = nul
 
 beforeEach(() => {
   vi.clearAllMocks();
+  cfg.isDefault = false;
+  cfg.name = 'Martinsa';
+  document.head.querySelectorAll('meta[name="robots"]').forEach((m) => m.remove());
   api.projects.mockResolvedValue([project(), project({ code: 'PAL', name: 'Torre La Palma', currency: 'DOP' })]);
   api.units.mockImplementation(async (_k, code) => ({ project: project({ code }), units: UNITS }));
   api.inquire.mockResolvedValue({ detail: 'Solicitud recibida.' });
@@ -71,7 +75,7 @@ describe('/disponibilidad: acceso y errores', () => {
   it('429 al cargar → «Demasiadas solicitudes, intente más tarde»', async () => {
     api.projects.mockRejectedValue(err(429, {}, 30));
     show();
-    expect(await screen.findByText('Demasiadas solicitudes, intente más tarde')).toBeInTheDocument();
+    expect(await screen.findByText(/^Demasiadas solicitudes, intente más tarde/)).toBeInTheDocument();
   });
 
   it('404 (módulo apagado) → mensaje claro, sin mostrar el error técnico', async () => {
@@ -232,7 +236,7 @@ describe('/disponibilidad: solicitud', () => {
     await screen.findByRole('heading', { level: 1 });
     fill();
     send();
-    expect(await screen.findByText('Demasiadas solicitudes, intente más tarde')).toBeInTheDocument();
+    expect(await screen.findByText(/^Demasiadas solicitudes, intente más tarde/)).toBeInTheDocument();
     expect(screen.getByLabelText('Nombre')).toHaveValue('Ana Pérez');
   });
 
@@ -308,5 +312,116 @@ describe('/disponibilidad: carrusel de fotos', () => {
     show();
     await screen.findByRole('img', { name: /Foto 1 de 1/ });
     expect(screen.queryByRole('button', { name: 'Foto siguiente' })).not.toBeInTheDocument();
+  });
+
+  it('sin fotos (ni portada) no hay carrusel', async () => {
+    api.projects.mockResolvedValue([project({ photos: [], photo_url: null })]);
+    api.units.mockResolvedValue({ project: project({ photos: [], photo_url: null }), units: UNITS });
+    show();
+    await screen.findByRole('button', { name: /302/ });
+    expect(screen.queryByRole('region', { name: /Fotos del proyecto/ })).not.toBeInTheDocument();
+  });
+
+  it('las entradas nulas no cuentan ni dejan huecos', async () => {
+    const mixed = [photos[0], null, photos[1]] as unknown as string[];
+    api.projects.mockResolvedValue([project({ photos: mixed })]);
+    api.units.mockResolvedValue({ project: project({ photos: mixed }), units: UNITS });
+    show();
+    await screen.findByRole('img', { name: /Foto 1 de 2/ });
+    fireEvent.click(screen.getByRole('button', { name: 'Foto siguiente' }));
+    expect(screen.getByRole('img', { name: /Foto 2 de 2/ })).toHaveAttribute('src', photos[1]);
+  });
+
+  it('el marcador de foto rota sigue a la URL, no a la posición', async () => {
+    api.projects.mockResolvedValue([project({ photos })]);
+    withPhotos();
+    show();
+    fireEvent.error(await screen.findByRole('img', { name: /Foto 1 de 3/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Foto siguiente' }));
+    expect(screen.getByRole('img', { name: /Foto 2 de 3/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Foto anterior' }));
+    expect(screen.getByText('Foto no disponible')).toBeInTheDocument();
+  });
+});
+
+
+describe('/disponibilidad: endurecimiento', () => {
+  it.each(['clave-cualquiera', 'pk_live_', 'pk_live_ñandú' + 'a'.repeat(30), 'pk_live_' + 'a'.repeat(32) + ' x', 'pk_live_' + 'a'.repeat(200)])(
+    'la clave mal formada «%s» no hace ninguna petición', async (bad) => {
+      show(`?key=${encodeURIComponent(bad)}`);
+      expect(await screen.findByText('Enlace no válido')).toBeInTheDocument();
+      expect(api.projects).not.toHaveBeenCalled();
+    },
+  );
+
+  it('429 con Retry-After dice en cuánto', async () => {
+    api.projects.mockRejectedValue(err(429, {}, 90));
+    show();
+    expect(await screen.findByText(/Demasiadas solicitudes, intente más tarde \(en 2 min\)/)).toBeInTheDocument();
+  });
+
+  it('429 con pocos segundos los dice en segundos', async () => {
+    api.projects.mockRejectedValue(err(429, {}, 30));
+    show();
+    expect(await screen.findByText(/\(en 30 s\)/)).toBeInTheDocument();
+  });
+
+  it('sin red ofrece Reintentar y vuelve a pedir', async () => {
+    api.projects.mockRejectedValueOnce(err(0));
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Reintentar' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Residencial Gabriel III' })).toBeInTheDocument();
+    expect(api.projects).toHaveBeenCalledTimes(2);
+  });
+
+  it('404 al cargar las unidades dice «Proyecto no disponible»', async () => {
+    api.units.mockRejectedValue(err(404));
+    show();
+    expect(await screen.findByText('Proyecto no disponible')).toBeInTheDocument();
+  });
+
+  it('si /api/config/ falló no se hace pasar «CrediFlux» por la empresa', async () => {
+    cfg.isDefault = true;
+    cfg.name = 'CrediFlux';
+    show();
+    await screen.findByRole('heading', { level: 1, name: 'Residencial Gabriel III' });
+    expect(screen.getAllByText(/CrediFlux/).every((n) => /generada por CrediFlux/.test(n.textContent ?? ''))).toBe(true);
+    expect(screen.queryByText('CrediFlux')).not.toBeInTheDocument();
+  });
+
+  it('el mapa se desplaza dentro de su caja, con celdas de al menos 44 px', async () => {
+    show();
+    const cell = await screen.findByRole('button', { name: /302/ });
+    const scroller = cell.closest('[data-map-scroll]') as HTMLElement;
+    expect(scroller).toBeTruthy();
+    expect(scroller.className).toMatch(/overflow-x-auto/);
+    expect(cell.parentElement!.style.gridTemplateColumns).toContain('44px');
+  });
+
+  it('la trampa lleva aria-hidden, autocomplete off y no se oculta con display:none', async () => {
+    show();
+    await screen.findByRole('heading', { level: 1 });
+    const trap = document.querySelector('input[name="website"]') as HTMLInputElement;
+    expect(trap.getAttribute('autocomplete')).toBe('off');
+    expect(trap.hasAttribute('data-lpignore')).toBe(true);
+    const box = trap.closest('[aria-hidden="true"]') as HTMLElement;
+    expect(box.style.display).not.toBe('none');
+  });
+
+  it('pone el título y noindex mientras está montada, y los quita al salir', async () => {
+    const before = document.title;
+    const { unmount } = show();
+    await screen.findByRole('heading', { level: 1, name: 'Residencial Gabriel III' });
+    await waitFor(() => expect(document.title).toBe('Disponibilidad — Residencial Gabriel III'));
+    expect(document.head.querySelector('meta[name="robots"]')?.getAttribute('content')).toBe('noindex');
+    unmount();
+    expect(document.title).toBe(before);
+    expect(document.head.querySelector('meta[name="robots"]')).toBeNull();
+  });
+
+  it('sin proyecto el título usa el nombre de la empresa', async () => {
+    show('');
+    await screen.findByText('Enlace no válido');
+    expect(document.title).toBe('Disponibilidad — Martinsa');
   });
 });

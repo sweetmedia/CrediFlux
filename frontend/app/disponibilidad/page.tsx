@@ -1,10 +1,10 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { MapPin, CalendarDays } from 'lucide-react';
 import { useSearchParams } from '@/lib/navigation';
 import { useConfig } from '@/lib/contexts/ConfigContext';
 import { publicAPI, PublicApiError, type PublicProject, type PublicUnit } from '@/lib/api/constructora-public';
-import { INVALID_LINK, RATE_LIMITED } from '@/lib/constructora/public-messages';
+import { INVALID_LINK, isPublicKeyShape, rateLimitedMessage } from '@/lib/constructora/public-messages';
 import { formatMonthYear } from '@/lib/constructora/dates';
 import { InquiryForm } from '@/components/constructora/public/InquiryForm';
 import { PhotoCarousel } from '@/components/constructora/public/PhotoCarousel';
@@ -25,15 +25,24 @@ const PUBLIC_QUERY = { retry: false, staleTime: 5 * 60_000, refetchOnWindowFocus
 function errorMessage(error: unknown, notFound: string): string {
   const status = error instanceof PublicApiError ? error.status : 0;
   if (status === 401) return INVALID_LINK;
-  if (status === 429) return RATE_LIMITED;
+  if (status === 429) return rateLimitedMessage(error instanceof PublicApiError ? error.retryAfter : null);
+  if (status === 0) return 'No se pudo conectar. Revise su conexión e intente de nuevo.';
   if (status === 404) return notFound;
   return 'No se pudo cargar la disponibilidad. Intente de nuevo en unos minutos.';
 }
 
-function Notice({ children }: { children: ReactNode }) {
+/** Un fallo de red o de servidor se puede reintentar; los demás (clave, 404, 429) no. */
+const canRetry = (error: unknown) => !(error instanceof PublicApiError) || error.status === 0 || error.status >= 500;
+
+function Notice({ children, onRetry }: { children: ReactNode; onRetry?: () => void }) {
   return (
     <div className="cf-empty" role="alert">
       <p className="cf-empty__title">{children}</p>
+      {onRetry && (
+        <div className="cf-empty__actions">
+          <button type="button" className="cf-btn cf-btn--secondary" onClick={onRetry}>Reintentar</button>
+        </div>
+      )}
     </div>
   );
 }
@@ -74,7 +83,7 @@ function ProjectView({ apiKey, project }: { apiKey: string; project: PublicProje
           </div>
           {units.isPending && <p role="status" className="text-[13px] text-sage-600">Cargando unidades…</p>}
           {units.isError && (
-            <Notice>{errorMessage(units.error, 'Proyecto no disponible')}</Notice>
+            <Notice onRetry={canRetry(units.error) ? () => void units.refetch() : undefined}>{errorMessage(units.error, 'Proyecto no disponible')}</Notice>
           )}
           {units.data && (
             <>
@@ -104,8 +113,12 @@ function ProjectView({ apiKey, project }: { apiKey: string; project: PublicProje
 
 export default function DisponibilidadPage() {
   const params = useSearchParams();
-  const { config, isLoading: configLoading } = useConfig();
-  const apiKey = (params.get('key') ?? '').trim();
+  const { config, isLoading: configLoading, isDefault } = useConfig();
+  const rawKey = (params.get('key') ?? '').trim();
+  // Una clave con otra forma no puede ser válida: ni se pide (y `fetch` rechazaría cabeceras no Latin-1).
+  const apiKey = isPublicKeyShape(rawKey) ? rawKey : '';
+  // Si /api/config/ falló, el nombre de la empresa es el de CrediFlux por omisión: no se muestra como si fuera suya.
+  const company = !configLoading && !isDefault ? config.company_name : '';
   const wanted = (params.get('project') ?? '').trim().toUpperCase();
   const [chosen, setChosen] = useState<string | null>(null);
 
@@ -123,7 +136,7 @@ export default function DisponibilidadPage() {
   let body: ReactNode;
   if (apiKey === '') body = <Notice>{INVALID_LINK}</Notice>;
   else if (projects.isPending) body = <p role="status" className="text-[13px] text-sage-600">Cargando disponibilidad…</p>;
-  else if (projects.isError) body = <Notice>{errorMessage(projects.error, 'La disponibilidad no está disponible por ahora.')}</Notice>;
+  else if (projects.isError) body = <Notice onRetry={canRetry(projects.error) ? () => void projects.refetch() : undefined}>{errorMessage(projects.error, 'La disponibilidad no está disponible por ahora.')}</Notice>;
   else if (list.length === 0) body = <Notice>No hay proyectos en venta por ahora.</Notice>;
   else if (!project) body = <Notice>Proyecto no disponible</Notice>;
   else {
@@ -149,16 +162,31 @@ export default function DisponibilidadPage() {
     );
   }
 
+  // La URL lleva la clave: la página no se indexa. Título propio mientras está montada.
+  useEffect(() => {
+    const meta = document.createElement('meta');
+    meta.name = 'robots';
+    meta.content = 'noindex';
+    document.head.appendChild(meta);
+    return () => meta.remove();
+  }, []);
+  const titleName = project?.name || company;
+  useEffect(() => {
+    const previous = document.title;
+    document.title = titleName ? `Disponibilidad — ${titleName}` : 'Disponibilidad';
+    return () => { document.title = previous; };
+  }, [titleName]);
+
   return (
     <div className="cf-root min-h-[100dvh]">
       <header className="border-b border-forest-900/10 bg-white">
         <div className="mx-auto flex h-14 max-w-[1180px] items-center px-4 sm:px-8">
-          <span className="font-display text-[17px] font-semibold text-forest-900">{configLoading ? '' : config.company_name}</span>
+          <span className="font-display text-[17px] font-semibold text-forest-900">{company}</span>
         </div>
       </header>
       <main className="mx-auto max-w-[1180px] px-4 py-8 sm:px-8 sm:py-10">{body}</main>
       <footer className="border-t border-forest-900/10 px-4 py-6 text-center text-[11px] text-sage-600">
-        {configLoading ? '' : `${config.company_name} · `}disponibilidad generada por CrediFlux
+        {company ? `${company} · ` : ''}disponibilidad generada por CrediFlux
       </footer>
     </div>
   );

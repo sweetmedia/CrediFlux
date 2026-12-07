@@ -11,6 +11,8 @@ interface TenantConfig {
 interface ConfigContextType {
   config: TenantConfig;
   isLoading: boolean;
+  /** `true` mientras se muestran los valores por omisión (la petición falló o no trajo `company_name`). */
+  isDefault: boolean;
 }
 
 export const defaultConfig: TenantConfig = {
@@ -23,11 +25,13 @@ export const defaultConfig: TenantConfig = {
 const ConfigContext = createContext<ConfigContextType>({
   config: defaultConfig,
   isLoading: true,
+  isDefault: true,
 });
 
 export function ConfigProvider({ children }: { children: React.ReactNode }) {
   const [config, setConfig] = useState<TenantConfig>(defaultConfig);
   const [isLoading, setIsLoading] = useState(true);
+  const [isDefault, setIsDefault] = useState(true);
 
   useEffect(() => {
     const fetchConfig = async () => {
@@ -38,6 +42,7 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
         if (response.ok) {
           const data = await response.json();
           setConfig(data);
+          setIsDefault(!data?.company_name);
         }
       } catch (error) {
         console.error('Error fetching tenant config:', error);
@@ -51,7 +56,7 @@ export function ConfigProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <ConfigContext.Provider value={{ config, isLoading }}>
+    <ConfigContext.Provider value={{ config, isLoading, isDefault }}>
       {children}
     </ConfigContext.Provider>
   );

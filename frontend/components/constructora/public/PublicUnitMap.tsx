@@ -32,11 +32,12 @@ export function PublicUnitMap({ units, selectedId, onSelect }: {
               <span className="font-display text-[14px] font-semibold text-forest-900">{name}</span>
               <span className="cf-mono text-[11px] text-sage-600">{free} {free === 1 ? 'disponible' : 'disponibles'}</span>
             </div>
-            <div className="space-y-1">
+            <div data-map-scroll className="overflow-x-auto pb-1">
+            <div className="space-y-1" style={{ minWidth: 28 + columns.length * 48 }}>
               {floors.map((floor) => (
                 <div key={floor} className="flex items-stretch gap-1">
                   <span className="flex w-7 shrink-0 items-center font-mono text-[10px] text-sage-600">P{floor}</span>
-                  <div className="grid flex-1 gap-1" style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(0, 1fr))` }}>
+                  <div className="grid flex-1 gap-1" style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(44px, 1fr))` }}>
                     {columns.map((col) => {
                       const unit = own.find((u) => u.floor === floor && columnOf(u) === col);
                       if (!unit) return <span key={col} aria-hidden="true" />;
@@ -69,6 +70,7 @@ export function PublicUnitMap({ units, selectedId, onSelect }: {
                   </div>
                 </div>
               ))}
+            </div>
             </div>
           </div>
         );

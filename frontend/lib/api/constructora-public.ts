@@ -20,7 +20,8 @@ export interface PublicProject {
   currency: 'USD' | 'DOP';
   delivery_date: string;
   photo_url: string | null;
-  photos: string[];
+  /** Enlaces firmados; se descartan los vacíos al mostrarlos. */
+  photos: (string | null)[];
   units_total: number;
   units_available: number;
 }

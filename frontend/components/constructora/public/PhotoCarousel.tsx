@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from 'react';
+import { useMemo, useState, type KeyboardEvent } from 'react';
 import { ChevronLeft, ChevronRight, ImageOff } from 'lucide-react';
 
 /**
@@ -6,11 +6,14 @@ import { ChevronLeft, ChevronRight, ImageOff } from 'lucide-react';
  * teclado. Las URL son las que da la API (firmadas, caducan); una foto que no carga muestra un
  * marcador en su lugar.
  */
-export function PhotoCarousel({ photos, projectName }: { photos: string[]; projectName: string }) {
-  const [index, setIndex] = useState(0);
-  const [broken, setBroken] = useState<Set<number>>(new Set());
+export function PhotoCarousel({ photos: raw, projectName }: { photos: (string | null)[]; projectName: string }) {
+  const photos = useMemo(() => raw.filter((url): url is string => typeof url === 'string' && url !== ''), [raw]);
+  const [position, setIndex] = useState(0);
+  // Las rotas se recuerdan por URL: reordenar o recargar la lista no mueve el marcador a otra foto.
+  const [broken, setBroken] = useState<Set<string>>(new Set());
   const total = photos.length;
   if (total === 0) return null;
+  const index = Math.min(position, total - 1);
 
   const go = (delta: 1 | -1) => setIndex((i) => (i + delta + total) % total);
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
@@ -29,7 +32,7 @@ export function PhotoCarousel({ photos, projectName }: { photos: string[]; proje
       className="relative overflow-hidden rounded border border-forest-900/10 bg-sage-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest-900"
     >
       <div className="aspect-[16/9] w-full">
-        {broken.has(index) ? (
+        {broken.has(photos[index]) ? (
           <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-sage-600">
             <ImageOff className="h-8 w-8" aria-hidden="true" />
             <span className="text-[13px]">Foto no disponible</span>
@@ -42,7 +45,7 @@ export function PhotoCarousel({ photos, projectName }: { photos: string[]; proje
             loading="lazy"
             decoding="async"
             referrerPolicy="no-referrer"
-            onError={() => setBroken((prev) => new Set(prev).add(index))}
+            onError={() => setBroken((prev) => new Set(prev).add(photos[index]))}
             className="h-full w-full object-cover"
           />
         )}

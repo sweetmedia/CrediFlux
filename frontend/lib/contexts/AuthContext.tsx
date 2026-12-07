@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
 import { useRouter } from '@/lib/navigation';
 import { authAPI } from '@/lib/api/auth';
+import { esPaginaSinSesion } from '@/components/layout/public-pages';
 import { User, Tenant, LoginCredentials, TenantLoginResponse, AuthResponse, TwoFactorLoginRequired } from '@/types';
 
 interface AuthContextType {
@@ -27,6 +28,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const initializeAuth = useCallback(async () => {
     try {
       setIsLoading(true);
+
+      // Páginas públicas que nunca usan la sesión (p. ej. /disponibilidad): sin peticiones ni tocar
+      // los tokens guardados, para que un token viejo no cierre la sesión ni redirija al visitante.
+      if (typeof window !== 'undefined' && esPaginaSinSesion(window.location.pathname)) {
+        setUser(null);
+        setTenant(null);
+        setIsLoading(false);
+        return;
+      }
 
       // Check if we have a token
       if (!authAPI.isAuthenticated()) {

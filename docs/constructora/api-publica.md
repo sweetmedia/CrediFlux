@@ -298,15 +298,15 @@ https://<su-empresa>.crediflux.com.do/disponibilidad?key=pk_live_xxxxxxxxxxxxxxx
 https://<su-empresa>.crediflux.com.do/disponibilidad?key=pk_live_…&project=GAB3
 ```
 
-- `key` (obligatoria): la clave pública de la sección 1. Sin ella, o con una clave rotada, la página
-  dice «Enlace no válido».
+- `key` (obligatoria): la clave pública de la sección 1 (`pk_live_` y 32 caracteres). Sin ella, con una
+  clave mal formada o rotada, la página dice «Enlace no válido». La página no se indexa en buscadores.
 - `project` (opcional): el código del proyecto (`GAB3`; no distingue mayúsculas). Sin él se abre el
   primer proyecto en venta, y si hay varios se puede cambiar de proyecto en la propia página.
 
 El administrador copia el enlace con «Copiar link de disponibilidad» (en Proyectos, con el código del
 proyecto ya puesto, y en Configuración › Constructora).
 
-**Qué muestra.** La marca de la empresa, los proyectos en venta, la galería de fotos del proyecto
+**Qué muestra.** El nombre de la empresa como texto en la cabecera (sin logo; si no se puede leer, sólo el nombre del proyecto), los proyectos en venta, la galería de fotos del proyecto
 (sin avance automático; se mueve con botones o con las flechas del teclado), el mapa de unidades con
 sólo dos estados (**Disponible** y **No disponible**), el plano y el precio de la unidad elegida
 (el precio sólo si el proyecto publica precios, con `US$` o `RD$` según su moneda) y el formulario

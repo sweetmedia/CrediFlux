@@ -16,6 +16,22 @@ export const PUBLIC_PAGES = [
   '/v2-probe',
 ];
 
+/** Quita las barras finales: `/login/` es `/login`. Nada más se normaliza (`/disponibilidadX` no es `/disponibilidad`). */
+function sinBarraFinal(pathname: string): string {
+  return pathname.replace(/\/+$/, '') || '/';
+}
+
 export function esPaginaPublica(pathname: string): boolean {
-  return PUBLIC_PAGES.includes(pathname);
+  return PUBLIC_PAGES.includes(sinBarraFinal(pathname));
+}
+
+/**
+ * Páginas que no deben tocar la sesión en absoluto: `AuthProvider` no pide perfil ni tenant ni
+ * toca los tokens guardados. Es un conjunto aparte de `PUBLIC_PAGES` a propósito: `/login`,
+ * `/register`… son públicas pero dependen de la sesión (p. ej. un usuario con sesión que abre /login).
+ */
+const SIN_SESION = ['/disponibilidad'];
+
+export function esPaginaSinSesion(pathname: string): boolean {
+  return SIN_SESION.includes(sinBarraFinal(pathname));
 }
