@@ -153,7 +153,11 @@ export const constructoraAPI = {
     apiClient.post<SaleDetail>(`${BASE}/sales/${saleId}/notify-buyer/`, { enabled }, WRITE),
 
   // Tasa de cambio
-  todayRate: () => apiClient.get<TodayRate>(`${BASE}/exchange-rates/today/`),
+  /** Sin `date`, la tasa de hoy; con ella, la que el servidor usaría para un pago de esa fecha. */
+  todayRate: (date?: string) =>
+    date
+      ? apiClient.get<TodayRate>(`${BASE}/exchange-rates/today/`, { params: { date } })
+      : apiClient.get<TodayRate>(`${BASE}/exchange-rates/today/`),
   listRates: () => apiClient.get<ManualRate[]>(`${BASE}/exchange-rates/`),
   setRate: (body: RateBody) => apiClient.post<ManualRate>(`${BASE}/exchange-rates/`, body, WRITE),
 

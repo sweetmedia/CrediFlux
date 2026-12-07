@@ -206,6 +206,83 @@ describe('Registrar pago — moneda, tasa y body', () => {
   });
 });
 
+describe('Registrar pago — la tasa es la de la fecha del pago', () => {
+  const RATE8: TodayRate = { rate: { buy: '60.0000', sell: '61.5000', date: '2026-04-08', source: 'bcrd', is_fallback: false } };
+  const byDate = (date?: string) => Promise.resolve(date === '2026-04-08' ? RATE8 : date === '2026-04-07' ? { rate: null } : RATE);
+
+  it('sin cambiar la fecha se pide la tasa sin `date`; al cambiarla se pide la de esa fecha y se reemplaza la precargada', async () => {
+    show();
+    api.todayRate.mockImplementation(byDate as never);
+    await loaded();
+    pickRD();
+    type('Monto recibido', '1000');
+    await waitFor(() => expect(field('Equivale a').value).toBe('15.91'));
+    expect(api.todayRate).toHaveBeenCalledWith(undefined);
+    type('Fecha del pago', '2026-04-08');
+    await waitFor(() => expect(api.todayRate).toHaveBeenCalledWith('2026-04-08'));
+    await waitFor(() => expect(field('Tasa del día').value).toBe('61.5000'));
+    await waitFor(() => expect(field('Equivale a').value).toBe('16.26'));
+    expect(screen.getByText(/Banco Central · vigente al 8 abr 2026/)).toBeInTheDocument();
+    expect(screen.queryByText(/la tasa precargada es la de hoy/i)).not.toBeInTheDocument();
+    await waitFor(() => expect(field('Cuenta').value).toBe('acc-dop'));
+    fireEvent.click(submit());
+    await waitFor(() => expect(api.registerPayment).toHaveBeenCalled());
+    expect(api.registerPayment.mock.calls[0][1]).toMatchObject({ date: '2026-04-08', rate: '61.5000', currency: 'DOP' });
+  });
+
+  it('mientras llega la tasa de la nueva fecha el botón está deshabilitado', async () => {
+    show();
+    await loaded();
+    pickRD();
+    type('Monto recibido', '1000');
+    await waitFor(() => expect(field('Cuenta').value).toBe('acc-dop'));
+    expect(submit()).toBeEnabled();
+    api.todayRate.mockReturnValue(new Promise(() => {}));
+    type('Fecha del pago', '2026-04-08');
+    await waitFor(() => expect(submit()).toBeDisabled());
+  });
+
+  it('sin tasa para esa fecha y sin rate.override: deshabilitado con el texto de «no hay tasa»', async () => {
+    show();
+    api.todayRate.mockImplementation(byDate as never);
+    await loaded();
+    pickRD();
+    type('Monto recibido', '1000');
+    await waitFor(() => expect(field('Cuenta').value).toBe('acc-dop'));
+    type('Fecha del pago', '2026-04-07');
+    expect(await screen.findByText(/No hay tasa del día/)).toBeInTheDocument();
+    expect(submit()).toBeDisabled();
+  });
+
+  it('con rate.override la tasa escrita a mano se conserva al cambiar la fecha y se avisa', async () => {
+    show({ permissions: [...PAY, OVERRIDE] });
+    api.todayRate.mockImplementation(byDate as never);
+    await loaded();
+    pickRD();
+    type('Tasa del día', '63');
+    type('Monto recibido', '630');
+    type('Fecha del pago', '2026-04-08');
+    await waitFor(() => expect(api.todayRate).toHaveBeenCalledWith('2026-04-08'));
+    await waitFor(() => expect(field('Tasa del día').value).toBe('63'));
+    expect(screen.getByText('Tasa escrita a mano')).toBeInTheDocument();
+  });
+
+  it('una tasa escrita inválida dice por qué, no «falta la tasa»', async () => {
+    show({ permissions: [...PAY, OVERRIDE] });
+    await loaded();
+    pickRD();
+    type('Monto recibido', '1000');
+    for (const bad of ['62.85001', '0', '-3', 'abc']) {
+      type('Tasa del día', bad);
+      expect(screen.getByText('La tasa admite hasta 4 decimales y debe ser mayor que cero')).toBeInTheDocument();
+      expect(screen.queryByText('Falta la tasa del día.')).not.toBeInTheDocument();
+      expect(submit()).toBeDisabled();
+    }
+    type('Tasa del día', '62.85');
+    expect(screen.queryByText('La tasa admite hasta 4 decimales y debe ser mayor que cero')).not.toBeInTheDocument();
+  });
+});
+
 describe('Registrar pago — método y destino', () => {
   it('Efectivo: moneda fija en RD$, destino Caja, texto de US$ y sin cuenta de banco', async () => {
     show();
@@ -445,6 +522,24 @@ describe('Registrar pago — a qué se aplica', () => {
     expect(submit()).toBeEnabled();
   });
 
+  it('a mano las filas siguen el orden del plan y un número marca el orden de aplicación', async () => {
+    show();
+    await loaded();
+    type('Monto recibido', '700');
+    fireEvent.click(screen.getByRole('radio', { name: 'Elegir a mano' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Aplicar a Cuota 8 / 40' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Aplicar a Cuota 6 / 40' }));
+    const names = screen.getAllByRole('row').slice(1, 4).map((r) => r.textContent ?? '');
+    expect(names[0]).toMatch(/Cuota 6 \/ 40/);
+    expect(names[1]).toMatch(/Cuota 7 \/ 40/);
+    expect(names[2]).toMatch(/Cuota 8 \/ 40/);
+    expect(within(row(/Cuota 8 \/ 40/)).getByTitle('Orden de aplicación')).toHaveTextContent('1');
+    expect(within(row(/Cuota 6 \/ 40/)).getByTitle('Orden de aplicación')).toHaveTextContent('2');
+    fireEvent.click(submit());
+    await waitFor(() => expect(api.registerPayment).toHaveBeenCalled());
+    expect(api.registerPayment.mock.calls[0][1]).toMatchObject({ item_ids: ['item-11', 'item-9'] });
+  });
+
   it('un monto mayor que lo pendiente de la venta se bloquea', async () => {
     show();
     await loaded();
@@ -503,6 +598,20 @@ describe('Registrar pago — acceso', () => {
     show({ permissions: ['constructora.sales.view'] });
     expect(await screen.findByText('No tienes permiso para ver esta sección.')).toBeInTheDocument();
     expect(api.getSale).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['borrador', /está en borrador/],
+    ['entregada', /está entregada/],
+    ['cancelada', /está cancelada/],
+  ])('una venta %s dice por qué no admite pagos', async (status, text) => {
+    show({ sale: { status: status as never } });
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
+  it('una venta activa sin nada pendiente lo dice así', async () => {
+    show({ sale: { pending_total: '0.00' } });
+    expect(await screen.findByText(/no tiene nada pendiente del inicial/)).toBeInTheDocument();
   });
 
   it('una venta cancelada no admite pagos', async () => {

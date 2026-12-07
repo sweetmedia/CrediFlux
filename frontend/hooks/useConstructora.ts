@@ -14,6 +14,9 @@ type Opts = { enabled?: boolean };
 
 const STALE = 30 * 1000;
 
+/** Códigos de error que dicen que lo que la pantalla muestra ya no es cierto. */
+const STALE_CODES = new Set(['ya_anulado', 'ya_confirmado', 'venta_entregada', 'venta_cerrada']);
+
 function useRead<T>(
   key: readonly unknown[],
   queryFn: () => Promise<T>,
@@ -63,7 +66,7 @@ export const useSaleDraft = (id: string | undefined | null, o?: Opts) =>
 export const useLead = (id: string | undefined | null, o?: Opts) =>
   useRead(['lead', id], () => constructoraAPI.getLead(id as string), { enabled: !!id && o?.enabled !== false });
 
-export const useTodayRate = (o?: Opts) => useRead(['today-rate'], () => constructoraAPI.todayRate(), o);
+export const useTodayRate = (date?: string, o?: Opts) => useRead(['today-rate', date ?? 'today'], () => constructoraAPI.todayRate(date), o);
 
 export const useRates = (o?: Opts) => useRead(['rates'], () => constructoraAPI.listRates(), o);
 
@@ -107,5 +110,10 @@ export function useConstructoraMutation<TData, TVars = void>(fn: (vars: TVars) =
   return useMutation<TData, unknown, TVars>({
     mutationFn: fn,
     onSuccess: () => queryClient.invalidateQueries({ queryKey: CONSTRUCTORA_KEY }),
+    // La fila ya cambió (otro la anuló o confirmó, la venta se cerró): se vuelve a leer para que los botones se actualicen.
+    onError: (err) => {
+      const code = (err as { response?: { data?: { code?: unknown } } } | null)?.response?.data?.code;
+      if (typeof code === 'string' && STALE_CODES.has(code)) void queryClient.invalidateQueries({ queryKey: CONSTRUCTORA_KEY });
+    },
   });
 }

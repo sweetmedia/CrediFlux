@@ -163,6 +163,30 @@ describe('Confirmar depósito', () => {
   });
 });
 
+describe('Un error de fila vencida refresca la venta', () => {
+  it.each([['ya_confirmado'], ['ya_anulado']])('%s al confirmar o anular vuelve a leer la venta', async (code) => {
+    api.confirmDeposit.mockRejectedValue(axiosError(400, { detail: 'x', code }));
+    show([CONFIRM]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar depósito' }));
+    const reads = api.getSale.mock.calls.length;
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirmar depósito' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    await waitFor(() => expect(api.getSale.mock.calls.length).toBeGreaterThan(reads));
+  });
+
+  it('un error cualquiera no invalida', async () => {
+    api.confirmDeposit.mockRejectedValue(axiosError(500, { detail: 'x' }));
+    show([CONFIRM]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar depósito' }));
+    const reads = api.getSale.mock.calls.length;
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirmar depósito' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(api.getSale.mock.calls.length).toBe(reads);
+  });
+});
+
 describe('Comprobante de un pago existente', () => {
   const file = (name: string, size = 100) => {
     const f = new File(['x'], name, { type: 'application/pdf' });

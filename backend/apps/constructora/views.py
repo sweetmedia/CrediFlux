@@ -2,6 +2,7 @@
 import json
 import mimetypes
 import os
+from datetime import date as date_cls
 from decimal import Decimal
 
 from django.db import IntegrityError, transaction
@@ -76,6 +77,8 @@ from .rates import PAIR, credit_visible, rate_for
 from .replan import ReplanError, ReplanWarnings, Tramo, apply_replan, preview_replan
 from .sales import (
     ARREARS_STATUSES,
+    MIN_DATE,
+    MIN_DATE_MESSAGE,
     ONGOING_STATUSES,
     SOLD_STATUSES,
     SaleError,
@@ -1089,7 +1092,23 @@ class ExchangeRateTodayView(APIView):
     def get(self, request):
         rules = get_settings()
         rate_side = rules.rate_side
-        rate = rate_for(timezone.localdate(), manual_only=rate_side == 'manual')
+        day = timezone.localdate()
+        raw = request.query_params.get('date')
+        if raw is not None:
+            # La tasa que el servidor usaría para un pago con esa fecha (`payments._resolve_rate` llama a
+            # la misma `rate_for`), para que la precargada sea siempre la de referencia.
+            try:
+                requested = date_cls.fromisoformat(raw)
+            except ValueError:
+                requested = None
+            if requested is None or len(raw) != 10:
+                return Response({'date': ['Fecha no válida; usa AAAA-MM-DD.']}, status=status.HTTP_400_BAD_REQUEST)
+            if requested > day:
+                return Response({'date': ['La fecha no puede ser futura.']}, status=status.HTTP_400_BAD_REQUEST)
+            if requested < MIN_DATE:
+                return Response({'date': [MIN_DATE_MESSAGE]}, status=status.HTTP_400_BAD_REQUEST)
+            day = requested
+        rate = rate_for(day, manual_only=rate_side == 'manual')
         if rate is None:
             return Response({'rate': None})
         data = {

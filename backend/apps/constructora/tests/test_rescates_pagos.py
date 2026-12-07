@@ -158,19 +158,27 @@ def test_alta_multipart_con_comprobante_pdf_lo_guarda(auth_client, venta, cuenta
 
 def test_alta_multipart_como_la_manda_el_frontend_decimales_texto_e_item_ids_repetido(auth_client, venta, cuenta_usd):
     """El formulario manda todo como texto de formulario: tasa con 4 decimales, `item_ids` repetido en el orden
-    elegido (primero lo elegido, luego lo demás por fecha) y el comprobante."""
-    ids = [str(i.pk) for i in venta.items.order_by('due_date', 'order') if i.kind == 'cuota'][:3]
+    elegido (primero lo elegido, luego lo demás por fecha) y el comprobante. El monto abarca las dos cuotas
+    elegidas: el reparto prueba que se leyeron las dos claves y en ese orden."""
+    cuotas = [i for i in venta.items.order_by('due_date', 'order') if i.kind == 'cuota'][:3]
+    ids = [str(i.pk) for i in cuotas]
     ExchangeRate.objects.create(date=_hoy(), pair='USD/DOP', buy=D('61.1000'), sell=D('62.8500'))
     cuenta_dop = BankAccount.objects.create(bank_name='Banco Popular', name='Operativa RD$', number_last4='4471', currency='DOP')
+    primera, segunda = cuotas[2].pending.amount, cuotas[0].pending.amount
+    pesos = ((primera + segunda / 2) * D('62.85')).quantize(D('0.01'))
     cuerpo = {
-        'amount': '600.00', 'currency': 'DOP', 'rate': '62.8500', 'method': 'transfer', 'destination': 'banco',
+        'amount': str(pesos), 'currency': 'DOP', 'rate': '62.8500', 'method': 'transfer', 'destination': 'banco',
         'bank_account': str(cuenta_dop.pk), 'reference': 'TRF 1', 'item_ids': [ids[2], ids[0]], 'voucher': _pdf(),
     }
     r = _post(auth_client, venta, cuerpo, format='multipart')
     assert r.status_code == 201, r.json()
     data = r.json()
     assert D(data['rate']) == D('62.85') and data['converted_currency'] == 'USD'
-    assert [a['item'] for a in data['allocations']][:1] == [ids[2]]
+    aplicado = D(data['converted_amount'])
+    assert [(a['item'], D(a['amount'])) for a in data['allocations']] == [
+        (ids[2], primera), (ids[0], aplicado - primera),
+    ]
+    assert 0 < aplicado - primera < segunda
     assert data['has_voucher'] is True
 
 
@@ -388,3 +396,85 @@ def test_manual_sin_tasa_manual_del_dia_da_sin_tasa(auth_client, venta, cuenta_d
     r = _post(auth_client, venta, {**cuerpo, 'rate': '62.5000'}, format='json')
     assert r.status_code == 201, r.json()
     assert (r.json()['rate'], r.json()['rate_source'], r.json()['rate_edited']) == ('62.5000', 'manual', False)
+
+
+# ---------------------------------------------------------------------------
+# Tasa precargada por fecha (`today/?date=`)
+# ---------------------------------------------------------------------------
+
+
+def _ayer():
+    return _hoy() - timezone.timedelta(days=1)
+
+
+@pytest.fixture
+def cajero_client(tenant_schema, user_factory):
+    """Cajero: puede registrar pagos pero no cambiar la tasa (`constructora.rate.override`)."""
+    client = APIClient(HTTP_HOST=HOST)
+    client.force_authenticate(user=user_factory(role='cashier'))
+    return client
+
+
+def test_today_sin_fecha_no_cambia(auth_client, constructora_on, tasa_bcrd):
+    r = auth_client.get(f'{BASE}/exchange-rates/today/')
+    assert r.json()['rate']['date'] == _hoy().isoformat()
+    assert r.json()['rate']['sell'] == '61.1019'
+
+
+def test_today_con_fecha_devuelve_la_tasa_de_esa_fecha_no_la_de_hoy(auth_client, constructora_on, tasa_bcrd):
+    ReferenceRate.objects.create(date=_ayer(), buy=D('59.0000'), sell=D('60.0000'))
+    data = auth_client.get(f'{BASE}/exchange-rates/today/', {'date': _ayer().isoformat()}).json()['rate']
+    assert (data['date'], data['sell'], data['buy']) == (_ayer().isoformat(), '60.0000', '59.0000')
+    hoy = auth_client.get(f'{BASE}/exchange-rates/today/', {'date': _hoy().isoformat()}).json()['rate']
+    assert hoy['sell'] == '61.1019'
+
+
+def test_today_con_fecha_sin_fila_propia_usa_la_regla_de_respaldo_de_rate_for(auth_client, constructora_on):
+    from apps.constructora.rates import rate_for
+    anterior = _hoy() - timezone.timedelta(days=10)
+    ReferenceRate.objects.create(date=anterior, buy=D('58.0000'), sell=D('59.5000'))
+    dia = _hoy() - timezone.timedelta(days=2)
+    data = auth_client.get(f'{BASE}/exchange-rates/today/', {'date': dia.isoformat()}).json()['rate']
+    esperada = rate_for(dia)
+    assert data['date'] == anterior.isoformat() == esperada.date.isoformat()
+    assert data['is_fallback'] is esperada.is_fallback is True
+
+
+def test_today_con_fecha_en_modo_manual_ignora_la_de_referencia(auth_client, constructora_on, tasa_bcrd):
+    _ajustes(rate_side='manual')
+    ReferenceRate.objects.create(date=_ayer(), buy=D('59.0000'), sell=D('60.0000'))
+    url = f'{BASE}/exchange-rates/today/'
+    assert auth_client.get(url, {'date': _ayer().isoformat()}).json() == {'rate': None}
+    ExchangeRate.objects.create(date=_ayer(), buy=D('59.5000'), sell=D('60.5000'))
+    data = auth_client.get(url, {'date': _ayer().isoformat()}).json()['rate']
+    assert (data['source'], data['side'], data['sell']) == ('manual', 'manual', '60.5000')
+
+
+@pytest.mark.parametrize('valor', ['ayer', '2026-13-40', '2026-1-5', '20260105', ''])
+def test_today_con_fecha_invalida_da_400(auth_client, constructora_on, valor):
+    r = auth_client.get(f'{BASE}/exchange-rates/today/', {'date': valor})
+    assert r.status_code == 400 and 'date' in r.json()
+
+
+def test_today_con_fecha_futura_o_anterior_al_minimo_da_400(auth_client, constructora_on):
+    manana = (_hoy() + timezone.timedelta(days=1)).isoformat()
+    assert auth_client.get(f'{BASE}/exchange-rates/today/', {'date': manana}).status_code == 400
+    r = auth_client.get(f'{BASE}/exchange-rates/today/', {'date': '1999-12-31'})
+    assert r.status_code == 400 and 'date' in r.json()
+
+
+def test_pago_con_fecha_de_ayer_y_la_tasa_de_today_con_fecha_no_se_toma_por_editada(
+    cajero_client, auth_client, venta, cuenta_dop, tasa_bcrd,
+):
+    ReferenceRate.objects.create(date=_ayer(), buy=D('59.0000'), sell=D('60.0000'))
+    ref = auth_client.get(f'{BASE}/exchange-rates/today/', {'date': _ayer().isoformat()}).json()['rate']
+    cuerpo = {
+        'amount': '600.00', 'currency': 'DOP', 'method': 'transfer', 'destination': 'banco',
+        'bank_account': str(cuenta_dop.pk), 'date': _ayer().isoformat(), 'rate': ref['sell'],
+    }
+    # La de hoy no vale para un pago de ayer sin permiso: ése era el fallo.
+    r = cajero_client.post(f'{BASE}/sales/{venta.pk}/payments/', {**cuerpo, 'rate': '61.1019'}, format='json')
+    assert r.status_code == 403 and r.json()['code'] == 'tasa_sin_permiso'
+    r = cajero_client.post(f'{BASE}/sales/{venta.pk}/payments/', cuerpo, format='json')
+    assert r.status_code == 201, r.json()
+    assert r.json()['rate_edited'] is False

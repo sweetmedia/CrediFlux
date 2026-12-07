@@ -155,6 +155,8 @@ describe('constructoraAPI', () => {
     expect(get).toHaveBeenLastCalledWith(`${BASE}/sales/`, { params: { status: 'activa', page_size: 500 } });
     await constructoraAPI.todayRate();
     expect(get).toHaveBeenLastCalledWith(`${BASE}/exchange-rates/today/`);
+    await constructoraAPI.todayRate('2026-04-08');
+    expect(get).toHaveBeenLastCalledWith(`${BASE}/exchange-rates/today/`, { params: { date: '2026-04-08' } });
     await constructoraAPI.commissionsSummary({ from: '2026-01-01' });
     expect(get).toHaveBeenLastCalledWith(`${BASE}/commissions/summary/`, { params: { from: '2026-01-01' } });
   });

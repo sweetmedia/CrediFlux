@@ -58,7 +58,7 @@ export function PaymentForm({ sale, rules, onRegistered }: { sale: SaleDetail; r
   const totalCuotas = sale.items.filter((i) => i.kind === 'cuota').length;
   const next = allocation.rows.find((r) => r.remaining > 0);
   const afterCents = m.pendingCents - m.convertedCents;
-  const hint = m.blockers.includes('rate') && !m.sameCurrency ? 'Falta la tasa del día.' : null;
+  const hint = m.blockers.includes('rate') && !m.sameCurrency && !m.rate.invalid ? 'Falta la tasa del día.' : null;
 
   return (
     <form id="payment-form" onSubmit={submit} noValidate className="grid grid-cols-12 gap-12">

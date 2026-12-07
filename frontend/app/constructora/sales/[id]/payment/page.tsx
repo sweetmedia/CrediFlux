@@ -12,6 +12,7 @@ import Link from '@/lib/navigation/link';
 import { useCan } from '@/lib/permissions';
 import type { SalePayment } from '@/types/constructora';
 
+const CLOSED_REASON: Record<string, string> = { borrador: 'está en borrador', cancelada: 'está cancelada', entregada: 'está entregada' };
 const PAYABLE = ['separada', 'activa', 'inicial_saldado'];
 
 /** Registrar pago (F3: una página): monto y tasa, método y destino, y a qué se aplica. */
@@ -47,7 +48,7 @@ export default function SalePaymentPage() {
       ) : result ? (
         <PaymentResult sale={data} payment={result} />
       ) : closed ? (
-        <Alert role="status"><AlertDescription>La venta {data.number} ya no admite pagos ({data.status === 'cancelada' ? 'está cancelada' : data.status === 'entregada' ? 'está entregada' : 'no tiene nada pendiente del inicial'}).{' '}<Link href={back} className="underline">Volver a la venta</Link></AlertDescription></Alert>
+        <Alert role="status"><AlertDescription>La venta {data.number} ya no admite pagos ({CLOSED_REASON[data.status] ?? 'no tiene nada pendiente del inicial'}).{' '}<Link href={back} className="underline">Volver a la venta</Link></AlertDescription></Alert>
       ) : (
         <PaymentForm sale={data} rules={rules.data} onRegistered={setResult} />
       )}

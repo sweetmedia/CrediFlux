@@ -59,13 +59,16 @@ export function usePaymentModel(sale: SaleDetail, rules: ConstructoraRules) {
     set(method === 'cash' ? { method, currency: 'DOP', rateInput: null, bankAccount: '' } : { method });
 
   // --- Tasa (F4/F5) ---
-  const todayQ = useTodayRate();
+  // La tasa de referencia es la de la fecha del pago (el servidor compara con `rate_for(date)`); sin cambiar la fecha, la de hoy.
+  const dateValid = /^\d{4}-\d{2}-\d{2}$/.test(draft.date) && draft.date <= todayIso;
+  const todayQ = useTodayRate(dateValid && draft.date !== todayIso ? draft.date : undefined);
   const todayRate = todayQ.data?.rate ?? null;
   const side = todayRate?.side ?? rules.rate_side;
   const prefill = prefilledRate(todayRate, currency, rules.rate_side);
   const rateText = draft.rateInput ?? prefill ?? '';
   const rateValue = normalizeRate(rateText);
   const canOverride = can('constructora.rate.override');
+  const rateInvalid = draft.rateInput !== null && draft.rateInput.trim() !== '' && !rateValue;
   const rateEdited = draft.rateInput !== null && rateValue !== (prefill ? normalizeRate(prefill) : null);
   const manualMissing = !sameCurrency && side === 'manual' && !todayQ.isLoading && !todayRate;
   const rateMissing = !sameCurrency && !todayQ.isLoading && !prefill && !(canOverride && !manualMissing);
@@ -136,7 +139,7 @@ export function usePaymentModel(sale: SaleDetail, rules: ConstructoraRules) {
   return {
     sale, rules, draft, set, todayIso, offered, cashAvailable, cash, currency, destination, sameCurrency, mode,
     setCurrency, setMethod,
-    rate: { text: rateText, value: rateValue, prefill, today: todayRate, side, edited: rateEdited, readOnly: rateReadOnly, canOverride, manualMissing, missing: rateMissing, loading: rateLoading, credit, error: todayQ.error },
+    rate: { text: rateText, value: rateValue, prefill, today: todayRate, side, edited: rateEdited, invalid: rateInvalid, readOnly: rateReadOnly, canOverride, manualMissing, missing: rateMissing, loading: rateLoading, credit, error: todayQ.error },
     amount, amountCents, convertedText, convertedCents, pendingCents, excess, shortcuts, shortcutAmount,
     allocation, toggleItem,
     accounts, sessions, sessionMissing, dateError, voucherError, blockers,

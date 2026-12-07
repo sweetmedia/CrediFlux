@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { formatShortDate } from '@/lib/constructora/dates';
+import { openItems } from '@/lib/constructora/payment';
 import { currencySymbol, formatAmount, fromCents } from '@/lib/constructora/money';
 import { daysOverdue, itemLabel } from '@/lib/constructora/plan';
 import Link from '@/lib/navigation/link';
@@ -14,7 +15,9 @@ export function AllocationBlock({ m, itemsError }: { m: PaymentModel; itemsError
   const { sale, draft, allocation, mode } = m;
   const totalCuotas = useMemo(() => sale.items.filter((i) => i.kind === 'cuota').length, [sale.items]);
   const manual = mode === 'manual';
-  const all = allocation.rows;
+  // A mano las filas siguen el orden del plan; el orden de aplicación lo marca el número de cada cuota elegida.
+  const planOrder = openItems(sale.items).map((i) => i.id);
+  const all = manual ? [...allocation.rows].sort((a, b) => planOrder.indexOf(a.item.id) - planOrder.indexOf(b.item.id)) : allocation.rows;
   // Con el reparto automático se ven las cuotas que reciben dinero y las siguientes; a mano, todas.
   const lastWithMoney = all.reduce((last, r, i) => (r.applies > 0 ? i : last), -1);
   const rows = manual ? all : all.slice(0, Math.max(SHOWN_WHEN_OLDEST, lastWithMoney + 2));
@@ -63,7 +66,7 @@ export function AllocationBlock({ m, itemsError }: { m: PaymentModel; itemsError
                     {manual && (
                       <td>
                         <input type="checkbox" className="cf-checkbox" aria-label={`Aplicar a ${label}`} checked={position >= 0} onChange={() => m.toggleItem(item.id)} />
-                        {position >= 0 && <span className="cf-mono ml-1 text-[11px] text-sage-600">{position + 1}</span>}
+                        {position >= 0 && <span title="Orden de aplicación" className="cf-mono ml-1 rounded bg-forest-900/[0.06] px-1 text-[11px] text-forest-900">{position + 1}</span>}
                       </td>
                     )}
                     <td className="font-medium text-forest-900">{label}</td>

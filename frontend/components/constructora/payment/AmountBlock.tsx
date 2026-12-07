@@ -49,6 +49,7 @@ export function AmountBlock({ m, amountError }: { m: PaymentModel; amountError?:
           <>
             <FieldRow
               id="pay-rate" label="Tasa del día"
+              error={rate.invalid ? 'La tasa admite hasta 4 decimales y debe ser mayor que cero' : undefined}
               hint={rate.today && rate.prefill ? `${RATE_SOURCE_LABELS[rate.today.source]} · vigente al ${formatShortDate(rate.today.date)}${rate.canOverride ? ' · la puedes cambiar' : ''}` : undefined}
             >
               {(p) => (
@@ -95,7 +96,7 @@ export function AmountBlock({ m, amountError }: { m: PaymentModel; amountError?:
 }
 
 function RateNotes({ m, canSettings }: { m: PaymentModel; canSettings: boolean }) {
-  const { rate, draft } = m;
+  const { rate } = m;
   return (
     <div className="mt-3 space-y-1 text-[12px] text-sage-600">
       {rate.loading && <p role="status">Buscando la tasa del día…</p>}
@@ -115,7 +116,7 @@ function RateNotes({ m, canSettings }: { m: PaymentModel; canSettings: boolean }
         <p>No hay tasa del día: escribe la tasa de este pago.</p>
       )}
       {rate.today?.is_fallback && rate.prefill && <p>La tasa es de hace varios días: no hay una más reciente.</p>}
-      {rate.prefill && draft.date !== m.todayIso && <p>La tasa precargada es la de hoy; el servidor la compara con la del día del pago.</p>}
+      {rate.edited && <p>Tasa escrita a mano</p>}
       {rate.credit && (
         <p><a href={rate.credit.url} target="_blank" rel="noreferrer" className="underline decoration-forest-900/25 underline-offset-2">{rate.credit.label}</a></p>
       )}
