@@ -1,416 +1,339 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
+import { ArrowLeft, Check } from 'lucide-react';
+import { useForm, useWatch } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { useQuery } from '@tanstack/react-query';
+import * as z from 'zod';
+import { toast } from 'sonner';
 import { useRouter } from '@/lib/navigation';
 import Link from '@/lib/navigation/link';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import * as z from 'zod';
+import { PageHeader } from '@/components/cf/PageHeader';
+import { Field } from '@/components/ui/field';
+import { PasswordRequirements } from '@/components/auth/PasswordRequirements';
 import { useAuth } from '@/lib/contexts/AuthContext';
-import { usersAPI, CreateUserData } from '@/lib/api/users';
-import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { NativeSelect as Select } from '@/components/ui/native-select';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import {
-  ArrowLeft,
-  Loader2,
-  Save,
-  UserPlus,
-  Mail,
-  Phone,
-  Briefcase,
-  Shield,
-  Key,
-  AlertCircle,
-} from 'lucide-react';
+import { useCan, usePermissionCatalog, type PermissionCatalogGroup } from '@/lib/permissions';
+import { usersAPI, type CreateUserData } from '@/lib/api/users';
+import { rolesAPI, type Role } from '@/lib/api/roles';
+import { apiFieldErrors } from '@/lib/api/errors';
+import { iniciales } from '@/app/customers/format';
+import { cn } from '@/lib/utils';
 
-const userSchema = z.object({
-  email: z.string().email('Email inválido'),
-  username: z.string().optional(),
-  first_name: z.string().min(1, 'Nombre requerido'),
-  last_name: z.string().min(1, 'Apellido requerido'),
-  phone: z.string().optional(),
-  password: z.string().min(8, 'La contraseña debe tener al menos 8 caracteres'),
-  confirm_password: z.string().min(1, 'Confirma la contraseña'),
-  role: z.enum(['admin', 'manager', 'loan_officer', 'accountant', 'cashier', 'viewer']),
-  job_title: z.string().optional(),
-  department: z.string().optional(),
-}).refine((data) => data.password === data.confirm_password, {
-  message: 'Las contraseñas no coinciden',
-  path: ['confirm_password'],
-});
+const LABELS: Record<string, string> = {
+  first_name: 'Nombre',
+  last_name: 'Apellido',
+  email: 'Correo',
+  phone: 'Teléfono',
+  username: 'Usuario',
+  job_title: 'Cargo',
+  department: 'Departamento',
+  role: 'Rol',
+  password: 'Contraseña',
+};
 
-type UserFormData = z.infer<typeof userSchema>;
+function esquema(conRol: boolean) {
+  return z
+    .object({
+      first_name: z.string().trim().min(1, 'Escribe el nombre.'),
+      last_name: z.string().trim().min(1, 'Escribe el apellido.'),
+      email: z.string().trim().min(1, 'Escribe el correo.').email('Escribe un correo válido.'),
+      phone: z.string(),
+      username: z.string(),
+      job_title: z.string(),
+      department: z.string(),
+      role: conRol ? z.string().min(1, 'Elige un rol.') : z.string(),
+      password: z
+        .string()
+        .min(8, 'La contraseña debe tener 8 o más caracteres.')
+        .refine((v) => !/^\d+$/.test(v), 'La contraseña no puede ser sólo números.'),
+      confirm_password: z.string().min(1, 'Repite la contraseña.'),
+    })
+    .refine((d) => d.password === d.confirm_password, {
+      message: 'Las contraseñas no coinciden.',
+      path: ['confirm_password'],
+    });
+}
+
+type Datos = z.infer<ReturnType<typeof esquema>>;
+
+const VACIO: Datos = {
+  first_name: '',
+  last_name: '',
+  email: '',
+  phone: '',
+  username: '',
+  job_title: '',
+  department: '',
+  role: '',
+  password: '',
+  confirm_password: '',
+};
+
+const plural = (n: number) => `${n} ${n === 1 ? 'usuario' : 'usuarios'}`;
+
+/** Por módulo del catálogo: «Todo», las etiquetas de lo que tiene, o «—». */
+function resumenModulos(role: Role, catalogo: PermissionCatalogGroup[]) {
+  const tiene = new Set(role.permissions);
+  let total = 0;
+  let cuenta = 0;
+  const filas = catalogo.map((g) => {
+    const propios = g.permissions.filter((p) => tiene.has(p.code));
+    total += g.permissions.length;
+    cuenta += propios.length;
+    const valor =
+      propios.length === 0 ? '—' : propios.length === g.permissions.length ? 'Todo' : propios.map((p) => p.label).join(' · ');
+    return { key: g.key, label: g.label, valor, tipo: propios.length === 0 ? 'nada' : propios.length === g.permissions.length ? 'todo' : 'algo' };
+  });
+  return { filas, total, cuenta };
+}
 
 export default function NewUserPage() {
   const router = useRouter();
-  const { isAuthenticated, isLoading: authLoading } = useAuth();
-  const [error, setError] = useState<string>('');
-  const [isLoading, setIsLoading] = useState(false);
+  const { user } = useAuth();
+  const can = useCan();
+  const puedeAsignar = can('team.assign_roles');
+  const puedeAdmin = !!(user?.is_tenant_owner || user?.is_superuser);
 
-  // Redirect to login if not authenticated
-  useEffect(() => {
-    if (!authLoading && !isAuthenticated) {
-      router.push('/login');
-    }
-  }, [authLoading, isAuthenticated, router]);
-
+  const schema = useMemo(() => esquema(puedeAsignar), [puedeAsignar]);
   const {
     register,
     handleSubmit,
-    watch,
-    formState: { errors },
-  } = useForm<UserFormData>({
-    resolver: zodResolver(userSchema),
-    defaultValues: {
-      role: 'viewer',
-    },
-  });
+    setValue,
+    setError,
+    control,
+    formState: { errors, isSubmitting },
+  } = useForm<Datos>({ resolver: zodResolver(schema), defaultValues: VACIO });
 
-  const selectedRole = watch('role');
+  const v = useWatch({ control }) as Datos;
 
-  const onSubmit = async (data: UserFormData) => {
+  const roles = useQuery({ queryKey: ['roles'], queryFn: () => rolesAPI.list(), enabled: puedeAsignar });
+  const catalogo = usePermissionCatalog();
+  const equipo = useQuery({ queryKey: ['team', { page_size: 1 }], queryFn: () => usersAPI.getTeamMembers({ page_size: 1 }) });
+
+  const ofrecidos = useMemo(
+    () => (roles.data ?? []).filter((r) => r.key !== 'admin' || puedeAdmin),
+    [roles.data, puedeAdmin],
+  );
+  const elegido = ofrecidos.find((r) => r.key === v.role);
+
+  const activos = equipo.data?.activos;
+  const maximo = equipo.data?.max_users;
+
+  // Sin rol elegido se propone «viewer» si existe; en otro caso el usuario elige.
+  useEffect(() => {
+    if (puedeAsignar && !v.role) {
+      const base = ofrecidos.find((r) => r.key === 'viewer');
+      if (base) setValue('role', base.key);
+    }
+  }, [puedeAsignar, ofrecidos, v.role, setValue]);
+
+  const onSubmit = async (d: Datos) => {
+    const { confirm_password: _omit, role, phone, username, job_title, department, ...base } = d;
+    void _omit;
+    const payload: CreateUserData = { ...base };
+    if (phone.trim()) payload.phone = phone.trim();
+    if (username.trim()) payload.username = username.trim();
+    if (job_title.trim()) payload.job_title = job_title.trim();
+    if (department.trim()) payload.department = department.trim();
+    if (puedeAsignar) payload.role = role;
     try {
-      setIsLoading(true);
-      setError('');
-
-      // Remove confirm_password from data
-      const { confirm_password, ...userData } = data;
-
-      // Create user
-      await usersAPI.createTeamMember(userData as CreateUserData);
-
-      // Redirect to users list
-      router.push('/users');
-    } catch (err: any) {
-      console.error('Error creating user:', err);
-      if (err.response?.data) {
-        // Handle specific field errors
-        const errors = err.response.data;
-        if (errors.email) {
-          setError(`Email: ${errors.email[0]}`);
-        } else if (errors.username) {
-          setError(`Usuario: ${errors.username[0]}`);
-        } else {
-          setError('Error al crear el usuario. Verifica los datos e intenta nuevamente.');
-        }
-      } else {
-        setError('Error al crear el usuario. Intenta nuevamente.');
-      }
-    } finally {
-      setIsLoading(false);
+      const creado = await usersAPI.createTeamMember(payload);
+      toast.success('Usuario creado.');
+      router.push(`/users/${creado.id}`);
+    } catch (err) {
+      const { fields, summary } = apiFieldErrors(err, LABELS);
+      const conLugar = Object.keys(fields).filter((k) => k in VACIO);
+      conLugar.forEach((k, i) => setError(k as keyof Datos, { type: 'server', message: fields[k] }, { shouldFocus: i === 0 }));
+      if (!conLugar.length) toast.error(summary ?? 'No se pudo crear el usuario.');
     }
   };
 
-  const getRoleDescription = (role: string) => {
-    const descriptions: Record<string, string> = {
-      admin: 'Acceso completo a todas las funciones del sistema, puede gestionar usuarios y configuraciones.',
-      manager: 'Acceso de gestión a préstamos, clientes y reportes. No puede crear usuarios.',
-      loan_officer: 'Puede crear y gestionar préstamos, clientes y cronogramas de pago.',
-      accountant: 'Acceso a reportes financieros, pagos y estados de cuenta.',
-      cashier: 'Puede registrar pagos y consultar información de préstamos.',
-      viewer: 'Solo lectura. Puede ver información pero no realizar cambios.',
-    };
-    return descriptions[role] || '';
-  };
+  const nombre = `${v.first_name ?? ''} ${v.last_name ?? ''}`.trim();
+  const permisos = elegido && catalogo.data ? resumenModulos(elegido, catalogo.data) : null;
 
-  // Show loading state while checking authentication
-  if (authLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-      </div>
-    );
-  }
+  const crear = (clase = '') => (
+    <button type="submit" form="nuevo-usuario" className={cn('cf-btn cf-btn--primary', clase)} disabled={isSubmitting}>
+      {isSubmitting ? 'Creando…' : 'Crear usuario'}
+    </button>
+  );
+
+  const texto = (id: keyof Datos, label: string, opts: { mono?: boolean; hint?: string; type?: string; autoComplete?: string; required?: boolean } = {}) => (
+    <Field id={id} label={label} hint={opts.hint} error={errors[id]?.message ?? null} required={opts.required}>
+      <input
+        type={opts.type ?? 'text'}
+        autoComplete={opts.autoComplete ?? 'off'}
+        className={cn('cf-input', opts.mono && 'cf-input--mono')}
+        {...register(id)}
+      />
+    </Field>
+  );
+
+  let n = 0;
+  const num = () => String(++n).padStart(2, '0');
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 p-4 py-8">
-      <div className="container mx-auto max-w-4xl">
-        {/* Header */}
-        <div className="mb-6">
-          <Link href="/users">
-            <Button variant="outline" size="sm" className="mb-4">
-              <ArrowLeft className="mr-2 h-4 w-4" />
-              Volver a Usuarios
-            </Button>
-          </Link>
-          <h1 className="text-3xl font-bold text-gray-900 flex items-center gap-2">
-            <UserPlus className="h-8 w-8 text-blue-600" />
-            Agregar Nuevo Usuario
-          </h1>
-          <p className="text-gray-600 mt-1">
-            Completa la información para crear un nuevo miembro del equipo
-          </p>
-        </div>
-
-        {/* Error Alert */}
-        {error && (
-          <Alert variant="destructive" className="mb-6">
-            <AlertCircle className="h-4 w-4" />
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
-
-        {/* Form */}
-        <form onSubmit={handleSubmit(onSubmit)}>
-          <div className="space-y-6">
-            {/* Personal Information */}
-            <Card>
-              <CardHeader>
-                <CardTitle>Información Personal</CardTitle>
-                <CardDescription>
-                  Datos básicos del usuario
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="first_name">
-                      Nombre <span className="text-red-500">*</span>
-                    </Label>
-                    <Input
-                      id="first_name"
-                      {...register('first_name')}
-                      placeholder="Juan"
-                    />
-                    {errors.first_name && (
-                      <p className="text-sm text-red-500">{errors.first_name.message}</p>
-                    )}
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="last_name">
-                      Apellido <span className="text-red-500">*</span>
-                    </Label>
-                    <Input
-                      id="last_name"
-                      {...register('last_name')}
-                      placeholder="Pérez"
-                    />
-                    {errors.last_name && (
-                      <p className="text-sm text-red-500">{errors.last_name.message}</p>
-                    )}
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="email">
-                    Email <span className="text-red-500">*</span>
-                  </Label>
-                  <div className="relative">
-                    <Mail className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
-                    <Input
-                      id="email"
-                      type="email"
-                      {...register('email')}
-                      placeholder="juan.perez@empresa.com"
-                      className="pl-10"
-                    />
-                  </div>
-                  {errors.email && (
-                    <p className="text-sm text-red-500">{errors.email.message}</p>
-                  )}
-                  <p className="text-xs text-gray-500">
-                    Este email será usado para iniciar sesión
-                  </p>
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="phone">Teléfono</Label>
-                  <div className="relative">
-                    <Phone className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
-                    <Input
-                      id="phone"
-                      {...register('phone')}
-                      placeholder="+1 (555) 123-4567"
-                      className="pl-10"
-                    />
-                  </div>
-                  {errors.phone && (
-                    <p className="text-sm text-red-500">{errors.phone.message}</p>
-                  )}
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="username">Usuario (opcional)</Label>
-                  <Input
-                    id="username"
-                    {...register('username')}
-                    placeholder="Se generará automáticamente si no se especifica"
-                  />
-                  {errors.username && (
-                    <p className="text-sm text-red-500">{errors.username.message}</p>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* Security */}
-            <Card>
-              <CardHeader>
-                <CardTitle>Seguridad</CardTitle>
-                <CardDescription>
-                  Establece una contraseña temporal para el usuario
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="password">
-                    Contraseña <span className="text-red-500">*</span>
-                  </Label>
-                  <div className="relative">
-                    <Key className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
-                    <Input
-                      id="password"
-                      type="password"
-                      {...register('password')}
-                      placeholder="Mínimo 8 caracteres"
-                      className="pl-10"
-                    />
-                  </div>
-                  {errors.password && (
-                    <p className="text-sm text-red-500">{errors.password.message}</p>
-                  )}
-                </div>
-
-                <div className="space-y-2">
-                  <Label htmlFor="confirm_password">
-                    Confirmar Contraseña <span className="text-red-500">*</span>
-                  </Label>
-                  <div className="relative">
-                    <Key className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
-                    <Input
-                      id="confirm_password"
-                      type="password"
-                      {...register('confirm_password')}
-                      placeholder="Repite la contraseña"
-                      className="pl-10"
-                    />
-                  </div>
-                  {errors.confirm_password && (
-                    <p className="text-sm text-red-500">{errors.confirm_password.message}</p>
-                  )}
-                </div>
-
-                <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
-                  <p className="text-sm text-blue-700">
-                    <strong>Nota:</strong> El usuario podrá cambiar su contraseña después del primer inicio de sesión.
-                  </p>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* Role & Position */}
-            <Card>
-              <CardHeader>
-                <CardTitle>Rol y Cargo</CardTitle>
-                <CardDescription>
-                  Define el nivel de acceso y posición del usuario
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="space-y-2">
-                  <Label htmlFor="role">
-                    Rol del Sistema <span className="text-red-500">*</span>
-                  </Label>
-                  <div className="relative">
-                    <Shield className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
-                    <Select
-                      id="role"
-                      {...register('role')}
-                      className="pl-10"
-                    >
-                      <option value="viewer">Visualizador</option>
-                      <option value="cashier">Cajero</option>
-                      <option value="accountant">Contador</option>
-                      <option value="loan_officer">Oficial de Préstamos</option>
-                      <option value="manager">Gerente</option>
-                      <option value="admin">Administrador</option>
-                    </Select>
-                  </div>
-                  {errors.role && (
-                    <p className="text-sm text-red-500">{errors.role.message}</p>
-                  )}
-                  {selectedRole && (
-                    <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 mt-2">
-                      <p className="text-sm text-gray-700">
-                        <strong className="text-gray-900">
-                          {selectedRole === 'admin' && 'Administrador'}
-                          {selectedRole === 'manager' && 'Gerente'}
-                          {selectedRole === 'loan_officer' && 'Oficial de Préstamos'}
-                          {selectedRole === 'accountant' && 'Contador'}
-                          {selectedRole === 'cashier' && 'Cajero'}
-                          {selectedRole === 'viewer' && 'Visualizador'}:
-                        </strong>{' '}
-                        {getRoleDescription(selectedRole)}
-                      </p>
-                    </div>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="job_title">Cargo</Label>
-                    <div className="relative">
-                      <Briefcase className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
-                      <Input
-                        id="job_title"
-                        {...register('job_title')}
-                        placeholder="Ej: Gerente de Créditos"
-                        className="pl-10"
-                      />
-                    </div>
-                    {errors.job_title && (
-                      <p className="text-sm text-red-500">{errors.job_title.message}</p>
-                    )}
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="department">Departamento</Label>
-                    <Input
-                      id="department"
-                      {...register('department')}
-                      placeholder="Ej: Operaciones"
-                    />
-                    {errors.department && (
-                      <p className="text-sm text-red-500">{errors.department.message}</p>
-                    )}
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            {/* Actions */}
-            <div className="flex gap-4 justify-end">
-              <Link href="/users">
-                <Button type="button" variant="outline" disabled={isLoading}>
-                  Cancelar
-                </Button>
+    <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8">
+      <div className="mx-auto max-w-[1400px] min-w-0">
+        <Link href="/users" className="inline-flex items-center gap-1.5 text-[12px] text-sage-600 hover:text-forest-900 transition-colors mb-5">
+          <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
+          Equipo
+        </Link>
+        <PageHeader
+          eyebrow="Administración — equipo de la financiera"
+          title="Nuevo usuario"
+          subtitle="Crea la cuenta de alguien de tu equipo. Entra con este correo y la contraseña inicial que le des; lo que puede hacer lo decide su rol."
+          actions={
+            <>
+              <Link href="/users" className="cf-btn cf-btn--secondary">
+                Cancelar
               </Link>
-              <Button type="submit" disabled={isLoading}>
-                {isLoading ? (
-                  <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Creando Usuario...
-                  </>
+              {crear()}
+            </>
+          }
+        />
+
+        <form id="nuevo-usuario" noValidate onSubmit={handleSubmit(onSubmit)} className="grid grid-cols-1 lg:grid-cols-3 gap-10 pt-8">
+          <div className="lg:col-span-2 min-w-0 space-y-12">
+            <section aria-labelledby="sec-datos">
+              <div className="cf-sec__head" style={{ marginBottom: 20 }}>
+                <div className="cf-sec__eyebrow">{num()}</div>
+                <h2 id="sec-datos" className="cf-sec__title">Datos personales</h2>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-x-8 gap-y-7">
+                {texto('first_name', 'Nombre', { required: true, autoComplete: 'off' })}
+                {texto('last_name', 'Apellido', { required: true })}
+                {texto('email', 'Correo', { required: true, type: 'email', hint: 'Con este correo entra. Es único en CrediFlux.' })}
+                {texto('phone', 'Teléfono', { mono: true })}
+                {texto('username', 'Usuario (opcional)', { mono: true })}
+              </div>
+            </section>
+
+            <section aria-labelledby="sec-trabajo">
+              <div className="cf-sec__head" style={{ marginBottom: 20 }}>
+                <div className="cf-sec__eyebrow">{num()}</div>
+                <h2 id="sec-trabajo" className="cf-sec__title">Trabajo</h2>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-x-8 gap-y-7">
+                {texto('job_title', 'Cargo')}
+                {texto('department', 'Departamento')}
+              </div>
+            </section>
+
+            {puedeAsignar ? (
+              <section aria-labelledby="sec-rol">
+                <div className="cf-sec__head" style={{ marginBottom: 20 }}>
+                  <div className="cf-sec__eyebrow">{num()}</div>
+                  <h2 id="sec-rol" className="cf-sec__title">Rol</h2>
+                  <p className="cf-sec__desc">El rol decide qué puede ver y hacer. Los permisos de cada rol se editan en Configuración › Roles y permisos.</p>
+                </div>
+                {roles.isLoading ? (
+                  <p className="text-[13px] text-sage-600">Cargando roles…</p>
+                ) : roles.isError ? (
+                  <p role="alert" className="text-[13px] text-flame-700">No se pudieron cargar los roles.</p>
                 ) : (
-                  <>
-                    <Save className="mr-2 h-4 w-4" />
-                    Crear Usuario
-                  </>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3" role="radiogroup" aria-label="Rol">
+                    {ofrecidos.map((r) => {
+                      const on = v.role === r.key;
+                      return (
+                        <label
+                          key={r.key}
+                          className={cn('cf-card cursor-pointer has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2', on && 'on')}
+                        >
+                          <input type="radio" value={r.key} className="sr-only" {...register('role')} />
+                          <span className="flex items-center justify-between text-[13px] font-medium text-forest-900">
+                            {r.name}
+                            {on ? <Check aria-hidden="true" className="h-3.5 w-3.5" /> : null}
+                          </span>
+                          <span className={cn('cf-mono text-[10px]', r.is_system ? 'text-sage-500' : 'text-flame-600')}>
+                            {plural(r.user_count)} · {r.is_system ? 'sistema' : 'propio'}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
                 )}
-              </Button>
-            </div>
+                {errors.role?.message ? <p className="cf-error mt-2">{errors.role.message}</p> : null}
+
+                {elegido && permisos ? (
+                  <div
+                    role="region"
+                    aria-label={`Lo que puede hacer un ${elegido.name}`}
+                    className="mt-6 rounded border border-forest-900/10 bg-white"
+                  >
+                    <div className="flex items-center justify-between px-5 py-3 border-b border-forest-900/[0.06]">
+                      <span className="font-mono text-[10px] uppercase tracking-widest text-sage-600">Lo que puede hacer un {elegido.name}</span>
+                      <span className="cf-mono text-[11px] text-sage-500">
+                        {permisos.cuenta} de {permisos.total} permisos
+                      </span>
+                    </div>
+                    <div className="grid sm:grid-cols-2">
+                      {permisos.filas.map((f) => (
+                        <div key={f.key} className="flex items-baseline justify-between gap-4 px-5 py-2.5 border-b border-forest-900/[0.05]">
+                          <span className="text-[13px] text-forest-900">{f.label}</span>
+                          <span className={cn('text-[12px] text-right', f.tipo === 'todo' ? 'text-forest-700' : f.tipo === 'nada' ? 'text-sage-500' : 'text-sage-600')}>
+                            {f.valor}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </section>
+            ) : null}
+
+            <section aria-labelledby="sec-clave">
+              <div className="cf-sec__head" style={{ marginBottom: 20 }}>
+                <div className="cf-sec__eyebrow">{num()}</div>
+                <h2 id="sec-clave" className="cf-sec__title">Contraseña inicial</h2>
+                <p className="cf-sec__desc">Dásela en persona o por un canal seguro.</p>
+              </div>
+              <div className="grid sm:grid-cols-2 gap-x-8 gap-y-7">
+                {texto('password', 'Contraseña', { type: 'password', autoComplete: 'new-password', required: true })}
+                {texto('confirm_password', 'Repite la contraseña', { type: 'password', autoComplete: 'new-password', required: true })}
+              </div>
+              <p className="mt-5 text-[12px] text-flame-700">No la mandes por WhatsApp junto con el correo.</p>
+              <PasswordRequirements password={v.password ?? ''} />
+            </section>
           </div>
+
+          <aside aria-label="Resumen" className="lg:sticky lg:top-20 self-start space-y-5 min-w-0">
+            <div className="cf-card" style={{ padding: 22 }}>
+              <div className="rail-h">
+                <span>Resumen</span>
+              </div>
+              <div className="flex items-center gap-3 mt-4">
+                <span className="cf-avatar cf-avatar--lg cf-avatar--sage">{nombre ? iniciales(nombre) : '··'}</span>
+                <div className="min-w-0">
+                  <div className="text-[15px] font-medium text-forest-900">{nombre || 'Sin nombre'}</div>
+                  <div className="cf-mono text-[11px] text-sage-600 truncate">{v.email || 'Sin correo'}</div>
+                </div>
+              </div>
+              <dl className="dl mt-5">
+                {puedeAsignar ? (
+                  <div>
+                    <dt>Rol</dt>
+                    <dd>{elegido?.name ?? '—'}</dd>
+                  </div>
+                ) : null}
+                <div>
+                  <dt>Cargo</dt>
+                  <dd>{v.job_title?.trim() || '—'}</dd>
+                </div>
+                <div>
+                  <dt>Usuarios activos</dt>
+                  <dd className="cf-mono">
+                    {activos === undefined ? '—' : `${activos} → ${activos + 1}`}
+                    {activos !== undefined && maximo ? <span className="text-sage-500"> de {maximo}</span> : null}
+                  </dd>
+                </div>
+              </dl>
+              {crear('w-full justify-center mt-5')}
+            </div>
+            <p className="px-1 text-[12px] leading-relaxed text-sage-600">
+              Crear el usuario y asignarle el rol queda en la bitácora de auditoría con tu nombre.
+            </p>
+          </aside>
         </form>
       </div>
-    </div>
+    </main>
   );
 }
