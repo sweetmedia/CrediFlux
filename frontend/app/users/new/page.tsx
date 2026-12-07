@@ -11,9 +11,10 @@ import { PageHeader } from '@/components/cf/PageHeader';
 import { Field } from '@/components/ui/field';
 import { PasswordRequirements } from '@/components/auth/PasswordRequirements';
 import { useAuth } from '@/lib/contexts/AuthContext';
-import { useCan, usePermissionCatalog, type PermissionCatalogGroup } from '@/lib/permissions';
+import { useCan, usePermissionCatalog } from '@/lib/permissions';
 import { usersAPI, type CreateUserData } from '@/lib/api/users';
-import { rolesAPI, type Role } from '@/lib/api/roles';
+import { rolesAPI } from '@/lib/api/roles';
+import { resumenModulos } from '../permisos';
 import { apiFieldErrors } from '@/lib/api/errors';
 import { iniciales } from '@/app/customers/format';
 import { cn } from '@/lib/utils';
@@ -69,22 +70,6 @@ const VACIO: Datos = {
 };
 
 const plural = (n: number) => `${n} ${n === 1 ? 'usuario' : 'usuarios'}`;
-
-/** Por módulo del catálogo: «Todo», las etiquetas de lo que tiene, o «—». */
-function resumenModulos(role: Role, catalogo: PermissionCatalogGroup[]) {
-  const tiene = new Set(role.permissions);
-  let total = 0;
-  let cuenta = 0;
-  const filas = catalogo.map((g) => {
-    const propios = g.permissions.filter((p) => tiene.has(p.code));
-    total += g.permissions.length;
-    cuenta += propios.length;
-    const valor =
-      propios.length === 0 ? '—' : propios.length === g.permissions.length ? 'Todo' : propios.map((p) => p.label).join(' · ');
-    return { key: g.key, label: g.label, valor, tipo: propios.length === 0 ? 'nada' : propios.length === g.permissions.length ? 'todo' : 'algo' };
-  });
-  return { filas, total, cuenta };
-}
 
 export default function NewUserPage() {
   const router = useRouter();

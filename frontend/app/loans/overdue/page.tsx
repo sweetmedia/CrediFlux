@@ -3,6 +3,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Banknote, ChevronLeft, ChevronRight, MessageCircle, Phone, Search } from 'lucide-react';
 import Link from '@/lib/navigation/link';
+import { useSearchParams } from '@/lib/navigation';
 import { PageHeader } from '@/components/cf/PageHeader';
 import { KpiStrip, type KpiItem } from '@/components/cf/KpiStrip';
 import { StatusTabs } from '@/components/cf/StatusTabs';
@@ -65,7 +66,9 @@ export default function OverdueLoansPage() {
 
   const [tab, setTab] = useState<Tab>('todos');
   const [sinGestion, setSinGestion] = useState(false);
-  const [collector, setCollector] = useState('');
+  // `?collector=<id>` (p. ej. desde el detalle de un usuario) sólo da el filtro inicial.
+  const collectorInicial = useSearchParams().get('collector') ?? '';
+  const [collector, setCollector] = useState(collectorInicial);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);

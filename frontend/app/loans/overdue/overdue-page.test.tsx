@@ -178,6 +178,13 @@ describe('/loans/overdue (escritorio)', () => {
     await waitFor(() => expect(ultimaLlamada().collector).toBe('8'));
   });
 
+  it('toma el cobrador inicial de ?collector= (viene del detalle de un usuario)', async () => {
+    montar('/loans/overdue?collector=7');
+    await screen.findByText('LN-2025-0001');
+    expect(getOverdueBoard.mock.calls[0][0].collector).toBe('7');
+    expect(screen.getByRole('combobox', { name: 'Cobrador' })).toHaveValue('7');
+  });
+
   it('ordenar por Vencido manda ordering=-vencido', async () => {
     const user = userEvent.setup();
     montar();

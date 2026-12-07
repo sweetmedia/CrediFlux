@@ -1,616 +1,470 @@
-import { useState, useEffect } from 'react';
-import { useRouter, useParams } from '@/lib/navigation';
+import { useMemo, useState, type ReactNode } from 'react';
+import { ArrowLeft } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { ColumnDef } from '@tanstack/react-table';
+import { toast } from 'sonner';
+import { useParams } from '@/lib/navigation';
 import Link from '@/lib/navigation/link';
-import { useAuth } from '@/lib/contexts/AuthContext';
-import { useCan } from '@/lib/permissions';
-import { usersAPI, User, UpdateUserData } from '@/lib/api/users';
-import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { NativeSelect as Select } from '@/components/ui/native-select';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import {
-  ArrowLeft,
-  Loader2,
-  User as UserIcon,
-  Mail,
-  Phone,
-  Briefcase,
-  Shield,
-  Calendar,
-  CheckCircle,
-  XCircle,
-  Edit,
-  Save,
-  X,
-  Crown,
-  AlertCircle,
-  Trash2,
-} from 'lucide-react';
+import { KpiStrip, type KpiItem } from '@/components/cf/KpiStrip';
+import { StatusTabs } from '@/components/cf/StatusTabs';
+import { DataTable } from '@/components/ui/data-table';
+import { ErrorState } from '@/components/ui/error-state';
+import { Field } from '@/components/ui/field';
 import { useConfirm } from '@/components/ui/confirm-dialog';
+import { useAuth } from '@/lib/contexts/AuthContext';
+import { useCan, usePermissionCatalog } from '@/lib/permissions';
+import { apiFieldErrors } from '@/lib/api/errors';
+import { usersAPI, type UpdateUserData, type User } from '@/lib/api/users';
+import { rolesAPI } from '@/lib/api/roles';
+import { auditAPI, type AuditLog } from '@/lib/api/audit';
+import { loansAPI } from '@/lib/api/loans';
+import { fechaCelda, iniciales } from '@/app/customers/format';
+import { haceTiempo, nombreDe } from '../format';
+import { resumenModulos, type FilaModulo } from '../permisos';
+import RestablecerClave from './RestablecerClave';
+
+type Tab = 'perfil' | 'rol' | 'actividad';
+
+const LABELS: Record<string, string> = {
+  first_name: 'Nombre',
+  last_name: 'Apellido',
+  phone: 'Teléfono',
+  job_title: 'Cargo',
+  department: 'Departamento',
+  role: 'Rol',
+};
+
+const CAMPOS = ['first_name', 'last_name', 'phone', 'job_title', 'department'] as const;
+type Campo = (typeof CAMPOS)[number];
+type Perfil = Record<Campo, string>;
+
+const aPerfil = (u: User): Perfil => ({
+  first_name: u.first_name ?? '',
+  last_name: u.last_name ?? '',
+  phone: u.phone ?? '',
+  job_title: u.job_title ?? '',
+  department: u.department ?? '',
+});
+
+/** Campos de la bitácora que no dicen nada al leerla. */
+const RUIDO = new Set(['password', 'updated_at', 'last_login_at', 'last_login']);
+
+function hora(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString('es-DO', { hour: '2-digit', minute: '2-digit' });
+}
+
+function CambiosDe({ log, nombreRol }: { log: AuditLog; nombreRol: (key: string) => string }) {
+  const filas = Object.entries(log.changes ?? {}).filter(([campo]) => !RUIDO.has(campo));
+  if (!filas.length) return null;
+  const valor = (campo: string, v: string | null) => (v === null || v === '' ? '—' : campo === 'role' ? nombreRol(v) : v);
+  return (
+    <ul className="mt-1 space-y-0.5 text-[12px] text-sage-600">
+      {filas.map(([campo, c]) => (
+        <li key={campo}>
+          {LABELS[campo] ?? campo}: {valor(campo, c.old)} → {valor(campo, c.new)}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** El backend responde `{error: «…»}` en 403/404: ese texto va tal cual, sin el «Dato:» del resumen. */
+function mensajeDe(err: unknown, fallback: string): string {
+  const { fields, summary } = apiFieldErrors(err, LABELS);
+  return fields.error ?? summary ?? fallback;
+}
 
 export default function UserDetailPage() {
-  const router = useRouter();
   const params = useParams();
-  const userId = params?.id as string;
-  const { isAuthenticated, isLoading: authLoading, user: currentUser } = useAuth();
+  const id = String(params?.id ?? '');
+  const qc = useQueryClient();
+  const { user: yo } = useAuth();
   const can = useCan();
-  const [user, setUser] = useState<User | null>(null);
   const [askConfirm, confirmDialog] = useConfirm();
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string>('');
-  const [isEditing, setIsEditing] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
 
-  // Edit form state
-  const [editForm, setEditForm] = useState<UpdateUserData>({});
+  const [tab, setTab] = useState<Tab>('perfil');
+  const [form, setForm] = useState<Perfil | null>(null);
+  const [errores, setErrores] = useState<Partial<Record<Campo, string>>>({});
+  const [rolElegido, setRolElegido] = useState<string | null>(null);
+  const [reiniciando, setReiniciando] = useState(false);
 
-  // Redirect to login if not authenticated
-  useEffect(() => {
-    if (!authLoading && !isAuthenticated) {
-      router.push('/login');
-    }
-  }, [authLoading, isAuthenticated, router]);
+  const miembro = useQuery({ queryKey: ['team-member', id], queryFn: () => usersAPI.getTeamMember(id), enabled: !!id });
+  const roles = useQuery({ queryKey: ['roles'], queryFn: () => rolesAPI.list() });
+  const catalogo = usePermissionCatalog();
+  const u = miembro.data;
 
-  // Load user details
-  useEffect(() => {
-    if (isAuthenticated && userId) {
-      loadUser();
-    }
-  }, [isAuthenticated, userId]);
+  const puedeVerBitacora = can('settings.audit');
+  const bitacora = useQuery({
+    queryKey: ['audit', 'User', id],
+    queryFn: () => auditAPI.getLogs({ model_name: 'User', object_id: id, ordering: '-timestamp', page_size: 30 }),
+    enabled: !!u && puedeVerBitacora && tab === 'actividad',
+  });
 
-  const loadUser = async () => {
-    try {
-      setIsLoading(true);
-      setError('');
-      const userData = await usersAPI.getTeamMember(userId);
-      setUser(userData);
+  const rolActual = roles.data?.find((r) => r.key === u?.role);
+  const esCobrador = !!u && (u.is_tenant_owner || !!rolActual?.permissions.includes('collections.mobile'));
+  const asignados = useQuery({
+    queryKey: ['loans', 'asignados', id],
+    queryFn: () => loansAPI.getLoans({ collector: id, page_size: 1 }),
+    enabled: !!u && esCobrador && can('loans.view'),
+  });
 
-      // Initialize edit form
-      setEditForm({
-        first_name: userData.first_name,
-        last_name: userData.last_name,
-        phone: userData.phone || '',
-        role: userData.role,
-        job_title: userData.job_title || '',
-        department: userData.department || '',
-        is_active: userData.is_active,
-      });
-    } catch (err: any) {
-      console.error('Error loading user:', err);
-      setError('Error al cargar el usuario');
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  const guardar = useMutation({
+    mutationFn: (data: UpdateUserData) => usersAPI.updateTeamMember(id, data),
+    onSuccess: async (nuevo, data) => {
+      qc.setQueryData(['team-member', id], nuevo);
+      await qc.invalidateQueries({ queryKey: ['team'] });
+      if ('role' in data) await qc.invalidateQueries({ queryKey: ['roles'] });
+    },
+  });
 
-  const handleSave = async () => {
-    if (!user) return;
+  const permisos = useMemo(
+    () => (u && catalogo.data ? resumenModulos(rolActual ?? { permissions: [] }, catalogo.data, u.is_tenant_owner) : null),
+    [u, rolActual, catalogo.data],
+  );
 
-    try {
-      setIsSaving(true);
-      setError('');
+  const columnas = useMemo<ColumnDef<FilaModulo, any>[]>(
+    () => [
+      { id: 'modulo', header: 'Módulo', accessorFn: (f) => f.label, meta: { type: 'text' } },
+      {
+        id: 'puede',
+        header: 'Puede',
+        accessorFn: (f) => f.valor,
+        cell: ({ row }) => <span className={row.original.tipo === 'nada' ? 'text-sage-500' : 'text-forest-900'}>{row.original.valor}</span>,
+        meta: { type: 'text' },
+      },
+      {
+        id: 'no_puede',
+        header: 'No puede',
+        accessorFn: (f) => f.falta,
+        cell: ({ row }) => <span className="text-sage-500">{row.original.falta}</span>,
+        meta: { type: 'text' },
+      },
+      {
+        id: 'permisos',
+        header: 'Permisos',
+        accessorFn: (f) => f.tiene,
+        cell: ({ row }) => <span className="cf-mono">{`${row.original.tiene} / ${row.original.total}`}</span>,
+        meta: { type: 'num' },
+      },
+    ],
+    [],
+  );
 
-      await usersAPI.updateTeamMember(userId, editForm);
-
-      // Reload user data
-      await loadUser();
-      setIsEditing(false);
-    } catch (err: any) {
-      console.error('Error updating user:', err);
-      if (err.response?.data) {
-        const errors = err.response.data;
-        if (errors.role) {
-          setError(`Rol: ${errors.role[0]}`);
-        } else {
-          setError('Error al actualizar el usuario. Verifica los datos e intenta nuevamente.');
-        }
-      } else {
-        setError('Error al actualizar el usuario. Intenta nuevamente.');
-      }
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  const handleDeactivate = async () => {
-    if (!user) return;
-
-    if (!(await askConfirm({
-      title: user.is_active ? `¿Desactivar a ${user.full_name}?` : `¿Activar a ${user.full_name}?`,
-      description: user.is_active
-        ? 'No podrá iniciar sesión hasta que lo vuelvas a activar.'
-        : 'Podrá volver a iniciar sesión con sus permisos actuales.',
-      confirmLabel: user.is_active ? 'Desactivar usuario' : 'Activar usuario',
-      variant: user.is_active ? 'destructive' : 'default',
-    }))) {
-      return;
-    }
-
-    try {
-      setIsSaving(true);
-      setError('');
-
-      if (user.is_active) {
-        // Deactivate
-        await usersAPI.deleteTeamMember(userId);
-      } else {
-        // Reactivate
-        await usersAPI.updateTeamMember(userId, { is_active: true });
-      }
-
-      // Reload user data
-      await loadUser();
-    } catch (err: any) {
-      console.error('Error updating user status:', err);
-      setError(err.response?.data?.error || 'Error al actualizar el estado del usuario');
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  const getRoleLabel = (role: string) => {
-    const roles: Record<string, string> = {
-      admin: 'Administrador',
-      manager: 'Gerente',
-      loan_officer: 'Oficial de Préstamos',
-      accountant: 'Contador',
-      cashier: 'Cajero',
-      viewer: 'Visualizador',
-    };
-    return roles[role] || role;
-  };
-
-  const getRoleBadgeClass = (role: string) => {
-    const classes: Record<string, string> = {
-      admin: 'bg-purple-100 text-purple-700',
-      manager: 'bg-blue-100 text-blue-700',
-      loan_officer: 'bg-green-100 text-green-700',
-      accountant: 'bg-yellow-100 text-yellow-700',
-      cashier: 'bg-orange-100 text-orange-700',
-      viewer: 'bg-gray-100 text-gray-700',
-    };
-    return classes[role] || 'bg-gray-100 text-gray-700';
-  };
-
-  const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString('es-ES', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  };
-
-  // team.edit abre la edición; la regla de dominancia del backend puede aun así dar 403 (se muestra el error de la API).
-  const canEdit = can('team.edit');
-  const canAssignRoles = can('team.assign_roles');
-  const canDeactivate = canEdit && !user?.is_tenant_owner && user?.id !== currentUser?.id;
-
-  // Show loading state while checking authentication
-  if (authLoading || isLoading) {
+  if (miembro.isLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-      </div>
+      <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8">
+        <p className="text-[13px] text-sage-600" role="status">Cargando usuario…</p>
+      </main>
     );
   }
-
-  if (error && !user) {
+  if (miembro.isError || !u) {
+    const mensaje = mensajeDe(miembro.error, 'No se pudo cargar el usuario.');
     return (
-      <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 p-4 py-8">
-        <div className="container mx-auto max-w-4xl">
-          <Alert variant="destructive">
-            <AlertCircle className="h-4 w-4" />
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-          <Link href="/users">
-            <Button variant="outline" className="mt-4">
-              <ArrowLeft className="mr-2 h-4 w-4" />
-              Volver a Usuarios
-            </Button>
-          </Link>
+      <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8">
+        <div className="mx-auto max-w-[1400px]">
+          <ErrorState variant="page" message={mensaje} onRetry={() => void miembro.refetch()} />
         </div>
-      </div>
+      </main>
     );
   }
 
-  if (!user) {
-    return null;
+  const nombre = nombreDe(u);
+  const esYo = yo?.id === u.id;
+  const actorDueno = !!yo?.is_tenant_owner;
+  const actorSuper = !!yo?.is_superuser;
+  const puedeActuar = !esYo && (!u.is_tenant_owner || actorDueno);
+  const puedeReiniciar = puedeActuar && can('team.edit');
+  const puedeAlternar = puedeActuar && can('team.delete');
+  const puedeEditar = can('team.edit');
+  const puedeCambiarRol = can('team.assign_roles') && !esYo && !u.is_tenant_owner;
+
+  const nombreRol = (key: string) => roles.data?.find((r) => r.key === key)?.name ?? key;
+
+  // Perfil: sólo viaja lo que cambió.
+  const original = aPerfil(u);
+  const actual = form ?? original;
+  const cambiados = CAMPOS.filter((c) => actual[c].trim() !== original[c].trim());
+  const guardarPerfil = async () => {
+    const nuevos: Partial<Record<Campo, string>> = {};
+    const faltan: Partial<Record<Campo, string>> = {};
+    for (const c of cambiados) nuevos[c] = actual[c].trim();
+    if ('first_name' in nuevos && !nuevos.first_name) faltan.first_name = 'Escribe el nombre.';
+    if ('last_name' in nuevos && !nuevos.last_name) faltan.last_name = 'Escribe el apellido.';
+    setErrores(faltan);
+    if (Object.keys(faltan).length) return;
+    try {
+      await guardar.mutateAsync(nuevos);
+      setForm(null);
+      toast.success('Cambios guardados.');
+    } catch (err) {
+      const { fields, summary } = apiFieldErrors(err, LABELS);
+      const conLugar = Object.fromEntries(Object.entries(fields).filter(([k]) => (CAMPOS as readonly string[]).includes(k)));
+      setErrores(conLugar);
+      if (!Object.keys(conLugar).length) toast.error(fields.error ?? summary ?? 'No se pudieron guardar los cambios.');
+    }
+  };
+
+  const guardarRol = async () => {
+    if (!rolElegido || rolElegido === u.role) return;
+    try {
+      await guardar.mutateAsync({ role: rolElegido });
+      setRolElegido(null);
+      toast.success('Rol actualizado.');
+    } catch (err) {
+      toast.error(mensajeDe(err, 'No se pudo cambiar el rol.'));
+    }
+  };
+
+  const alternarActivo = async () => {
+    const desactivar = u.is_active;
+    const ok = await askConfirm({
+      title: desactivar ? `¿Desactivar a ${nombre}?` : `¿Activar a ${nombre}?`,
+      description: desactivar
+        ? 'No podrá iniciar sesión mientras esté desactivado. Su historial se conserva.'
+        : 'Podrá volver a iniciar sesión con su contraseña. Cuenta para el cupo de usuarios de tu plan.',
+      confirmLabel: desactivar ? 'Desactivar usuario' : 'Activar usuario',
+      variant: desactivar ? 'destructive' : 'default',
+    });
+    if (!ok) return;
+    try {
+      if (desactivar) {
+        await usersAPI.deleteTeamMember(id);
+        qc.setQueryData<User>(['team-member', id], { ...u, is_active: false });
+      } else {
+        const nuevo = await usersAPI.updateTeamMember(id, { is_active: true });
+        qc.setQueryData<User>(['team-member', id], nuevo);
+      }
+      await qc.invalidateQueries({ queryKey: ['team'] });
+      toast.success(desactivar ? 'Usuario desactivado.' : 'Usuario activado.');
+    } catch (err) {
+      toast.error(mensajeDe(err, 'No se pudo cambiar el estado del usuario.'));
+    }
+  };
+
+  const kpis: KpiItem[] = [
+    {
+      label: 'Rol',
+      value: u.role_name ?? nombreRol(u.role),
+      hint: permisos ? `${permisos.cuenta} de ${permisos.total} permisos` : undefined,
+    },
+    { label: 'Último acceso', value: haceTiempo(u.last_login_at), hint: u.last_login_at ? fechaCelda(u.last_login_at) : undefined },
+    { label: 'Verificación 2FA', value: u.is_2fa_enabled ? 'Activa' : 'Sin 2FA' },
+  ];
+  if (esCobrador) {
+    kpis.push({
+      label: 'Préstamos asignados',
+      value: asignados.data ? asignados.data.count : '—',
+      hint: (
+        <Link href={`/loans/overdue?collector=${u.id}`} className="underline underline-offset-4">
+          Ver en mora →
+        </Link>
+      ),
+    });
   }
+
+  const tabs = [
+    { id: 'perfil', label: 'Perfil' },
+    { id: 'rol', label: 'Rol y permisos' },
+    ...(puedeVerBitacora ? [{ id: 'actividad', label: 'Actividad' }] : []),
+  ];
+
+  const campo = (c: Campo, label: string, mono = false): ReactNode => (
+    <Field id={`perfil-${c}`} label={label} error={errores[c] ?? null}>
+      <input
+        type="text"
+        className={mono ? 'cf-input cf-input--mono' : 'cf-input'}
+        autoComplete="off"
+        value={actual[c]}
+        readOnly={!puedeEditar}
+        onChange={(e) => setForm({ ...actual, [c]: e.target.value })}
+      />
+    </Field>
+  );
+
+  const opciones = (roles.data ?? []).filter((r) => r.key !== 'admin' || actorDueno || actorSuper || r.key === u.role);
+  const elegido = rolElegido ?? u.role;
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100 p-4 py-8">
-      {confirmDialog}
-      <div className="container mx-auto max-w-4xl">
-        {/* Header */}
-        <div className="mb-6">
-          <Link href="/users">
-            <Button variant="outline" size="sm" className="mb-4">
-              <ArrowLeft className="mr-2 h-4 w-4" />
-              Volver a Equipo
-            </Button>
-          </Link>
-          <div className="flex items-center justify-between">
-            <div>
-              <h1 className="text-3xl font-bold text-gray-900 flex items-center gap-2">
-                <UserIcon className="h-8 w-8 text-blue-600" />
-                {user.full_name}
-                {user.is_tenant_owner && (
-                  <div className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-sm bg-amber-100 text-amber-700">
-                    <Crown className="h-4 w-4" />
-                    <span className="font-semibold">Dueño</span>
-                  </div>
-                )}
-              </h1>
-              <div className="flex items-center gap-2 mt-2">
-                <div className={`inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs ${getRoleBadgeClass(user.role)}`}>
-                  <Shield className="h-3 w-3" />
-                  <span className="font-semibold">{getRoleLabel(user.role)}</span>
-                </div>
-                {user.is_active ? (
-                  <div className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs bg-green-100 text-green-700">
-                    <CheckCircle className="h-3 w-3" />
-                    <span className="font-semibold">Activo</span>
-                  </div>
-                ) : (
-                  <div className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs bg-red-100 text-red-700">
-                    <XCircle className="h-3 w-3" />
-                    <span className="font-semibold">Inactivo</span>
-                  </div>
-                )}
-              </div>
-            </div>
-            <div className="flex gap-2">
-              {canEdit && !isEditing && (
-                <Button onClick={() => setIsEditing(true)}>
-                  <Edit className="mr-2 h-4 w-4" />
-                  Editar
-                </Button>
-              )}
-              {isEditing && (
-                <>
-                  <Button variant="outline" onClick={() => {
-                    setIsEditing(false);
-                    setEditForm({
-                      first_name: user.first_name,
-                      last_name: user.last_name,
-                      phone: user.phone || '',
-                      role: user.role,
-                      job_title: user.job_title || '',
-                      department: user.department || '',
-                      is_active: user.is_active,
-                    });
-                  }}>
-                    <X className="mr-2 h-4 w-4" />
-                    Cancelar
-                  </Button>
-                  <Button onClick={handleSave} disabled={isSaving}>
-                    {isSaving ? (
-                      <>
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                        Guardando...
-                      </>
-                    ) : (
-                      <>
-                        <Save className="mr-2 h-4 w-4" />
-                        Guardar
-                      </>
-                    )}
-                  </Button>
-                </>
-              )}
+    <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8">
+      <div className="mx-auto max-w-[1400px] min-w-0">
+        <Link href="/users" className="inline-flex items-center gap-1.5 text-[12px] text-sage-600 hover:text-forest-900 transition-colors mb-5">
+          <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
+          Equipo
+        </Link>
+
+        <header className="cf-page-header">
+          <div className="flex items-start gap-5 min-w-0">
+            <span className="cf-avatar cf-avatar--lg cf-avatar--forest" style={{ width: 64, height: 64, fontSize: 18 }}>
+              {iniciales(nombre)}
+            </span>
+            <div className="min-w-0">
+              <div className="cf-page-header__eyebrow">Equipo — usuario desde {fechaCelda(u.created_at)}</div>
+              <h1 className="cf-page-header__title">{nombre}</h1>
+              <p className="cf-page-header__desc flex flex-wrap items-center gap-x-3 gap-y-1">
+                <span className={u.is_active ? 'cf-badge cf-badge--activo' : 'cf-badge cf-badge--inactivo'}>{u.is_active ? 'Activo' : 'Desactivado'}</span>
+                <span className="cf-mono break-all">{`${u.role_name ?? nombreRol(u.role)} · ${u.email}`}</span>
+              </p>
             </div>
           </div>
+          <div className="cf-page-header__actions">
+            {puedeReiniciar ? (
+              <button type="button" className="cf-btn cf-btn--secondary" onClick={() => setReiniciando(true)}>
+                Restablecer contraseña
+              </button>
+            ) : null}
+            {puedeAlternar ? (
+              <button
+                type="button"
+                className={u.is_active ? 'cf-btn cf-btn--secondary text-flame-700' : 'cf-btn cf-btn--secondary'}
+                onClick={() => void alternarActivo()}
+              >
+                {u.is_active ? 'Desactivar' : 'Activar'}
+              </button>
+            ) : null}
+          </div>
+        </header>
+
+        <KpiStrip items={kpis} />
+
+        <div className="mt-8">
+          <StatusTabs label="Secciones del usuario" tabs={tabs} value={tab} onChange={(t) => setTab(t as Tab)} />
         </div>
 
-        {/* Error Alert */}
-        {error && (
-          <Alert variant="destructive" className="mb-6">
-            <AlertCircle className="h-4 w-4" />
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
+        {tab === 'perfil' ? (
+          <section aria-label="Perfil" className="mt-8 max-w-3xl">
+            <div className="grid sm:grid-cols-2 gap-x-8 gap-y-7">
+              {campo('first_name', 'Nombre')}
+              {campo('last_name', 'Apellido')}
+              <Field id="perfil-email" label="Correo" hint="Es con lo que entra; no se cambia aquí.">
+                <input type="email" className="cf-input cf-input--mono" value={u.email} readOnly />
+              </Field>
+              {campo('phone', 'Teléfono', true)}
+              {campo('job_title', 'Cargo')}
+              {campo('department', 'Departamento')}
+            </div>
+          </section>
+        ) : null}
 
-        <div className="space-y-6">
-          {/* Personal Information */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Información Personal</CardTitle>
-              <CardDescription>
-                Datos básicos del usuario
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              {isEditing ? (
-                <>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <Label htmlFor="first_name">Nombre</Label>
-                      <Input
-                        id="first_name"
-                        value={editForm.first_name}
-                        onChange={(e) => setEditForm({ ...editForm, first_name: e.target.value })}
-                      />
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label htmlFor="last_name">Apellido</Label>
-                      <Input
-                        id="last_name"
-                        value={editForm.last_name}
-                        onChange={(e) => setEditForm({ ...editForm, last_name: e.target.value })}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label htmlFor="phone">Teléfono</Label>
-                    <div className="relative">
-                      <Phone className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
-                      <Input
-                        id="phone"
-                        value={editForm.phone}
-                        onChange={(e) => setEditForm({ ...editForm, phone: e.target.value })}
-                        className="pl-10"
-                      />
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="flex items-center gap-2">
-                      <UserIcon className="h-4 w-4 text-gray-400" />
-                      <div>
-                        <p className="text-xs text-gray-600">Nombre Completo</p>
-                        <p className="text-sm font-medium">{user.full_name}</p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <Mail className="h-4 w-4 text-gray-400" />
-                      <div>
-                        <p className="text-xs text-gray-600">Email</p>
-                        <p className="text-sm font-medium">{user.email}</p>
-                      </div>
-                    </div>
-                  </div>
-
-                  {user.phone && (
-                    <div className="flex items-center gap-2">
-                      <Phone className="h-4 w-4 text-gray-400" />
-                      <div>
-                        <p className="text-xs text-gray-600">Teléfono</p>
-                        <p className="text-sm font-medium">{user.phone}</p>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="flex items-center gap-2">
-                    <UserIcon className="h-4 w-4 text-gray-400" />
-                    <div>
-                      <p className="text-xs text-gray-600">Usuario</p>
-                      <p className="text-sm font-medium">{user.username}</p>
-                    </div>
-                  </div>
-                </>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Role & Position */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Rol y Cargo</CardTitle>
-              <CardDescription>
-                Nivel de acceso y posición del usuario
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              {isEditing ? (
-                <>
-                  <div className="space-y-2">
-                    <Label htmlFor="role">Rol del Sistema</Label>
-                    <div className="relative">
-                      <Shield className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
-                      <Select
-                        id="role"
-                        value={editForm.role}
-                        onChange={(e) => setEditForm({ ...editForm, role: e.target.value as any })}
-                        className="pl-10"
-                        disabled={user.is_tenant_owner || !canAssignRoles}
-                      >
-                        <option value="viewer">Visualizador</option>
-                        <option value="cashier">Cajero</option>
-                        <option value="accountant">Contador</option>
-                        <option value="loan_officer">Oficial de Préstamos</option>
-                        <option value="manager">Gerente</option>
-                        {currentUser?.is_tenant_owner && <option value="admin">Administrador</option>}
-                      </Select>
-                    </div>
-                    {user.is_tenant_owner && (
-                      <p className="text-xs text-gray-500">
-                        No se puede cambiar el rol del dueño
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="space-y-2">
-                      <Label htmlFor="job_title">Cargo</Label>
-                      <div className="relative">
-                        <Briefcase className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
-                        <Input
-                          id="job_title"
-                          value={editForm.job_title}
-                          onChange={(e) => setEditForm({ ...editForm, job_title: e.target.value })}
-                          className="pl-10"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label htmlFor="department">Departamento</Label>
-                      <Input
-                        id="department"
-                        value={editForm.department}
-                        onChange={(e) => setEditForm({ ...editForm, department: e.target.value })}
-                      />
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="flex items-center gap-2">
-                    <Shield className="h-4 w-4 text-gray-400" />
-                    <div>
-                      <p className="text-xs text-gray-600">Rol</p>
-                      <p className="text-sm font-medium">{getRoleLabel(user.role)}</p>
-                    </div>
-                  </div>
-
-                  {(user.job_title || user.department) && (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      {user.job_title && (
-                        <div className="flex items-center gap-2">
-                          <Briefcase className="h-4 w-4 text-gray-400" />
-                          <div>
-                            <p className="text-xs text-gray-600">Cargo</p>
-                            <p className="text-sm font-medium">{user.job_title}</p>
-                          </div>
-                        </div>
-                      )}
-
-                      {user.department && (
-                        <div className="flex items-center gap-2">
-                          <Briefcase className="h-4 w-4 text-gray-400" />
-                          <div>
-                            <p className="text-xs text-gray-600">Departamento</p>
-                            <p className="text-sm font-medium">{user.department}</p>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Account Information */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Información de la Cuenta</CardTitle>
-              <CardDescription>
-                Estado y estadísticas de la cuenta
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="flex items-center gap-2">
-                  <Calendar className="h-4 w-4 text-gray-400" />
-                  <div>
-                    <p className="text-xs text-gray-600">Fecha de Creación</p>
-                    <p className="text-sm font-medium">{formatDate(user.created_at)}</p>
-                  </div>
-                </div>
-
-                {user.last_login_at && (
-                  <div className="flex items-center gap-2">
-                    <Calendar className="h-4 w-4 text-gray-400" />
-                    <div>
-                      <p className="text-xs text-gray-600">Último Acceso</p>
-                      <p className="text-sm font-medium">{formatDate(user.last_login_at)}</p>
-                    </div>
-                  </div>
+        {tab === 'rol' ? (
+          <section aria-label="Rol y permisos" className="mt-8 max-w-5xl">
+            <div className="flex flex-wrap items-end justify-between gap-6">
+              <div className="cf-field" style={{ width: 320, maxWidth: '100%' }}>
+                {puedeCambiarRol ? (
+                  <>
+                    <label className="cf-label" htmlFor="detalle-rol">Rol</label>
+                    <select id="detalle-rol" className="cf-select-line" value={elegido} onChange={(e) => setRolElegido(e.target.value)} disabled={roles.isLoading}>
+                      {opciones.map((r) => (
+                        <option key={r.key} value={r.key}>
+                          {r.name}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="cf-hint">El cambio vale desde su próxima acción, sin cerrar su sesión.</div>
+                  </>
+                ) : (
+                  <>
+                    <span className="cf-label">Rol</span>
+                    <div className="text-[14px] text-forest-900">{u.role_name ?? nombreRol(u.role)}</div>
+                  </>
                 )}
-
-                <div className="flex items-center gap-2">
-                  {user.is_active ? (
-                    <CheckCircle className="h-4 w-4 text-green-600" />
-                  ) : (
-                    <XCircle className="h-4 w-4 text-red-600" />
-                  )}
-                  <div>
-                    <p className="text-xs text-gray-600">Estado</p>
-                    <p className="text-sm font-medium">
-                      {user.is_active ? 'Activo' : 'Inactivo'}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  {user.email_verified ? (
-                    <CheckCircle className="h-4 w-4 text-green-600" />
-                  ) : (
-                    <XCircle className="h-4 w-4 text-yellow-600" />
-                  )}
-                  <div>
-                    <p className="text-xs text-gray-600">Email Verificado</p>
-                    <p className="text-sm font-medium">
-                      {user.email_verified ? 'Sí' : 'No'}
-                    </p>
-                  </div>
-                </div>
               </div>
-            </CardContent>
-          </Card>
+              <div className="flex items-center gap-4">
+                {puedeCambiarRol && elegido !== u.role ? (
+                  <button type="button" className="cf-btn cf-btn--primary cf-btn--sm" disabled={guardar.isPending} onClick={() => void guardarRol()}>
+                    Guardar rol
+                  </button>
+                ) : null}
+                {rolActual && can('settings.edit') ? (
+                  <Link
+                    href={`/settings/roles?rol=${encodeURIComponent(rolActual.key)}`}
+                    className="text-[13px] text-forest-900 underline decoration-forest-900/25 underline-offset-4 whitespace-nowrap"
+                  >
+                    Editar el rol {rolActual.name} →
+                  </Link>
+                ) : null}
+              </div>
+            </div>
 
-          {/* Actions */}
-          {canDeactivate && (
-            <Card className="border-red-200">
-              <CardHeader>
-                <CardTitle className="text-red-600">Zona de Peligro</CardTitle>
-                <CardDescription>
-                  Acciones que afectan el acceso del usuario
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <Button
-                  variant="destructive"
-                  onClick={handleDeactivate}
-                  disabled={isSaving}
-                >
-                  {isSaving ? (
-                    <>
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                      Procesando...
-                    </>
-                  ) : (
-                    <>
-                      {user.is_active ? (
-                        <>
-                          <XCircle className="mr-2 h-4 w-4" />
-                          Desactivar Usuario
-                        </>
-                      ) : (
-                        <>
-                          <CheckCircle className="mr-2 h-4 w-4" />
-                          Activar Usuario
-                        </>
-                      )}
-                    </>
-                  )}
-                </Button>
-                <p className="text-xs text-gray-500 mt-2">
-                  {user.is_active
-                    ? 'El usuario no podrá iniciar sesión ni acceder al sistema.'
-                    : 'El usuario podrá iniciar sesión y acceder al sistema.'}
+            <div className="mt-8 rounded border border-forest-900/10 bg-white">
+              <div className="flex items-center justify-between px-5 py-3 border-b border-forest-900/[0.06]">
+                <span id="permisos-titulo" className="font-mono text-[10px] uppercase tracking-widest text-sage-600">Permisos que tiene por su rol</span>
+                <span className="cf-mono text-[11px] text-sage-500">
+                  {permisos ? `${permisos.cuenta} de ${permisos.total} permisos · ` : ''}sólo lectura
+                </span>
+              </div>
+              {permisos ? (
+                <DataTable className="cf-table--dense" columns={columnas} data={permisos.filas} labelledBy="permisos-titulo" initialSort={{ id: 'modulo', desc: false }} />
+              ) : (
+                <p className="px-5 py-4 text-[13px] text-sage-600">
+                  {roles.isError || catalogo.isError ? 'No se pudieron cargar los permisos del rol.' : 'Cargando permisos…'}
                 </p>
-              </CardContent>
-            </Card>
-          )}
-        </div>
+              )}
+            </div>
+          </section>
+        ) : null}
+
+        {tab === 'actividad' && puedeVerBitacora ? (
+          <section aria-label="Actividad" className="mt-8 max-w-3xl">
+            {bitacora.isLoading ? (
+              <p className="text-[13px] text-sage-600" role="status">Cargando actividad…</p>
+            ) : bitacora.isError ? (
+              <ErrorState message={mensajeDe(bitacora.error, 'No se pudo cargar la actividad.')} onRetry={() => void bitacora.refetch()} />
+            ) : !bitacora.data?.results.length ? (
+              <p className="text-[13px] text-sage-600">Sin actividad registrada para este usuario.</p>
+            ) : (
+              <>
+                <ol className="cf-tl">
+                  {bitacora.data.results.map((log) => (
+                    <li key={log.id} className="cf-tl__item">
+                      <div className="text-forest-900">{log.action_display}</div>
+                      <CambiosDe log={log} nombreRol={nombreRol} />
+                      <div className="cf-mono text-[11px] text-sage-500 mt-0.5">
+                        {fechaCelda(log.timestamp)} {hora(log.timestamp)} · {log.user_name || log.user_email || 'Sistema'}
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+                {bitacora.data.count > bitacora.data.results.length ? (
+                  <p className="mt-4 text-[12px] text-sage-600">
+                    Se muestran los últimos {bitacora.data.results.length} de {bitacora.data.count} movimientos.
+                  </p>
+                ) : null}
+              </>
+            )}
+          </section>
+        ) : null}
+
+        {tab === 'perfil' && puedeEditar && cambiados.length ? (
+          <div className="cf-save-bar cf-edit-savebar" role="region" aria-label="Cambios sin guardar">
+            <span className="cf-save-bar__status">
+              <span className="h-2 w-2 shrink-0 rounded-full bg-sun-500" aria-hidden="true" />
+              <span className="truncate">
+                {cambiados.length} {cambiados.length === 1 ? 'cambio sin guardar' : 'cambios sin guardar'} · {cambiados.map((c) => LABELS[c]).join(', ')}
+              </span>
+            </span>
+            <span className="cf-save-bar__actions">
+              <button
+                type="button"
+                className="cf-btn cf-btn--ghost cf-btn--sm"
+                disabled={guardar.isPending}
+                onClick={() => {
+                  setForm(null);
+                  setErrores({});
+                }}
+              >
+                Descartar
+              </button>
+              <button type="button" className="cf-btn cf-btn--sun cf-btn--sm" disabled={guardar.isPending} onClick={() => void guardarPerfil()}>
+                Guardar cambios
+              </button>
+            </span>
+          </div>
+        ) : null}
       </div>
-    </div>
+
+      {puedeReiniciar ? <RestablecerClave open={reiniciando} onOpenChange={setReiniciando} userId={u.id} nombre={nombre} /> : null}
+      {confirmDialog}
+    </main>
   );
 }

@@ -85,9 +85,9 @@ export const usersAPI = {
     return apiClient.post<User>('/api/users/team/create/', data);
   },
 
-  // Update team member
+  /** Cambia sólo los campos enviados (PATCH, team.edit; `role` además pide team.assign_roles). */
   async updateTeamMember(id: string, data: UpdateUserData): Promise<User> {
-    return apiClient.put<User>(`/api/users/team/${id}/`, data);
+    return apiClient.patch<User>(`/api/users/team/${id}/`, data);
   },
 
   // Deactivate team member
