@@ -182,7 +182,9 @@ def _overdue_q(item, sale):
 
 
 MAX_PROJECT_PHOTOS = 12
-PHOTO_ID_URL = r'photos/(?P<photo_id>[0-9a-fA-F-]{36})'
+PHOTO_ID_URL = (
+    r'photos/(?P<photo_id>[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})'
+)
 TOO_MANY_PHOTOS = f'Un proyecto admite como máximo {MAX_PROJECT_PHOTOS} fotos en la galería.'
 
 
@@ -1448,7 +1450,7 @@ class CommissionViewSet(
         qs = _filtrar_comisiones(request, Commission.objects.exclude(status=Commission.Status.CANCELADA))
         seller = request.query_params.get('seller')
         if seller:
-            if not seller.isdigit():
+            if not (seller.isascii() and seller.isdigit()):
                 raise ValidationError({'seller': 'Vendedor inválido.'})
             qs = qs.filter(seller_id=int(seller))
         rows = (
@@ -1542,7 +1544,7 @@ class SellerDetailView(APIView):
         serializer = SellerProfileSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
-        if not user_id.isdigit() or int(user_id) > 2**31 - 1:  # el id del usuario es un entero
+        if not (user_id.isascii() and user_id.isdigit()) or int(user_id) > 2**31 - 1:  # el id del usuario es un entero
             raise Http404
         user = get_object_or_404(_tenant_users(request), pk=int(user_id))
         with transaction.atomic():

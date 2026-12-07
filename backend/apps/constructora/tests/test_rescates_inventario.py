@@ -603,3 +603,10 @@ def test_lista_de_ventas_y_unidades_no_hacen_consultas_por_fila(auth_client, usu
         _venta(usuario, n)
     assert consultas('sales') == ventas
     assert consultas('units') == unidades
+
+
+@pytest.mark.parametrize('raro', ['a' * 36, '-' * 36])
+def test_una_foto_con_id_mal_formado_da_404_y_no_500(auth_client, proyecto, raro):
+    url = f'{BASE}/projects/{proyecto.pk}/photos/{raro}/'
+    assert auth_client.patch(url, {'caption': 'x'}, format='json').status_code == 404
+    assert auth_client.delete(url).status_code == 404

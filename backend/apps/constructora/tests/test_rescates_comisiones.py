@@ -542,3 +542,14 @@ def test_codigo_bueno_paga_una_comision_y_audita_al_autorizador(admin, auth_clie
     assert comision.status == 'pagada'
     log = AuditLog.objects.get(model_name='Commission', object_id=str(comision.pk), action='payment')
     assert log.extra_data['authorized_by'] == {'id': autorizador.pk, 'name': autorizador.get_full_name()}
+
+
+@pytest.mark.parametrize('raro', ['²', '٣', 'abc', '99999999999999999999'])
+def test_la_ficha_con_un_id_raro_da_404_y_no_500(admin, auth_client, raro):
+    resp = auth_client.put(f'{SELLERS}{raro}/', {'kind': 'externo'}, format='json')
+    assert resp.status_code == 404
+
+
+def test_el_resumen_con_un_vendedor_raro_da_400_y_no_500(admin, auth_client):
+    resp = auth_client.get(f'{BASE}/commissions/summary/', {'seller': '²'})
+    assert resp.status_code == 400
