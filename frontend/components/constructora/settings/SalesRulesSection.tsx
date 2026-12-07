@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { FieldRow } from '@/components/constructora/FieldRow';
 import { SaveButton, SettingsSection, ToggleRow } from '@/components/constructora/settings/SettingsParts';
 import { useSettingsSave } from '@/components/constructora/settings/useSettingsSave';
-import { changedFields, parseIntIn } from '@/lib/constructora/settings';
+import { useBaselineDraft } from '@/components/constructora/settings/useBaselineDraft';
+import { parseIntIn } from '@/lib/constructora/settings';
 import type { ConstructoraSettings, ConstructoraSettingsPatch } from '@/types/constructora';
 
 const FIELDS = [
@@ -23,12 +24,13 @@ const toDraft = (s: ConstructoraSettings): Draft => ({
 
 /** Cómo se aplican los pagos, qué pide código, cuánto dura una separación y el recordatorio al comprador. */
 export function SalesRulesSection({ settings }: { settings: ConstructoraSettings }) {
-  const [draft, setDraft] = useState(() => toDraft(settings));
+  const { draft, set, changes: changesOf, commit } = useBaselineDraft(toDraft(settings));
   const [clientErrors, setClientErrors] = useState<Partial<Record<Field, string>>>({});
   const { submit, errors, pending } = useSettingsSave(FIELDS);
-  const changes = changedFields(draft, toDraft(settings), FIELDS);
+  // Con el recordatorio apagado los días no cuentan: ni se validan ni se mandan.
+  const { reminder_days: reminderDays, ...changesBase } = changesOf(FIELDS);
+  const changes: Partial<Draft> = draft.reminder_enabled && reminderDays !== undefined ? { ...changesBase, reminder_days: reminderDays } : changesBase;
   const dirty = Object.keys(changes).length > 0;
-  const set = <K extends Field>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
   const error = (field: Field) => clientErrors[field] ?? errors[field];
 
   function onSave() {
@@ -47,7 +49,7 @@ export function SalesRulesSection({ settings }: { settings: ConstructoraSettings
       }
     }
     setClientErrors(next);
-    if (Object.keys(next).length === 0) submit(body);
+    if (Object.keys(next).length === 0) submit(body, (saved) => commit(toDraft(saved), Object.keys(changes) as Field[]));
   }
 
   return (

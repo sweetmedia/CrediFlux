@@ -1000,6 +1000,12 @@ class ConstructoraSettingsSerializer(serializers.ModelSerializer):
         return result
 
 
+class PromisePreviewSerializer(serializers.Serializer):
+    """`settings/promise-preview/`: las cláusulas a probar, con el mismo límite que el ajuste."""
+
+    promise_clauses = serializers.CharField(max_length=20000, allow_blank=True, required=False, trim_whitespace=False)
+
+
 # ---------------------------------------------------------------------------
 # Prospectos
 # ---------------------------------------------------------------------------

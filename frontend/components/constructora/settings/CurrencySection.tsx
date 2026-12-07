@@ -1,8 +1,8 @@
-import { useState } from 'react';
 import { FieldRow } from '@/components/constructora/FieldRow';
 import { SaveButton, SettingsSection, ToggleRow } from '@/components/constructora/settings/SettingsParts';
 import { useSettingsSave } from '@/components/constructora/settings/useSettingsSave';
-import { RATE_SIDE_LABELS, changedFields } from '@/lib/constructora/settings';
+import { useBaselineDraft } from '@/components/constructora/settings/useBaselineDraft';
+import { RATE_SIDE_LABELS } from '@/lib/constructora/settings';
 import type { ConstructoraSettings, Currency, RateSide } from '@/types/constructora';
 
 const FIELDS = ['accepted_currencies', 'rate_side', 'show_rate_credit'] as const;
@@ -15,15 +15,15 @@ const pick = (s: ConstructoraSettings) => ({ accepted_currencies: s.accepted_cur
 
 /** Monedas en las que se aceptan pagos, de dónde sale la tasa y si se muestra el crédito de Divisa. */
 export function CurrencySection({ settings }: { settings: ConstructoraSettings }) {
-  const [draft, setDraft] = useState(() => pick(settings));
+  const { draft, set, changes: changesOf, commit } = useBaselineDraft(pick(settings));
   const { submit, errors, pending } = useSettingsSave(FIELDS);
-  const changes = changedFields(draft, pick(settings), FIELDS);
+  const changes = changesOf(FIELDS);
   const dirty = Object.keys(changes).length > 0;
 
   function toggleCurrency(code: Currency, on: boolean) {
     const next = CURRENCIES.map((c) => c.code).filter((c) => (c === code ? on : draft.accepted_currencies.includes(c)));
     if (next.length === 0) return;
-    setDraft((d) => ({ ...d, accepted_currencies: next }));
+    set('accepted_currencies', next);
   }
 
   return (
@@ -55,7 +55,7 @@ export function CurrencySection({ settings }: { settings: ConstructoraSettings }
 
         <FieldRow id="cs-rate-side" label="De dónde sale la tasa" error={errors.rate_side} hint="Es la tasa que precarga el formulario de pago.">
           {(p) => (
-            <select {...p} className="cf-select-line" value={draft.rate_side} onChange={(e) => setDraft((d) => ({ ...d, rate_side: e.target.value as RateSide }))}>
+            <select {...p} className="cf-select-line" value={draft.rate_side} onChange={(e) => set('rate_side', e.target.value as RateSide)}>
               {(Object.keys(RATE_SIDE_LABELS) as RateSide[]).map((side) => <option key={side} value={side}>{RATE_SIDE_LABELS[side]}</option>)}
             </select>
           )}
@@ -65,12 +65,12 @@ export function CurrencySection({ settings }: { settings: ConstructoraSettings }
           id="cs-credit" label="Mostrar el crédito de la tasa"
           hint="Con la tasa automática el crédito «Tasa: Divisa» siempre se muestra, aunque apagues esto. Sólo se oculta cuando la tasa del pago la escribió la oficina a mano."
           checked={draft.show_rate_credit}
-          onChange={(v) => setDraft((d) => ({ ...d, show_rate_credit: v }))}
+          onChange={(v) => set('show_rate_credit', v)}
         />
         {errors.show_rate_credit && <p className="cf-error" role="alert">{errors.show_rate_credit}</p>}
 
         <div className="flex justify-end">
-          <SaveButton dirty={dirty} pending={pending} onClick={() => submit(changes)} />
+          <SaveButton dirty={dirty} pending={pending} onClick={() => submit(changes, (saved) => commit(pick(saved), FIELDS))} />
         </div>
       </div>
     </SettingsSection>

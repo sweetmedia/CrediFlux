@@ -243,6 +243,11 @@ class APIClient {
     return this.client.get<T>(url, config);
   }
 
+  /** POST que devuelve la respuesta completa (p. ej. un PDF de ejemplo generado con lo que se está editando). */
+  async postResponse<T>(url: string, data?: any, config?: AxiosRequestConfig): Promise<AxiosResponse<T>> {
+    return this.client.post<T>(url, data, config);
+  }
+
   async post<T>(url: string, data?: any, config?: AxiosRequestConfig): Promise<T> {
     const response = await this.client.post<T>(url, data, config);
     return response.data;

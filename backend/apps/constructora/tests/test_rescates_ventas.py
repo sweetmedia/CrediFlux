@@ -606,3 +606,47 @@ def test_el_modulo_apagado_da_404_en_las_rutas_nuevas(auth_client, tenant_module
         ('post', f'{BASE}/sales/00000000-0000-0000-0000-000000000000/promise-signed/'),
     ):
         assert getattr(auth_client, metodo)(ruta).status_code == 404, ruta
+
+
+# ---------------------------------------------------------------------------
+# «Ver ejemplo» de la promesa (settings/promise-preview/)
+# ---------------------------------------------------------------------------
+
+PREVIEW = f'{BASE}/settings/promise-preview/'
+
+
+def test_ejemplo_de_promesa_es_un_pdf_marcado_con_datos_ficticios(auth_client, constructora_on):
+    r = auth_client.post(PREVIEW, {}, format='json')
+    assert r.status_code == 200
+    assert r['Content-Type'] == 'application/pdf'
+    assert r['Cache-Control'] == 'private, no-store'
+    assert r.content.startswith(b'%PDF')
+    texto = _texto_pdf(r.content)
+    assert 'EJEMPLO' in texto and 'SIN VALOR' in texto
+    assert 'COMPRADOR DE EJEMPLO' in texto
+    assert 'MODELO' in texto  # sin cláusulas, las modelo
+
+
+def test_ejemplo_usa_las_clausulas_del_editor_y_no_guarda_nada(auth_client, constructora_on):
+    ventas, ajustes = Sale.objects.count(), ConstructoraSettings.objects.filter(singleton=1).first()
+    r = auth_client.post(PREVIEW, {'promise_clauses': 'PRIMERA: texto de prueba.'}, format='json')
+    assert r.status_code == 200
+    texto = _texto_pdf(r.content)
+    assert 'PRIMERA: texto de prueba.' in texto and 'MODELO' not in texto
+    assert Sale.objects.count() == ventas
+    after = ConstructoraSettings.objects.filter(singleton=1).first()
+    assert (after.promise_clauses if after else '') == (ajustes.promise_clauses if ajustes else '')
+
+
+def test_ejemplo_con_clausulas_demasiado_largas_da_400(auth_client, constructora_on):
+    r = auth_client.post(PREVIEW, {'promise_clauses': 'x' * 20001}, format='json')
+    assert r.status_code == 400 and 'promise_clauses' in r.json()
+
+
+def test_ejemplo_sin_permiso_de_configuracion_da_403(api_client, user_factory, constructora_on):
+    api_client.force_authenticate(user=user_factory(role='viewer'))
+    assert api_client.post(PREVIEW, {}, format='json').status_code == 403
+
+
+def test_ejemplo_con_el_modulo_apagado_da_404(auth_client):
+    assert auth_client.post(PREVIEW, {}, format='json').status_code == 404

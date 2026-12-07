@@ -287,6 +287,7 @@ CASES = [
     ('cstr_reglas_leer', 'GET', '/api/constructora/settings/rules/', {}),
     ('cstr_ajustes_editar', 'PATCH', '/api/constructora/settings/', {'inquiry_emails': ['no-es-un-correo']}),
     ('cstr_ajustes_rotar_clave', 'POST', '/api/constructora/settings/rotate-key/', {}),
+    ('cstr_ajustes_ejemplo_promesa', 'POST', '/api/constructora/settings/promise-preview/', {}),
     # Prospectos: lectura = leads.view; alta y edición = leads.manage
     ('cstr_prospecto_leer', 'GET', '/api/constructora/leads/', {}),
     ('cstr_prospecto_detalle', 'GET', f'/api/constructora/leads/{UUID_INEXISTENTE}/', {}),
@@ -547,6 +548,7 @@ EXPECTED = {
     'cstr_reglas_leer': _matrix(CSTR_VER, {200}),
     'cstr_ajustes_editar': _matrix(CSTR_AJUSTES, {400}),
     'cstr_ajustes_rotar_clave': _matrix(CSTR_AJUSTES, {200}),  # genera una clave: está bien
+    'cstr_ajustes_ejemplo_promesa': _matrix(CSTR_AJUSTES, {200}),  # PDF de ejemplo: no guarda nada
     'cstr_prospecto_leer': _matrix(CSTR_GERENTE, {200}),
     'cstr_prospecto_exportar': _matrix(CSTR_GERENTE, {200}),
     'cstr_prospecto_detalle': _matrix(CSTR_GERENTE, {404}),
@@ -808,6 +810,7 @@ CODE = {
     'cstr_reglas_leer': 'constructora.sales.view',
     'cstr_ajustes_editar': 'constructora.settings',
     'cstr_ajustes_rotar_clave': 'constructora.settings',
+    'cstr_ajustes_ejemplo_promesa': 'constructora.settings',
     'cstr_prospecto_leer': 'constructora.leads.view',
     'cstr_prospecto_exportar': 'constructora.leads.view',
     'cstr_prospecto_detalle': 'constructora.leads.view',

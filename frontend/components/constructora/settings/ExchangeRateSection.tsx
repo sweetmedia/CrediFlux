@@ -8,7 +8,7 @@ import { useConstructoraMutation, useRates, useTodayRate } from '@/hooks/useCons
 import { constructoraAPI } from '@/lib/api/constructora';
 import { formatShortDate } from '@/lib/constructora/dates';
 import { constructoraError, forbiddenMessage } from '@/lib/constructora/errors';
-import { normalizeRate } from '@/lib/constructora/settings';
+import { parseRate } from '@/lib/constructora/settings';
 import { useCan } from '@/lib/permissions';
 import type { ManualRate, TodayRate } from '@/types/constructora';
 
@@ -55,15 +55,15 @@ export function ExchangeRateSection() {
   function submit(e: FormEvent) {
     e.preventDefault();
     if (busy.current) return;
-    const buy = normalizeRate(values.buy);
-    const sell = normalizeRate(values.sell);
+    const buy = parseRate(values.buy);
+    const sell = parseRate(values.sell);
     const next: typeof errors = {};
-    if (!buy) next.buy = 'Escribe un número mayor que 0, con hasta 4 decimales.';
-    if (!sell) next.sell = 'Escribe un número mayor que 0, con hasta 4 decimales.';
+    if ('error' in buy) next.buy = buy.error;
+    if ('error' in sell) next.sell = sell.error;
     setErrors(next);
-    if (!buy || !sell) return;
+    if ('error' in buy || 'error' in sell) return;
     busy.current = true;
-    save.mutate({ buy, sell }, {
+    save.mutate({ buy: buy.value, sell: sell.value }, {
       onSuccess: () => { toast.success('Tasa de hoy guardada'); setValues({ buy: '', sell: '' }); },
       onError: (err) => {
         const byField = fieldErrorsFrom(err, RATE_FIELDS);
@@ -74,7 +74,7 @@ export function ExchangeRateSection() {
     });
   }
 
-  const columns = useMemo<ColumnDef<ManualRate, any>[]>(() => [
+  const columns = useMemo<ColumnDef<ManualRate, unknown>[]>(() => [
     { id: 'date', header: 'Día', accessorFn: (r) => r.date, cell: ({ row }) => <span className="cf-mono whitespace-nowrap">{formatShortDate(row.original.date)}</span>, meta: { type: 'date' } },
     { id: 'buy', header: 'Compra', accessorFn: (r) => r.buy, cell: ({ row }) => <span className="cf-mono">{row.original.buy}</span>, meta: { type: 'num' } },
     { id: 'sell', header: 'Venta', accessorFn: (r) => r.sell, cell: ({ row }) => <span className="cf-mono">{row.original.sell}</span>, meta: { type: 'num' } },
@@ -103,6 +103,7 @@ export function ExchangeRateSection() {
             <button type="submit" className="cf-btn cf-btn--primary" disabled={save.isPending}>Poner la tasa</button>
           </div>
           {errors.date && <p className="cf-error sm:col-span-3" role="alert">{errors.date}</p>}
+          <p className="cf-hint sm:col-span-3">Si ya hay una tasa puesta a mano para hoy, se reemplaza.</p>
         </form>
 
         {canRead && ratesQ.data && (

@@ -7,7 +7,7 @@ import { constructoraAPI } from '@/lib/api/constructora';
 import { constructoraError, forbiddenMessage } from '@/lib/constructora/errors';
 import { COMMISSION_EARNED_ON_LABELS, COMMISSION_TYPE_LABELS, NOTIFY_CHANNEL_LABELS } from '@/lib/constructora/labels';
 import { currencySymbol } from '@/lib/constructora/money';
-import { changedFields } from '@/lib/constructora/settings';
+import { useBaselineDraft } from '@/components/constructora/settings/useBaselineDraft';
 import type { CommissionEarnedOn, CommissionType, NotifyChannel, Project, ProjectRulesPatch } from '@/types/constructora';
 
 const FIELDS = ['publish_price', 'notify_buyer', 'notify_channel', 'commission_enabled', 'commission_type', 'commission_value', 'commission_earned_on'] as const;
@@ -21,14 +21,12 @@ const toDraft = (p: Project) => ({
 
 /** Reglas de un proyecto: manda sólo lo que cambió y deja bajo cada campo el error del servidor. */
 function ProjectRules({ project }: { project: Project }) {
-  const saved = toDraft(project);
-  const [draft, setDraft] = useState(saved);
+  const { draft, set, changes: changesOf, commit } = useBaselineDraft(toDraft(project));
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
   const busy = useRef(false);
   const save = useConstructoraMutation((body: ProjectRulesPatch) => constructoraAPI.patchProject(project.id, body));
-  const changes = changedFields(draft, saved, FIELDS);
+  const changes = changesOf(FIELDS);
   const dirty = Object.keys(changes).length > 0;
-  const set = <K extends Field>(key: K, value: (typeof draft)[K]) => setDraft((d) => ({ ...d, [key]: value }));
   const id = (name: string) => `pr-${project.id}-${name}`;
 
   function onSave() {
@@ -46,7 +44,10 @@ function ProjectRules({ project }: { project: Project }) {
     busy.current = true;
     setErrors({});
     save.mutate(body, {
-      onSuccess: () => toast.success(`Reglas de «${project.name}» guardadas`),
+      onSuccess: (saved) => {
+        toast.success(`Reglas de «${project.name}» guardadas`);
+        commit(toDraft(saved), Object.keys(changes) as Field[]);
+      },
       onError: (err) => {
         const byField = fieldErrorsFrom(err, FIELDS);
         setErrors(byField);

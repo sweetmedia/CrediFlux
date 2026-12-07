@@ -8,6 +8,7 @@ import { useConstructoraMutation } from '@/hooks/useConstructora';
 import { constructoraAPI } from '@/lib/api/constructora';
 import { formatShortDate } from '@/lib/constructora/dates';
 import { constructoraError } from '@/lib/constructora/errors';
+import { useBaselineDraft } from '@/components/constructora/settings/useBaselineDraft';
 import { MAX_ORIGINS, maskKey } from '@/lib/constructora/settings';
 import type { ConstructoraSettings } from '@/types/constructora';
 
@@ -25,15 +26,19 @@ async function copy(text: string, done: string) {
 export function PublicApiSection({ settings }: { settings: ConstructoraSettings }) {
   const [revealed, setRevealed] = useState(false);
   const [rotating, setRotating] = useState(false);
-  const [fresh, setFresh] = useState<string | null>(null);
-  const [origins, setOrigins] = useState(settings.allowed_origins);
+  // La clave recién rotada se muestra de inmediato; deja de valer en cuanto la clave de los datos cambia
+  // (la rotación llegó, o alguien más rotó después) y manda lo que dice el servidor.
+  const [fresh, setFresh] = useState<{ key: string; replaced: string } | null>(null);
+  const { draft, set, changes, commit } = useBaselineDraft({ allowed_origins: settings.allowed_origins });
+  const origins = draft.allowed_origins;
   const [clientError, setClientError] = useState<string | null>(null);
   const { submit, errors, pending } = useSettingsSave(['allowed_origins'] as const);
   const rotate = useConstructoraMutation(() => constructoraAPI.rotateKey());
   const rotateBusy = useRef(false);
 
-  const key = fresh ?? settings.public_key;
-  const dirty = JSON.stringify(origins) !== JSON.stringify(settings.allowed_origins);
+  const activeFresh = fresh && fresh.replaced === settings.public_key ? fresh.key : null;
+  const key = activeFresh ?? settings.public_key;
+  const dirty = Object.keys(changes(['allowed_origins'])).length > 0;
 
   function onSave() {
     if (origins.length > MAX_ORIGINS) {
@@ -41,7 +46,7 @@ export function PublicApiSection({ settings }: { settings: ConstructoraSettings 
       return;
     }
     setClientError(null);
-    submit({ allowed_origins: origins });
+    submit({ allowed_origins: origins }, (saved) => commit({ allowed_origins: saved.allowed_origins }, ['allowed_origins']));
   }
 
   async function confirmRotate() {
@@ -49,7 +54,7 @@ export function PublicApiSection({ settings }: { settings: ConstructoraSettings 
     rotateBusy.current = true;
     try {
       const res = await rotate.mutateAsync();
-      setFresh(res.public_key);
+      setFresh({ key: res.public_key, replaced: settings.public_key });
       setRevealed(true);
       toast.success('Clave rotada. La anterior ya no funciona.');
     } catch (err) {
@@ -83,15 +88,15 @@ export function PublicApiSection({ settings }: { settings: ConstructoraSettings 
             </div>
           )}
           <p className="cf-hint">
-            {settings.public_key_rotated_at && !fresh
+            {settings.public_key_rotated_at && !activeFresh
               ? `Última rotación: ${formatShortDate(settings.public_key_rotated_at)}.`
-              : fresh ? 'Clave nueva: pásasela a tu programador.' : 'Nunca se ha rotado.'}
+              : activeFresh ? 'Clave nueva: pásasela a tu programador.' : 'Nunca se ha rotado.'}
           </p>
         </div>
 
         <ListEditor
           id="cs-origins" label="Páginas que pueden usar la clave" value={origins}
-          onChange={(v) => { setOrigins(v); setClientError(null); }}
+          onChange={(v) => { set('allowed_origins', v); setClientError(null); }}
           error={clientError ?? errors.allowed_origins} placeholder="https://martinsa.com.do"
           hint={`Una por línea, con http:// o https://, sin ruta ni comodines. Cualquier otra página queda bloqueada. Hasta ${MAX_ORIGINS}.`}
           inputMode="url"

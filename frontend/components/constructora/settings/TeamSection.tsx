@@ -5,7 +5,8 @@ import { ListEditor } from '@/components/constructora/settings/ListEditor';
 import { SaveButton, SettingsSection } from '@/components/constructora/settings/SettingsParts';
 import { useSettingsSave } from '@/components/constructora/settings/useSettingsSave';
 import { constructoraAPI, type TeamMemberRow } from '@/lib/api/constructora';
-import { MAX_RECIPIENTS, changedFields } from '@/lib/constructora/settings';
+import { useBaselineDraft } from '@/components/constructora/settings/useBaselineDraft';
+import { MAX_RECIPIENTS } from '@/lib/constructora/settings';
 import type { ConstructoraSettings } from '@/types/constructora';
 
 const FIELDS = ['inquiry_emails', 'inquiry_phones'] as const;
@@ -25,11 +26,11 @@ function useTeamWithEmail() {
 
 /** Correos y teléfonos que reciben el aviso de cada solicitud de la web. */
 export function TeamSection({ settings }: { settings: ConstructoraSettings }) {
-  const [draft, setDraft] = useState(() => pick(settings));
+  const { draft, set, changes: changesOf, commit } = useBaselineDraft(pick(settings));
   const [clientErrors, setClientErrors] = useState<Partial<Record<(typeof FIELDS)[number], string>>>({});
   const { submit, errors, pending } = useSettingsSave(FIELDS);
   const teamQ = useTeamWithEmail();
-  const changes = changedFields(draft, pick(settings), FIELDS);
+  const changes = changesOf(FIELDS);
   const dirty = Object.keys(changes).length > 0;
 
   const available = (teamQ.data ?? []).filter((m) => !draft.inquiry_emails.includes((m.email ?? '').toLowerCase()));
@@ -39,7 +40,7 @@ export function TeamSection({ settings }: { settings: ConstructoraSettings }) {
     if (draft.inquiry_emails.length > MAX_RECIPIENTS) next.inquiry_emails = `Como máximo ${MAX_RECIPIENTS} correos.`;
     if (draft.inquiry_phones.length > MAX_RECIPIENTS) next.inquiry_phones = `Como máximo ${MAX_RECIPIENTS} teléfonos.`;
     setClientErrors(next);
-    if (Object.keys(next).length === 0) submit(changes);
+    if (Object.keys(next).length === 0) submit(changes, (saved) => commit(pick(saved), Object.keys(changes) as (typeof FIELDS)[number][]));
   }
 
   return (
@@ -50,7 +51,7 @@ export function TeamSection({ settings }: { settings: ConstructoraSettings }) {
       <div className="space-y-5">
         <ListEditor
           id="cs-emails" label="Correos" value={draft.inquiry_emails} inputMode="email" placeholder="ventas@martinsa.com.do"
-          onChange={(v) => { setDraft((d) => ({ ...d, inquiry_emails: v })); setClientErrors((e) => ({ ...e, inquiry_emails: undefined })); }}
+          onChange={(v) => { set('inquiry_emails', v); setClientErrors((e) => ({ ...e, inquiry_emails: undefined })); }}
           error={clientErrors.inquiry_emails ?? errors.inquiry_emails} hint={`Uno por línea · hasta ${MAX_RECIPIENTS}`}
         />
         {available.length > 0 && (
@@ -60,7 +61,7 @@ export function TeamSection({ settings }: { settings: ConstructoraSettings }) {
                 {...p} className="cf-select-line" value=""
                 onChange={(e) => {
                   const email = e.target.value.trim().toLowerCase();
-                  if (email) setDraft((d) => ({ ...d, inquiry_emails: [...d.inquiry_emails, email] }));
+                  if (email) set('inquiry_emails', [...draft.inquiry_emails, email]);
                 }}
               >
                 <option value="">Elige a quién agregar</option>
@@ -71,7 +72,7 @@ export function TeamSection({ settings }: { settings: ConstructoraSettings }) {
         )}
         <ListEditor
           id="cs-phones" label="Teléfonos" value={draft.inquiry_phones} inputMode="tel" placeholder="809-555-0100"
-          onChange={(v) => { setDraft((d) => ({ ...d, inquiry_phones: v })); setClientErrors((e) => ({ ...e, inquiry_phones: undefined })); }}
+          onChange={(v) => { set('inquiry_phones', v); setClientErrors((e) => ({ ...e, inquiry_phones: undefined })); }}
           error={clientErrors.inquiry_phones ?? errors.inquiry_phones} hint={`Uno por línea, con al menos 7 dígitos · hasta ${MAX_RECIPIENTS}`}
         />
         <div className="flex justify-end">

@@ -35,14 +35,13 @@ function header(headers: unknown, name: string): string {
 }
 
 /** Baja el PDF; rechaza con `Error(detail)` si la respuesta no es un PDF. */
-async function fetchPdf(path: string): Promise<{ blob: Blob; filename: string | null }> {
+async function fetchPdf(path: string, body?: unknown): Promise<{ blob: Blob; filename: string | null }> {
   let response;
   try {
-    response = await apiClient.getResponse<Blob>(path, {
-      responseType: 'blob',
-      skipForbiddenRedirect: true,
-      headers: { Accept: 'application/pdf' },
-    });
+    const config = { responseType: 'blob', skipForbiddenRedirect: true, headers: { Accept: 'application/pdf' } } as const;
+    response = body === undefined
+      ? await apiClient.getResponse<Blob>(path, config)
+      : await apiClient.postResponse<Blob>(path, body, config);
   } catch (err) {
     const detail = await detailOf((err as { response?: { data?: unknown } })?.response?.data);
     if (detail) throw new Error(detail);
@@ -57,12 +56,15 @@ async function fetchPdf(path: string): Promise<{ blob: Blob; filename: string | 
   return { blob, filename: name ? decodeURIComponent(name) : null };
 }
 
-/** Abre el PDF en una pestaña nueva (se abre antes de pedirlo para que el navegador no la bloquee). */
-export async function openPdf(path: string): Promise<void> {
+/**
+ * Abre el PDF en una pestaña nueva (se abre antes de pedirlo para que el navegador no la bloquee).
+ * Con `body` lo pide por POST (el ejemplo de la promesa se arma con lo que se está editando).
+ */
+export async function openPdf(path: string, body?: unknown): Promise<void> {
   const tab = window.open('', '_blank');
   if (!tab) throw new Error('El navegador bloqueó la ventana del PDF. Permite las ventanas emergentes e intenta de nuevo.');
   try {
-    const { blob } = await fetchPdf(path);
+    const { blob } = await fetchPdf(path, body);
     const url = URL.createObjectURL(blob);
     tab.location.href = url;
     // La pestaña ya cargó el blob para entonces; se libera la memoria.

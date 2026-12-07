@@ -78,7 +78,7 @@ export function SellersSection() {
   const sellersQ = useSellers();
   const [editing, setEditing] = useState<Seller | null>(null);
 
-  const columns = useMemo<ColumnDef<Seller, any>[]>(() => [
+  const columns = useMemo<ColumnDef<Seller, unknown>[]>(() => [
     {
       id: 'name', header: 'Vendedor', accessorFn: (s) => s.name,
       cell: ({ row: { original: s } }) => (

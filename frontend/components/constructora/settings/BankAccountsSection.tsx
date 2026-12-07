@@ -109,7 +109,7 @@ export function BankAccountsSection() {
   const accountsQ = useBankAccounts();
   const [dialog, setDialog] = useState<{ account: BankAccount | null } | null>(null);
 
-  const columns = useMemo<ColumnDef<BankAccount, any>[]>(() => [
+  const columns = useMemo<ColumnDef<BankAccount, unknown>[]>(() => [
     { id: 'bank', header: 'Banco', accessorFn: accountLabel, cell: ({ row: { original: a } }) => (
       <div><span className="block font-medium text-forest-900">{a.bank_name}</span>{a.name && <span className="cf-table__sub">{a.name}</span>}</div>
     ), meta: { type: 'text' } },
@@ -126,9 +126,11 @@ export function BankAccountsSection() {
       id="cs-bancos" eyebrow="08 · Caja" title="Cuentas de banco"
       description="Donde se depositan los pagos de los compradores. Los dólares en billete entran como depósito a una cuenta en US$."
     >
-      <div className="mb-4 flex justify-end">
-        <button type="button" className="cf-btn cf-btn--secondary" onClick={() => setDialog({ account: null })}>Nueva cuenta</button>
-      </div>
+      {!accountsQ.error && (
+        <div className="mb-4 flex justify-end">
+          <button type="button" className="cf-btn cf-btn--secondary" onClick={() => setDialog({ account: null })}>Nueva cuenta</button>
+        </div>
+      )}
       {accountsQ.error ? (
         <p className="cf-error" role="alert">{forbiddenMessage(accountsQ.error, 'cashbox.view', 'las cuentas de banco') ?? 'No se pudieron cargar las cuentas.'}</p>
       ) : (

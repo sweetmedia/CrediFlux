@@ -14,9 +14,10 @@ usuario no se interpreta y reportlab no carga recursos desde él). Todo monto ll
 su moneda (`US$`, `RD$`), nunca el código ISO.
 """
 import logging
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from io import BytesIO
+from types import SimpleNamespace
 from xml.sax.saxutils import escape
 
 from django.db.models import Prefetch
@@ -1029,13 +1030,46 @@ def promise_data(sale, *, clauses: str = '', tenant=None) -> dict:
     }
 
 
-def render_promise(sale, *, today: date, user, tenant=None, clauses: str = '') -> bytes:
-    """Promesa de compraventa de la venta (no se genera para una cancelada: lo valida la vista)."""
+EXAMPLE_MARK = 'EJEMPLO — SIN VALOR'
+
+
+def sample_sale(today: date):
+    """Venta ficticia, sólo en memoria (nada se guarda), para el «Ver ejemplo» de la promesa: las mismas
+    propiedades que lee `promise_data`, con datos que no pueden confundirse con una venta real."""
+    money = lambda value: SimpleNamespace(amount=Decimal(value))  # noqa: E731
+    first = today.replace(day=1) + timedelta(days=32)
+    due = lambda n: (first.replace(day=1) + timedelta(days=31 * n)).replace(day=15)  # noqa: E731
+    kinds = PlanItem.Kind
+    items = [SimpleNamespace(pk=1, kind=kinds.SEPARACION, due_date=today, order=0, amount=money('5000.00')),
+             SimpleNamespace(pk=2, kind=kinds.FIRMA, due_date=due(0), order=1, amount=money('15000.00'))]
+    items += [SimpleNamespace(pk=3 + n, kind=kinds.CUOTA, due_date=due(n + 1), order=2 + n, amount=money('2500.00'))
+              for n in range(4)]
+    items.append(SimpleNamespace(pk=99, kind=kinds.ENTREGA, due_date=due(12), order=99, amount=money('120000.00')))
+    project = SimpleNamespace(name='PROYECTO DE EJEMPLO', location='Santiago, República Dominicana',
+                              delivery_date=due(12))
+    unit = SimpleNamespace(building=SimpleNamespace(name='Torre A', project=project), number='101',
+                           unit_type_id=None, area_m2=Decimal('85.00'))
+    buyer = SimpleNamespace(get_full_name=lambda: 'COMPRADOR DE EJEMPLO', id_type='cedula', id_number='000-0000000-0')
+    return SimpleNamespace(
+        number='EJEMPLO', currency='USD', unit=unit, customer=buyer, co_buyer=None, co_buyer_id=None,
+        agreed_price=money('150000.00'), initial_pct=Decimal('20'), initial_amount=money('30000.00'),
+        delivery_balance=money('120000.00'), items=SimpleNamespace(all=lambda: items),
+    )
+
+
+def render_promise(sale, *, today: date, user, tenant=None, clauses: str = '', example: bool = False) -> bytes:
+    """Promesa de compraventa de la venta (no se genera para una cancelada: lo valida la vista).
+    `example`: la marca «EJEMPLO — SIN VALOR» arriba y de fondo (sólo con `sample_sale`)."""
     tenant = tenant if tenant is not None else _tenant_from_connection()
     data = promise_data(sale, clauses=clauses, tenant=tenant)
     cur = sale.currency
     project = sale.unit.building.project
     story = [_letterhead(tenant, 'Promesa de compraventa', sale.number, f'Al {fmt_long_date(today)}'), Spacer(1, 12)]
+    if example:
+        mark = Table([[P(_e(EXAMPLE_MARK), 'mark')]], colWidths=[CONTENT_W])
+        mark.setStyle(TableStyle([('BOX', (0, 0), (-1, -1), 1.5, VOID), ('TOPPADDING', (0, 0), (-1, -1), 6),
+                                  ('BOTTOMPADDING', (0, 0), (-1, -1), 6)]))
+        story += [mark, Spacer(1, 12)]
     if data['is_model']:
         banner = Table([[[P(_e(MODEL_MARK), 'mark'), P(
             'Cláusulas genéricas: cargue las de su empresa en Configuración.', 'voidnote')]]], colWidths=[CONTENT_W])
@@ -1097,7 +1131,8 @@ def render_promise(sale, *, today: date, user, tenant=None, clauses: str = '') -
     ] + [('LEFTPADDING', (0, 0), (-1, -1), 0), ('VALIGN', (0, 1), (-1, 1), 'TOP')]))
     story += [Spacer(1, 22), KeepTogether([P('FIRMAS', 'eb'), signatures, Spacer(1, 8),
                                            P('Lugar y fecha: ______________________________', 'muted')])]
-    return _build(story, title=f'Promesa de compraventa {sale.number}', user=user)
+    return _build(story, title=f'Promesa de compraventa {sale.number}', user=user,
+                  watermark='EJEMPLO' if example else None)
 
 
 def _grid_plain(rows, widths):

@@ -13,8 +13,10 @@ vi.mock('@/lib/api/constructora', () => ({
     todayRate: vi.fn(), listRates: vi.fn(), setRate: vi.fn(),
     listSellers: vi.fn(), putSeller: vi.fn(),
     listProjects: vi.fn(), patchProject: vi.fn(), listTeam: vi.fn(),
+    promisePreviewUrl: () => '/api/constructora/settings/promise-preview/',
   },
 }));
+vi.mock('@/lib/api/download', () => ({ openPdf: vi.fn() }));
 vi.mock('@/lib/api/cashbox', () => ({
   cashboxAPI: { getActiveSessions: vi.fn() },
   bankAccountsAPI: { list: vi.fn(), create: vi.fn(), update: vi.fn() },
@@ -23,6 +25,7 @@ vi.mock('@/lib/api/cashbox', () => ({
 import SettingsConstructoraPage from '@/app/settings/constructora/page';
 import { constructoraAPI } from '@/lib/api/constructora';
 import { bankAccountsAPI } from '@/lib/api/cashbox';
+import { openPdf } from '@/lib/api/download';
 import { toast } from 'sonner';
 
 const KEY = 'pk_live_0123456789abcdef0123456789abcdef';
@@ -354,12 +357,30 @@ describe('Reglas de las ventas', () => {
 });
 
 describe('Promesa de compraventa', () => {
-  it('muestra siempre el aviso de modelo y no inventa un «Ver ejemplo»', async () => {
+  it('muestra siempre el aviso de modelo', async () => {
+    page();
+    await loaded();
+    expect(within(region('Promesa de compraventa')).getByText(/Modelo — revisar con su abogado/)).toBeTruthy();
+  });
+
+  it('«Ver ejemplo» abre el PDF con el texto que se está editando, sin guardar', async () => {
+    vi.mocked(openPdf).mockResolvedValue(undefined);
     page();
     await loaded();
     const sec = region('Promesa de compraventa');
-    expect(within(sec).getByText(/Modelo — revisar con su abogado/)).toBeTruthy();
-    expect(within(sec).queryByRole('button', { name: /ver ejemplo/i })).toBeNull();
+    fireEvent.change(within(sec).getByLabelText('Cláusulas de la promesa'), { target: { value: 'PRIMERA: borrador sin guardar.' } });
+    fireEvent.click(within(sec).getByRole('button', { name: 'Ver ejemplo' }));
+    await waitFor(() => expect(openPdf).toHaveBeenCalledWith('/api/constructora/settings/promise-preview/', { promise_clauses: 'PRIMERA: borrador sin guardar.' }));
+    expect(constructoraAPI.patchSettings).not.toHaveBeenCalled();
+  });
+
+  it('«Ver ejemplo» sin texto manda vacío (cláusulas modelo) y un error se avisa', async () => {
+    vi.mocked(openPdf).mockRejectedValue(new Error('No se pudo obtener el PDF. Intenta de nuevo.'));
+    page();
+    await loaded();
+    fireEvent.click(within(region('Promesa de compraventa')).getByRole('button', { name: 'Ver ejemplo' }));
+    await waitFor(() => expect(openPdf).toHaveBeenCalledWith('/api/constructora/settings/promise-preview/', { promise_clauses: '' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('No se pudo obtener el PDF. Intenta de nuevo.'));
   });
 
   it('guarda las cláusulas y el aviso sigue ahí', async () => {
@@ -487,14 +508,14 @@ describe('Equipo que recibe las solicitudes', () => {
     await waitFor(() => expect(constructoraAPI.patchSettings).toHaveBeenCalledWith({ inquiry_emails: ['ventas@martinsa.com.do', 'yuli@martinsa.com.do'] }));
   });
 
-  it('un 400 de un correo se ve bajo la lista con su línea', async () => {
+  it('un 400 de un correo se ve bajo la lista con el valor que falló', async () => {
     vi.mocked(constructoraAPI.patchSettings).mockRejectedValue(bad({ inquiry_emails: { 1: ['Introduzca una dirección de correo electrónico válida.'] } }));
     page();
     await loaded();
     const sec = region('Equipo que recibe las solicitudes');
     fireEvent.change(within(sec).getByLabelText('Correos'), { target: { value: 'a@b.com\nmalo' } });
     save('Equipo que recibe las solicitudes');
-    expect(await within(sec).findByText(/Línea 2: Introduzca una dirección/)).toBeTruthy();
+    expect(await within(sec).findByText('“malo”: Introduzca una dirección de correo electrónico válida.')).toBeTruthy();
   });
 
   it('máximo 10 teléfonos', async () => {
@@ -665,5 +686,156 @@ describe('Cuentas de banco', () => {
     fireEvent.change(within(dialog).getByLabelText('Últimos 4 dígitos'), { target: { value: '1111' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Guardar cuenta' }));
     expect(await within(dialog).findByText('Este campo es requerido.')).toBeTruthy();
+  });
+});
+
+
+describe('Sin pisar cambios ajenos ni quedar sucia', () => {
+  it('un campo que otro administrador cambió no se manda al guardar otro campo', async () => {
+    vi.mocked(constructoraAPI.getSettings).mockResolvedValueOnce(settings({ hold_days: 0 })).mockResolvedValue(settings({ hold_days: 5 }));
+    vi.mocked(constructoraAPI.patchSettings).mockImplementation(async (body) => settings({ hold_days: 5, ...(body as Partial<ConstructoraSettings>) }));
+    const { client } = page();
+    await loaded();
+    await client.invalidateQueries({ queryKey: ['constructora', 'settings'] });
+    await waitFor(() => expect((screen.getByLabelText('Días de bloqueo de una separación') as HTMLInputElement).value).toBe('5'));
+    fireEvent.click(screen.getByLabelText('Enviar recordatorio de vencimiento'));
+    fireEvent.change(screen.getByLabelText('Días antes del vencimiento'), { target: { value: '7' } });
+    save('Reglas de las ventas');
+    await waitFor(() => expect(constructoraAPI.patchSettings).toHaveBeenCalledWith({ reminder_enabled: true, reminder_days: 7 }));
+    expect((screen.getByLabelText('Días de bloqueo de una separación') as HTMLInputElement).value).toBe('5');
+  });
+
+  it('lo que el usuario ya tocó no se pierde cuando llegan datos nuevos', async () => {
+    vi.mocked(constructoraAPI.getSettings).mockResolvedValueOnce(settings({ hold_days: 0 })).mockResolvedValue(settings({ hold_days: 5 }));
+    const { client } = page();
+    await loaded();
+    fireEvent.change(screen.getByLabelText('Días de bloqueo de una separación'), { target: { value: '9' } });
+    await client.invalidateQueries({ queryKey: ['constructora', 'settings'] });
+    save('Reglas de las ventas');
+    await waitFor(() => expect(constructoraAPI.patchSettings).toHaveBeenCalledWith({ hold_days: 9 }));
+  });
+
+  it('si el servidor normaliza lo guardado, el formulario muestra eso y «Guardar» queda apagado', async () => {
+    let current = settings({ allowed_origins: [] });
+    vi.mocked(constructoraAPI.getSettings).mockImplementation(async () => current);
+    vi.mocked(constructoraAPI.patchSettings).mockImplementation(async () => {
+      current = settings({ allowed_origins: ['https://martinsa.com.do'] });
+      return current;
+    });
+    page();
+    await loaded();
+    const sec = region('Página web y API pública');
+    fireEvent.change(within(sec).getByLabelText('Páginas que pueden usar la clave'), { target: { value: 'HTTPS://Martinsa.com.do/\nhttps://martinsa.com.do' } });
+    save('Página web y API pública');
+    await waitFor(() => expect((within(sec).getByLabelText('Páginas que pueden usar la clave') as HTMLTextAreaElement).value).toBe('https://martinsa.com.do'));
+    expect((within(sec).getByRole('button', { name: 'Guardar cambios' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('«07» guardado como 7 en los días tampoco deja el botón encendido', async () => {
+    vi.mocked(constructoraAPI.patchSettings).mockImplementation(async () => settings({ hold_days: 7 }));
+    vi.mocked(constructoraAPI.getSettings).mockResolvedValueOnce(settings()).mockResolvedValue(settings({ hold_days: 7 }));
+    page();
+    await loaded();
+    fireEvent.change(screen.getByLabelText('Días de bloqueo de una separación'), { target: { value: '07' } });
+    save('Reglas de las ventas');
+    await waitFor(() => expect((screen.getByLabelText('Días de bloqueo de una separación') as HTMLInputElement).value).toBe('7'));
+    expect((within(region('Reglas de las ventas')).getByRole('button', { name: 'Guardar cambios' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('las reglas de un proyecto también se rebasan y se normalizan tras guardar', async () => {
+    vi.mocked(constructoraAPI.patchProject).mockResolvedValue({ ...project, publish_price: false, commission_enabled: true, commission_type: 'fijo', commission_value: '1500.00', commission_earned_on: 'manual' });
+    page();
+    const p = within(await screen.findByRole('article', { name: 'Residencial Gabriel III' }));
+    fireEvent.click(p.getByLabelText('Comisión activa'));
+    fireEvent.change(p.getByLabelText('Tipo de comisión'), { target: { value: 'fijo' } });
+    fireEvent.change(p.getByLabelText('Valor de la comisión'), { target: { value: '1500' } });
+    fireEvent.change(p.getByLabelText('Cuándo se gana'), { target: { value: 'manual' } });
+    fireEvent.click(p.getByRole('button', { name: 'Guardar cambios' }));
+    await waitFor(() => expect((p.getByLabelText('Valor de la comisión') as HTMLInputElement).value).toBe('1500.00'));
+    expect((p.getByRole('button', { name: 'Guardar cambios' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('Ajustes menores', () => {
+  it('rotar dos veces seguidas desde la confirmación rota una sola vez', async () => {
+    page();
+    await loaded();
+    fireEvent.click(within(region('Página web y API pública')).getByRole('button', { name: 'Rotar clave' }));
+    const confirm = await screen.findByRole('button', { name: 'Rotar la clave' });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(constructoraAPI.rotateKey).toHaveBeenCalledTimes(1));
+  });
+
+  it('una rotación hecha por otra persona después no queda tapada por la clave recién rotada', async () => {
+    const OTHER = 'pk_live_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const { client } = page();
+    await loaded();
+    const sec = region('Página web y API pública');
+    fireEvent.click(within(sec).getByRole('button', { name: 'Rotar clave' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Rotar la clave' }));
+    expect(await within(sec).findByText(NEW_KEY)).toBeTruthy();
+    vi.mocked(constructoraAPI.getSettings).mockResolvedValue(settings({ public_key: NEW_KEY }));
+    await client.invalidateQueries({ queryKey: ['constructora', 'settings'] });
+    vi.mocked(constructoraAPI.getSettings).mockResolvedValue(settings({ public_key: OTHER }));
+    await client.invalidateQueries({ queryKey: ['constructora', 'settings'] });
+    await waitFor(() => expect(within(sec).getByText(OTHER)).toBeTruthy());
+  });
+
+  it('tasa a mano: acepta coma decimal, rechaza «1.234,5» y avisa que reemplaza la de hoy', async () => {
+    page();
+    await loaded();
+    const sec = region('Tasa de hoy');
+    expect(within(sec).getByText('Si ya hay una tasa puesta a mano para hoy, se reemplaza.')).toBeTruthy();
+    const put = (buy: string, sell: string) => {
+      fireEvent.change(within(sec).getByLabelText('Compra'), { target: { value: buy } });
+      fireEvent.change(within(sec).getByLabelText('Venta'), { target: { value: sell } });
+      fireEvent.click(within(sec).getByRole('button', { name: 'Poner la tasa' }));
+    };
+    put('1.234,5', '62.85');
+    expect(constructoraAPI.setRate).not.toHaveBeenCalled();
+    put('62,5', '62.8500');
+    await waitFor(() => expect(constructoraAPI.setRate).toHaveBeenCalledWith({ buy: '62.5000', sell: '62.8500' }));
+  });
+
+  it('tasa a mano: más de 12 dígitos se rechaza con su mensaje', async () => {
+    page();
+    await loaded();
+    const sec = region('Tasa de hoy');
+    fireEvent.change(within(sec).getByLabelText('Compra'), { target: { value: '123456789.5' } });
+    fireEvent.change(within(sec).getByLabelText('Venta'), { target: { value: '62' } });
+    fireEvent.click(within(sec).getByRole('button', { name: 'Poner la tasa' }));
+    expect(await within(sec).findByText(/hasta 8 dígitos enteros/i)).toBeTruthy();
+    expect(constructoraAPI.setRate).not.toHaveBeenCalled();
+  });
+
+  it('cuentas: con `cashbox.registers` pero sin poder leerlas, no hay «Nueva cuenta»', async () => {
+    vi.mocked(bankAccountsAPI.list).mockRejectedValue(bad({ detail: 'x' }, 403));
+    page();
+    const sec = await screen.findByRole('region', { name: 'Cuentas de banco' });
+    expect(await within(sec).findByText(/Te falta el permiso «cashbox.view»/)).toBeTruthy();
+    expect(within(sec).queryByRole('button', { name: 'Nueva cuenta' })).toBeNull();
+  });
+
+  it('con el recordatorio apagado, `reminder_days` ni se valida ni se manda', async () => {
+    page();
+    await loaded();
+    const days = screen.getByLabelText('Días antes del vencimiento');
+    fireEvent.click(screen.getByLabelText('Enviar recordatorio de vencimiento'));
+    fireEvent.change(days, { target: { value: '99' } });
+    fireEvent.click(screen.getByLabelText('Enviar recordatorio de vencimiento'));
+    fireEvent.change(screen.getByLabelText('Días de bloqueo de una separación'), { target: { value: '4' } });
+    save('Reglas de las ventas');
+    await waitFor(() => expect(constructoraAPI.patchSettings).toHaveBeenCalledWith({ hold_days: 4 }));
+  });
+
+  it('un error por línea nombra el valor, no un número, y no interpreta HTML', async () => {
+    vi.mocked(constructoraAPI.patchSettings).mockRejectedValue(bad({ allowed_origins: { 0: ['Origen inválido.'] } }));
+    page();
+    await loaded();
+    const sec = region('Página web y API pública');
+    fireEvent.change(within(sec).getByLabelText('Páginas que pueden usar la clave'), { target: { value: '<b>x</b>' } });
+    save('Página web y API pública');
+    expect(await within(sec).findByText('“<b>x</b>”: Origen inválido.')).toBeTruthy();
   });
 });

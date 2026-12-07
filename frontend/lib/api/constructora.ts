@@ -185,6 +185,8 @@ export const constructoraAPI = {
   getSettings: () => apiClient.get<ConstructoraSettings>(`${BASE}/settings/`),
   patchSettings: (body: ConstructoraSettingsPatch) =>
     apiClient.patch<ConstructoraSettings>(`${BASE}/settings/`, body, WRITE),
+  /** Ruta del PDF de ejemplo de la promesa (POST con `{promise_clauses}`): se abre con `openPdf(ruta, cuerpo)`. */
+  promisePreviewUrl: () => `${BASE}/settings/promise-preview/`,
   rotateKey: () => apiClient.post<{ public_key: string }>(`${BASE}/settings/rotate-key/`, {}, WRITE),
 
   // Prospectos

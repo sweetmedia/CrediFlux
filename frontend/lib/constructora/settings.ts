@@ -20,7 +20,9 @@ export function parseLines(text: string): string[] {
  * Errores de campo de un 400 de DRF para los campos de `names`. Además de `{campo: ['msg']}` entiende
  * el de una lista con hijos inválidos (`{campo: {'1': ['msg']}}`, que sale como «Línea 2: msg»).
  */
-export function settingsFieldErrors<N extends string>(err: unknown, names: readonly N[]): Partial<Record<N, string>> {
+export function settingsFieldErrors<N extends string>(
+  err: unknown, names: readonly N[], sent?: Partial<Record<N, unknown>>,
+): Partial<Record<N, string>> {
   const res = (err as { response?: { status?: number; data?: unknown } } | null)?.response;
   if (res?.status !== 400 || !res.data || typeof res.data !== 'object' || Array.isArray(res.data)) return {};
   const out: Partial<Record<N, string>> = {};
@@ -31,7 +33,12 @@ export function settingsFieldErrors<N extends string>(err: unknown, names: reado
     else if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
       const [index, messages] = Object.entries(raw as Record<string, unknown>)[0] ?? [];
       const text = Array.isArray(messages) ? messages[0] : messages;
-      if (typeof text === 'string' && text) out[name] = /^\d+$/.test(index ?? '') ? `Línea ${Number(index) + 1}: ${text}` : text;
+      if (typeof text === 'string' && text) {
+        // La línea se nombra por su contenido (un número se corre al agregar o quitar líneas); es texto, nunca HTML.
+        const lines = sent?.[name];
+        const value = Array.isArray(lines) && /^\d+$/.test(index ?? '') ? lines[Number(index)] : undefined;
+        out[name] = typeof value === 'string' && value ? `“${value}”: ${text}` : text;
+      }
     }
   }
   return out;
@@ -53,14 +60,24 @@ export function parseIntIn(text: string, min: number, max: number): number | nul
   return n >= min && n <= max ? n : null;
 }
 
-/** Tasa de cambio escrita a mano → «62.8500» (mayor que 0, hasta 4 decimales); null si no vale. */
-export function normalizeRate(text: string): string | null {
-  const t = text.trim();
+export const RATE_FORMAT_ERROR = 'Escribe un número mayor que 0, con hasta 4 decimales.';
+export const RATE_DIGITS_ERROR = 'La tasa admite hasta 8 dígitos enteros (12 con los 4 decimales).';
+
+/**
+ * Tasa de cambio escrita a mano → «62.8500» (mayor que 0, hasta 4 decimales, 12 dígitos en total), o el
+ * mensaje de por qué no vale. Acepta una coma decimal («62,85») sólo si es la única coma y no hay punto;
+ * todo con texto, sin números de coma flotante.
+ */
+export function parseRate(text: string): { value: string } | { error: string } {
+  let t = text.trim();
+  if (/^[^.,]*,[^.,]*$/.test(t)) t = t.replace(',', '.');
   const m = /^(\d+)(?:\.(\d{1,4}))?$/.exec(t);
-  if (!m) return null;
+  if (!m) return { error: RATE_FORMAT_ERROR };
+  const whole = m[1].replace(/^0+(?=\d)/, '');
+  if (whole.length > 8) return { error: RATE_DIGITS_ERROR };
   const frac = (m[2] ?? '').padEnd(4, '0');
-  if (/^0*$/.test(m[1]) && /^0*$/.test(frac)) return null;
-  return `${m[1]}.${frac}`;
+  if (/^0*$/.test(whole) && /^0*$/.test(frac)) return { error: RATE_FORMAT_ERROR };
+  return { value: `${whole}.${frac}` };
 }
 
 /** La clave pública sin mostrarla entera: prefijo, puntos y los últimos 4. */

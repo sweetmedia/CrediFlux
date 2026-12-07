@@ -16,6 +16,7 @@ function respuesta(body: BlobPart, type: string, headers: Record<string, string>
 
 describe('descarga de PDF con el JWT', () => {
   const getResponse = vi.spyOn(apiClient, 'getResponse');
+  const postResponse = vi.spyOn(apiClient, 'postResponse');
   const createObjectURL = vi.fn(() => 'blob:pdf-1');
   const revokeObjectURL = vi.fn();
   let ventana: { location: { href: string }; close: ReturnType<typeof vi.fn> };
@@ -23,6 +24,7 @@ describe('descarga de PDF con el JWT', () => {
 
   beforeEach(() => {
     getResponse.mockReset();
+    postResponse.mockReset();
     createObjectURL.mockClear();
     revokeObjectURL.mockClear();
     ventana = { location: { href: '' }, close: vi.fn() };
@@ -69,6 +71,20 @@ describe('descarga de PDF con el JWT', () => {
   it('un cuerpo que no es JSON ni PDF da un mensaje en español', async () => {
     getResponse.mockResolvedValue(respuesta('<html>', 'text/html'));
     await expect(openPdf(PATH)).rejects.toThrow(/PDF/);
+  });
+
+  it('con cuerpo, pide el PDF por POST con la misma comprobación de tipo', async () => {
+    postResponse.mockResolvedValue(respuesta('%PDF-1.4', 'application/pdf'));
+    await openPdf('/api/x/preview/', { promise_clauses: 'PRIMERA' });
+    expect(postResponse).toHaveBeenCalledWith(
+      '/api/x/preview/', { promise_clauses: 'PRIMERA' },
+      expect.objectContaining({ responseType: 'blob', skipForbiddenRedirect: true }),
+    );
+    expect(getResponse).not.toHaveBeenCalled();
+    expect(ventana.location.href).toBe('blob:pdf-1');
+    postResponse.mockResolvedValue(respuesta('<html>', 'text/html'));
+    await expect(openPdf('/api/x/preview/', {})).rejects.toThrow(/PDF/);
+    expect(ventana.close).toHaveBeenCalled();
   });
 
   it('si el navegador bloquea la pestaña, lo dice', async () => {

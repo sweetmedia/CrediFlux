@@ -95,6 +95,7 @@ from .sales import (
 from .serializers import (
     PROJECT_SETTINGS_FIELDS,
     ConstructoraSettingsSerializer,
+    PromisePreviewSerializer,
     ExchangeRateSerializer,
     BuildingSerializer,
     BulkUnitsSerializer,
@@ -1718,6 +1719,23 @@ class _PdfView(APIView):
         response['Content-Disposition'] = f'{disposition}; filename="{filename}"'
         response['Cache-Control'] = 'private, no-store'  # datos del comprador
         return response
+
+
+class PromisePreviewView(_PdfView):
+    """POST: promesa de ejemplo con datos ficticios y las cláusulas que se están editando (o las modelo si
+    vienen vacías). No guarda nada ni toca ventas reales."""
+
+    permission_codes = {'POST': SETTINGS}
+
+    def post(self, request):
+        serializer = PromisePreviewSerializer(data=request.data if isinstance(request.data, dict) else {})
+        serializer.is_valid(raise_exception=True)
+        today = timezone.localdate()
+        content = printouts.render_promise(
+            printouts.sample_sale(today), today=today, user=request.user, tenant=getattr(request, 'tenant', None),
+            clauses=serializer.validated_data.get('promise_clauses', ''), example=True,
+        )
+        return self._pdf(request, content, 'promesa-ejemplo.pdf')
 
 
 class SaleBalancePdfView(_PdfView):
