@@ -593,8 +593,8 @@ class PasswordChangeSerializer(serializers.Serializer):
 # ============================================================================
 
 ROL_INEXISTENTE = 'El rol no existe en esta financiera.'
-ROL_DEL_DUENO = 'Cannot change role of tenant owner.'
-SOLO_DUENO_DA_ADMIN = 'Only tenant owners can assign admin role.'
+ROL_DEL_DUENO = 'No se puede cambiar el rol del dueño de la financiera.'
+SOLO_DUENO_DA_ADMIN = 'Sólo el dueño de la financiera puede asignar el rol de administrador.'
 
 
 def validar_asignacion_de_rol(actor, tenant_id, key, destino_es_dueno=False):
@@ -635,17 +635,19 @@ class TeamMemberCreateSerializer(serializers.ModelSerializer):
             'email', 'username', 'first_name', 'last_name', 'phone',
             'password', 'role', 'job_title', 'department'
         ]
+        # La unicidad la validan validate_email/validate_username, con mensaje en español.
+        extra_kwargs = {'email': {'validators': []}, 'username': {'validators': []}}
 
     def validate_email(self, value):
         """Validate email is unique"""
         if User.objects.filter(email=value).exists():
-            raise serializers.ValidationError("A user with this email already exists.")
+            raise serializers.ValidationError("Ya existe un usuario con este correo.")
         return value
 
     def validate_username(self, value):
         """Validate username is unique"""
         if User.objects.filter(username=value).exists():
-            raise serializers.ValidationError("A user with this username already exists.")
+            raise serializers.ValidationError("Ya existe un usuario con este nombre de usuario.")
         return value
 
     def validate_role(self, value):
@@ -738,7 +740,7 @@ class TeamMemberUpdateSerializer(serializers.ModelSerializer):
         # Can't deactivate tenant owner
         if instance.is_tenant_owner and not value:
             raise serializers.ValidationError(
-                "Cannot deactivate tenant owner. Transfer ownership first."
+                "No se puede desactivar al dueño de la financiera. Transfiere la propiedad primero."
             )
 
         # Reactivar ocupa un cupo del plan (la vista bloquea la fila del tenant).
@@ -755,15 +757,37 @@ class TeamMemberUpdateSerializer(serializers.ModelSerializer):
 class TeamMemberListSerializer(serializers.ModelSerializer):
     """Serializer for listing team members"""
     full_name = serializers.CharField(source='get_full_name', read_only=True)
+    role_name = serializers.SerializerMethodField()
 
     class Meta:
         model = User
         fields = [
             'id', 'email', 'username', 'first_name', 'last_name', 'full_name',
-            'phone', 'role', 'job_title', 'department', 'is_tenant_owner',
-            'is_active', 'email_verified', 'last_login_at', 'created_at'
+            'phone', 'role', 'role_name', 'job_title', 'department', 'is_tenant_owner',
+            'is_active', 'email_verified', 'is_2fa_enabled', 'last_login_at', 'created_at'
         ]
         read_only_fields = fields
+
+    def get_role_name(self, obj):
+        """Nombre del rol en la financiera; el dueño siempre sale como «Dueño»."""
+        if obj.is_tenant_owner:
+            return 'Dueño'
+        nombres = self.context.get('role_names')
+        if nombres is not None:
+            return nombres.get((obj.tenant_id, obj.role), obj.role)
+        return obj.get_role_display()
+
+
+class TeamMemberSetPasswordSerializer(serializers.Serializer):
+    """Contraseña temporal que un gestor fija a un miembro del equipo."""
+    password = serializers.CharField(write_only=True, style={'input_type': 'password'})
+
+    def validate_password(self, value):
+        try:
+            lockout.validate_strength(value, user=self.context.get('target'))
+        except serializers.ValidationError as exc:
+            raise serializers.ValidationError(exc.detail)
+        return value
 
 
 # ============================================================================

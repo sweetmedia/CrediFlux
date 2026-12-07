@@ -22,6 +22,7 @@ from .views import (
     TeamMemberListView,
     TeamMemberCreateView,
     TeamMemberDetailView,
+    TeamMemberSetPasswordView,
     AuthorizerListView,
     # Two-Factor Authentication
     TwoFactorSetupView,
@@ -67,6 +68,7 @@ urlpatterns = [
     path('team/', TeamMemberListView.as_view(), name='team-list'),
     path('team/create/', TeamMemberCreateView.as_view(), name='team-create'),
     path('team/<int:pk>/', TeamMemberDetailView.as_view(), name='team-detail'),
+    path('team/<int:pk>/set-password/', TeamMemberSetPasswordView.as_view(), name='team-set-password'),
     # Autorizadores de reversos de pago (dueño/admin con 2FA), Task 14
     path('authorizers/', AuthorizerListView.as_view(), name='authorizers'),
 

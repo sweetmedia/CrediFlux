@@ -16,6 +16,9 @@ from django.contrib.auth import get_user_model
 from django.shortcuts import redirect
 from django.conf import settings
 from django.db import transaction
+from django.db.models import F, OuterRef, Q, Subquery
+from django.db.models.functions import Coalesce, Lower
+from rest_framework.pagination import PageNumberPagination
 from apps.core.net import client_network_key
 from apps.tenants.models import Tenant
 from allauth.account.views import ConfirmEmailView
@@ -23,6 +26,7 @@ from allauth.account.models import EmailConfirmation, EmailConfirmationHMAC
 from rest_framework_simplejwt.views import TokenRefreshView
 
 from .authz import ViewPermissionRequired, exigir_gestion
+from .models_roles import Role
 
 from .serializers import (
     UserSerializer,
@@ -36,6 +40,7 @@ from .serializers import (
     TeamMemberCreateSerializer,
     TeamMemberUpdateSerializer,
     TeamMemberListSerializer,
+    TeamMemberSetPasswordSerializer,
     TwoFactorSetupSerializer,
     TwoFactorVerifySerializer,
     TwoFactorLoginSerializer,
@@ -445,6 +450,15 @@ class PasswordChangeView(APIView):
 # TEAM MANAGEMENT
 # ============================================================================
 
+ORDENES_EQUIPO = {'nombre', 'rol', 'last_login_at', 'created_at'}
+
+
+class TeamPagination(PageNumberPagination):
+    page_size = 20
+    page_size_query_param = 'page_size'
+    max_page_size = 200
+
+
 class TeamMemberListView(APIView):
     """
     List all team members in the user's tenant.
@@ -468,25 +482,65 @@ class TeamMemberListView(APIView):
         """List team members"""
         from rest_framework.pagination import PageNumberPagination
 
-        # Check if user belongs to a tenant
         if not request.user.tenant:
             return Response(
-                {'error': 'You do not belong to any tenant.'},
+                {'error': 'No perteneces a ninguna financiera.'},
                 status=status.HTTP_403_FORBIDDEN
             )
 
-        # Get all users in the same tenant
-        team_members = User.objects.filter(
-            tenant=request.user.tenant
-        ).order_by('-created_at')
+        tenant = request.user.tenant
+        params = request.query_params
+        base = User.objects.filter(tenant=tenant)
+        qs = base
 
-        # Apply pagination
-        paginator = PageNumberPagination()
-        paginator.page_size = 20  # Same as other endpoints
-        paginated_queryset = paginator.paginate_queryset(team_members, request)
+        search = (params.get('search') or '').strip()
+        if search:
+            qs = qs.filter(
+                Q(first_name__icontains=search) | Q(last_name__icontains=search)
+                | Q(email__icontains=search)
+            )
+        role = (params.get('role') or '').strip()
+        if role:
+            qs = qs.filter(role=role)
+        activo = (params.get('is_active') or '').strip().lower()
+        if activo in ('true', '1'):
+            qs = qs.filter(is_active=True)
+        elif activo in ('false', '0'):
+            qs = qs.filter(is_active=False)
 
-        serializer = TeamMemberListSerializer(paginated_queryset, many=True)
-        return paginator.get_paginated_response(serializer.data)
+        qs = self._ordenar(qs, tenant, params.get('ordering'))
+
+        paginator = TeamPagination()
+        page = paginator.paginate_queryset(qs, request)
+        nombres = {
+            (tenant.pk, key): name
+            for key, name in Role.objects.filter(tenant=tenant).values_list('key', 'name')
+        }
+        data = TeamMemberListSerializer(page, many=True, context={'role_names': nombres}).data
+        response = paginator.get_paginated_response(data)
+        response.data['activos'] = base.filter(is_active=True).count()
+        response.data['max_users'] = tenant.max_users
+        return response
+
+    @staticmethod
+    def _ordenar(qs, tenant, ordering):
+        """`nombre` (defecto), `rol`, `last_login_at` o `created_at`, con `-` para invertir."""
+        ordering = (ordering or 'nombre').strip()
+        desc = ordering.startswith('-')
+        campo = ordering.lstrip('-')
+        if campo not in ORDENES_EQUIPO:
+            campo, desc = 'nombre', False
+        if campo == 'nombre':
+            qs = qs.annotate(_n=Lower('first_name'), _a=Lower('last_name'))
+            claves = ['_n', '_a']
+        elif campo == 'rol':
+            nombre_rol = Role.objects.filter(tenant_id=OuterRef('tenant_id'), key=OuterRef('role')).values('name')[:1]
+            qs = qs.annotate(_rol=Lower(Coalesce(Subquery(nombre_rol), 'role')), _n=Lower('first_name'))
+            claves = ['_rol', '_n']
+        else:
+            claves = [campo]
+        orden = [F(c).desc(nulls_last=True) if desc else F(c).asc(nulls_last=True) for c in claves]
+        return qs.order_by(*orden, 'pk')
 
 
 class TeamMemberCreateView(APIView):
@@ -515,7 +569,7 @@ class TeamMemberCreateView(APIView):
         # Check if user belongs to a tenant
         if not request.user.tenant:
             return Response(
-                {'error': 'You must belong to a tenant to create users.'},
+                {'error': 'Debes pertenecer a una financiera para crear usuarios.'},
                 status=status.HTTP_403_FORBIDDEN
             )
 
@@ -580,6 +634,59 @@ class AuthorizerListView(APIView):
         ])
 
 
+class TeamMemberSetPasswordView(APIView):
+    """
+    Fija una contraseña temporal a un miembro del equipo y cierra sus sesiones.
+
+    **Permissions:** team.edit y poder gestionar al usuario (no al dueño ni a un administrador,
+    salvo el dueño; nunca a uno mismo, para eso está el perfil).
+    """
+    permission_classes = [IsAuthenticated, ViewPermissionRequired]
+    permission_codes = {'POST': 'team.edit'}
+
+    @swagger_auto_schema(
+        operation_id='set_team_member_password',
+        operation_description='Fija una contraseña temporal y revoca las sesiones del usuario',
+        request_body=TeamMemberSetPasswordSerializer,
+        responses={204: 'Contraseña restablecida', 400: 'Contraseña inválida', 403: 'Sin permiso', 404: 'No existe'},
+        tags=['Team Management'],
+    )
+    def post(self, request, pk):
+        from apps.audit.middleware import get_client_ip, get_user_agent
+        from apps.audit.models import AuditLog
+
+        from .tokens import revoke_user_credentials
+
+        if request.user.tenant_id is None:
+            return Response({'error': 'No perteneces a ninguna financiera.'}, status=status.HTTP_403_FORBIDDEN)
+        try:
+            target = User.objects.get(pk=pk, tenant_id=request.user.tenant_id)
+        except User.DoesNotExist:
+            return Response({'error': 'Usuario no encontrado.'}, status=status.HTTP_404_NOT_FOUND)
+
+        exigir_gestion(request.user, target)
+        if target.pk == request.user.pk:
+            return Response(
+                {'detail': 'Para cambiar tu propia contraseña usa tu perfil.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer = TeamMemberSetPasswordSerializer(data=request.data, context={'target': target})
+        serializer.is_valid(raise_exception=True)
+
+        with transaction.atomic():
+            target.set_password(serializer.validated_data['password'])
+            target.save()
+            revoke_user_credentials(target)
+            AuditLog.log(
+                tenant=request.user.tenant, user=request.user, action='update', model_name='User',
+                object_id=target.pk, object_repr=str(target),
+                changes={'password': f'restablecida por {request.user.email}'},
+                ip_address=get_client_ip(request), user_agent=get_user_agent(request),
+            )
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
 class TeamMemberDetailView(APIView):
     """
     Retrieve, update, or delete a team member.
@@ -616,7 +723,7 @@ class TeamMemberDetailView(APIView):
         """Get team member or return error"""
         if request.user.tenant_id is None:
             return None, Response(
-                {'error': 'You do not belong to any tenant.'},
+                {'error': 'No perteneces a ninguna financiera.'},
                 status=status.HTTP_403_FORBIDDEN
             )
 
@@ -626,7 +733,7 @@ class TeamMemberDetailView(APIView):
 
         except User.DoesNotExist:
             return None, Response(
-                {'error': 'User not found.'},
+                {'error': 'Usuario no encontrado.'},
                 status=status.HTTP_404_NOT_FOUND
             )
 
@@ -696,7 +803,7 @@ class TeamMemberDetailView(APIView):
                 description='User deactivated',
                 examples={
                     'application/json': {
-                        'message': 'User has been deactivated.',
+                        'message': 'Usuario desactivado.',
                     }
                 }
             ),
@@ -714,14 +821,14 @@ class TeamMemberDetailView(APIView):
         # Can't delete tenant owner
         if user.is_tenant_owner:
             return Response(
-                {'error': 'Cannot delete tenant owner. Transfer ownership first.'},
+                {'error': 'No se puede eliminar al dueño de la financiera. Transfiere la propiedad primero.'},
                 status=status.HTTP_403_FORBIDDEN
             )
 
         # Can't delete yourself
         if user.id == request.user.id:
             return Response(
-                {'error': 'You cannot delete your own account. Use profile settings instead.'},
+                {'error': 'No puedes eliminar tu propia cuenta. Usa tu perfil.'},
                 status=status.HTTP_403_FORBIDDEN
             )
 
