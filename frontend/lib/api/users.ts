@@ -9,7 +9,10 @@ export interface User {
   last_name: string;
   full_name: string;
   phone?: string;
-  role: 'admin' | 'manager' | 'loan_officer' | 'accountant' | 'cashier' | 'viewer';
+  role: string;
+  /** Nombre del rol en la financiera; el dueño sale como «Dueño». */
+  role_name?: string;
+  is_2fa_enabled?: boolean;
   job_title?: string;
   department?: string;
   is_active: boolean;
@@ -28,7 +31,7 @@ export interface CreateUserData {
   last_name: string;
   phone?: string;
   password: string;
-  role?: 'admin' | 'manager' | 'loan_officer' | 'accountant' | 'cashier' | 'viewer';
+  role?: string;
   job_title?: string;
   department?: string;
 }
@@ -37,20 +40,28 @@ export interface UpdateUserData {
   first_name?: string;
   last_name?: string;
   phone?: string;
-  role?: 'admin' | 'manager' | 'loan_officer' | 'accountant' | 'cashier' | 'viewer';
+  role?: string;
   job_title?: string;
   department?: string;
   is_active?: boolean;
 }
 
+/** GET /api/users/team/: paginado + cupo de usuarios activos. */
+export type TeamList = PaginatedResponse<User> & { activos: number; max_users: number | null };
+
+export interface TeamParams {
+  page?: number;
+  page_size?: number;
+  search?: string;
+  role?: string;
+  is_active?: boolean;
+  /** `nombre` (defecto), `rol`, `last_login_at`, `created_at`; `-` invierte. */
+  ordering?: string;
+}
+
 export const usersAPI = {
   // Get all team members
-  async getTeamMembers(params?: {
-    page?: number;
-    search?: string;
-    role?: string;
-    is_active?: boolean;
-  }): Promise<PaginatedResponse<User>> {
+  async getTeamMembers(params?: TeamParams): Promise<TeamList> {
     const queryParams = new URLSearchParams();
     if (params) {
       Object.entries(params).forEach(([key, value]) => {
@@ -59,7 +70,7 @@ export const usersAPI = {
         }
       });
     }
-    return apiClient.get<PaginatedResponse<User>>(
+    return apiClient.get<TeamList>(
       `/api/users/team/?${queryParams.toString()}`
     );
   },
@@ -82,6 +93,11 @@ export const usersAPI = {
   // Deactivate team member
   async deleteTeamMember(id: string): Promise<void> {
     return apiClient.delete(`/api/users/team/${id}/`);
+  },
+
+  /** Fija una contraseña temporal (cierra las sesiones del usuario); 204. */
+  async setTeamMemberPassword(id: number | string, password: string): Promise<void> {
+    return apiClient.post(`/api/users/team/${id}/set-password/`, { password });
   },
 
   // Get current user profile

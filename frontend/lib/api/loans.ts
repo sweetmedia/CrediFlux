@@ -49,6 +49,8 @@ export interface LoanListItem {
   total_installments: number;
   paid_installments: number;
   loan_officer_name?: string | null;
+  collector?: number | null;
+  collector_name?: string | null;
   /** Regla única de mora del backend (services/arrears.py). */
   in_arrears?: boolean;
   created_at: string;
@@ -81,6 +83,8 @@ export interface LoanListParams {
   loan_type?: string;
   customer?: string;
   loan_officer?: string;
+  /** id del cobrador o `none` (sin cobrador). */
+  collector?: string;
   in_arrears?: boolean;
   ordering?: string;
 }
@@ -107,6 +111,71 @@ function query(params?: object): string {
   });
   return q.toString();
 }
+
+export interface Collector {
+  id: number;
+  nombre: string;
+  prestamos_asignados: number;
+}
+
+export type OverdueTramo = '1-30' | '31-60' | '61-90' | '90+';
+
+export interface OverdueParams {
+  tramo?: OverdueTramo | '';
+  con_promesa?: boolean;
+  sin_gestion?: boolean;
+  /** id del cobrador o `none`. */
+  collector?: string;
+  search?: string;
+  /** dias | vencido | mora | ultima_gestion | cliente | numero, con `-` para invertir. */
+  ordering?: string;
+  page?: number;
+}
+
+export interface OverdueRow {
+  id: string;
+  numero: string;
+  cliente: string;
+  customer_id: string;
+  telefono: string | null;
+  collector: number | null;
+  collector_name: string | null;
+  vencido: string;
+  cuotas_vencidas: number;
+  mora: string;
+  dias: number;
+  /** `tipo` es el valor crudo del modelo (p. ej. `phone_call`); `tipo_label`/`resultado_label` ya vienen en español. */
+  ultima_gestion: { fecha: string; tipo: string; tipo_label: string; resultado_label: string } | null;
+  /** Sólo promesas con fecha de hoy en adelante y sin marcar; `monto` puede ser "0.00". */
+  promesa: { fecha: string; monto: string } | null;
+}
+
+export interface OverdueSummary {
+  saldo_en_riesgo: string;
+  pct_cartera: number | null;
+  vencido: string;
+  cuotas_vencidas: number;
+  mora: string;
+  dias_promedio: number;
+  promesas: { monto: string; prestamos: number; hoy: number };
+}
+
+/** Pestañas del tablero (toda la mora, no el filtro actual). */
+export interface OverdueCounts {
+  todos: number;
+  '1-30': number;
+  '31-60': number;
+  '61-90': number;
+  '90+': number;
+  con_promesa: number;
+  sin_gestion: number;
+  sin_cobrador: number;
+}
+
+export type OverdueBoard = PaginatedResponse<OverdueRow> & {
+  resumen: OverdueSummary;
+  conteos: OverdueCounts;
+};
 
 export const guarantorsAPI = {
   async list(loan: string): Promise<LoanGuarantor[]> {
@@ -150,6 +219,27 @@ export const loansAPI = {
   // defecto `Loan` se conserva por las pantallas que aún lo usan.
   async getLoans<T = Loan>(params?: LoanListParams): Promise<PaginatedResponse<T>> {
     return apiClient.get<PaginatedResponse<T>>(`/api/loans/?${query(params)}`);
+  },
+
+  /** Tablero de mora por préstamo (collections.view). */
+  async getOverdueBoard(params?: OverdueParams): Promise<OverdueBoard> {
+    // El backend sólo lee `con_promesa=1` / `sin_gestion=1`.
+    const { con_promesa, sin_gestion, ...resto } = params ?? {};
+    const q = query({ ...resto, con_promesa: con_promesa ? 1 : undefined, sin_gestion: sin_gestion ? 1 : undefined });
+    return apiClient.get<OverdueBoard>(`/api/loans/overdue-board/?${q}`);
+  },
+
+  /** Usuarios elegibles como cobrador, con su cartera asignada (collections.view). */
+  async getCollectors(): Promise<Collector[]> {
+    return apiClient.get<Collector[]>('/api/loans/collectors/');
+  },
+
+  /** Asigna (o quita con null) el cobrador de varios préstamos; todo o nada (collections.supervise). */
+  async assignCollector(loanIds: string[], collectorId: number | null): Promise<{ actualizados: number }> {
+    return apiClient.post<{ actualizados: number }>('/api/loans/assign-collector/', {
+      loan_ids: loanIds,
+      collector_id: collectorId,
+    });
   },
 
   /** KPI y conteos de la lista (respeta búsqueda, tipo, oficial y mora). */
