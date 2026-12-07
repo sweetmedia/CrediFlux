@@ -35,6 +35,7 @@ router.register(r'customer-references', CustomerReferenceViewSet, basename='cust
 from .views_geolocation import CollectorVisitViewSet, CollectorLocationViewSet
 from .views_dashboard import CollectionsDashboardView, ManagerDashboardView
 from .views_collectors import AssignCollectorView, CollectorsView
+from .views_overdue import OverdueBoardView
 router.register(r'collector-visits', CollectorVisitViewSet, basename='collector-visit')
 router.register(r'collector-locations', CollectorLocationViewSet, basename='collector-location')
 
@@ -52,6 +53,7 @@ urlpatterns = [
     # Cobrador asignado (antes del router por la misma razón)
     path('collectors/', CollectorsView.as_view(), name='collectors'),
     path('assign-collector/', AssignCollectorView.as_view(), name='assign-collector'),
+    path('overdue-board/', OverdueBoardView.as_view(), name='overdue-board'),
 
     # Public contract signature endpoints (no auth required)
     path('public/contracts/<str:token>/', public_contract_view, name='public-contract-view'),
