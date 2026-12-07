@@ -502,6 +502,8 @@ class ConstructoraSettings(UUIDModel, AuditModel):
     reminder_days = models.PositiveSmallIntegerField(
         default=3, validators=[MinValueValidator(1), MaxValueValidator(15)],
     )
+    # Pagar una comisión (sola o en lote) pide el código TOTP de un dueño o administrador (U2).
+    commission_pay_requires_totp = models.BooleanField(default=False)
 
     class Meta:
         db_table = 'constructora_settings'
@@ -511,6 +513,26 @@ class ConstructoraSettings(UUIDModel, AuditModel):
 
     def __str__(self):
         return 'Configuración de la constructora'
+
+
+class SellerProfile(UUIDModel, AuditModel):
+    """Ficha del vendedor: si es de la oficina o externo. Sin ficha, el vendedor es de la oficina."""
+
+    class Kind(models.TextChoices):
+        OFICINA = 'oficina', 'De la oficina'
+        EXTERNO = 'externo', 'Externo'
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='constructora_seller_profile',
+    )
+    kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.OFICINA)
+    notes = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        db_table = 'constructora_seller_profile'
+
+    def __str__(self):
+        return f'Ficha de vendedor de {self.user_id}: {self.kind}'
 
 
 class Lead(UUIDModel, AuditModel):

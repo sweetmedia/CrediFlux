@@ -7,12 +7,13 @@ from decimal import Decimal
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ObjectDoesNotExist
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.files.base import ContentFile
 from django.db.models import Count, DecimalField, F, Max, Min, Prefetch, Q, Sum, Value
 from django.utils.dateparse import parse_date
 from django.db.models.functions import Coalesce
-from django.http import FileResponse, HttpResponse
+from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import get_object_or_404
 from djmoney.money import Money
 from rest_framework import mixins, status, viewsets
@@ -31,7 +32,16 @@ from apps.users.authz import MENSAJE_DENEGADO, ViewPermissionRequired, has_perm
 from apps.users.totp_authorization import authorize_with_totp
 
 from . import printouts
-from .commissions import CommissionError, cancel_commission, mark_earned, pay_commission, set_amount
+from .commissions import (
+    CommissionError,
+    cancel_commission,
+    check_pay,
+    check_pay_batch,
+    mark_earned,
+    pay_commission,
+    pay_commissions_batch,
+    set_amount,
+)
 from .models import (
     Building,
     Commission,
@@ -44,6 +54,7 @@ from .models import (
     Sale,
     SaleNotification,
     SalePayment,
+    SellerProfile,
     Unit,
     UnitType,
 )
@@ -83,6 +94,7 @@ from .serializers import (
     BuildingSerializer,
     BulkUnitsSerializer,
     CommissionAmountSerializer,
+    CommissionBatchPaySerializer,
     CommissionPaySerializer,
     CommissionReasonSerializer,
     CoBuyerSerializer,
@@ -105,6 +117,7 @@ from .serializers import (
     SalePaymentCreateSerializer,
     SalePaymentSerializer,
     SaleSerializer,
+    SellerProfileSerializer,
     SendBalanceSerializer,
     UnitSerializer,
     UnitTypeSerializer,
@@ -545,7 +558,9 @@ class SaleViewSet(
     ordering_fields = ['reservation_date', 'number']
 
     def get_queryset(self):
-        qs = Sale.objects.select_related('customer', 'co_buyer', 'seller', 'unit__building__project')
+        qs = Sale.objects.select_related(
+            'customer', 'co_buyer', 'seller__constructora_seller_profile', 'unit__building__project',
+        )
         if self.action == 'list':
             qs = self._filter_hold(qs)
             # Con agregados Django ignora Meta.ordering: el orden va explícito.
@@ -612,7 +627,7 @@ class SaleViewSet(
 
     def _detail(self, sale):
         sale = Sale.objects.select_related(
-            'customer', 'co_buyer', 'seller', 'unit__building__project', 'commission'
+            'customer', 'co_buyer', 'seller__constructora_seller_profile', 'unit__building__project', 'commission',
         ).prefetch_related('items', _payments_prefetch()).get(pk=sale.pk)
         return SaleDetailSerializer(sale, context=self.get_serializer_context()).data
 
@@ -1227,7 +1242,7 @@ class LeadViewSet(
 
 
 def _commission_error(exc):
-    return Response({'detail': str(exc), 'code': exc.code}, status=status.HTTP_400_BAD_REQUEST)
+    return Response({'detail': str(exc), 'code': exc.code, **exc.extra}, status=status.HTTP_400_BAD_REQUEST)
 
 
 def _date_param(request, name):
@@ -1241,7 +1256,14 @@ def _date_param(request, name):
 
 
 def _filtrar_comisiones(request, qs):
-    """Filtros `project`, `from` y `to` (sobre la fecha de separación de la venta)."""
+    """Filtros `project`, `from` y `to` (sobre la fecha de separación de la venta) y `seller_kind`
+    (`externo` u `oficina`; sin ficha cuenta como `oficina`)."""
+    kind = request.query_params.get('seller_kind')
+    if kind:
+        if kind not in SellerProfile.Kind.values:
+            raise ValidationError({'seller_kind': 'Use `externo` u `oficina`.'})
+        externo = Q(seller__constructora_seller_profile__kind=SellerProfile.Kind.EXTERNO)
+        qs = qs.filter(externo) if kind == SellerProfile.Kind.EXTERNO else qs.exclude(externo)
     project = request.query_params.get('project')
     if project:
         try:
@@ -1272,6 +1294,7 @@ class CommissionViewSet(
         'partial_update': COMMISSIONS_MANAGE,
         'earn': COMMISSIONS_MANAGE,
         'pay': COMMISSIONS_MANAGE,
+        'pay_batch': COMMISSIONS_MANAGE,
         'cancel': COMMISSIONS_MANAGE,
     }
     http_method_names = ['get', 'post', 'patch', 'head', 'options']
@@ -1280,7 +1303,7 @@ class CommissionViewSet(
 
     def get_queryset(self):
         qs = Commission.objects.select_related(
-            'sale__customer', 'sale__unit__building__project', 'seller',
+            'sale__customer', 'sale__unit__building__project', 'seller__constructora_seller_profile',
         ).order_by('-sale__reservation_date', '-sale__number')
         if self.action == 'list':
             qs = _filtrar_comisiones(self.request, qs)
@@ -1310,24 +1333,103 @@ class CommissionViewSet(
             return _commission_error(exc)
         return self._respond(commission)
 
+    def _log_pay_auth_failed(self, request, commissions, authorizer, attempts):
+        """Traza de un código de autorización fallido al pagar (nunca el código)."""
+        from apps.audit.middleware import get_client_ip, get_user_agent
+
+        first = commissions[0]
+        AuditLog.log(
+            tenant=_tenant() or getattr(request, 'tenant', None),
+            user=request.user,
+            action='update',
+            model_name='Commission',
+            object_id=first.pk,
+            object_repr=f'Comisión de la venta {first.sale.number}',
+            ip_address=get_client_ip(request),
+            user_agent=get_user_agent(request),
+            extra_data={
+                'event': 'commission_pay_auth_failed',
+                'authorizer_id': authorizer.id,
+                'authorizer_name': authorizer.get_full_name(),
+                'attempts': attempts,
+                'commission_ids': [str(c.pk) for c in commissions],
+            },
+        )
+
+    def _authorize_payment(self, request, commissions):
+        """Con `commission_pay_requires_totp`: (autorizador, None) o (None, respuesta de error)."""
+        if not get_settings().commission_pay_requires_totp:
+            return None, None
+        return authorize_with_totp(
+            request, lambda authorizer, attempts: self._log_pay_auth_failed(request, commissions, authorizer, attempts),
+        )
+
     @action(detail=True, methods=['post'])
     def pay(self, request, pk=None):
         commission = self.get_object()
         serializer = CommissionPaySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
+        pago = {
+            'destination': data['destination'],
+            'bank_account': data.get('bank_account'),
+            'date': data.get('date') or timezone.localdate(),
+        }
         try:
+            authorizer = None
+            if get_settings().commission_pay_requires_totp:
+                # Todo lo demás se valida antes de gastar el código.
+                check_pay(commission, user=request.user, **pago)
+                authorizer, error = self._authorize_payment(request, [commission])
+                if error is not None:
+                    return error
             pay_commission(
-                commission,
-                destination=data['destination'],
-                bank_account=data.get('bank_account'),
-                reference=data.get('reference', ''),
-                date=data.get('date') or timezone.localdate(),
-                user=request.user,
+                commission, reference=data.get('reference', ''), user=request.user, authorizer=authorizer, **pago,
             )
         except CommissionError as exc:
             return _commission_error(exc)
         return self._respond(commission)
+
+    @action(detail=False, methods=['post'], url_path='pay-batch')
+    def pay_batch(self, request):
+        """Paga varias comisiones `ganada` de la misma moneda (`ids`, 1 a 100): todas o ninguna."""
+        if not _body_is_object(request):
+            return _not_an_object()
+        serializer = CommissionBatchPaySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        found = {c.pk: c for c in self.get_queryset().filter(pk__in=data['ids'])}
+        missing = [str(pk) for pk in data['ids'] if pk not in found]
+        if missing:
+            return Response(
+                {'detail': 'Hay comisiones que no existen.', 'code': 'no_existe', 'ids': missing},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        commissions = [found[pk] for pk in data['ids']]
+        pago = {
+            'destination': data['destination'],
+            'bank_account': data.get('bank_account'),
+            'date': data.get('date') or timezone.localdate(),
+        }
+        try:
+            authorizer = None
+            if get_settings().commission_pay_requires_totp:
+                check_pay_batch(commissions, user=request.user, **pago)
+                authorizer, error = self._authorize_payment(request, commissions)
+                if error is not None:
+                    return error
+            paid = pay_commissions_batch(
+                commissions, reference=data.get('reference', ''), user=request.user, authorizer=authorizer, **pago,
+            )
+        except CommissionError as exc:
+            return _commission_error(exc)
+        rows = self.get_queryset().filter(pk__in=[c.pk for c in paid])
+        return Response({
+            'paid': len(paid),
+            'total': f'{sum(c.amount.amount for c in paid):.2f}',
+            'currency': str(paid[0].amount.currency),
+            'commissions': CommissionSerializer(rows, many=True).data,
+        })
 
     @action(detail=True, methods=['post'])
     def cancel(self, request, pk=None):
@@ -1365,16 +1467,109 @@ class CommissionViewSet(
             user.pk: user.get_full_name()
             for user in get_user_model().objects.filter(pk__in={seller for seller, _ in groups})
         }
+        kinds = dict(
+            SellerProfile.objects.filter(user_id__in={seller for seller, _ in groups})
+            .values_list('user_id', 'kind')
+        )
         data = []
         for (seller_id, currency), group in groups.items():
             data.append({
                 'seller': seller_id,
                 'seller_name': names.get(seller_id, ''),
+                'seller_kind': kinds.get(seller_id, SellerProfile.Kind.OFICINA),
                 'currency': currency,
                 **{estado: {'count': v['count'], 'amount': f"{v['amount']:.2f}"} for estado, v in group.items()},
             })
         data.sort(key=lambda row: (row['seller_name'], row['currency']))
         return Response(data)
+
+
+def _seller_row(user):
+    """Fila de `sellers/`: la ficha (o `oficina` sin ficha) y las ventas en curso del vendedor."""
+    try:
+        profile = user.constructora_seller_profile
+    except ObjectDoesNotExist:
+        profile = None
+    return {
+        'id': user.pk,
+        'name': user.get_full_name(),
+        'kind': profile.kind if profile else SellerProfile.Kind.OFICINA,
+        'notes': profile.notes if profile else '',
+        'active_sales': getattr(user, 'active_sales', 0),
+        'has_profile': profile is not None,
+        'is_active': user.is_active,
+    }
+
+
+def _tenant_users(request):
+    """Usuarios de la financiera de la petición (ninguno si no hay una)."""
+    tenant = getattr(request, 'tenant', None)
+    users = get_user_model().objects.all()
+    return users.filter(tenant_id=tenant.pk) if tenant is not None else users.none()
+
+
+class SellerListView(APIView):
+    """GET: los usuarios del equipo que pueden figurar como vendedor (activos de la financiera; ver
+    `SaleCreateSerializer.validate_seller`), más los inactivos que ya tienen ventas, con su tipo."""
+
+    permission_classes = PERMISSION_CLASSES
+    permission_codes = {'GET': SALES_VIEW}
+
+    def get(self, request):
+        users = (
+            _tenant_users(request)
+            .select_related('constructora_seller_profile')
+            .annotate(
+                active_sales=Count('constructora_sales', filter=Q(constructora_sales__status__in=ONGOING_STATUSES)),
+                all_sales=Count('constructora_sales'),
+            )
+            .filter(Q(is_active=True) | Q(all_sales__gt=0))
+        )
+        rows = [_seller_row(user) for user in users]
+        rows.sort(key=lambda row: (row['name'].lower(), row['id']))
+        return Response(rows)
+
+
+class SellerDetailView(APIView):
+    """PUT: crea o cambia la ficha del vendedor (`kind`, `notes`)."""
+
+    permission_classes = PERMISSION_CLASSES
+    permission_codes = {'PUT': SETTINGS}
+
+    def put(self, request, user_id):
+        if not _body_is_object(request):
+            return _not_an_object()
+        serializer = SellerProfileSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        if not user_id.isdigit() or int(user_id) > 2**31 - 1:  # el id del usuario es un entero
+            raise Http404
+        user = get_object_or_404(_tenant_users(request), pk=int(user_id))
+        with transaction.atomic():
+            profile, created = SellerProfile.objects.select_for_update().get_or_create(
+                user=user, defaults={**data, 'created_by': request.user, 'updated_by': request.user},
+            )
+            changes = {
+                'kind': {'old': None if created else profile.kind, 'new': data['kind']},
+                'notes': {'old': None if created else profile.notes, 'new': data['notes']},
+            }
+            if not created:
+                changes = {field: value for field, value in changes.items() if value['old'] != value['new']}
+                if changes:
+                    profile.kind, profile.notes = data['kind'], data['notes']
+                    profile.updated_by = request.user
+                    profile.save(update_fields=['kind', 'notes', 'updated_by', 'updated_at'])
+            if created or changes:
+                AuditLog.log(
+                    tenant=_tenant(), user=request.user, action='create' if created else 'update',
+                    model_name='SellerProfile', object_id=profile.pk,
+                    object_repr=f'Ficha de vendedor de {user.get_full_name()}',
+                    changes=changes, extra_data={'seller': str(user.pk)},
+                )
+        active = user.constructora_sales.filter(status__in=ONGOING_STATUSES).count()
+        user.constructora_seller_profile = profile
+        user.active_sales = active
+        return Response(_seller_row(user))
 
 
 # ---------------------------------------------------------------------------

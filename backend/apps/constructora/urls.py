@@ -22,6 +22,8 @@ from .views import (
     SalePromisePdfView,
     SaleStatementPdfView,
     SaleViewSet,
+    SellerDetailView,
+    SellerListView,
     UnitTypeViewSet,
     UnitViewSet,
 )
@@ -53,6 +55,8 @@ urlpatterns = [
     path('exchange-rates/today/', ExchangeRateTodayView.as_view(), name='exchange-rate-today'),
     path('exchange-rates/', ExchangeRateView.as_view(), name='exchange-rates'),
     path('plan-preview/', PlanPreviewView.as_view(), name='plan-preview'),
+    path('sellers/', SellerListView.as_view(), name='sellers'),
+    path('sellers/<str:user_id>/', SellerDetailView.as_view(), name='seller-detail'),
     path('settings/', ConstructoraSettingsView.as_view(), name='settings'),
     path('settings/rotate-key/', RotatePublicKeyView.as_view(), name='settings-rotate-key'),
     # Impresos: rutas literales antes del router (su `sales/<pk>/…` no las alcanza).

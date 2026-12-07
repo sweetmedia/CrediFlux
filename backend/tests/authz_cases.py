@@ -299,6 +299,11 @@ CASES = [
     ('cstr_comision_ganar', 'POST', f'/api/constructora/commissions/{UUID_INEXISTENTE}/earn/', {}),
     ('cstr_comision_pagar', 'POST', f'/api/constructora/commissions/{UUID_INEXISTENTE}/pay/', {}),
     ('cstr_comision_cancelar', 'POST', f'/api/constructora/commissions/{UUID_INEXISTENTE}/cancel/', {}),
+    # Plan 3b: pago en lote (commissions.manage; sin cuerpo válido → 400) y ficha del vendedor
+    # (lista = sales.view; PUT = constructora.settings, usuario inexistente → 404).
+    ('cstr_comision_pagar_lote', 'POST', '/api/constructora/commissions/pay-batch/', {}),
+    ('cstr_vendedores_leer', 'GET', '/api/constructora/sellers/', {}),
+    ('cstr_vendedor_ficha', 'PUT', '/api/constructora/sellers/999999999/', {'kind': 'externo'}),
 ]
 
 CASE_NAMES = [case[0] for case in CASES]
@@ -547,6 +552,9 @@ EXPECTED = {
     'cstr_comision_ganar': _matrix(CSTR_COMISIONES_GESTION, {404}),
     'cstr_comision_pagar': _matrix(CSTR_COMISIONES_GESTION, {404}),
     'cstr_comision_cancelar': _matrix(CSTR_COMISIONES_GESTION, {404}),
+    'cstr_comision_pagar_lote': _matrix(CSTR_COMISIONES_GESTION, {400}),
+    'cstr_vendedores_leer': _matrix(CSTR_VER, {200}),
+    'cstr_vendedor_ficha': _matrix(CSTR_AJUSTES, {404}),
 }
 
 # Casos de alcance: ¿la respuesta incluye el objeto de otro usuario?
@@ -801,6 +809,9 @@ CODE = {
     'cstr_comision_ganar': 'constructora.commissions.manage',
     'cstr_comision_pagar': 'constructora.commissions.manage',
     'cstr_comision_cancelar': 'constructora.commissions.manage',
+    'cstr_comision_pagar_lote': 'constructora.commissions.manage',
+    'cstr_vendedores_leer': 'constructora.sales.view',
+    'cstr_vendedor_ficha': 'constructora.settings',
 }
 
 # Respuesta que significa «denegado» cuando no es 403 (restricción por queryset).

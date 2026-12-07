@@ -4,6 +4,7 @@ import re
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ObjectDoesNotExist
 from django.db import connection
 from django.db.models import Max
 from django.utils import timezone
@@ -30,6 +31,7 @@ from .models import (
     SaleDraft,
     SaleNotification,
     SalePayment,
+    SellerProfile,
     Unit,
     UnitType,
 )
@@ -509,7 +511,17 @@ class PlanItemSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+def seller_kind_of(user) -> str:
+    """`externo` u `oficina` del vendedor; sin ficha, `oficina`. Las vistas traen la ficha con
+    `select_related('seller__constructora_seller_profile')`: sin consulta por fila."""
+    try:
+        return user.constructora_seller_profile.kind
+    except ObjectDoesNotExist:
+        return SellerProfile.Kind.OFICINA
+
+
 class SaleSerializer(HoldFieldsMixin, serializers.ModelSerializer):
+    seller_kind = serializers.SerializerMethodField()
     hold_expires_on = serializers.SerializerMethodField()
     hold_expired = serializers.SerializerMethodField()
     agreed_price = MoneyAmountField(max_digits=14, decimal_places=2)
@@ -532,7 +544,7 @@ class SaleSerializer(HoldFieldsMixin, serializers.ModelSerializer):
         model = Sale
         fields = [
             'id', 'number', 'customer', 'customer_name', 'co_buyer', 'co_buyer_detail', 'promise_signed_on', 'unit', 'unit_number', 'building_name',
-            'project', 'project_code', 'seller', 'seller_name', 'reservation_date', 'agreed_price',
+            'project', 'project_code', 'seller', 'seller_name', 'seller_kind', 'reservation_date', 'agreed_price',
             'initial_pct', 'initial_amount', 'delivery_balance', 'currency', 'status',
             'paid_total', 'pending_total', 'overdue_amount', 'overdue_count', 'next_due_date',
             'hold_expires_on', 'hold_expired',
@@ -542,6 +554,9 @@ class SaleSerializer(HoldFieldsMixin, serializers.ModelSerializer):
 
     def _hold_sale(self, obj):
         return obj
+
+    def get_seller_kind(self, obj):
+        return seller_kind_of(obj.seller)
 
     def get_co_buyer_detail(self, obj):
         co_buyer = obj.co_buyer
@@ -745,6 +760,7 @@ class CommissionSerializer(serializers.ModelSerializer):
     project = serializers.UUIDField(source='sale.unit.building.project_id', read_only=True)
     project_name = serializers.CharField(source='sale.unit.building.project.name', read_only=True)
     seller_name = serializers.CharField(source='seller.get_full_name', read_only=True)
+    seller_kind = serializers.SerializerMethodField()
     base = MoneyAmountField(max_digits=14, decimal_places=2, read_only=True)
     amount = MoneyAmountField(max_digits=14, decimal_places=2, read_only=True)
     currency = serializers.CharField(source='amount_currency', read_only=True)
@@ -753,7 +769,7 @@ class CommissionSerializer(serializers.ModelSerializer):
         model = Commission
         fields = [
             'id', 'sale', 'sale_number', 'customer_name', 'unit_label', 'project', 'project_name',
-            'seller', 'seller_name', 'kind', 'value', 'base', 'amount', 'currency', 'amount_edited',
+            'seller', 'seller_name', 'seller_kind', 'kind', 'value', 'base', 'amount', 'currency', 'amount_edited',
             'earned_on', 'status', 'earned_at', 'paid_at', 'paid_reference', 'paid_destination',
             'bank_account', 'cancel_reason', 'created_at', 'updated_at',
         ]
@@ -763,6 +779,9 @@ class CommissionSerializer(serializers.ModelSerializer):
         from .leads import unit_label
 
         return unit_label(obj.sale.unit)
+
+    def get_seller_kind(self, obj):
+        return seller_kind_of(obj.seller)
 
 
 class CommissionAmountSerializer(serializers.Serializer):
@@ -790,6 +809,32 @@ class CommissionPaySerializer(serializers.Serializer):
         if value < MIN_DATE:
             raise serializers.ValidationError(MIN_DATE_MESSAGE)
         return value
+
+
+MAX_BATCH = 100
+
+
+class CommissionBatchPaySerializer(CommissionPaySerializer):
+    """Pago en lote: los mismos campos que el pago individual más `ids` (1 a 100, sin repetidos)."""
+
+    ids = serializers.ListField(
+        child=serializers.UUIDField(), min_length=1, max_length=MAX_BATCH,
+        error_messages={
+            'min_length': 'Indique al menos una comisión.',
+            'max_length': f'Como máximo {MAX_BATCH} comisiones por lote.',
+            'empty': 'Indique al menos una comisión.',
+        },
+    )
+
+    def validate_ids(self, value):
+        if len(set(value)) != len(value):
+            raise serializers.ValidationError('Hay comisiones repetidas en el lote.')
+        return value
+
+
+class SellerProfileSerializer(serializers.Serializer):
+    kind = serializers.ChoiceField(choices=SellerProfile.Kind.choices)
+    notes = serializers.CharField(max_length=255, required=False, allow_blank=True, default='')
 
 
 class TramoSerializer(serializers.Serializer):
@@ -923,7 +968,7 @@ class ConstructoraSettingsSerializer(serializers.ModelSerializer):
             'public_key', 'public_key_rotated_at', 'allowed_origins', 'inquiry_emails', 'inquiry_phones',
             'accepted_currencies', 'allocate_oldest_first', 'rate_side',
             'promise_clauses', 'cancel_requires_totp', 'replan_requires_reason', 'hold_days',
-            'reminder_enabled', 'reminder_days',
+            'reminder_enabled', 'reminder_days', 'commission_pay_requires_totp',
         ]
         read_only_fields = ['public_key', 'public_key_rotated_at']
 

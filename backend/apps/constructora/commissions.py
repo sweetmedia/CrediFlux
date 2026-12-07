@@ -37,11 +37,13 @@ _FROZEN_SALE = (Sale.Status.BORRADOR, Sale.Status.CANCELADA)
 
 class CommissionError(ValueError):
     """La operación sobre la comisión no procede (400). `code`: `estado`, `efectivo_moneda`,
-    `sin_turno`, `cuenta`, `moneda_cuenta`, `regla`, `motivo`, `monto`, `fecha`, `destino`."""
+    `sin_turno`, `cuenta`, `moneda_cuenta`, `regla`, `motivo`, `monto`, `fecha`, `destino`; en lote
+    también `no_ganada` (con `ids`) y `monedas_mezcladas`."""
 
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, **extra):
         super().__init__(message)
         self.code = code
+        self.extra = extra  # datos para la respuesta, p. ej. `ids` de las comisiones culpables
 
 
 def commission_amount(*, kind: str, value: Decimal, price: Decimal) -> Decimal:
@@ -305,79 +307,172 @@ def cancel_commission(commission, *, reason: str, user) -> None:
     commission.refresh_from_db()
 
 
-def pay_commission(commission, *, destination, bank_account, reference: str, date, user) -> None:
-    """Paga una comisión `ganada` con una salida de caja (RD$, turno abierto) o de banco (cuenta
-    activa de la moneda del proyecto). Idempotente: la comisión se toma con `select_for_update` y
-    el estado se revisa ya bloqueada, así que el segundo intento da `estado` y no crea otra salida.
-    """
-    date = date or timezone.localdate()
+def _currency_label(currency: str) -> str:
+    return 'US$' if currency == 'USD' else 'RD$' if currency == 'DOP' else currency
+
+
+def _check_date(date) -> None:
     if not isinstance(date, date_cls) or date > timezone.localdate():
         raise CommissionError('fecha', 'La fecha del pago no puede ser futura.')
     if date < MIN_DATE:
         raise CommissionError('fecha', MIN_DATE_MESSAGE)
+
+
+def _check_destination(destination) -> None:
     if destination not in Commission.Destination.values:
         raise CommissionError('destino', 'El destino del pago debe ser caja o banco.')
+
+
+def _check_payable(commissions, *, destination, bank_account, user, batch, lock_account=False):
+    """Reglas de un pago (de una comisión o de un lote) y devuelve `(cuenta, turno)`.
+
+    Orden: todas `ganada` → una sola moneda → regla del destino (US$ sólo banco, la caja pide turno
+    abierto) → cuenta de banco activa y de la misma moneda. `batch` sólo cambia el código del primer
+    error (`no_ganada` con la lista de ids, en vez de `estado`). Con `lock_account` toma la cuenta con
+    `select_for_update` (dentro de la transacción del pago); sin él, sólo la lee.
+    """
+    not_earned = [c for c in commissions if c.status != Commission.Status.GANADA]
+    if not_earned:
+        if not batch:
+            raise CommissionError(
+                'estado',
+                f'Sólo se paga una comisión ganada; ésta está {not_earned[0].get_status_display().lower()}.',
+            )
+        raise CommissionError(
+            'no_ganada', 'Sólo se pagan comisiones ganadas: quite las que no lo están.',
+            ids=[str(c.pk) for c in not_earned],
+        )
+    currencies = {str(c.amount.currency) for c in commissions}
+    if len(currencies) > 1:
+        raise CommissionError(
+            'monedas_mezcladas', 'Un lote lleva comisiones de una sola moneda (RD$ o US$): sepárelas.',
+        )
+    currency = currencies.pop()
+    if destination == Commission.Destination.CAJA:
+        if bank_account is not None:
+            raise CommissionError('destino', 'La cuenta de banco sólo aplica a pagos por banco.')
+        if currency != CASH_CURRENCY:
+            raise CommissionError(
+                'efectivo_moneda',
+                'La caja sólo entrega efectivo en RD$: pague esta comisión desde una cuenta de banco '
+                f'en {_currency_label(currency)}.',
+            )
+        session = find_open_session(user)
+        if session is None:
+            raise CommissionError('sin_turno', 'No hay un turno de caja abierto para entregar el efectivo.')
+        return None, session
+    if bank_account is None:
+        raise CommissionError('cuenta', 'Indique la cuenta de banco del pago.')
+    manager = BankAccount.objects.select_for_update() if lock_account else BankAccount.objects
+    account = manager.get(pk=bank_account.pk)
+    if not account.is_active:
+        raise CommissionError('cuenta', 'La cuenta de banco no está activa.')
+    if account.currency != currency:
+        raise CommissionError(
+            'moneda_cuenta',
+            f'La cuenta de banco es en {account.get_currency_display()} y la comisión en '
+            f'{_currency_label(currency)}: la moneda debe coincidir.',
+        )
+    return account, None
+
+
+def check_pay(commission, *, destination, bank_account, date, user) -> None:
+    """Revisa, sin tocar nada, que `pay_commission` aceptaría este pago (para pedir el código TOTP
+    sólo cuando lo demás ya está bien)."""
+    _check_date(date or timezone.localdate())
+    _check_destination(destination)
+    _check_payable([commission], destination=destination, bank_account=bank_account, user=user, batch=False)
+
+
+def check_pay_batch(commissions, *, destination, bank_account, date, user) -> None:
+    """Lo mismo para un lote (orden: estado → moneda → destino → cuenta → fecha)."""
+    _check_destination(destination)
+    _check_payable(commissions, destination=destination, bank_account=bank_account, user=user, batch=True)
+    _check_date(date or timezone.localdate())
+
+
+def _apply_payment(locked, *, destination, account, session, reference, date, user, authorizer=None) -> None:
+    """Crea la salida de caja o de banco de una comisión ya bloqueada y validada y la marca pagada.
+    Camino único del pago: lo usan `pay_commission` y `pay_commissions_batch`."""
+    sale = locked.sale
+    description = f'Comisión de {locked.seller.get_full_name()} por la venta {sale.number}'[:300]
+    if destination == Commission.Destination.CAJA:
+        locked.cash_movement = CashMovement.objects.create(
+            session=session, movement_type='outflow', category='seller_commission',
+            amount=locked.amount, description=description, reference=reference or sale.number,
+            recorded_by=user,
+        )
+        fields = ['cash_movement']
+    else:
+        locked.bank_account = account
+        locked.bank_movement = BankMovement.objects.create(
+            account=account, movement_type='outflow', category='seller_commission',
+            amount=locked.amount, date=date, reference=reference, description=description,
+            confirmed=False, recorded_by=user, created_by=user, updated_by=user,
+        )
+        fields = ['bank_account', 'bank_movement']
+
+    locked.status = Commission.Status.PAGADA
+    locked.paid_at = date
+    locked.paid_reference = reference
+    locked.paid_destination = destination
+    locked.paid_by = user
+    _save(locked, user, ['status', 'paid_at', 'paid_reference', 'paid_destination', 'paid_by', *fields])
+    _audit(
+        locked, user, {'status': {'old': Commission.Status.GANADA, 'new': locked.status}},
+        action='payment', destination=destination, paid_at=date.isoformat(), reference=reference,
+        cash_movement=str(locked.cash_movement_id) if locked.cash_movement_id else None,
+        bank_movement=str(locked.bank_movement_id) if locked.bank_movement_id else None,
+        **({'authorized_by': {'id': authorizer.pk, 'name': authorizer.get_full_name()}} if authorizer else {}),
+    )
+
+
+def pay_commission(commission, *, destination, bank_account, reference: str, date, user, authorizer=None) -> None:
+    """Paga una comisión `ganada` con una salida de caja (RD$, turno abierto) o de banco (cuenta
+    activa de la moneda del proyecto). Idempotente: la comisión se toma con `select_for_update` y
+    el estado se revisa ya bloqueada, así que el segundo intento da `estado` y no crea otra salida.
+    `authorizer` (quien dio su código TOTP) queda en la auditoría.
+    """
+    date = date or timezone.localdate()
+    _check_date(date)
+    _check_destination(destination)
     reference = (reference or '').strip()
 
     with transaction.atomic():
         locked = _lock(commission)
-        if locked.status != Commission.Status.GANADA:
-            raise CommissionError(
-                'estado', f'Sólo se paga una comisión ganada; ésta está {locked.get_status_display().lower()}.',
-            )
-        sale = locked.sale
-        currency = str(locked.amount.currency)
-        seller_name = locked.seller.get_full_name()
-        description = f'Comisión de {seller_name} por la venta {sale.number}'[:300]
-
-        if destination == Commission.Destination.CAJA:
-            if bank_account is not None:
-                raise CommissionError('destino', 'La cuenta de banco sólo aplica a pagos por banco.')
-            if currency != CASH_CURRENCY:
-                raise CommissionError(
-                    'efectivo_moneda',
-                    'La caja sólo entrega efectivo en RD$: pague esta comisión desde una cuenta de banco '
-                    f'en {"US$" if currency == "USD" else currency}.',
-                )
-            session = find_open_session(user)
-            if session is None:
-                raise CommissionError('sin_turno', 'No hay un turno de caja abierto para entregar el efectivo.')
-            locked.cash_movement = CashMovement.objects.create(
-                session=session, movement_type='outflow', category='seller_commission',
-                amount=locked.amount, description=description, reference=reference or sale.number,
-                recorded_by=user,
-            )
-            fields = ['cash_movement']
-        else:
-            if bank_account is None:
-                raise CommissionError('cuenta', 'Indique la cuenta de banco del pago.')
-            account = BankAccount.objects.select_for_update().get(pk=bank_account.pk)
-            if not account.is_active:
-                raise CommissionError('cuenta', 'La cuenta de banco no está activa.')
-            if account.currency != currency:
-                raise CommissionError(
-                    'moneda_cuenta',
-                    f'La cuenta de banco es en {account.get_currency_display()} y la comisión en '
-                    f'{"US$" if currency == "USD" else "RD$"}: la moneda debe coincidir.',
-                )
-            locked.bank_account = account
-            locked.bank_movement = BankMovement.objects.create(
-                account=account, movement_type='outflow', category='seller_commission',
-                amount=locked.amount, date=date, reference=reference, description=description,
-                confirmed=False, recorded_by=user, created_by=user, updated_by=user,
-            )
-            fields = ['bank_account', 'bank_movement']
-
-        locked.status = Commission.Status.PAGADA
-        locked.paid_at = date
-        locked.paid_reference = reference
-        locked.paid_destination = destination
-        locked.paid_by = user
-        _save(locked, user, ['status', 'paid_at', 'paid_reference', 'paid_destination', 'paid_by', *fields])
-        _audit(
-            locked, user, {'status': {'old': Commission.Status.GANADA, 'new': locked.status}},
-            action='payment', destination=destination, paid_at=date.isoformat(), reference=reference,
-            cash_movement=str(locked.cash_movement_id) if locked.cash_movement_id else None,
-            bank_movement=str(locked.bank_movement_id) if locked.bank_movement_id else None,
+        account, session = _check_payable(
+            [locked], destination=destination, bank_account=bank_account, user=user, batch=False,
+            lock_account=True,
+        )
+        _apply_payment(
+            locked, destination=destination, account=account, session=session, reference=reference,
+            date=date, user=user, authorizer=authorizer,
         )
     commission.refresh_from_db()
+
+
+def pay_commissions_batch(
+    commissions, *, destination, bank_account, reference: str, date, user, authorizer=None,
+) -> list[Commission]:
+    """Paga varias comisiones `ganada` de la misma moneda en una sola transacción (todas o ninguna).
+
+    Cada comisión lleva su propia salida de caja o de banco (la misma referencia) por el mismo camino
+    que el pago individual. Se bloquean todas (por pk, siempre en el mismo orden: dos lotes que se
+    cruzan no se traban ni pagan dos veces) antes de revisar su estado. Devuelve las comisiones pagadas.
+    """
+    date = date or timezone.localdate()
+    reference = (reference or '').strip()
+    ordered = sorted(commissions, key=lambda c: c.pk)
+    with transaction.atomic():
+        locked = [_lock(c) for c in ordered]
+        _check_destination(destination)
+        account, session = _check_payable(
+            locked, destination=destination, bank_account=bank_account, user=user, batch=True, lock_account=True,
+        )
+        _check_date(date)
+        for item in locked:
+            _apply_payment(
+                item, destination=destination, account=account, session=session, reference=reference,
+                date=date, user=user, authorizer=authorizer,
+            )
+    return locked

@@ -647,7 +647,7 @@ def test_resumen_separa_por_moneda(admin, auth_client, user_factory):
     assert len(filas) == 2
     por_moneda = {f['currency']: f for f in filas}
     assert por_moneda['USD'] == {
-        'seller': vendedor.pk, 'seller_name': 'Carlos Tejada', 'currency': 'USD',
+        'seller': vendedor.pk, 'seller_name': 'Carlos Tejada', 'seller_kind': 'oficina', 'currency': 'USD',
         'pendiente': {'count': 1, 'amount': '2677.88'},
         'ganada': {'count': 1, 'amount': '2677.88'},
         'pagada': {'count': 0, 'amount': '0.00'},
