@@ -9,6 +9,7 @@
  */
 import { apiClient } from './client';
 import type { PaginatedResponse } from '@/types';
+import { paymentFormData } from '@/lib/constructora/payment';
 import type {
   Building, BulkUnitsBody, BulkUnitsResult, CancelSaleResult, Commission, CommissionSummaryRow,
   CommissionsParams, ConstructoraRules, ConstructoraSettings, InventoryParams, Lead, LeadsListParams, ManualRate,
@@ -118,8 +119,18 @@ export const constructoraAPI = {
 
   // Pagos
   listPayments: (saleId: string) => apiClient.get<SalePayment[]>(`${BASE}/sales/${saleId}/payments/`),
-  registerPayment: (saleId: string, body: RegisterPaymentBody) =>
-    apiClient.post<SalePayment>(`${BASE}/sales/${saleId}/payments/`, body, WRITE),
+  /** Con comprobante va en multipart (campos como texto, `item_ids` repetido); sin él, en JSON. */
+  registerPayment: (saleId: string, body: RegisterPaymentBody, voucher?: File | null) =>
+    voucher
+      ? apiClient.post<SalePayment>(`${BASE}/sales/${saleId}/payments/`, paymentFormData(body, voucher), multipart)
+      : apiClient.post<SalePayment>(`${BASE}/sales/${saleId}/payments/`, body, WRITE),
+  /** Pone o cambia el comprobante de un pago (multipart, campo `voucher`). */
+  setVoucher: (paymentId: string, file: File) => {
+    const form = new FormData();
+    form.append('voucher', file);
+    return apiClient.post<SalePayment>(`${BASE}/payments/${paymentId}/voucher/`, form, multipart);
+  },
+  clearVoucher: (paymentId: string) => apiClient.delete<SalePayment>(`${BASE}/payments/${paymentId}/voucher/`, WRITE),
   confirmDeposit: (paymentId: string) =>
     apiClient.post<SalePayment>(`${BASE}/payments/${paymentId}/confirm-deposit/`, {}, WRITE),
   /** Anula con la autorización TOTP de un dueño o administrador (`authorizer_id` + `code`). */

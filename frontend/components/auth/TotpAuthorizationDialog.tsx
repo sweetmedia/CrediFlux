@@ -38,7 +38,8 @@ function fieldMessage(data: unknown, field: string): string | null {
   if (!data || typeof data !== 'object') return null;
   const value = (data as Record<string, unknown>)[field];
   if (Array.isArray(value) && value.length) return String(value[0]);
-  if (typeof value === 'string' && value) return value;
+  // `code` como texto es un código de máquina («sin_turno»), no un mensaje: lo explica `detail`.
+  if (typeof value === 'string' && value && field !== 'code') return value;
   return null;
 }
 

@@ -419,6 +419,8 @@ export interface TodayRate {
     is_fallback: boolean;
     /** Sólo con tasa de Divisa: crédito que debe mostrarse junto a la tasa. */
     credit?: { label: string; url: string };
+    /** Sólo si el tenant fijó el lado (`buy`/`sell`) o exige la tasa manual (`manual`); con `auto` no viene. */
+    side?: 'buy' | 'sell' | 'manual';
   } | null;
 }
 

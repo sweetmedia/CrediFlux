@@ -87,8 +87,8 @@ export const cashboxAPI = {
     return Array.isArray(data) ? data : data.results || [];
   },
 
-  async getActiveSessions(): Promise<CashSession[]> {
-    return apiClient.get<CashSession[]>('/api/cashbox/sessions/active/');
+  async getActiveSessions(options: { skipForbiddenRedirect?: boolean } = {}): Promise<CashSession[]> {
+    return apiClient.get<CashSession[]>('/api/cashbox/sessions/active/', options.skipForbiddenRedirect ? { skipForbiddenRedirect: true } : undefined);
   },
 
   async openSession(data: { register: string; opening_balance: number; opening_notes?: string }): Promise<CashSession> {
@@ -129,8 +129,10 @@ export type BankAccountInput = Pick<BankAccount, 'bank_name' | 'name' | 'number_
 export const bankAccountsAPI = {
   /** Todas las cuentas (hasta 500); `active: true` pide sólo las activas. */
   async list(params: { active?: boolean } = {}): Promise<BankAccount[]> {
+    // Un 403 (falta `cashbox.view`) no manda a «acceso denegado»: quien lo llama explica el permiso.
     const data = await apiClient.get<PaginatedResponse<BankAccount> | BankAccount[]>('/api/cashbox/bank-accounts/', {
       params: { ...(params.active ? { active: 1 } : {}), page_size: 500 },
+      skipForbiddenRedirect: true,
     });
     return Array.isArray(data) ? data : data.results;
   },

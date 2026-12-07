@@ -6,7 +6,6 @@ import { CancelSaleDialog } from '@/components/constructora/CancelSaleDialog';
 import { ConstructoraPage } from '@/components/constructora/ConstructoraPage';
 import { KpiStrip, type KpiItem } from '@/components/constructora/KpiStrip';
 import { MoneyText } from '@/components/constructora/MoneyText';
-import { PaymentsTable } from '@/components/constructora/PaymentsTable';
 import { PdfButtons } from '@/components/constructora/PdfButtons';
 import { PlanRevisions } from '@/components/constructora/PlanRevisions';
 import { PlanTable } from '@/components/constructora/PlanTable';
@@ -14,6 +13,7 @@ import { SendBalanceDialog } from '@/components/constructora/SendBalanceDialog';
 import { StatusBadge } from '@/components/constructora/StatusBadge';
 import { SaleActions, type SaleDialog } from '@/components/constructora/sale-detail/SaleActions';
 import { SaleCoBuyer } from '@/components/constructora/sale-detail/SaleCoBuyer';
+import { SalePaymentsBlock } from '@/components/constructora/sale-detail/SalePaymentsBlock';
 import { SaleNoticesBlock } from '@/components/constructora/sale-detail/SaleNoticesBlock';
 import { SalePromiseBlock } from '@/components/constructora/sale-detail/SalePromiseBlock';
 import { useConstructoraMutation, usePlanRevisions, useRules, useSale } from '@/hooks/useConstructora';
@@ -108,7 +108,7 @@ function SaleBody({ sale, today }: { sale: SaleDetail; today: string }) {
 
           <section aria-labelledby="pg-t">
             <h2 id="pg-t" className="cf-sec__title mb-4" style={{ fontSize: 18 }}>Pagos recibidos</h2>
-            <PaymentsTable payments={sale.payments} currency={sale.currency} items={sale.items} />
+            <SalePaymentsBlock sale={sale} can={can} />
           </section>
         </div>
 

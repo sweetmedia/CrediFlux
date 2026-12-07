@@ -3,7 +3,7 @@
  * toda mutación invalida `['constructora']` entero (una venta cambia unidades, comisiones, resúmenes…).
  */
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type UseQueryOptions } from '@tanstack/react-query';
-import { bankAccountsAPI } from '@/lib/api/cashbox';
+import { bankAccountsAPI, cashboxAPI } from '@/lib/api/cashbox';
 import { constructoraAPI } from '@/lib/api/constructora';
 import type { CommissionsParams, InventoryParams, LeadsListParams, SalesListParams } from '@/types/constructora';
 
@@ -83,6 +83,10 @@ export const useRules = (o?: Opts) => useRead(['rules'], () => constructoraAPI.g
 
 export const useBankAccounts = (params: { active?: boolean } = {}, o?: Opts) =>
   useRead(['bank-accounts', params], () => bankAccountsAPI.list(params), o);
+
+/** Turnos de caja abiertos (el efectivo de un pago entra a uno); un 403 lo explica la pantalla. */
+export const useActiveCashSessions = (o?: Opts) =>
+  useRead(['active-cash-sessions'], () => cashboxAPI.getActiveSessions({ skipForbiddenRedirect: true }), o);
 
 export const usePlanRevisions = (saleId: string | undefined, o?: Opts) =>
   useRead(['plan-revisions', saleId], () => constructoraAPI.planRevisions(saleId as string), {

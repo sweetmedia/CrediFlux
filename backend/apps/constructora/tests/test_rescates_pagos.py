@@ -156,6 +156,24 @@ def test_alta_multipart_con_comprobante_pdf_lo_guarda(auth_client, venta, cuenta
     assert log.extra_data['has_voucher'] is True
 
 
+def test_alta_multipart_como_la_manda_el_frontend_decimales_texto_e_item_ids_repetido(auth_client, venta, cuenta_usd):
+    """El formulario manda todo como texto de formulario: tasa con 4 decimales, `item_ids` repetido en el orden
+    elegido (primero lo elegido, luego lo demás por fecha) y el comprobante."""
+    ids = [str(i.pk) for i in venta.items.order_by('due_date', 'order') if i.kind == 'cuota'][:3]
+    ExchangeRate.objects.create(date=_hoy(), pair='USD/DOP', buy=D('61.1000'), sell=D('62.8500'))
+    cuenta_dop = BankAccount.objects.create(bank_name='Banco Popular', name='Operativa RD$', number_last4='4471', currency='DOP')
+    cuerpo = {
+        'amount': '600.00', 'currency': 'DOP', 'rate': '62.8500', 'method': 'transfer', 'destination': 'banco',
+        'bank_account': str(cuenta_dop.pk), 'reference': 'TRF 1', 'item_ids': [ids[2], ids[0]], 'voucher': _pdf(),
+    }
+    r = _post(auth_client, venta, cuerpo, format='multipart')
+    assert r.status_code == 201, r.json()
+    data = r.json()
+    assert D(data['rate']) == D('62.85') and data['converted_currency'] == 'USD'
+    assert [a['item'] for a in data['allocations']][:1] == [ids[2]]
+    assert data['has_voucher'] is True
+
+
 def test_alta_json_sigue_igual_y_sin_comprobante(auth_client, venta, cuenta_usd):
     r = _post(auth_client, venta, _zelle(cuenta_usd), format='json')
     assert r.status_code == 201

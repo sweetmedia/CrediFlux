@@ -120,7 +120,7 @@ export function PaymentsTable({ payments, currency, items, onVoid, onConfirmDepo
             )}
             {onVoucher && p.status === 'completado' && (
               <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" onClick={() => onVoucher(p)}>
-                {p.has_voucher ? 'Cambiar comprobante' : 'Adjuntar comprobante'}
+                {p.has_voucher ? 'Cambiar comprobante' : 'Subir comprobante'}
               </button>
             )}
             {onConfirmDeposit && p.status === 'completado' && p.destination === 'banco' && !p.deposit_confirmed && (

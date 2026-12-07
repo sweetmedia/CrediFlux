@@ -39,7 +39,7 @@ export function itemLabel(item: PlanItem, totalCuotas: number, items: PlanItem[]
 }
 
 /** Centavos que faltan por cobrar del ítem. */
-function pendingCents(item: PlanItem): number {
+export function pendingCents(item: PlanItem): number {
   return Math.max(0, toCents(item.amount) - toCents(item.paid_amount));
 }
 

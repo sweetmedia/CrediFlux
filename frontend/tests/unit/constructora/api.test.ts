@@ -63,6 +63,36 @@ describe('constructoraAPI', () => {
     expect(post).toHaveBeenCalledWith(`${BASE}/sales/s1/payments/`, body, SKIP);
   });
 
+  it('registerPayment con comprobante va en multipart con los campos como texto y item_ids repetido', async () => {
+    const pdf = new File(['%PDF'], 'voucher.pdf', { type: 'application/pdf' });
+    await constructoraAPI.registerPayment('s1', {
+      amount: '32169.14', currency: 'DOP', rate: '62.8500', method: 'transfer', destination: 'banco',
+      bank_account: 'acc-1', reference: 'TRF 1', item_ids: ['i-2', 'i-1'],
+    }, pdf);
+    const [url, form, config] = post.mock.calls.at(-1) as unknown as [string, FormData, { headers: Record<string, string>; skipForbiddenRedirect: boolean }];
+    expect(url).toBe(`${BASE}/sales/s1/payments/`);
+    expect(form).toBeInstanceOf(FormData);
+    expect(Object.fromEntries([...form.entries()].filter(([k]) => k !== 'item_ids' && k !== 'voucher'))).toEqual({
+      amount: '32169.14', currency: 'DOP', rate: '62.8500', method: 'transfer', destination: 'banco', bank_account: 'acc-1', reference: 'TRF 1',
+    });
+    expect(form.getAll('item_ids')).toEqual(['i-2', 'i-1']);
+    expect(form.get('voucher')).toBe(pdf);
+    expect(config).toMatchObject({ skipForbiddenRedirect: true, headers: { 'Content-Type': 'multipart/form-data' } });
+  });
+
+  it('el comprobante de un pago existente: POST multipart con el campo `voucher` y DELETE', async () => {
+    const png = new File(['x'], 'v.png', { type: 'image/png' });
+    await constructoraAPI.setVoucher('p1', png);
+    const [url, form, config] = post.mock.calls.at(-1) as unknown as [string, FormData, object];
+    expect(url).toBe(`${BASE}/payments/p1/voucher/`);
+    expect(form.get('voucher')).toBe(png);
+    expect(config).toMatchObject({ skipForbiddenRedirect: true });
+    const del = vi.spyOn(apiClient, 'delete').mockResolvedValue({});
+    await constructoraAPI.clearVoucher('p1');
+    expect(del).toHaveBeenCalledWith(`${BASE}/payments/p1/voucher/`, SKIP);
+    del.mockRestore();
+  });
+
   it('voidPayment manda {reason, authorizer_id, code} a payments/{id}/void/', async () => {
     await constructoraAPI.voidPayment('p1', { reason: 'duplicado', authorizer_id: 7, code: '123456' });
     expect(post).toHaveBeenCalledWith(
@@ -139,6 +169,7 @@ describe('constructoraAPI', () => {
     await bankAccountsAPI.list({ active: true });
     expect(get).toHaveBeenLastCalledWith('/api/cashbox/bank-accounts/', {
       params: { active: 1, page_size: 500 },
+      skipForbiddenRedirect: true,
     });
   });
 });
@@ -206,6 +237,9 @@ describe('constructoraError', () => {
     for (const code of [
       'efectivo_moneda', 'sin_tasa', 'tasa_sin_permiso', 'sin_turno', 'ya_anulado',
       'venta_entregada', 'venta_cerrada', 'muy_pronto', 'separacion_pendiente', 'sin_motivo',
+      'zelle_destino', 'comprobante_invalido', 'moneda_no_aceptada', 'elige_cuotas', 'excede', 'cuenta_invalida',
+      'items_invalidos', 'tasa_invalida', 'monto_invalido', 'fecha_invalida', 'moneda_invalida', 'metodo_invalido',
+      'destino_invalido', 'pago_anulado', 'no_es_deposito', 'ya_confirmado', 'sin_comprobante',
     ]) {
       const msg = constructoraError(axiosErr({ detail: 'zzz', code }));
       expect(msg, code).not.toBe('zzz');

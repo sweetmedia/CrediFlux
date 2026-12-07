@@ -1,0 +1,211 @@
+process.env.TZ = 'America/Santo_Domingo';
+
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { authValue, renderWithQuery } from './helpers';
+import { canonSale } from './fixtures';
+import type { ConstructoraRules, SaleDetail, SalePayment } from '@/types/constructora';
+
+const auth = vi.hoisted(() => ({ current: null as unknown }));
+vi.mock('@/lib/contexts/AuthContext', () => ({ useAuth: () => auth.current }));
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock('@/lib/api/download', () => ({ openPdf: vi.fn(), downloadPdf: vi.fn(), downloadFile: vi.fn(), openFile: vi.fn() }));
+vi.mock('@/lib/api/customers', () => ({ customersAPI: { getCustomers: vi.fn() } }));
+vi.mock('@/lib/api/loans', () => ({ paymentsAPI: { getReverseAuthorizers: vi.fn() } }));
+vi.mock('@/lib/api/constructora', () => ({
+  constructoraAPI: {
+    getSale: vi.fn(), getRules: vi.fn(), planRevisions: vi.fn(), notifications: vi.fn(),
+    voidPayment: vi.fn(), confirmDeposit: vi.fn(), setVoucher: vi.fn(), clearVoucher: vi.fn(),
+    balancePdfUrl: (id: string) => `/api/constructora/sales/${id}/balance.pdf`,
+    statementPdfUrl: (id: string) => `/api/constructora/sales/${id}/statement.pdf`,
+    promisePdfUrl: (id: string) => `/api/constructora/sales/${id}/promise.pdf`,
+    receiptPdfUrl: (id: string) => `/api/constructora/payments/${id}/receipt.pdf`,
+    voucherUrl: (id: string) => `/api/constructora/payments/${id}/voucher/`,
+  },
+}));
+
+import SaleDetailPage from '@/app/constructora/sales/[id]/page';
+import { constructoraAPI } from '@/lib/api/constructora';
+import { paymentsAPI } from '@/lib/api/loans';
+import { toast } from 'sonner';
+
+const api = vi.mocked(constructoraAPI);
+const VIEW = 'constructora.sales.view';
+const VOID = 'constructora.payments.void';
+const CONFIRM = 'constructora.payments.confirm_deposit';
+const CREATE = 'constructora.payments.create';
+const axiosError = (status: number, data: unknown) => Object.assign(new Error('x'), { isAxiosError: true, response: { status, data } });
+const RULES: ConstructoraRules = {
+  accepted_currencies: ['USD', 'DOP'], allocate_oldest_first: true, rate_side: 'auto', show_rate_credit: true,
+  cancel_requires_totp: false, replan_requires_reason: false, commission_pay_requires_totp: false,
+  hold_days: 0, reminder_enabled: false, reminder_days: 3,
+};
+
+function payment(over: Partial<SalePayment> = {}): SalePayment {
+  return {
+    id: 'pay-5', number: 'RC-0902', sale: 'sale-42', date: '2026-02-28', amount: '511.84', currency: 'USD', rate: null,
+    rate_source: 'none', rate_edited: false, rate_original: null, converted_amount: '511.84', converted_currency: 'USD',
+    method: 'transfer', reference: '', destination: 'banco', bank_account: 'acc', deposit_confirmed: false,
+    deposit_confirmed_by: null, deposit_confirmed_at: null, status: 'completado', voided_at: null, void_reason: '',
+    allocations: [{ position: 1, item: 'item-9', item_kind: 'cuota', item_order: 9, amount: '511.84' }],
+    created_by: 1, created_at: '2026-02-28T15:00:00Z', has_voucher: false, voucher_name: null, ...over,
+  };
+}
+
+function show(permissions: string[], sale: Partial<SaleDetail> = {}) {
+  auth.current = authValue({ permissions: [VIEW, ...permissions] });
+  api.getSale.mockResolvedValue(canonSale({ payments: [payment()], ...sale }));
+  api.getRules.mockResolvedValue(RULES);
+  return renderWithQuery(
+    <MemoryRouter initialEntries={['/constructora/sales/sale-42']}>
+      <Routes><Route path="/constructora/sales/:id" element={<SaleDetailPage />} /></Routes>
+    </MemoryRouter>,
+  );
+}
+const loaded = () => screen.findByText('Pagos recibidos');
+const codeInput = () => screen.getByLabelText('Código de verificación del autorizador') as HTMLInputElement;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-04-10T16:00:00Z') });
+  api.planRevisions.mockResolvedValue([]);
+  api.notifications.mockResolvedValue([]);
+  vi.mocked(paymentsAPI.getReverseAuthorizers).mockResolvedValue([{ id: 7, full_name: 'Ana Dueña', role_label: 'Dueño' }] as never);
+});
+afterEach(() => vi.useRealTimers());
+
+async function openVoid() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Anular' }));
+  fireEvent.change(await screen.findByLabelText(/Motivo/), { target: { value: 'Depositado dos veces' } });
+  await waitFor(() => expect(screen.getByLabelText('Autoriza')).toHaveValue('7'));
+  fireEvent.change(codeInput(), { target: { value: '123456' } });
+  return screen.getByRole('button', { name: 'Anular pago' });
+}
+
+describe('Anular un pago con código', () => {
+  it('sin payments.void no se dibuja «Anular»; tampoco en una venta entregada', async () => {
+    show([CREATE]);
+    await loaded();
+    expect(screen.queryByRole('button', { name: 'Anular' })).not.toBeInTheDocument();
+  });
+
+  it('en una venta entregada no se ofrece anular', async () => {
+    show([VOID], { status: 'entregada' });
+    await loaded();
+    expect(screen.queryByRole('button', { name: 'Anular' })).not.toBeInTheDocument();
+  });
+
+  it('manda motivo, autorizador y código; el éxito invalida la venta y avisa', async () => {
+    api.voidPayment.mockResolvedValue(payment({ status: 'anulado' }));
+    show([VOID]);
+    const confirm = await openVoid();
+    const reads = api.getSale.mock.calls.length;
+    fireEvent.click(confirm);
+    await waitFor(() => expect(api.voidPayment).toHaveBeenCalledWith('pay-5', { reason: 'Depositado dos veces', authorizer_id: 7, code: '123456' }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Pago RC-0902 anulado'));
+    await waitFor(() => expect(api.getSale.mock.calls.length).toBeGreaterThan(reads));
+    await waitFor(() => expect(screen.queryByLabelText('Autoriza')).not.toBeInTheDocument());
+  });
+
+  it('400 «Quedan 2 intentos» deja el diálogo abierto, borra el código y no cambia el pago', async () => {
+    api.voidPayment.mockRejectedValue(axiosError(400, { code: ['Código incorrecto. Quedan 2 intentos.'] }));
+    show([VOID]);
+    fireEvent.click(await openVoid());
+    expect(await screen.findByText('Código incorrecto. Quedan 2 intentos.')).toBeInTheDocument();
+    expect(codeInput().value).toBe('');
+    expect(screen.getByLabelText('Autoriza')).toBeInTheDocument();
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it('429 muestra el bloqueo y el diálogo sigue abierto', async () => {
+    api.voidPayment.mockRejectedValue(axiosError(429, { detail: 'Autorización bloqueada por demasiados intentos. Espera 15 minutos.' }));
+    show([VOID]);
+    fireEvent.click(await openVoid());
+    expect(await screen.findByText(/Autorización bloqueada/)).toBeInTheDocument();
+    expect(codeInput().value).toBe('');
+  });
+
+  it('400 sin_turno se muestra con su detalle (no el código crudo) y el diálogo sigue abierto', async () => {
+    api.voidPayment.mockRejectedValue(axiosError(400, { detail: 'No hay un turno de caja abierto para devolver el efectivo.', code: 'sin_turno' }));
+    show([VOID]);
+    fireEvent.click(await openVoid());
+    expect(await screen.findByText('No hay un turno de caja abierto para devolver el efectivo.')).toBeInTheDocument();
+    expect(screen.queryByText('sin_turno')).not.toBeInTheDocument();
+  });
+});
+
+describe('Confirmar depósito', () => {
+  it('abre la confirmación y llama a confirm-deposit; sin confirm_deposit no se dibuja', async () => {
+    api.confirmDeposit.mockResolvedValue(payment({ deposit_confirmed: true }));
+    show([CONFIRM]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar depósito' }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirmar depósito' }));
+    await waitFor(() => expect(api.confirmDeposit).toHaveBeenCalledWith('pay-5'));
+    await waitFor(() => expect(toast.success).toHaveBeenCalled());
+  });
+
+  it('un error de la confirmación se avisa y el diálogo sigue abierto', async () => {
+    api.confirmDeposit.mockRejectedValue(axiosError(400, { detail: 'x', code: 'ya_confirmado' }));
+    show([CONFIRM]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar depósito' }));
+    const dialog = await screen.findByRole('alertdialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirmar depósito' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('El depósito ya estaba confirmado.'));
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+  });
+
+  it('sin el permiso no se dibuja', async () => {
+    show([VOID]);
+    await loaded();
+    expect(screen.queryByRole('button', { name: 'Confirmar depósito' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Comprobante de un pago existente', () => {
+  const file = (name: string, size = 100) => {
+    const f = new File(['x'], name, { type: 'application/pdf' });
+    Object.defineProperty(f, 'size', { value: size });
+    return f;
+  };
+
+  it('«Subir comprobante» manda el archivo; un archivo no permitido no se envía', async () => {
+    api.setVoucher.mockResolvedValue(payment({ has_voucher: true, voucher_name: 'v.pdf' }));
+    show([CREATE]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Subir comprobante' }));
+    const upload = await screen.findByRole('button', { name: 'Subir' });
+    fireEvent.change(screen.getByLabelText('Comprobante'), { target: { files: [file('v.docx')] } });
+    expect(upload).toBeDisabled();
+    const pdf = file('v.pdf');
+    fireEvent.change(screen.getByLabelText('Comprobante'), { target: { files: [pdf] } });
+    fireEvent.click(upload);
+    await waitFor(() => expect(api.setVoucher).toHaveBeenCalledWith('pay-5', pdf));
+  });
+
+  it('«Cambiar comprobante» y «Quitar» (con confirmación) sólo si ya tiene uno', async () => {
+    api.clearVoucher.mockResolvedValue(payment());
+    show([CREATE], { payments: [payment({ has_voucher: true, voucher_name: 'v.pdf' })] });
+    fireEvent.click(await screen.findByRole('button', { name: 'Cambiar comprobante' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Quitar comprobante' }));
+    expect(api.clearVoucher).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Sí, quitar' }));
+    await waitFor(() => expect(api.clearVoucher).toHaveBeenCalledWith('pay-5'));
+  });
+
+  it('en un pago anulado no se ofrece subir ni cambiar', async () => {
+    show([CREATE, VOID], { payments: [payment({ status: 'anulado' })] });
+    await loaded();
+    expect(screen.queryByRole('button', { name: /comprobante/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Anular' })).not.toBeInTheDocument();
+  });
+
+  it('un comprobante_invalido del servidor se muestra en el diálogo', async () => {
+    api.setVoucher.mockRejectedValue(axiosError(400, { detail: 'El archivo no es un PDF válido.', code: 'comprobante_invalido' }));
+    show([CREATE]);
+    fireEvent.click(await screen.findByRole('button', { name: 'Subir comprobante' }));
+    fireEvent.change(await screen.findByLabelText('Comprobante'), { target: { files: [file('v.pdf')] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Subir' }));
+    expect(await screen.findByText('El archivo no es un PDF válido.')).toBeInTheDocument();
+  });
+});
