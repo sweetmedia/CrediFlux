@@ -100,7 +100,10 @@ def _buscar(qs, texto: str):
     sólo un teléfono (con espacios, guiones o paréntesis) se busca por sus dígitos."""
     if re.fullmatch(r'[\d\s+()\-.]+', texto) and len(re.sub(r'\D', '', texto)) >= 3:
         digitos = re.sub(r'\D', '', texto)
-        return qs.filter(Q(customer__phone__contains=digitos) | Q(customer__alternate_phone__contains=digitos))
+        return qs.filter(
+            Q(customer__phone__contains=digitos) | Q(customer__alternate_phone__contains=digitos)
+            | Q(loan_number__icontains=texto)
+        )
     for palabra in texto.split():
         q = (
             Q(customer__first_name__icontains=palabra) | Q(customer__middle_name__icontains=palabra)

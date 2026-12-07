@@ -163,6 +163,9 @@ def test_busca_por_telefono_y_numero(tablero, auth_client):
     assert [f['id'] for f in _get(auth_client, search='555-1234')['results']] == [str(t['A'].id)]
     assert [f['id'] for f in _get(auth_client, search='+1 809 555 1234')['results']] == [str(t['A'].id)]
     assert [f['id'] for f in _get(auth_client, search=t['C'].loan_number)['results']] == [str(t['C'].id)]
+    # Una búsqueda sólo de dígitos (el año del número «LN-2026-…») también mira el número de préstamo.
+    anio = t['C'].loan_number.split('-')[1]
+    assert anio.isdigit() and _get(auth_client, search=anio)['count'] == 4
     nombre = t['D'].customer.last_name
     assert [f['id'] for f in _get(auth_client, search=f'juana {nombre}')['results']] == [str(t['D'].id)]
     assert _get(auth_client, search='zzzz')['count'] == 0
