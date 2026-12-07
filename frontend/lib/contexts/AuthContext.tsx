@@ -68,9 +68,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           })
           .catch((tenantError) => console.error('Failed to refresh tenant:', tenantError));
       } catch (error) {
-        // If API call fails, logout
         console.error('Failed to fetch user profile:', error);
-        await handleLogout();
+        // Sólo un rechazo de credenciales (401/403, ya sin refresh posible) cierra la
+        // sesión. Un 429, un 5xx o la red caída son pasajeros: se sigue con el usuario
+        // guardado. Cerrar aquí además manda el refresh a la lista negra en el backend.
+        const status = (error as { response?: { status?: number } })?.response?.status;
+        if (status === 401 || status === 403 || !(storedUser && storedTenant)) {
+          await handleLogout();
+        }
       }
     } catch (error) {
       console.error('Error initializing auth:', error);
