@@ -2,7 +2,7 @@ import { useEffect, useMemo } from 'react';
 import { ArrowLeft, Check } from 'lucide-react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as z from 'zod';
 import { toast } from 'sonner';
 import { useRouter } from '@/lib/navigation';
@@ -73,6 +73,7 @@ const plural = (n: number) => `${n} ${n === 1 ? 'usuario' : 'usuarios'}`;
 
 export default function NewUserPage() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const { user } = useAuth();
   const can = useCan();
   const puedeAsignar = can('team.assign_roles');
@@ -94,9 +95,14 @@ export default function NewUserPage() {
   const catalogo = usePermissionCatalog();
   const equipo = useQuery({ queryKey: ['team', { page_size: 1 }], queryFn: () => usersAPI.getTeamMembers({ page_size: 1 }) });
 
+  // Como el backend (anti-escalada): nadie da un rol con permisos que él no tiene; `admin`, sólo
+  // el dueño o el superusuario, que lo tienen todo.
   const ofrecidos = useMemo(
-    () => (roles.data ?? []).filter((r) => r.key !== 'admin' || puedeAdmin),
-    [roles.data, puedeAdmin],
+    () =>
+      (roles.data ?? []).filter((r) =>
+        puedeAdmin ? true : r.key !== 'admin' && r.permissions.every((c) => can(c)),
+      ),
+    [roles.data, puedeAdmin, can],
   );
   const elegido = ofrecidos.find((r) => r.key === v.role);
 
@@ -123,6 +129,11 @@ export default function NewUserPage() {
     try {
       const creado = await usersAPI.createTeamMember(payload);
       toast.success('Usuario creado.');
+      // La lista del equipo y los conteos de los roles cachean 60 s: sin esto no sale el nuevo.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['team'] }),
+        queryClient.invalidateQueries({ queryKey: ['roles'] }),
+      ]);
       router.push(`/users/${creado.id}`);
     } catch (err) {
       const { fields, summary } = apiFieldErrors(err, LABELS);
@@ -188,7 +199,7 @@ export default function NewUserPage() {
                 {texto('last_name', 'Apellido', { required: true })}
                 {texto('email', 'Correo', { required: true, type: 'email', hint: 'Con este correo entra. Es único en CrediFlux.' })}
                 {texto('phone', 'Teléfono', { mono: true })}
-                {texto('username', 'Usuario (opcional)', { mono: true })}
+                {texto('username', 'Usuario (opcional)', { mono: true, hint: 'Si lo dejas vacío, se usa el correo.' })}
               </div>
             </section>
 

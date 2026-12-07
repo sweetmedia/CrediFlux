@@ -22,6 +22,8 @@ export interface User {
   created_at: string;
   updated_at: string;
   last_login_at?: string;
+  /** ¿Puede quien consulta gestionarlo (editar, desactivar, restablecer clave)? Lo decide el servidor. */
+  can_manage: boolean;
 }
 
 export interface CreateUserData {

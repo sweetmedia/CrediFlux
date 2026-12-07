@@ -85,6 +85,7 @@ const PEDRO: User = {
   created_at: '2026-02-03T10:00:00Z',
   updated_at: '2026-02-03T10:00:00Z',
   last_login_at: '2026-12-05T12:12:00Z',
+  can_manage: true,
 };
 
 function montar(id = '7') {
@@ -296,11 +297,51 @@ describe('/users/[id]', () => {
   });
 
   it('sobre el dueño no hay acciones salvo que el actor sea el dueño', async () => {
-    getTeamMember.mockResolvedValue({ ...PEDRO, is_tenant_owner: true, role: 'admin', role_name: 'Dueño' });
+    getTeamMember.mockResolvedValue({ ...PEDRO, is_tenant_owner: true, role: 'admin', role_name: 'Dueño', can_manage: false });
     montar();
     await screen.findByRole('heading', { name: 'Pedro Núñez' });
     expect(screen.queryByRole('button', { name: 'Desactivar' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Restablecer contraseña' })).not.toBeInTheDocument();
+  });
+
+  it('sin can_manage (el servidor lo negaría) no hay acciones, el perfil es de lectura y el rol no se cambia', async () => {
+    getTeamMember.mockResolvedValue({ ...PEDRO, can_manage: false });
+    const user = userEvent.setup();
+    montar();
+    await screen.findByRole('heading', { name: 'Pedro Núñez' });
+    expect(screen.queryByRole('button', { name: 'Desactivar' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Restablecer contraseña' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Nombre')).toHaveAttribute('readonly');
+    await user.click(screen.getByRole('tab', { name: 'Rol y permisos' }));
+    expect(screen.queryByRole('combobox', { name: 'Rol' })).not.toBeInTheDocument();
+  });
+
+  it('el superusuario puede restablecer al dueño si el servidor lo permite (sin Desactivar)', async () => {
+    sesion.user = { id: 1, role: 'viewer', is_tenant_owner: false, is_superuser: true };
+    getTeamMember.mockResolvedValue({ ...PEDRO, is_tenant_owner: true, role: 'admin', role_name: 'Dueño', can_manage: true });
+    montar();
+    await screen.findByRole('heading', { name: 'Pedro Núñez' });
+    expect(screen.getByRole('button', { name: 'Restablecer contraseña' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Desactivar' })).not.toBeInTheDocument();
+  });
+
+  it('el cambio de rol no ofrece roles con permisos que el actor no tiene', async () => {
+    sesion.negar = new Set(['collections.mobile']);
+    const user = userEvent.setup();
+    montar();
+    await screen.findByRole('heading', { name: 'Pedro Núñez' });
+    await user.click(screen.getByRole('tab', { name: 'Rol y permisos' }));
+    const select = screen.getByRole('combobox', { name: 'Rol' });
+    expect(within(select).queryByRole('option', { name: 'Cobrador' })).toBeNull();
+    expect(within(select).getByRole('option', { name: 'Visor' })).toBeInTheDocument();
+  });
+
+  it('sin collections.view no hay enlace «Ver en mora»', async () => {
+    sesion.negar = new Set(['collections.view']);
+    getTeamMember.mockResolvedValue({ ...PEDRO, role: 'collector', role_name: 'Cobrador' });
+    montar();
+    expect(await screen.findByText('Préstamos asignados')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Ver en mora/ })).not.toBeInTheDocument();
   });
 
   it('el dueño sí puede restablecer a otro usuario', async () => {

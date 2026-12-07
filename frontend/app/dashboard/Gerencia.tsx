@@ -196,7 +196,9 @@ export default function Gerencia({ alternar }: { alternar?: { label: string; hre
   const horaDatos = ahora.slice(11, 16);
   const mesActual = MESES[m - 1];
 
-  const atencion = useMemo(() => (data ? itemsAtencion(data) : []), [data]);
+  // El tablero de mora pide collections.view: sin él no se enlaza.
+  const veMora = can('collections.view');
+  const atencion = useMemo(() => (data ? itemsAtencion(data, veMora) : []), [data, veMora]);
   const hayAtencion = !!data && ('solicitudes' in data || 'mora_sin_gestion' in data || 'promesas' in data);
 
   const par30 = data?.par?.['30'];
@@ -282,14 +284,14 @@ export default function Gerencia({ alternar }: { alternar?: { label: string; hre
                 num="02"
                 title="Requiere atención"
                 question={`¿Qué necesita una decisión tuya hoy? · ${atencion.length === 0 ? 'ningún asunto' : cuenta(atencion.length, 'asunto', 'asuntos')}`}
-                link={data.mora_sin_gestion ? { label: 'Préstamos en mora', href: '/loans/overdue' } : undefined}
+                link={data.mora_sin_gestion && veMora ? { label: 'Préstamos en mora', href: '/loans/overdue' } : undefined}
               >
                 {atencion.length > 0 ? <AlertList items={atencion} /> : <p className="db-nada">Nada que decidir ahora.</p>}
               </Seccion>
             ) : null}
             {data.cuotas_hoy ? <GestionHoy cuotas={data.cuotas_hoy} /> : null}
             {data.programado_vs_cobrado || data.antiguedad || data.par || data.recaudado_vs_desembolsado ? (
-              <Analisis data={data} hoy={ahora} />
+              <Analisis data={data} hoy={ahora} veMora={veMora} />
             ) : null}
           </div>
         )}
@@ -440,7 +442,7 @@ function SaludCartera({ data, horaDatos, mesActual }: { data: ManagerDashboard; 
 
 // --- 02 Requiere atención -------------------------------------------------------------
 
-function itemsAtencion(data: ManagerDashboard): AlertItem[] {
+function itemsAtencion(data: ManagerDashboard, veMora: boolean): AlertItem[] {
   const items: AlertItem[] = [];
   const sol = data.solicitudes;
   if (sol && sol.cantidad > 0) {
@@ -471,7 +473,7 @@ function itemsAtencion(data: ManagerDashboard): AlertItem[] {
     items.push({
       severity: 'urgente',
       title: `${prestamosYClientes(mora.cantidad, mora.de_clientes)} en mora +30 sin gestión en 7 días`,
-      href: '/loans/overdue',
+      href: veMora ? '/loans/overdue' : undefined,
       text: (
         <>
           {peor ? (
@@ -483,7 +485,7 @@ function itemsAtencion(data: ManagerDashboard): AlertItem[] {
         </>
       ),
       actions: [
-        { label: mora.cantidad === 1 ? 'Ver el préstamo en mora' : `Ver los ${mora.cantidad}`, href: '/loans/overdue' },
+        ...(veMora ? [{ label: mora.cantidad === 1 ? 'Ver el préstamo en mora' : `Ver los ${mora.cantidad}`, href: '/loans/overdue' }] : []),
         ...(peor ? [{ label: `Abrir ${peor.numero}`, href: `/loans/${peor.loan_id}` }] : []),
       ],
     });
@@ -524,7 +526,7 @@ function GestionHoy({ cuotas }: { cuotas: NonNullable<ManagerDashboard['cuotas_h
 
 // --- 04 Análisis ----------------------------------------------------------------------
 
-function Analisis({ data, hoy }: { data: ManagerDashboard; hoy: string }) {
+function Analisis({ data, hoy, veMora }: { data: ManagerDashboard; hoy: string; veMora: boolean }) {
   const meses = data.programado_vs_cobrado ?? [];
   const programado = meses.reduce((s, r) => s + aNumero(r.programado), 0);
   const cobrado = meses.reduce((s, r) => s + aNumero(r.cobrado), 0);
@@ -658,9 +660,11 @@ function Analisis({ data, hoy }: { data: ManagerDashboard; hoy: string }) {
                   <h3 className="db-panel__t" id="a-par">
                     Cartera en riesgo
                   </h3>
-                  <Link href="/loans/overdue" className="db-link db-link--sm">
-                    Mora →
-                  </Link>
+                  {veMora ? (
+                    <Link href="/loans/overdue" className="db-link db-link--sm">
+                      Mora →
+                    </Link>
+                  ) : null}
                 </div>
                 <HBars
                   ariaLabel="Cartera en riesgo por días de atraso"

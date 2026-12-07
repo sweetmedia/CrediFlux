@@ -42,6 +42,7 @@ const fila = (over: Partial<OverdueRow>): OverdueRow => ({
   telefono: '+18095550101',
   collector: null,
   collector_name: null,
+  collector_elegible: null,
   vencido: '12500.00',
   cuotas_vencidas: 3,
   mora: '1500.00',
@@ -58,6 +59,7 @@ const FILAS: OverdueRow[] = [
     cliente: 'Ana Pérez',
     collector: 7,
     collector_name: 'Pedro Núñez',
+    collector_elegible: true,
     ultima_gestion: { fecha: '2026-12-03', tipo: 'phone_call', tipo_label: 'Llamada', resultado_label: 'Sin respuesta' },
     promesa: { fecha: HOY, monto: '5000.00' },
   }),
@@ -86,8 +88,7 @@ const COBRADORES = [
   { id: 8, nombre: 'Yudelka Díaz', prestamos_asignados: 2 },
 ];
 
-function montar(ruta = '/loans/overdue') {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function montar(ruta = '/loans/overdue', qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   const router = createMemoryRouter([{ path: '/loans/overdue', element: <OverdueLoansPage /> }], { initialEntries: [ruta] });
   return render(
     <QueryClientProvider client={qc}>
@@ -229,7 +230,24 @@ describe('/loans/overdue (escritorio)', () => {
     expect(getOverdueBoard.mock.calls.length).toBeGreaterThan(1);
   });
 
-  it('Quitar cobrador manda null', async () => {
+  it('Quitar cobrador pide confirmación, manda null e invalida los préstamos', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidar = vi.spyOn(qc, 'invalidateQueries');
+    const user = userEvent.setup();
+    montar('/loans/overdue', qc);
+    await screen.findByText('LN-2025-0001');
+    await user.click(screen.getByRole('checkbox', { name: 'Seleccionar Luis Gómez' }));
+    await user.click(screen.getByRole('button', { name: 'Asignar cobrador' }));
+    const dialogo = await screen.findByRole('dialog');
+    await user.click(within(dialogo).getByRole('button', { name: 'Quitar cobrador' }));
+    const confirmar = await screen.findByRole('alertdialog');
+    expect(assignCollector).not.toHaveBeenCalled();
+    await user.click(within(confirmar).getByRole('button', { name: 'Quitar cobrador' }));
+    await waitFor(() => expect(assignCollector).toHaveBeenCalledWith(['l-2'], null));
+    await waitFor(() => expect(invalidar).toHaveBeenCalledWith({ queryKey: ['loans'] }));
+  });
+
+  it('cancelar la confirmación de Quitar cobrador no llama al servidor', async () => {
     const user = userEvent.setup();
     montar();
     await screen.findByText('LN-2025-0001');
@@ -237,7 +255,35 @@ describe('/loans/overdue (escritorio)', () => {
     await user.click(screen.getByRole('button', { name: 'Asignar cobrador' }));
     const dialogo = await screen.findByRole('dialog');
     await user.click(within(dialogo).getByRole('button', { name: 'Quitar cobrador' }));
-    await waitFor(() => expect(assignCollector).toHaveBeenCalledWith(['l-2'], null));
+    const confirmar = await screen.findByRole('alertdialog');
+    await user.click(within(confirmar).getByRole('button', { name: 'Cancelar' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(assignCollector).not.toHaveBeenCalled();
+  });
+
+  it('el pill de días es «más de 90» sólo pasados los 90 días, como el tramo 90+', async () => {
+    getOverdueBoard.mockResolvedValue({
+      ...BOARD,
+      results: [fila({ id: 'a', numero: 'LN-A', cliente: 'A', dias: 90 }), fila({ id: 'b', numero: 'LN-B', cliente: 'B', dias: 91 })],
+    });
+    montar();
+    await screen.findByText('LN-B');
+    const tabla = screen.getByRole('table');
+    expect(within(tabla).getByText('90').className).not.toContain('heavy');
+    expect(within(tabla).getByText('91').className).toContain('cf-pill--heavy-mora');
+  });
+
+  it('un cobrador que ya no es elegible sale con «(inactivo)» en tono de mora', async () => {
+    getOverdueBoard.mockResolvedValue({
+      ...BOARD,
+      results: [fila({ collector: 9, collector_name: 'Rosa Díaz', collector_elegible: false })],
+    });
+    montar();
+    await screen.findByText('(inactivo)');
+    const tabla = screen.getByRole('table');
+    const celda = within(tabla).getByText(/Rosa Díaz/);
+    expect(celda).toHaveTextContent('Rosa Díaz (inactivo)');
+    expect(within(tabla).getByText('(inactivo)').className).toContain('text-flame');
   });
 
   it('error del servidor en el diálogo no cierra ni limpia', async () => {
@@ -301,10 +347,31 @@ describe('/loans/overdue (móvil)', () => {
     montar();
     expect(await screen.findByText('Ana Pérez')).toBeInTheDocument();
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
-    expect(screen.getByText('LN-2025-0001')).toBeInTheDocument();
+    expect(screen.getByText('LN-2025-0001 · Pedro Núñez')).toBeInTheDocument();
     expect(screen.getByText('45 D')).toBeInTheDocument();
     expect(screen.getByText(/284,600\.00/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Ana Pérez/ })).toHaveAttribute('href', '/loans/l-1');
+  });
+
+  it('el cobrador no elegible también sale marcado en móvil', async () => {
+    getOverdueBoard.mockResolvedValue({
+      ...BOARD,
+      results: [fila({ collector: 9, collector_name: 'Rosa Díaz', collector_elegible: false })],
+    });
+    montar();
+    expect(await screen.findByText('(inactivo)')).toBeInTheDocument();
+    expect(screen.getByText(/Rosa Díaz/)).toBeInTheDocument();
+  });
+
+  it('?collector=<id> muestra un chip con el cobrador que se puede quitar', async () => {
+    const user = userEvent.setup();
+    montar('/loans/overdue?collector=7');
+    await screen.findByText('Ana Pérez');
+    expect(ultimaLlamada().collector).toBe('7');
+    const quitar = await screen.findByRole('button', { name: 'Quitar filtro de cobrador: Pedro Núñez' });
+    await user.click(quitar);
+    await waitFor(() => expect(ultimaLlamada().collector).toBeUndefined());
+    expect(screen.queryByRole('button', { name: /Quitar filtro de cobrador/ })).not.toBeInTheDocument();
   });
 
   it('un chip de tramo filtra y Ver más pide la página 2', async () => {

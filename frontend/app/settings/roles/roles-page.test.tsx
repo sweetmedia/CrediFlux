@@ -21,7 +21,13 @@ vi.mock('@/lib/api/users', () => ({ usersAPI: { getTeamMembers: (...a: unknown[]
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() }));
 vi.mock('sonner', () => ({ toast }));
 
-const sesion = vi.hoisted(() => ({ negar: new Set<string>() }));
+const sesion = vi.hoisted(() => ({
+  negar: new Set<string>(),
+  user: { id: 1, role: 'admin', is_tenant_owner: true, is_superuser: false } as Record<string, unknown>,
+}));
+vi.mock('@/lib/contexts/AuthContext', () => ({
+  useAuth: () => ({ isAuthenticated: true, isLoading: false, user: sesion.user, tenant: { id: 3 } }),
+}));
 const CATALOGO = [
   { key: 'customers', label: 'Clientes', permissions: [{ code: 'customers.view', label: 'Ver clientes' }, { code: 'customers.edit', label: 'Editar clientes' }, { code: 'customers.delete', label: 'Eliminar clientes' }] },
   { key: 'loans', label: 'Préstamos', permissions: [{ code: 'loans.view', label: 'Ver préstamos' }, { code: 'loans.approve', label: 'Aprobar préstamos' }] },
@@ -88,6 +94,7 @@ const toggle = (nombre: string) => screen.getByRole('checkbox', { name: new RegE
 beforeEach(() => {
   vi.clearAllMocks();
   sesion.negar.clear();
+  sesion.user = { id: 1, role: 'admin', is_tenant_owner: true, is_superuser: false };
   movil(false);
   roles.list.mockResolvedValue(ROLES);
   getTeamMembers.mockResolvedValue({ count: 2, next: null, previous: null, results: [miembro(7, 'Esther'), miembro(8, 'Julio')], activos: 2, max_users: 10 });
@@ -187,6 +194,30 @@ describe('Roles y permisos', () => {
     const dialogo = await screen.findByRole('alertdialog');
     await user.click(within(dialogo).getByRole('button', { name: 'Eliminar rol' }));
     await waitFor(() => expect(roles.remove).toHaveBeenCalledWith('vacio'));
+  });
+
+  it('quien no es dueño ve su propio rol en sólo lectura, con la nota', async () => {
+    sesion.user = { id: 5, role: 'manager', is_tenant_owner: false, is_superuser: false };
+    montar('/settings/roles?rol=manager');
+    expect(await screen.findByText('No puedes editar tu propio rol.')).toBeInTheDocument();
+    for (const c of screen.getAllByRole('checkbox')) expect(c).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Restablecer permisos de fábrica' })).not.toBeInTheDocument();
+  });
+
+  it('quien no es dueño no ve Eliminar ni Renombrar en su propio rol propio', async () => {
+    sesion.user = { id: 5, role: 'supervisor-zona', is_tenant_owner: false, is_superuser: false };
+    montar('/settings/roles?rol=supervisor-zona');
+    expect(await screen.findByText('No puedes editar tu propio rol.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Eliminar' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Renombrar' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Duplicar' })).toBeInTheDocument();
+  });
+
+  it('el dueño sí edita el rol que tiene', async () => {
+    sesion.user = { id: 1, role: 'manager', is_tenant_owner: true, is_superuser: false };
+    montar('/settings/roles?rol=manager');
+    expect(await screen.findByRole('button', { name: 'Restablecer permisos de fábrica' })).toBeInTheDocument();
+    expect(screen.queryByText('No puedes editar tu propio rol.')).not.toBeInTheDocument();
   });
 
   it('?rol=cashier selecciona ese rol', async () => {

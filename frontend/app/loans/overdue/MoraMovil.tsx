@@ -1,3 +1,4 @@
+import { X } from 'lucide-react';
 import { MChip, MChips, MEstado, MBuscar, MIniciales, MKpi, MKpis, MMas, MOrden, MRow } from '@/components/mobile';
 import type { DataTableSort } from '@/components/ui/data-table';
 import type { OverdueBoard, OverdueRow } from '@/lib/api/loans';
@@ -25,6 +26,9 @@ export interface MoraMovilProps {
   cargando: boolean;
   error: string | null;
   reintentar: () => void;
+  /** Nombre del cobrador por el que se filtra (`?collector=`), o null sin ese filtro. */
+  cobrador?: string | null;
+  quitarCobrador?: () => void;
 }
 
 /** Préstamos en mora en teléfono: mismos filtros, orden y paginación que la tabla; sin selección en lote. */
@@ -50,6 +54,21 @@ export default function MoraMovil(p: MoraMovilProps) {
           ))}
         </MChips>
       </div>
+      {p.cobrador ? (
+        <div className="mt-2">
+          <span className="m-chip" aria-selected>
+            Cobrador: {p.cobrador}
+            <button
+              type="button"
+              className="ml-1 inline-flex items-center"
+              aria-label={`Quitar filtro de cobrador: ${p.cobrador}`}
+              onClick={p.quitarCobrador}
+            >
+              <X aria-hidden="true" className="h-3.5 w-3.5" />
+            </button>
+          </span>
+        </div>
+      ) : null}
       <div className="mt-2">
         <MOrden columnas={[{ id: 'dias', label: 'Días' }, { id: 'vencido', label: 'Vencido' }]} orden={p.orden} onChange={p.setOrden} />
       </div>
@@ -67,7 +86,13 @@ export default function MoraMovil(p: MoraMovilProps) {
               href={`/loans/${f.id}`}
               inicio={<MIniciales nombre={f.cliente} />}
               titulo={f.cliente}
-              detalle={f.numero}
+              detalle={
+                <>
+                  {f.numero}
+                  {f.collector_name ? ` · ${f.collector_name}` : null}
+                  {f.collector_elegible === false ? <span className="text-flame-700"> (inactivo)</span> : null}
+                </>
+              }
               fin={<><small>RD$</small><span>{amount(f.vencido, 2)}</span></>}
               finDetalle={<MEstado tono="mora">{`${f.dias} D`}</MEstado>}
             />

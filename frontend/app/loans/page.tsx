@@ -375,9 +375,11 @@ export default function LoansListPage() {
           }
           actions={
             <>
-              <Link href="/loans/overdue" className="cf-btn cf-btn--secondary">
-                Ver mora
-              </Link>
+              {can('collections.view') ? (
+                <Link href="/loans/overdue" className="cf-btn cf-btn--secondary">
+                  Ver mora
+                </Link>
+              ) : null}
               {can('loans.create') ? (
                 <Link href="/loans/new" className="cf-btn cf-btn--primary">
                   <Plus aria-hidden="true" />

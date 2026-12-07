@@ -140,6 +140,8 @@ export interface OverdueRow {
   telefono: string | null;
   collector: number | null;
   collector_name: string | null;
+  /** null sin cobrador; false si el asignado ya no puede cobrar (desactivado o sin permiso de cobrador). */
+  collector_elegible: boolean | null;
   vencido: string;
   cuotas_vencidas: number;
   mora: string;

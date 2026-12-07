@@ -116,7 +116,14 @@ export default function UsersListPage() {
             <span className="flex items-center gap-3">
               <span className="cf-avatar cf-avatar--md" aria-hidden="true">{iniciales(nombreDe(u))}</span>
               <span className="min-w-0">
-                <span className="font-medium">{nombreDe(u)}</span>
+                {/* Enlace para teclado y lector de pantalla; el clic en la fila sigue abriendo el detalle. */}
+                <Link
+                  href={`/users/${u.id}`}
+                  className="font-medium text-forest-900 hover:underline"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  {nombreDe(u)}
+                </Link>
                 {u.id === yo?.id ? <span className="cf-pill cf-pill--system ml-2">tú</span> : null}
                 <span className="cf-table__sub">{u.email}</span>
               </span>

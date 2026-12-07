@@ -458,11 +458,11 @@ function itemsAtencion(data: CollectionsDashboard, hoy: string, can: Puede): Ale
     items.push({
       severity: 'urgente',
       title: `${cuenta(sin_gestion.cantidad, 'préstamo', 'préstamos')} +30 días sin gestión en 7 días · ${money(sin_gestion.vencido)} vencido`,
-      href: '/loans/overdue',
+      href: can('collections.view') ? '/loans/overdue' : undefined,
       text: <>{lista(nombres)}. Están en la cola de hoy.</>,
-      actions: [
-        { label: sin_gestion.cantidad === 1 ? 'Ver el préstamo' : `Ver los ${sin_gestion.cantidad}`, href: '/loans/overdue' },
-      ],
+      actions: can('collections.view')
+        ? [{ label: sin_gestion.cantidad === 1 ? 'Ver el préstamo' : `Ver los ${sin_gestion.cantidad}`, href: '/loans/overdue' }]
+        : [],
     });
   }
 
@@ -530,7 +530,7 @@ function Atencion({ data, hoy, can }: { data: CollectionsDashboard; hoy: string;
       num="02"
       title="Requiere atención"
       question="¿Qué no puede esperar a mañana?"
-      link={{ label: 'Préstamos en mora', href: '/loans/overdue' }}
+      link={can('collections.view') ? { label: 'Préstamos en mora', href: '/loans/overdue' } : undefined}
     >
       {items.length > 0 ? <AlertList items={items} /> : <p className="db-nada">Nada urgente ahora.</p>}
     </Seccion>

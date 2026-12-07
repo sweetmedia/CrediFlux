@@ -173,11 +173,14 @@ export default function UserDetailPage() {
   const esYo = yo?.id === u.id;
   const actorDueno = !!yo?.is_tenant_owner;
   const actorSuper = !!yo?.is_superuser;
-  const puedeActuar = !esYo && (!u.is_tenant_owner || actorDueno);
+  // `can_manage` es la regla del servidor (puede_gestionar): sin él, todo esto daría 403.
+  const gestiona = u.can_manage;
+  const puedeActuar = !esYo && gestiona;
   const puedeReiniciar = puedeActuar && can('team.edit');
-  const puedeAlternar = puedeActuar && can('team.delete');
-  const puedeEditar = can('team.edit');
-  const puedeCambiarRol = can('team.assign_roles') && !esYo && !u.is_tenant_owner;
+  // Al dueño no se le desactiva nunca; desactivar es DELETE (team.delete) y activar, PATCH (team.edit).
+  const puedeAlternar = puedeActuar && !u.is_tenant_owner && can(u.is_active ? 'team.delete' : 'team.edit');
+  const puedeEditar = gestiona && can('team.edit');
+  const puedeCambiarRol = gestiona && can('team.assign_roles') && !esYo && !u.is_tenant_owner;
 
   const nombreRol = (key: string) => roles.data?.find((r) => r.key === key)?.name ?? key;
 
@@ -255,11 +258,11 @@ export default function UserDetailPage() {
     kpis.push({
       label: 'Préstamos asignados',
       value: asignados.data ? asignados.data.count : '—',
-      hint: (
+      hint: can('collections.view') ? (
         <Link href={`/loans/overdue?collector=${u.id}`} className="underline underline-offset-4">
           Ver en mora →
         </Link>
-      ),
+      ) : undefined,
     });
   }
 
@@ -282,7 +285,11 @@ export default function UserDetailPage() {
     </Field>
   );
 
-  const opciones = (roles.data ?? []).filter((r) => r.key !== 'admin' || actorDueno || actorSuper || r.key === u.role);
+  // Como el backend: `admin` sólo lo da el dueño o el superusuario, y nadie da un rol con
+  // permisos que él no tiene. El rol actual siempre sale (es el valor del select).
+  const opciones = (roles.data ?? []).filter(
+    (r) => r.key === u.role || actorDueno || actorSuper || (r.key !== 'admin' && r.permissions.every((c) => can(c))),
+  );
   const elegido = rolElegido ?? u.role;
 
   return (

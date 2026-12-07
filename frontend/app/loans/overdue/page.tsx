@@ -102,6 +102,12 @@ export default function OverdueLoansPage() {
   });
   const cobradores = useQuery({ queryKey: ['collectors'], queryFn: () => loansAPI.getCollectors() });
 
+  // Nombre del cobrador filtrado: de la lista de elegibles o, si ya no lo es, de sus filas.
+  const nombreCobrador =
+    (cobradores.data ?? []).find((c) => String(c.id) === collector)?.nombre ??
+    board.data?.results.find((f) => String(f.collector) === collector)?.collector_name ??
+    undefined;
+
   const data = board.data;
   const filas = useMemo(() => data?.results ?? [], [data]);
   const count = data?.count ?? 0;
@@ -202,7 +208,10 @@ export default function OverdueLoansPage() {
         meta: { sortable: false },
         cell: ({ row }) =>
           row.original.collector_name ? (
-            <span>{row.original.collector_name}</span>
+            <span>
+              {row.original.collector_name}
+              {row.original.collector_elegible === false ? <span className="text-flame-700"> (inactivo)</span> : null}
+            </span>
           ) : (
             <span className="cf-pill cf-pill--mora">Sin asignar</span>
           ),
@@ -232,7 +241,7 @@ export default function OverdueLoansPage() {
         accessorKey: 'dias',
         meta: { type: 'num' },
         cell: ({ row }) => (
-          <span className={`cf-pill ${row.original.dias >= 90 ? 'cf-pill--heavy-mora' : 'cf-pill--mora'}`}>{row.original.dias}</span>
+          <span className={`cf-pill ${row.original.dias > 90 ? 'cf-pill--heavy-mora' : 'cf-pill--mora'}`}>{row.original.dias}</span>
         ),
       },
       {
@@ -328,6 +337,11 @@ export default function OverdueLoansPage() {
         cargando={cargando}
         error={error}
         reintentar={() => void board.refetch()}
+        cobrador={collector ? (collector === 'none' ? 'Sin cobrador' : nombreCobrador ?? `#${collector}`) : null}
+        quitarCobrador={() => {
+          setCollector('');
+          reiniciar();
+        }}
       />
     );
   }

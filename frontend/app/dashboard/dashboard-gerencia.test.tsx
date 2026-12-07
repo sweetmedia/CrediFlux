@@ -249,6 +249,21 @@ describe('Dashboard de Gerencia', () => {
     expect(await screen.findByText('Nada que decidir ahora.')).toBeInTheDocument();
   });
 
+  it('sin collections.view no enlaza a /loans/overdue', async () => {
+    permisos.negar = new Set(['collections.view']);
+    getManager.mockResolvedValue(COMPLETA);
+    const { container } = montar();
+    await screen.findByRole('heading', { level: 2, name: 'Salud de la cartera' });
+    expect(container.querySelector('a[href="/loans/overdue"]')).toBeNull();
+  });
+
+  it('con collections.view sí enlaza a /loans/overdue', async () => {
+    getManager.mockResolvedValue(COMPLETA);
+    const { container } = montar();
+    await screen.findByRole('heading', { level: 2, name: 'Salud de la cartera' });
+    expect(container.querySelector('a[href="/loans/overdue"]')).not.toBeNull();
+  });
+
   it('cambiar a «Trimestre» pide period=quarter', async () => {
     const user = userEvent.setup();
     getManager.mockResolvedValue(COMPLETA);

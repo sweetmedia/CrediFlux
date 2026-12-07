@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ErrorState } from '@/components/ui/error-state';
+import { useConfirm } from '@/components/ui/confirm-dialog';
 import { apiFieldErrors } from '@/lib/api/errors';
 import { loansAPI } from '@/lib/api/loans';
 
@@ -18,6 +19,7 @@ interface Props {
 export default function AsignarCobrador({ open, onOpenChange, loanIds, onDone }: Props) {
   const qc = useQueryClient();
   const [elegido, setElegido] = useState('');
+  const [askConfirm, confirmDialog] = useConfirm();
   const cobradores = useQuery({ queryKey: ['collectors'], queryFn: () => loansAPI.getCollectors(), enabled: open });
 
   const guardar = useMutation({
@@ -29,12 +31,25 @@ export default function AsignarCobrador({ open, onOpenChange, loanIds, onDone }:
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['overdue-board'] }),
         qc.invalidateQueries({ queryKey: ['collectors'] }),
+        // La lista de préstamos (?collector=) y el detalle del préstamo también muestran el cobrador.
+        qc.invalidateQueries({ queryKey: ['loans'] }),
       ]);
       setElegido('');
       onOpenChange(false);
       onDone();
     },
   });
+
+  const quitar = async () => {
+    const n = loanIds.length;
+    const ok = await askConfirm({
+      title: n === 1 ? '¿Quitar el cobrador de 1 préstamo?' : `¿Quitar el cobrador de ${n} préstamos?`,
+      description: 'Quedarán sin cobrador asignado hasta que les asignes otro.',
+      confirmLabel: 'Quitar cobrador',
+      variant: 'destructive',
+    });
+    if (ok) guardar.mutate(null);
+  };
 
   const cerrar = (abierto: boolean) => {
     if (!abierto) {
@@ -76,7 +91,7 @@ export default function AsignarCobrador({ open, onOpenChange, loanIds, onDone }:
             <ErrorState message={apiFieldErrors(guardar.error, {}).summary ?? 'No se pudo asignar el cobrador.'} />
           ) : null}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <button type="button" className="cf-btn cf-btn--ghost" disabled={guardar.isPending} onClick={() => guardar.mutate(null)}>
+            <button type="button" className="cf-btn cf-btn--ghost" disabled={guardar.isPending} onClick={() => void quitar()}>
               Quitar cobrador
             </button>
             <div className="flex gap-2">
@@ -94,6 +109,7 @@ export default function AsignarCobrador({ open, onOpenChange, loanIds, onDone }:
             </div>
           </div>
         </div>
+        {confirmDialog}
       </DialogContent>
     </Dialog>
   );

@@ -220,6 +220,18 @@ beforeEach(() => {
 });
 
 describe('lista de préstamos', () => {
+  it('«Ver mora» sólo sale con collections.view', async () => {
+    montar('/loans');
+    expect(await screen.findByRole('link', { name: 'Ver mora' })).toHaveAttribute('href', '/loans/overdue');
+  });
+
+  it('sin collections.view no hay «Ver mora»', async () => {
+    permisos.negar.add('collections.view');
+    montar('/loans');
+    await screen.findByRole('tab', { name: /por aprobar/i });
+    expect(screen.queryByRole('link', { name: 'Ver mora' })).not.toBeInTheDocument();
+  });
+
   it('«Por aprobar» filtra en el servidor por estado pendiente', async () => {
     const usuario = userEvent.setup();
     montar('/loans');

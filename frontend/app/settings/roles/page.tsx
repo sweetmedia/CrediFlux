@@ -11,6 +11,7 @@ import { useConfirm } from '@/components/ui/confirm-dialog';
 import { MChip, MChips } from '@/components/mobile';
 import { useIsMobile } from '@/components/layout/useIsMobile';
 import { useCan, usePermissionCatalog, type PermissionCatalogGroup } from '@/lib/permissions';
+import { useAuth } from '@/lib/contexts/AuthContext';
 import { rolesAPI, type Role } from '@/lib/api/roles';
 import NuevoRol from './NuevoRol';
 import EliminarRol from './EliminarRol';
@@ -124,6 +125,7 @@ export default function RolesPage() {
   const params = useSearchParams();
   const [askConfirm, confirmDialog] = useConfirm();
   const puedeGestionar = can('team.assign_roles');
+  const { user: yo } = useAuth();
 
   const roles = useQuery({ queryKey: ['roles'], queryFn: () => rolesAPI.list() });
   const catalogo = usePermissionCatalog();
@@ -140,7 +142,11 @@ export default function RolesPage() {
   const sistema = lista.filter((r) => r.is_system);
 
   const esAdmin = rol?.key === 'admin';
-  const editable = puedeGestionar && !!rol && !esAdmin;
+  // Como el backend (ROL_PROPIO): quien no es dueño ni superusuario no edita, restablece,
+  // renombra ni borra el rol que tiene (sería escalarse a sí mismo).
+  const esPropio = !!rol && !!yo && !yo.is_tenant_owner && !yo.is_superuser && yo.role === rol.key;
+  const puedeTocar = puedeGestionar && !esPropio;
+  const editable = puedeTocar && !!rol && !esAdmin;
   const guardados = useMemo(() => new Set(rol?.permissions ?? []), [rol]);
   const actuales = borrador && rol && borrador.key === rol.key ? borrador.permisos : guardados;
   const cambios = diferentes(actuales, guardados).size;
@@ -298,7 +304,7 @@ export default function RolesPage() {
                 </div>
                 {puedeGestionar ? (
                   <div className="flex flex-wrap items-center gap-2">
-                    {!rol.is_system ? (
+                    {!rol.is_system && !esPropio ? (
                       <button type="button" className="cf-btn cf-btn--secondary cf-btn--sm" onClick={() => setRenombrando(true)}>
                         Renombrar
                       </button>
@@ -306,7 +312,7 @@ export default function RolesPage() {
                     <button type="button" className="cf-btn cf-btn--secondary cf-btn--sm" onClick={() => setNuevo({ base: rol.key })}>
                       Duplicar
                     </button>
-                    {!rol.is_system ? (
+                    {!rol.is_system && !esPropio ? (
                       <button type="button" className="cf-btn cf-btn--secondary cf-btn--sm text-flame-700" onClick={() => void eliminar()}>
                         Eliminar
                       </button>
@@ -320,12 +326,17 @@ export default function RolesPage() {
                   Este rol tiene todos los permisos y no se puede modificar.
                 </p>
               ) : null}
+              {esPropio && !esAdmin ? (
+                <p className="mb-4 border-l-2 border-sun-500 bg-sun-500/10 px-3.5 py-2.5 text-[12px] text-forest-900" role="note">
+                  No puedes editar tu propio rol.
+                </p>
+              ) : null}
               {rol.is_system && !esAdmin && distintosDeFabrica > 0 ? (
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-l-2 border-sun-500 bg-sun-500/10 px-3.5 py-2.5 text-[12px] text-forest-900">
                   <span>
                     Rol del sistema modificado: {distintosDeFabrica === 1 ? '1 permiso distinto al' : `${distintosDeFabrica} permisos distintos a los`} de fábrica.
                   </span>
-                  {puedeGestionar ? (
+                  {puedeTocar ? (
                     <button type="button" className="text-[12px] font-medium underline underline-offset-4" onClick={() => void restablecer()}>
                       Restablecer permisos de fábrica
                     </button>

@@ -41,6 +41,7 @@ const usuario = (over: Partial<User>): User => ({
   created_at: '2026-01-10T12:00:00Z',
   updated_at: '2026-01-10T12:00:00Z',
   last_login_at: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
+  can_manage: true,
   ...over,
 });
 
@@ -176,6 +177,12 @@ describe('/users (escritorio)', () => {
     expect(await screen.findByText('detalle')).toBeInTheDocument();
   });
 
+  it('el nombre es un enlace a /users/:id (teclado)', async () => {
+    montar();
+    const enlace = await screen.findByRole('link', { name: 'Pedro Núñez' });
+    expect(enlace).toHaveAttribute('href', '/users/2');
+  });
+
   it('sin team.create no hay «Nuevo usuario»', async () => {
     sesion.negar = new Set(['team.create']);
     montar();
@@ -205,5 +212,6 @@ describe('/users (móvil)', () => {
     expect(screen.getByText('SIN 2FA')).toBeInTheDocument();
     expect(screen.getByText('Cobrador')).toBeInTheDocument();
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(screen.getByText('Pedro Núñez').closest('a')).toHaveAttribute('href', '/users/2');
   });
 });

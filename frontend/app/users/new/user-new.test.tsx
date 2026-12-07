@@ -56,8 +56,7 @@ const ROLES: Role[] = [
   rol('zona', 'Supervisor de Zona', ['loans.view'], { is_system: false, default_permissions: null, user_count: 1 }),
 ];
 
-function montar() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function montar(qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   const router = createMemoryRouter(
     [
       { path: '/users/new', element: <NewUserPage /> },
@@ -162,6 +161,44 @@ describe('/users/new', () => {
     await user.click(screen.getAllByRole('button', { name: 'Crear usuario' }).at(-1)!);
     expect(await screen.findByText('detalle del usuario')).toBeInTheDocument();
     expect(toastSuccess).toHaveBeenCalledWith('Usuario creado.');
+  });
+
+  it('al crear invalida el equipo y los roles antes de navegar', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidar = vi.spyOn(qc, 'invalidateQueries');
+    const user = userEvent.setup();
+    montar(qc);
+    await user.click(await screen.findByRole('radio', { name: /Cobrador/ }));
+    await llenar(user);
+    await user.click(screen.getAllByRole('button', { name: 'Crear usuario' }).at(-1)!);
+    expect(await screen.findByText('detalle del usuario')).toBeInTheDocument();
+    expect(invalidar).toHaveBeenCalledWith({ queryKey: ['team'] });
+    expect(invalidar).toHaveBeenCalledWith({ queryKey: ['roles'] });
+  });
+
+  it('no ofrece roles con permisos que quien crea no tiene', async () => {
+    sesion.negar = new Set(['customers.edit']);
+    montar();
+    expect(await screen.findByRole('radio', { name: /Supervisor de Zona/ })).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: /Cobrador/ })).toBeNull();
+  });
+
+  it('el dueño ve todos los roles aunque su sesión no liste algún código', async () => {
+    sesion.user = { id: 1, role: 'admin', is_tenant_owner: true };
+    sesion.negar = new Set(['customers.edit']);
+    montar();
+    expect(await screen.findByRole('radio', { name: /Cobrador/ })).toBeInTheDocument();
+  });
+
+  it('el usuario es opcional: sin él no se envía username', async () => {
+    const user = userEvent.setup();
+    montar();
+    await user.click(await screen.findByRole('radio', { name: /Cobrador/ }));
+    expect(screen.getByLabelText(/^Usuario/)).toHaveAccessibleDescription(/se usa el correo/);
+    await llenar(user);
+    await user.click(screen.getAllByRole('button', { name: 'Crear usuario' }).at(-1)!);
+    await waitFor(() => expect(createTeamMember).toHaveBeenCalled());
+    expect(createTeamMember.mock.calls[0][0]).not.toHaveProperty('username');
   });
 
   it('valida la contraseña (8 caracteres, no sólo números, y que coincidan) sin llamar al servidor', async () => {
