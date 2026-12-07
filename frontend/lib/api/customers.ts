@@ -9,7 +9,7 @@ export const customersAPI = {
     search?: string;
     status?: string;
     employment_status?: string;
-  }): Promise<PaginatedResponse<Customer>> {
+  }, config?: { skipForbiddenRedirect?: boolean }): Promise<PaginatedResponse<Customer>> {
     const queryParams = new URLSearchParams();
     if (params) {
       Object.entries(params).forEach(([key, value]) => {
@@ -17,13 +17,14 @@ export const customersAPI = {
       });
     }
     return apiClient.get<PaginatedResponse<Customer>>(
-      `/api/loans/customers/?${queryParams.toString()}`
+      `/api/loans/customers/?${queryParams.toString()}`,
+      config
     );
   },
 
   // Get customer by ID
-  async getCustomer(id: string): Promise<Customer> {
-    return apiClient.get<Customer>(`/api/loans/customers/${id}/`);
+  async getCustomer(id: string, config?: { skipForbiddenRedirect?: boolean }): Promise<Customer> {
+    return apiClient.get<Customer>(`/api/loans/customers/${id}/`, config);
   },
 
   // Create customer

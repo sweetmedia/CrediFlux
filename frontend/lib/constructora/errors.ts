@@ -37,3 +37,12 @@ export function constructoraError(err: unknown, fallback?: string): string {
   if (typeof body?.detail === 'string' && body.detail) return body.detail;
   return getApiErrorMessage(err, fallback);
 }
+
+/** Si `err` es un 403, el texto que dice qué permiso falta para leer `what`; si no, null. */
+export function forbiddenMessage(err: unknown, permission: string, what: string): string | null {
+  const status = (err as { response?: { status?: number } } | null)?.response?.status;
+  return status === 403 ? `Te falta el permiso «${permission}» para ver ${what}.` : null;
+}
+
+/** El 404 de una lectura (el registro ya no existe). */
+export const isNotFound = (err: unknown) => (err as { response?: { status?: number } } | null)?.response?.status === 404;

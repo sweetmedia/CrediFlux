@@ -1,6 +1,8 @@
+process.env.TZ = 'America/Santo_Domingo'; // UTC-4, sin horario de verano
+
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authValue, renderWithQuery } from './helpers';
 import { canonSale } from './fixtures';
 import type { Project, Sale, SaleDraft } from '@/types/constructora';
@@ -158,6 +160,39 @@ describe('Ventas — lista', () => {
     await screen.findByText('VT-2025-0042');
     fireEvent.click(screen.getByRole('button', { name: 'Exportar' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Hay más de 5,000 filas: filtra para exportar.'));
+  });
+});
+
+describe('Ventas — correcciones de la revisión', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('con la lista truncada las cifras de dinero también se marcan como parciales, junto a las cifras', async () => {
+    mockSales(Array.from({ length: 3 }, (_, i) => sale({ id: `s${i}`, number: `VT-${i}` })), 620);
+    show();
+    await screen.findByText('VT-0');
+    const strip = screen.getByTestId('kpis');
+    expect(within(kpi('Por cobrar')).getByText(/parcial · de las 3 mostradas/)).toBeInTheDocument();
+    expect(within(kpi('Atrasado')).getByText(/parcial/)).toBeInTheDocument();
+    expect(within(strip).getByText(/de 620/)).toBeInTheDocument();
+  });
+
+  it('«hoy» es la fecha local: a las 21:00 (UTC-4) un vencimiento de hoy no está atrasado', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-04-10T01:00:00Z') });
+    mockSales([sale({ next_due_date: '2026-04-09' }), sale({ id: 'b', number: 'VT-B', next_due_date: '2026-04-08' })]);
+    show();
+    await screen.findByText('VT-B');
+    expect(screen.getByText('9 abr 2026').className).not.toMatch(/flame/);
+    expect(screen.getByText('8 abr 2026').className).toMatch(/flame/);
+  });
+
+  it('al teclear una búsqueda la tabla se queda mientras llega la nueva', async () => {
+    show();
+    await screen.findByText('VT-2025-0042');
+    api.listSales.mockImplementation((() => new Promise(() => {})) as never);
+    fireEvent.change(screen.getByLabelText('Buscar venta'), { target: { value: 'María' } });
+    await waitFor(() => expect(api.listSales).toHaveBeenCalledWith(expect.objectContaining({ search: 'María' })));
+    expect(screen.getByText('VT-2025-0042')).toBeInTheDocument();
+    expect(screen.queryByText('Cargando…')).not.toBeInTheDocument();
   });
 });
 

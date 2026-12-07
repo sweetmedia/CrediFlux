@@ -1,5 +1,6 @@
 import { FieldRow } from '@/components/constructora/FieldRow';
 import { useProjects } from '@/hooks/useConstructora';
+import { forbiddenMessage } from '@/lib/constructora/errors';
 import { currencySymbol } from '@/lib/constructora/money';
 
 interface ProjectSelectProps {
@@ -14,7 +15,7 @@ export function ProjectSelect({ value, onChange, id = 'sale-project', label = 'P
   const query = useProjects({ page_size: 500 });
   const projects = (query.data?.results ?? []).filter((p) => p.status !== 'cerrado' || p.id === value);
   return (
-    <FieldRow id={id} label={label} error={query.error ? 'No se pudieron cargar los proyectos.' : undefined}>
+    <FieldRow id={id} label={label} error={query.error ? (forbiddenMessage(query.error, 'constructora.projects.view', 'los proyectos') ?? 'No se pudieron cargar los proyectos.') : undefined}>
       {(p) => (
         <select {...p} className="cf-select-line" value={value} onChange={(e) => onChange(e.target.value)}>
           <option value="">Elige un proyecto</option>

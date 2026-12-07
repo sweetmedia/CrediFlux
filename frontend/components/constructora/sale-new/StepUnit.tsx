@@ -4,7 +4,7 @@ import { ProjectSelect } from '@/components/constructora/ProjectSelect';
 import { StatusBadge } from '@/components/constructora/StatusBadge';
 import { UnitMap } from '@/components/constructora/UnitMap';
 import { useBuildings, useProject, useProjectUnits } from '@/hooks/useConstructora';
-import { constructoraError } from '@/lib/constructora/errors';
+import { constructoraError, forbiddenMessage } from '@/lib/constructora/errors';
 import { EMPTY_PLAN, planDefaults, type WizardState } from '@/lib/constructora/sale-wizard';
 import type { Unit } from '@/types/constructora';
 
@@ -50,7 +50,7 @@ export function StepUnit({ state, onChange, notice }: StepUnitProps) {
         {!state.project ? (
           <p className="text-[13px] text-sage-600">Elige un proyecto para ver sus unidades.</p>
         ) : unitsQ.error || buildingsQ.error ? (
-          <Alert variant="destructive"><AlertDescription>{constructoraError(unitsQ.error ?? buildingsQ.error, 'No se pudieron cargar las unidades.')}</AlertDescription></Alert>
+          <Alert variant="destructive"><AlertDescription>{forbiddenMessage(unitsQ.error ?? buildingsQ.error, 'constructora.projects.view', 'las unidades') ?? constructoraError(unitsQ.error ?? buildingsQ.error, 'No se pudieron cargar las unidades.')}</AlertDescription></Alert>
         ) : unitsQ.isLoading || buildingsQ.isLoading ? (
           <p role="status" aria-busy="true">Cargando…</p>
         ) : (

@@ -15,10 +15,12 @@ interface StepCustomerProps {
   state: WizardState;
   onChange: (patch: Partial<WizardState>) => void;
   lead?: LeadInfo | null;
+  /** Mensaje del servidor que devolvió al paso 1 y, si se sabe, el campo al que pertenece. */
+  error?: { message: string; fields: Partial<Record<'customer' | 'co_buyer' | 'seller', string>> } | null;
 }
 
 /** Paso 1: comprador, co-comprador opcional y vendedor. */
-export function StepCustomer({ state, onChange, lead }: StepCustomerProps) {
+export function StepCustomer({ state, onChange, lead, error }: StepCustomerProps) {
   const [addingCo, setAddingCo] = useState(!!state.coBuyer);
   const pickCustomer = (customer: PickedCustomer | null) =>
     // El co-comprador no puede ser el mismo cliente: si se elige como comprador, se quita de ahí.
@@ -33,6 +35,8 @@ export function StepCustomer({ state, onChange, lead }: StepCustomerProps) {
           <p className="cf-sec__desc">Busca al cliente por nombre o documento. Si todavía no existe, créalo y vuelve aquí.</p>
         </div>
 
+        {error && <Alert variant="destructive" className="mb-5" role="alert"><AlertDescription>{error.message}</AlertDescription></Alert>}
+
         {lead && (
           <Alert className="mb-5">
             <AlertDescription>
@@ -42,7 +46,7 @@ export function StepCustomer({ state, onChange, lead }: StepCustomerProps) {
           </Alert>
         )}
 
-        <CustomerPicker id="sale-customer" label="Cliente" value={state.customer} onChange={pickCustomer} initialSearch={lead?.name ?? ''} />
+        <CustomerPicker id="sale-customer" label="Cliente" value={state.customer} onChange={pickCustomer} initialSearch={lead?.name ?? ''} error={error?.fields.customer} />
 
         <div className="mt-8 cf-field">
           <span className="cf-label">Co-comprador</span>
@@ -53,6 +57,7 @@ export function StepCustomer({ state, onChange, lead }: StepCustomerProps) {
                 label="Co-comprador"
                 value={state.coBuyer}
                 excludeId={state.customer?.id ?? null}
+                error={error?.fields.co_buyer}
                 onChange={(coBuyer) => onChange({ coBuyer })}
               />
               <button
@@ -76,7 +81,7 @@ export function StepCustomer({ state, onChange, lead }: StepCustomerProps) {
         <div className="cf-card" style={{ padding: 22 }}>
           <div className="font-mono text-[10px] uppercase tracking-widest text-sage-600">Vendedor</div>
           <div className="mt-3">
-            <SellerSelect value={state.seller} onChange={(seller) => onChange({ seller })} />
+            <SellerSelect value={state.seller} onChange={(seller) => onChange({ seller })} error={error?.fields.seller} />
           </div>
         </div>
       </aside>

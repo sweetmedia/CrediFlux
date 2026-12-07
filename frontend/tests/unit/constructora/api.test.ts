@@ -42,6 +42,21 @@ describe('constructoraAPI', () => {
     expect(get).toHaveBeenNthCalledWith(2, '/api/users/team/', expect.objectContaining({ params: { page: 2 }, skipForbiddenRedirect: true }));
   });
 
+  it('las lecturas del asistente no saltan a /access-denied en un 403', async () => {
+    await constructoraAPI.listSellers();
+    expect(get).toHaveBeenLastCalledWith(`${BASE}/sellers/`, SKIP);
+    await constructoraAPI.getLead('l1');
+    expect(get).toHaveBeenLastCalledWith(`${BASE}/leads/l1/`, SKIP);
+    await constructoraAPI.getUnit('u1');
+    expect(get).toHaveBeenLastCalledWith(`${BASE}/units/u1/`, SKIP);
+    await constructoraAPI.getProject('p1');
+    expect(get).toHaveBeenLastCalledWith(`${BASE}/projects/p1/`, SKIP);
+    await constructoraAPI.projectUnits('p1');
+    expect(get).toHaveBeenLastCalledWith(`${BASE}/projects/p1/units/`, SKIP);
+    await constructoraAPI.listBuildings({ project: 'p1' });
+    expect(get).toHaveBeenLastCalledWith(`${BASE}/buildings/`, expect.objectContaining({ skipForbiddenRedirect: true, params: { project: 'p1' } }));
+  });
+
   it('registerPayment hace POST a payments/ y no salta a /access-denied en un 403', async () => {
     const body = { amount: '100.00', currency: 'DOP', method: 'cash', destination: 'caja' } as const;
     await constructoraAPI.registerPayment('s1', body);

@@ -1,10 +1,12 @@
 import { useMemo } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { ConstructoraPage } from '@/components/constructora/ConstructoraPage';
 import { SaleWizard } from '@/components/constructora/sale-new/SaleWizard';
 import type { LeadInfo } from '@/components/constructora/sale-new/StepCustomer';
 import { useLead, useProject, useSaleDraft, useUnit } from '@/hooks/useConstructora';
-import { constructoraError } from '@/lib/constructora/errors';
+import { customersAPI } from '@/lib/api/customers';
+import { constructoraError, forbiddenMessage, isNotFound } from '@/lib/constructora/errors';
 import {
   EMPTY_PLAN, initialState, planDefaults, restoreState, type WizardState,
 } from '@/lib/constructora/sale-wizard';
@@ -16,6 +18,16 @@ import Link from '@/lib/navigation/link';
  * paso 1 con la unidad puesta, `?lead=<id>` precarga lo del prospecto y `?project=<id>` deja
  * el proyecto elegido. Espera a tener lo que pidió antes de montar el asistente, que guarda su propio estado.
  */
+function useStoredCustomer(id: string | undefined) {
+  return useQuery({
+    queryKey: ['customers', 'stored', id],
+    queryFn: () => customersAPI.getCustomer(id as string, { skipForbiddenRedirect: true }),
+    enabled: !!id,
+    retry: false,
+    staleTime: 30_000,
+  });
+}
+
 function NewSaleLoader() {
   const params = useSearchParams();
   const draftId = params.get('draft');
@@ -30,6 +42,9 @@ function NewSaleLoader() {
   const unitId = draftId ? (restored?.unit ?? null) : (unitParam ?? leadQ.data?.unit ?? null);
   const unitQ = useUnit(unitId);
   const projectQ = useProject(!draftId ? unitQ.data?.project : undefined);
+  // Un cliente o co-comprador guardado en el borrador pudo borrarse desde entonces.
+  const customerQ = useStoredCustomer(restored?.customer?.id);
+  const coBuyerQ = useStoredCustomer(restored?.coBuyer?.id);
 
   if (draftId && draftQ.error) {
     return (
@@ -43,6 +58,8 @@ function NewSaleLoader() {
   }
   const waiting =
     (!!draftId && draftQ.isLoading) ||
+    customerQ.isLoading ||
+    coBuyerQ.isLoading ||
     (!!leadId && leadQ.isLoading) ||
     (!!unitId && (unitQ.isLoading || (!draftId && !!unitQ.data && projectQ.isLoading))) ||
     (!!leadParam && !draftId && leadQ.isLoading);
@@ -50,12 +67,21 @@ function NewSaleLoader() {
 
   let state: WizardState = initialState({ project: projectParam ?? '', lead: leadId });
   let notice: string | null = null;
+  const warnings: string[] = [];
   let lead: LeadInfo | null = null;
   const unit = unitQ.data;
   const available = unit?.status === 'disponible';
 
   if (restored) {
     state = restored;
+    if (state.customer && isNotFound(customerQ.error)) {
+      warnings.push('El cliente del borrador ya no existe; elige otro.');
+      state = { ...state, customer: null, step: 1 };
+    }
+    if (state.coBuyer && isNotFound(coBuyerQ.error)) {
+      warnings.push('El co-comprador del borrador ya no existe; elige otro.');
+      state = { ...state, coBuyer: null };
+    }
     if (state.unit && !available) {
       notice = `La unidad ${state.unitLabel || ''} ya no está disponible. Elige otra para seguir con este borrador.`.replace('  ', ' ');
       state = { ...state, step: 2, unit: null, unitLabel: '', plan: { ...EMPTY_PLAN }, lines: null, entrega: null };
@@ -73,6 +99,8 @@ function NewSaleLoader() {
       notice = 'No se encontró la unidad pedida. Elige otra.';
     }
   }
+  const leadBlocked = leadQ.error ? forbiddenMessage(leadQ.error, 'constructora.leads.view', 'el prospecto') : null;
+  if (leadBlocked) warnings.push(`${leadBlocked} La venta se crea igual, pero el prospecto no se precarga.`);
   if (leadQ.data) {
     lead = {
       name: leadQ.data.name,
@@ -81,7 +109,7 @@ function NewSaleLoader() {
     };
   }
 
-  return <SaleWizard initial={state} draftId={draftQ.data?.id ?? null} lead={lead} notice={notice} />;
+  return <SaleWizard initial={state} draftId={draftQ.data?.id ?? null} lead={lead} notice={notice} warnings={warnings} />;
 }
 
 export default function NewSalePage() {

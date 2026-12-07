@@ -9,7 +9,7 @@ const auth = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock('@/lib/contexts/AuthContext', () => ({ useAuth: () => auth.current }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/lib/api/download', () => ({ openPdf: vi.fn(), downloadFile: vi.fn(), downloadPdf: vi.fn() }));
-vi.mock('@/lib/api/customers', () => ({ customersAPI: { getCustomers: vi.fn() } }));
+vi.mock('@/lib/api/customers', () => ({ customersAPI: { getCustomers: vi.fn(), getCustomer: vi.fn() } }));
 vi.mock('@/lib/api/constructora', () => ({
   constructoraAPI: {
     getProject: vi.fn(), listProjects: vi.fn(), projectUnits: vi.fn(), listBuildings: vi.fn(), getUnit: vi.fn(),
@@ -97,6 +97,7 @@ beforeEach(() => {
   ] as never);
   api.planPreview.mockResolvedValue(canonPreview() as never);
   api.createSale.mockResolvedValue(canonSale() as never);
+  vi.mocked(customersAPI.getCustomer).mockImplementation((async (id: string) => customers.find((c) => c.id === id)) as never);
   vi.mocked(customersAPI.getCustomers).mockResolvedValue({ count: 2, next: null, previous: null, results: customers } as never);
 });
 
@@ -116,7 +117,7 @@ describe('Nueva venta — pasos 1 y 2', () => {
     const input = await screen.findByLabelText('Cliente');
     fireEvent.change(input, { target: { value: 'Mar' } });
     expect(customersAPI.getCustomers).not.toHaveBeenCalled();
-    await waitFor(() => expect(customersAPI.getCustomers).toHaveBeenCalledWith({ search: 'Mar', page_size: 8 }));
+    await waitFor(() => expect(customersAPI.getCustomers).toHaveBeenCalledWith({ search: 'Mar', page_size: 8 }, { skipForbiddenRedirect: true }));
     expect(screen.getByRole('link', { name: 'Crear cliente' })).toHaveAttribute('href', '/customers/new');
     expect(screen.getByRole('button', { name: 'Siguiente · unidad' })).toBeDisabled();
     fireEvent.click(await screen.findByRole('option', { name: /María Fernández/ }));
@@ -249,7 +250,7 @@ describe('Nueva venta — paso 3 y confirmar', () => {
     show('/constructora/sales/new?lead=l1');
     expect(await screen.findByText('Miguel Ángel Rosario')).toBeInTheDocument();
     expect(screen.getByText(/que pidió Residencial Gabriel III · Ed\. 1 · 201/)).toBeInTheDocument();
-    await waitFor(() => expect(customersAPI.getCustomers).toHaveBeenCalledWith({ search: 'Miguel Ángel Rosario', page_size: 8 }));
+    await waitFor(() => expect(customersAPI.getCustomers).toHaveBeenCalledWith({ search: 'Miguel Ángel Rosario', page_size: 8 }, { skipForbiddenRedirect: true }));
     fireEvent.click(await screen.findByRole('option', { name: /María Fernández/ }));
     await screen.findByRole('option', { name: 'Carlos Tejada · externo' });
     fireEvent.change(screen.getByLabelText('Quién cerró la venta'), { target: { value: '3' } });
@@ -397,5 +398,98 @@ describe('Nueva venta — borradores', () => {
     show('/constructora/sales/new?draft=zzz');
     expect(await screen.findByText(/No encontrado/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Volver a ventas' })).toHaveAttribute('href', '/constructora/sales');
+  });
+});
+
+describe('Nueva venta — correcciones de la revisión', () => {
+  async function toReview() {
+    await toPlan();
+    click('Siguiente · revisar');
+  }
+
+  it.each([
+    ['customer', 'El cliente no existe.'],
+    ['seller', 'El vendedor no es un usuario activo de la financiera.'],
+    ['co_buyer', 'El co-comprador no puede ser el mismo cliente.'],
+  ])('un 400 con %s vuelve al paso 1 y muestra el mensaje', async (field, message) => {
+    api.createSale.mockRejectedValue(axiosError(400, { [field]: [message] }));
+    show();
+    await toReview();
+    click('Confirmar venta');
+    expect(await screen.findByText('¿Quién compra?')).toBeInTheDocument();
+    expect(screen.getAllByText(message).length).toBeGreaterThan(0);
+  });
+
+  const draftAt = (over: Partial<WizardState>): SaleDraft => ({
+    id: 'd1', label: 'x', lead: null, created_at: '', updated_at: '',
+    data: { ...initialState({ customer: { id: 'cust-1', name: 'María Fernández' }, ...over }) },
+  });
+
+  it('un borrador con un vendedor que ya no está activo lo limpia y lo avisa', async () => {
+    api.getSaleDraft.mockResolvedValue(draftAt({ seller: 5 }) as never);
+    show('/constructora/sales/new?draft=d1');
+    expect(await screen.findByText('El vendedor del borrador ya no está activo; elige otro.')).toBeInTheDocument();
+    await screen.findByRole('option', { name: 'Carlos Tejada · externo' });
+    expect(screen.getByLabelText('Quién cerró la venta')).toHaveValue('');
+  });
+
+  it('un borrador con un cliente que ya no existe (404) lo limpia, avisa y se queda en el paso 1', async () => {
+    api.getSaleDraft.mockResolvedValue(
+      draftAt({ step: 3, project: 'p1', unit: 'u201', unitLabel: 'Ed. 1 · 201', plan: planDefaults(u201, project) }) as never,
+    );
+    vi.mocked(customersAPI.getCustomer).mockRejectedValue(axiosError(404, { detail: 'No encontrado.' }));
+    show('/constructora/sales/new?draft=d1');
+    expect(await screen.findByText('¿Quién compra?')).toBeInTheDocument();
+    expect(screen.getByText('El cliente del borrador ya no existe; elige otro.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Cliente')).toBeInTheDocument();
+  });
+
+  it('un co-comprador que ya no existe se quita con aviso', async () => {
+    api.getSaleDraft.mockResolvedValue(draftAt({ coBuyer: { id: 'cust-2', name: 'Pedro Pérez' } }) as never);
+    vi.mocked(customersAPI.getCustomer).mockImplementation((async (id: string) => {
+      if (id === 'cust-2') throw axiosError(404, { detail: 'No encontrado.' });
+      return customers[0];
+    }) as never);
+    show('/constructora/sales/new?draft=d1');
+    expect(await screen.findByText('El co-comprador del borrador ya no existe; elige otro.')).toBeInTheDocument();
+    expect(screen.queryByText('Pedro Pérez')).not.toBeInTheDocument();
+  });
+
+  it('tras crear la venta, mientras se abre la promesa, no se puede guardar borrador ni confirmar otra vez', async () => {
+    let release: () => void = () => {};
+    vi.mocked(openPdf).mockReturnValue(new Promise<void>((r) => { release = r; }));
+    show();
+    await toReview();
+    fireEvent.click(screen.getByLabelText('Abrir la promesa de compraventa al confirmar'));
+    click('Confirmar venta');
+    await waitFor(() => expect(openPdf).toHaveBeenCalled());
+    expect(screen.getByRole('button', { name: 'Guardar borrador' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Confirmar venta' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Atrás' })).toBeDisabled();
+    release();
+    expect(await screen.findByText('DETALLE de la venta')).toBeInTheDocument();
+  });
+
+  it('no deja confirmar mientras se guarda un borrador', async () => {
+    api.createSaleDraft.mockReturnValue(new Promise(() => {}) as never);
+    show();
+    await toReview();
+    click('Guardar borrador');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Confirmar venta' })).toBeDisabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar venta' }));
+    expect(api.createSale).not.toHaveBeenCalled();
+  });
+
+  it('un 403 al leer los vendedores se explica en el paso, con el permiso que falta', async () => {
+    api.listSellers.mockRejectedValue(axiosError(403, { detail: 'No tiene permiso.' }));
+    show();
+    expect(await screen.findByText(/constructora\.sales\.view/)).toBeInTheDocument();
+  });
+
+  it('un 403 al leer el prospecto se explica y el asistente sigue', async () => {
+    api.getLead.mockRejectedValue(axiosError(403, { detail: 'No tiene permiso.' }));
+    show('/constructora/sales/new?lead=l1');
+    expect(await screen.findByText(/constructora\.leads\.view/)).toBeInTheDocument();
+    expect(screen.getByText('¿Quién compra?')).toBeInTheDocument();
   });
 });

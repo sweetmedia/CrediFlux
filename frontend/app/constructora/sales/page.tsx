@@ -9,6 +9,7 @@ import { useProjects, useSales } from '@/hooks/useConstructora';
 import { useDebouncedValue } from '@/hooks/useDebouncedValue';
 import { constructoraAPI } from '@/lib/api/constructora';
 import { downloadFile } from '@/lib/api/download';
+import { localIsoDate } from '@/lib/constructora/dates';
 import { constructoraError } from '@/lib/constructora/errors';
 import { SALE_STATUS_LABELS } from '@/lib/constructora/labels';
 import { fromCents, toCents } from '@/lib/constructora/money';
@@ -23,6 +24,7 @@ const CURRENCIES: Currency[] = ['USD', 'DOP'];
 
 /** Cifras de la lista, un renglón por moneda (nunca se mezclan US$ y RD$). */
 function kpisOf(sales: Sale[], plus: string): KpiItem[] {
+  const partialHint = plus ? `parcial · de las ${sales.length} mostradas` : null;
   const present = CURRENCIES.filter((c) => sales.some((s) => s.currency === c));
   const several = present.length > 1;
   const active = sales.filter((s) => s.status === 'activa' || s.status === 'inicial_saldado').length;
@@ -34,13 +36,13 @@ function kpisOf(sales: Sale[], plus: string): KpiItem[] {
     const late = mine.filter((s) => s.overdue_count > 0);
     const suffix = several ? ` · ${currency === 'USD' ? 'US$' : 'RD$'}` : '';
     items.push(
-      { label: `Por cobrar${suffix}`, value: sum((s) => s.pending_total, mine.filter((s) => OPEN.includes(s.status))), currency, hint: 'del inicial, sin la entrega' },
+      { label: `Por cobrar${suffix}`, value: sum((s) => s.pending_total, mine.filter((s) => OPEN.includes(s.status))), currency, hint: partialHint ?? 'del inicial, sin la entrega' },
       {
         label: `Atrasado${suffix}`,
         value: sum((s) => s.overdue_amount),
         currency,
         tone: late.length > 0 ? 'overdue' : undefined,
-        hint: `${late.length} ${late.length === 1 ? 'venta' : 'ventas'}`,
+        hint: partialHint ?? `${late.length} ${late.length === 1 ? 'venta' : 'ventas'}`,
       },
     );
   }
@@ -66,8 +68,8 @@ function SalesContent({ canCreate }: { canCreate: boolean }) {
   };
   const filters: SalesListParams = { ...base, ...(status ? { status } : {}), ...(holdExpired ? { hold: 'expired' as const } : {}) };
   const narrowed = status !== '' || holdExpired;
-  const baseQ = useSales(base);
-  const narrowQ = useSales(filters, { enabled: narrowed });
+  const baseQ = useSales(base, { keepPrevious: true });
+  const narrowQ = useSales(filters, { enabled: narrowed, keepPrevious: true });
   const tableQ = narrowed ? narrowQ : baseQ;
 
   const all = baseQ.data?.results ?? [];
@@ -75,8 +77,8 @@ function SalesContent({ canCreate }: { canCreate: boolean }) {
   const plus = partial ? '+' : '';
   const kpis = useMemo(() => kpisOf(all, plus), [all, plus]);
   // Un solo «ahora» por carga de datos (los «hace N» de los borradores y el atraso de la fecha).
-  const now = useMemo(() => Date.now(), [baseQ.dataUpdatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
-  const today = new Date(now).toISOString().slice(0, 10);
+  const now = useMemo(() => Date.now(), [baseQ.dataUpdatedAt]); // eslint-disable-line react-hooks/exhaustive-deps, react-hooks/purity
+  const today = localIsoDate(now);
 
   const rows = tableQ.data?.results ?? [];
   const total = tableQ.data?.count ?? 0;
@@ -98,7 +100,14 @@ function SalesContent({ canCreate }: { canCreate: boolean }) {
 
   return (
     <>
-      <KpiStrip items={kpis} />
+      <div data-testid="kpis">
+        <KpiStrip items={kpis} />
+        {partial && (
+          <p className="mt-3 text-[12px] text-sage-600">
+            Las cifras y los contadores son sobre las {all.length} más recientes de {baseQ.data!.count}: no son totales, el «+» y «parcial» marcan que hay más.
+          </p>
+        )}
+      </div>
 
       <section className="mt-10" aria-labelledby="vt-t">
         <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
@@ -139,7 +148,6 @@ function SalesContent({ canCreate }: { canCreate: boolean }) {
         ) : (
           <>
             {total > rows.length && <p className="mb-3 text-[12px] text-sage-600">Mostrando {rows.length} de {total} — filtra para ver el resto</p>}
-            {partial && <p className="mb-3 text-[12px] text-sage-600">Las cifras y los contadores son sobre las {all.length} más recientes de {baseQ.data!.count}: el «+» marca que hay más.</p>}
             <div className="rounded border border-forest-900/10 bg-white" role="tabpanel">
               <SalesTable sales={rows} today={today} />
             </div>

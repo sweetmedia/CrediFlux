@@ -24,6 +24,13 @@ export function formatDayMonth(iso: string | null | undefined): string {
   return p ? `${p[2]} ${MONTHS[p[1] - 1]}` : '';
 }
 
+/** «AAAA-MM-DD» de `now` (ms) en la hora local: las fechas del módulo son fechas locales, no UTC. */
+export function localIsoDate(now: number): string {
+  const d = new Date(now);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** «hace 2 horas», «hace 3 días», contado desde `now` (ms); una fecha futura o ilegible es «hace un momento». */

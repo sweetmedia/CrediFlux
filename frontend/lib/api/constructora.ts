@@ -23,8 +23,11 @@ const WRITE = { skipForbiddenRedirect: true } as const;
 const multipart = { ...WRITE, headers: { 'Content-Type': 'multipart/form-data' } };
 
 type Params = Record<string, string | number | boolean | undefined>;
-const list = <T>(path: string, params?: object) =>
-  apiClient.get<PaginatedResponse<T>>(`${BASE}/${path}/`, { params: params as Params | undefined });
+const list = <T>(path: string, params?: object, quiet = false) =>
+  apiClient.get<PaginatedResponse<T>>(`${BASE}/${path}/`, {
+    params: params as Params | undefined,
+    ...(quiet ? WRITE : {}),
+  });
 
 /** Una fila del equipo (`/api/users/team/`); sólo lo que usa «Asignar». */
 export interface TeamMemberRow { id: number; full_name?: string; first_name?: string; last_name?: string; email?: string; is_active?: boolean }
@@ -50,19 +53,20 @@ export const constructoraAPI = {
   },
 
   // Proyectos
-  listProjects: (params?: { status?: string; page?: number; page_size?: number }) => list<Project>('projects', params),
+  /** Las lecturas del asistente de venta no mandan a /access-denied: el paso explica qué permiso falta. */
+  listProjects: (params?: { status?: string; page?: number; page_size?: number }) => list<Project>('projects', params, true),
   projectsSummary: () => apiClient.get<ProjectSummary[]>(`${BASE}/projects/summary/`),
-  getProject: (id: string) => apiClient.get<Project>(`${BASE}/projects/${id}/`),
+  getProject: (id: string) => apiClient.get<Project>(`${BASE}/projects/${id}/`, WRITE),
   /** Alta (`id` null) o edición; va en multipart por la foto. */
   saveProject: (id: string | null, body: FormData) =>
     id === null
       ? apiClient.post<Project>(`${BASE}/projects/`, body, multipart)
       : apiClient.patch<Project>(`${BASE}/projects/${id}/`, body, multipart),
   deleteProject: (id: string) => apiClient.delete<void>(`${BASE}/projects/${id}/`, WRITE),
-  projectUnits: (id: string) => apiClient.get<Unit[]>(`${BASE}/projects/${id}/units/`),
+  projectUnits: (id: string) => apiClient.get<Unit[]>(`${BASE}/projects/${id}/units/`, WRITE),
 
   // Edificios, tipos de unidad y unidades
-  listBuildings: (params?: InventoryParams) => list<Building>('buildings', params),
+  listBuildings: (params?: InventoryParams) => list<Building>('buildings', params, true),
   createBuilding: (body: Partial<Building>) => apiClient.post<Building>(`${BASE}/buildings/`, body, WRITE),
   updateBuilding: (id: string, body: Partial<Building>) =>
     apiClient.patch<Building>(`${BASE}/buildings/${id}/`, body, WRITE),
@@ -78,7 +82,7 @@ export const constructoraAPI = {
   deleteUnitType: (id: string) => apiClient.delete<void>(`${BASE}/unit-types/${id}/`, WRITE),
 
   listUnits: (params?: InventoryParams) => list<Unit>('units', params),
-  getUnit: (id: string) => apiClient.get<Unit>(`${BASE}/units/${id}/`),
+  getUnit: (id: string) => apiClient.get<Unit>(`${BASE}/units/${id}/`, WRITE),
   saveUnit: (id: string | null, body: FormData) =>
     id === null
       ? apiClient.post<Unit>(`${BASE}/units/`, body, multipart)
@@ -97,7 +101,7 @@ export const constructoraAPI = {
   salesExportUrl: () => `${BASE}/sales/export/`,
 
   // Vendedores y borradores del asistente (sin paginar)
-  listSellers: () => apiClient.get<Seller[]>(`${BASE}/sellers/`),
+  listSellers: () => apiClient.get<Seller[]>(`${BASE}/sellers/`, WRITE),
   listSaleDrafts: () => apiClient.get<SaleDraft[]>(`${BASE}/sale-drafts/`),
   getSaleDraft: (id: string) => apiClient.get<SaleDraft>(`${BASE}/sale-drafts/${id}/`),
   createSaleDraft: (body: SaleDraftBody) => apiClient.post<SaleDraft>(`${BASE}/sale-drafts/`, body, WRITE),
@@ -143,7 +147,7 @@ export const constructoraAPI = {
 
   // Prospectos
   listLeads: (params?: LeadsListParams) => list<Lead>('leads', params),
-  getLead: (id: string) => apiClient.get<Lead>(`${BASE}/leads/${id}/`),
+  getLead: (id: string) => apiClient.get<Lead>(`${BASE}/leads/${id}/`, WRITE),
   createLead: (body: Partial<Lead>) => apiClient.post<Lead>(`${BASE}/leads/`, body, WRITE),
   updateLead: (id: string, body: Partial<Lead>) => apiClient.patch<Lead>(`${BASE}/leads/${id}/`, body, WRITE),
 

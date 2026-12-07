@@ -2,7 +2,7 @@
  * Hooks de TanStack Query del módulo Constructora. Claves `['constructora', recurso, params]`;
  * toda mutación invalida `['constructora']` entero (una venta cambia unidades, comisiones, resúmenes…).
  */
-import { useMutation, useQuery, useQueryClient, type UseQueryOptions } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type UseQueryOptions } from '@tanstack/react-query';
 import { bankAccountsAPI } from '@/lib/api/cashbox';
 import { constructoraAPI } from '@/lib/api/constructora';
 import type { CommissionsParams, InventoryParams, LeadsListParams, SalesListParams } from '@/types/constructora';
@@ -40,8 +40,12 @@ export const useBuildings = (params?: InventoryParams, o?: Opts) =>
 export const useUnitTypes = (params?: InventoryParams, o?: Opts) =>
   useRead(['unit-types', params], () => constructoraAPI.listUnitTypes(params), o);
 
-export const useSales = (params?: SalesListParams, o?: Opts) =>
-  useRead(['sales', params], () => constructoraAPI.listSales(params), o);
+/**
+ * `keepPrevious`: la lista con búsqueda y filtros no se cambia por «Cargando…» en cada cambio. No se
+ * usa en consultas por unidad: ahí mostrar la venta de la unidad anterior sería un dato equivocado.
+ */
+export const useSales = (params?: SalesListParams, o?: Opts & { keepPrevious?: boolean }) =>
+  useRead(['sales', params], () => constructoraAPI.listSales(params), o, o?.keepPrevious ? { placeholderData: keepPreviousData } : {});
 
 export const useSale = (id: string | undefined, o?: Opts) =>
   useRead(['sale', id], () => constructoraAPI.getSale(id as string), { enabled: !!id && o?.enabled !== false });
