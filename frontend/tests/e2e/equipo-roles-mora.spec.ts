@@ -70,6 +70,7 @@ test('mora: sin cobrador → asignar al cobrador del demo → la fila sale con s
   // Deja el demo como estaba: quita el cobrador.
   const dialogo2 = await abrirAsignar(page, CLIENTE_SIN_COBRADOR);
   await dialogo2.getByRole('button', { name: 'Quitar cobrador' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Quitar cobrador' }).click();
   await expect(page.getByText('Cobrador quitado de 1 préstamo.')).toBeVisible();
   await page.getByRole('combobox', { name: 'Cobrador' }).selectOption('none');
   const libre = page.getByRole('row', { name: new RegExp(CLIENTE_SIN_COBRADOR) });
