@@ -121,6 +121,27 @@ describe('/disponibilidad: proyectos y mapa', () => {
     expect(screen.queryByText(/reservada|vendida|bloquead/i)).not.toBeInTheDocument();
   });
 
+  it('la celda dice su precio completo con símbolo y la leyenda nombra la moneda de los precios', async () => {
+    show();
+    expect(await screen.findByRole('button', { name: 'Edificio 3 · 302 · Disponible · US$ 133,894.00' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edificio 3 · 301 · No disponible' })).toBeInTheDocument();
+    expect(screen.getByText(/Precios en US\$, en miles \(138\.9k = US\$ 138,900\)\./)).toBeInTheDocument();
+  });
+
+  it('en un proyecto en pesos la leyenda dice RD$', async () => {
+    api.units.mockResolvedValue({ project: project({ currency: 'DOP' }), units: [unit({ currency: 'DOP', price: '8500000.00' })] });
+    show();
+    expect(await screen.findByRole('button', { name: /302 · Disponible · RD\$ 8,500,000\.00/ })).toBeInTheDocument();
+    expect(screen.getByText(/Precios en RD\$, en miles \(138\.9k = RD\$ 138,900\)\./)).toBeInTheDocument();
+  });
+
+  it('sin precios publicados no hay leyenda de precios', async () => {
+    api.units.mockResolvedValue({ project: project(), units: [unit({ price: null })] });
+    show();
+    await screen.findByRole('button', { name: /302/ });
+    expect(screen.queryByText(/en miles/)).not.toBeInTheDocument();
+  });
+
   it('el precio sale con el símbolo de su moneda; con price null no se inventa', async () => {
     api.units.mockResolvedValue({ project: project(), units: [unit({ price: null }), unit({ id: 'u9', number: '303', price: null })] });
     show();

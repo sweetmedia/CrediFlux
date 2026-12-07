@@ -141,7 +141,10 @@ function ReplanForm({ sale, rules, onSaved }: { sale: SaleDetail; rules: Constru
       <KpiStrip items={[
         { label: 'Falta del inicial', value: target, currency, hint: 'esto es lo que se reparte' },
         { label: 'Plan nuevo suma', value: newSum === null ? '—' : fromCents(newSum), currency: newSum === null ? undefined : currency, hint: diffHint },
-        { label: 'Termina', value: formatMonthYear(ends), hint: ends === endsBefore ? 'igual que antes' : `antes: ${formatMonthYear(endsBefore)}` },
+        // Sin plan nuevo todavía no se sabe cuándo termina: no se dice «igual que antes» con la fecha del plan de hoy.
+        after === null
+          ? { label: 'Termina', value: '—', hint: check.error ? 'completa los tramos' : 'calculando…' }
+          : { label: 'Termina', value: formatMonthYear(ends), hint: ends === endsBefore ? 'igual que antes' : `antes: ${formatMonthYear(endsBefore)}` },
       ]} />
 
       <div className="mt-10 grid grid-cols-12 gap-y-12 lg:gap-x-12">

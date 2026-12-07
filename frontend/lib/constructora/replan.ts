@@ -139,14 +139,14 @@ export const entriesFromLines = (lines: { kind: string; due_date: string; amount
 const byDate = (a: CompareEntry, b: CompareEntry) => a.due_date.localeCompare(b.due_date);
 
 /** Tandas seguidas del mismo monto: «3 × 300.00», «Cuotas 6 a 8 · 3 × 300.00». `from` es el número de la primera cuota. */
-function runs(entries: CompareEntry[], kind: string, from: number): string[] {
+function runs(entries: CompareEntry[], kind: string, from: number, format: (amount: string) => string): string[] {
   const list = entries.filter((e) => e.kind === kind).sort(byDate);
   const out: string[] = [];
   for (let i = 0; i < list.length; ) {
     let j = i;
     while (j + 1 < list.length && list[j + 1].cents === list[i].cents) j += 1;
     const count = j - i + 1;
-    const amount = formatAmount(fromCents(list[i].cents));
+    const amount = format(fromCents(list[i].cents));
     const times = count > 1 ? `${count} × ${amount}` : amount;
     if (kind === 'cuota') out.push(count > 1 ? `Cuotas ${from + i} a ${from + j} · ${times}` : `Cuota ${from + i} · ${times}`);
     else if (kind === 'adicional' && count === 1) out.push(`${formatMonthYear(list[i].due_date)} · ${amount}`);
@@ -162,11 +162,15 @@ const SLOTS: [string, string][] = [['separacion', 'Separación'], ['firma', 'Fir
  * Filas «Antes y después»: por concepto, lo que falta hoy frente al plan nuevo. `base` es cuántas cuotas
  * ya cuentan (pagadas) antes de la primera pendiente, de cada lado, para numerar las cuotas como el plan.
  */
-export function compareRows(before: CompareEntry[], after: CompareEntry[], base: { before: number; after: number }): CompareRow[] {
+export function compareRows(
+  before: CompareEntry[], after: CompareEntry[], base: { before: number; after: number },
+  /** Cómo se escribe cada monto; la pantalla pasa el formato con el símbolo de la moneda de la venta. */
+  format: (amount: string) => string = formatAmount,
+): CompareRow[] {
   return SLOTS.map(([kind, slot]) => ({
     slot,
-    before: runs(before, kind, base.before + 1),
-    after: runs(after, kind, base.after + 1),
+    before: runs(before, kind, base.before + 1, format),
+    after: runs(after, kind, base.after + 1, format),
   })).filter((r) => r.before.length > 0 || r.after.length > 0);
 }
 

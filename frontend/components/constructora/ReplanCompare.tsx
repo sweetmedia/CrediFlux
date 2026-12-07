@@ -1,5 +1,5 @@
 import { MoneyText } from '@/components/constructora/MoneyText';
-import { fromCents } from '@/lib/constructora/money';
+import { formatMoneyIn, fromCents } from '@/lib/constructora/money';
 import { compareRows, sumCents, type CompareEntry } from '@/lib/constructora/replan';
 import type { Currency } from '@/types/constructora';
 
@@ -13,7 +13,7 @@ interface ReplanCompareProps {
 
 /** «Antes y después»: por concepto, lo que falta hoy frente al plan nuevo, con el total de cada lado. */
 export function ReplanCompare({ currency, before, after, base }: ReplanCompareProps) {
-  const rows = compareRows(before, after ?? before, base);
+  const rows = compareRows(before, after ?? before, base, (amount) => formatMoneyIn(amount, currency));
   const cell = (lines: string[]) => lines.map((l, i) => <div key={i} className="cf-mono whitespace-nowrap">{l}</div>);
   return (
     <div className="relative overflow-x-auto rounded border border-forest-900/10 bg-white">

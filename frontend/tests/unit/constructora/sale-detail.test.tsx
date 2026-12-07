@@ -109,6 +109,14 @@ describe('Venta — detalle', () => {
     expect(await screen.findByText('La venta no existe o fue eliminada.')).toBeInTheDocument();
   });
 
+  it('un 403 al leer la venta dice qué permiso falta (ya no salta a /access-denied)', async () => {
+    current = canonSale();
+    api.getSale.mockRejectedValue(axiosError(403, { detail: 'No tiene permiso.' }));
+    api.getRules.mockResolvedValue(RULES);
+    renderWithQuery(<MemoryRouter initialEntries={['/constructora/sales/sale-42']}><Routes><Route path="/constructora/sales/:id" element={<SaleDetailPage />} /></Routes></MemoryRouter>);
+    expect(await screen.findByText('Te falta el permiso «constructora.sales.view» para ver la venta.')).toBeInTheDocument();
+  });
+
   it('la venta canónica: cabecera, chip de atraso, cifras y cuota 6 con «11 días»', async () => {
     show();
     await loaded();
@@ -147,11 +155,15 @@ describe('Venta — detalle', () => {
       ],
     });
     await loaded();
-    expect(screen.getByText('RD$ 31,990.00 × 62.50')).toBeInTheDocument();
+    // El monto en su moneda y, debajo, la tasa (en una sola línea la tabla no cabe a 1440).
+    expect(screen.getByText('× 62.50').closest('td')).toHaveTextContent('RD$ 31,990.00× 62.50');
     expect(screen.getByText('Zelle')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Comprobante RC-0871' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Más acciones del pago RC-0871' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Ver comprobante' }));
     await waitFor(() => expect(openFile).toHaveBeenCalledWith('/api/constructora/payments/pay-4/voucher/'));
-    expect(screen.queryByRole('button', { name: 'Comprobante RC-0902' })).not.toBeInTheDocument();
+    const sinComprobante = screen.queryByRole('button', { name: 'Más acciones del pago RC-0902' });
+    if (sinComprobante) fireEvent.click(sinComprobante);
+    expect(screen.queryByRole('menuitem', { name: 'Ver comprobante' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Recibo RC-0871' }));
     await waitFor(() => expect(openPdf).toHaveBeenCalledWith('/api/constructora/payments/pay-4/receipt.pdf'));
   });
@@ -160,7 +172,8 @@ describe('Venta — detalle', () => {
     vi.mocked(openFile).mockRejectedValueOnce(new Error('El archivo del comprobante no está disponible.'));
     show({ payments: [payment({ has_voucher: true, voucher_name: 'a.pdf' })] });
     await loaded();
-    fireEvent.click(screen.getByRole('button', { name: 'Comprobante RC-0902' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Más acciones del pago RC-0902' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Ver comprobante' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('El archivo del comprobante no está disponible.'));
   });
 

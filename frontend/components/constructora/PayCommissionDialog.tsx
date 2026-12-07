@@ -90,7 +90,8 @@ export function PayCommissionDialog({ commissions, requiresTotp, rulesReady, onP
     destination,
     ...(bank ? { bank_account: account } : {}),
     reference: reference.trim(),
-    date,
+    // Hoy y sin tocar: la fecha la pone el servidor (la del tenant), como en el pago de una venta.
+    ...(date !== today ? { date } : {}),
   });
 
   /** Un error del pago: en el formulario, por el mismo camino con o sin código. */
@@ -211,7 +212,7 @@ export function PayCommissionDialog({ commissions, requiresTotp, rulesReady, onP
               id="cp-account"
               accounts={accounts.data}
               loading={accounts.isLoading}
-              loadError={accounts.error ? (forbiddenMessage(accounts.error, 'cashbox.registers', 'las cuentas de banco') ?? 'No se pudieron cargar las cuentas de banco.') : undefined}
+              loadError={accounts.error ? (forbiddenMessage(accounts.error, 'cashbox.view', 'las cuentas de banco') ?? 'No se pudieron cargar las cuentas de banco.') : undefined}
               currency={currency}
               value={account}
               onChange={setAccount}

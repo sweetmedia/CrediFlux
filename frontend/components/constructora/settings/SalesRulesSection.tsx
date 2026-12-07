@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { FieldRow } from '@/components/constructora/FieldRow';
 import { SaveButton, SettingsSection, ToggleRow } from '@/components/constructora/settings/SettingsParts';
 import { useSettingsSave } from '@/components/constructora/settings/useSettingsSave';
 import { useBaselineDraft } from '@/components/constructora/settings/useBaselineDraft';
+import { constructoraAPI } from '@/lib/api/constructora';
 import { parseIntIn } from '@/lib/constructora/settings';
 import type { ConstructoraSettings, ConstructoraSettingsPatch } from '@/types/constructora';
 
@@ -16,6 +18,14 @@ type Draft = Omit<Pick<ConstructoraSettings, Field>, 'hold_days' | 'reminder_day
 const TOTP_HINT = 'Pide el código de seguridad de un dueño o administrador.';
 const TOTP_NOTE = 'Hace falta un dueño o administrador con 2FA configurada: sin ella nadie podrá autorizar.';
 
+/** «Hay N separaciones sin pago con más de D días…»: lo que pasa mañana si se guarda ese bloqueo. */
+function impactText(count: number, days: number): string {
+  const d = `${days} ${days === 1 ? 'día' : 'días'}`;
+  return count === 1
+    ? `Hay 1 separación sin pago con más de ${d}. Se cancelará sola en la corrida de mañana a las 6:00 a. m. y su unidad volverá a estar disponible.`
+    : `Hay ${count} separaciones sin pago con más de ${d}. Se cancelarán solas en la corrida de mañana a las 6:00 a. m. y sus unidades volverán a estar disponibles.`;
+}
+
 const toDraft = (s: ConstructoraSettings): Draft => ({
   allocate_oldest_first: s.allocate_oldest_first, replan_requires_reason: s.replan_requires_reason,
   cancel_requires_totp: s.cancel_requires_totp, commission_pay_requires_totp: s.commission_pay_requires_totp,
@@ -27,13 +37,20 @@ export function SalesRulesSection({ settings }: { settings: ConstructoraSettings
   const { draft, set, changes: changesOf, commit } = useBaselineDraft(toDraft(settings));
   const [clientErrors, setClientErrors] = useState<Partial<Record<Field, string>>>({});
   const { submit, errors, pending } = useSettingsSave(FIELDS);
+  // Encender o acortar el bloqueo puede cancelar separaciones mañana: antes de guardar se pregunta a cuántas.
+  const [checking, setChecking] = useState(false);
+  const checkBusy = useRef(false);
+  const [impact, setImpact] = useState<{ count: number; days: number; body: ConstructoraSettingsPatch; keys: Field[] } | null>(null);
+  const [impactError, setImpactError] = useState<string | null>(null);
   // Con el recordatorio apagado los días no cuentan: ni se validan ni se mandan.
   const { reminder_days: reminderDays, ...changesBase } = changesOf(FIELDS);
   const changes: Partial<Draft> = draft.reminder_enabled && reminderDays !== undefined ? { ...changesBase, reminder_days: reminderDays } : changesBase;
   const dirty = Object.keys(changes).length > 0;
   const error = (field: Field) => clientErrors[field] ?? errors[field];
 
-  function onSave() {
+  const send = (body: ConstructoraSettingsPatch, keys: Field[]) => submit(body, (saved) => commit(toDraft(saved), keys));
+
+  async function onSave() {
     const next: typeof clientErrors = {};
     const body: ConstructoraSettingsPatch = {};
     for (const [key, value] of Object.entries(changes) as [Field, Draft[Field]][]) {
@@ -49,7 +66,26 @@ export function SalesRulesSection({ settings }: { settings: ConstructoraSettings
       }
     }
     setClientErrors(next);
-    if (Object.keys(next).length === 0) submit(body, (saved) => commit(toDraft(saved), Object.keys(changes) as Field[]));
+    setImpactError(null);
+    if (Object.keys(next).length > 0) return;
+    const keys = Object.keys(changes) as Field[];
+    const days = body.hold_days;
+    // «Anterior» es lo que el servidor tiene hoy: de 0 (no vence) a algo, o a menos días.
+    const shortens = days !== undefined && days !== 0 && (settings.hold_days === 0 || days < settings.hold_days);
+    if (!shortens) { send(body, keys); return; }
+    if (checkBusy.current) return;
+    checkBusy.current = true;
+    setChecking(true);
+    try {
+      const { count } = await constructoraAPI.holdImpact(days);
+      if (count > 0) setImpact({ count, days, body, keys });
+      else send(body, keys);
+    } catch {
+      setImpactError('No se pudo consultar cuántas separaciones se cancelarían. No se guardó nada. Intenta de nuevo.');
+    } finally {
+      checkBusy.current = false;
+      setChecking(false);
+    }
   }
 
   return (
@@ -108,10 +144,19 @@ export function SalesRulesSection({ settings }: { settings: ConstructoraSettings
           </FieldRow>
         </div>
 
+        {impactError && <p className="cf-error mb-3" role="alert">{impactError}</p>}
         <div className="flex justify-end">
-          <SaveButton dirty={dirty} pending={pending} onClick={onSave} />
+          <SaveButton dirty={dirty} pending={pending || checking} onClick={() => void onSave()} />
         </div>
       </div>
+
+      <ConfirmDialog
+        open={impact !== null} onOpenChange={(open) => { if (!open) setImpact(null); }}
+        title="¿Guardar los días de bloqueo?"
+        description={impact ? impactText(impact.count, impact.days) : undefined}
+        confirmLabel="Guardar de todos modos" variant="destructive"
+        onConfirm={() => { if (impact) send(impact.body, impact.keys); }}
+      />
     </SettingsSection>
   );
 }

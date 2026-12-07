@@ -83,12 +83,35 @@ describe('reacomodo por tramos', () => {
     canonTramos();
     await waitFor(() => expect(api.replanPreview).toHaveBeenCalledWith('sale-42', TRAMOS_BODY));
     const compare = await screen.findByRole('table', { name: 'Antes y después' });
-    await waitFor(() => expect(within(compare).getByText(/31 × 531\.70/)).toBeInTheDocument());
-    expect(within(compare).getByText(/Cuota 40 · 531\.60/)).toBeInTheDocument();
-    expect(within(compare).getByText(/Cuotas 6 a 8 · 3 × 300\.00/)).toBeInTheDocument();
+    await waitFor(() => expect(within(compare).getByText(/31 × US\$ 531\.70/)).toBeInTheDocument());
+    expect(within(compare).getByText(/Cuota 40 · US\$ 531\.60/)).toBeInTheDocument();
+    expect(within(compare).getByText(/Cuotas 6 a 8 · 3 × US\$ 300\.00/)).toBeInTheDocument();
     const sum = screen.getByText('Plan nuevo suma').parentElement as HTMLElement;
     expect(sum).toHaveTextContent('25,414.30');
     expect(sum).toHaveTextContent(/diferencia 0\.00/);
+    // El plan de hoy también lleva símbolo, y la columna «Cuota» de los tramos.
+    expect(within(compare).getByText(/Cuotas 6 a 39 · 34 × US\$ 511\.84/)).toBeInTheDocument();
+    const tramos = screen.getByLabelText('Cuota del tramo 1').closest('table') as HTMLElement;
+    expect(within(tramos).getByText(/^US\$ 531\.70/)).toBeInTheDocument();
+    expect(within(tramos).getByText('la última US$ 531.60')).toBeInTheDocument();
+    expect(screen.getByLabelText('Cuota del tramo 1').parentElement).toHaveTextContent('US$');
+    expect(screen.getByText('Termina').parentElement).toHaveTextContent(/igual que antes/);
+  });
+
+  it('«Termina» dice «calculando…» mientras llega la vista previa, no «igual que antes»', async () => {
+    show();
+    let resolve!: (p: ReplanPreview) => void;
+    api.replanPreview.mockReturnValue(new Promise<ReplanPreview>((r) => { resolve = r; }));
+    await loaded();
+    const ends = () => screen.getByText('Termina').parentElement as HTMLElement;
+    expect(ends()).toHaveTextContent(/completa los tramos/);
+    expect(ends()).not.toHaveTextContent(/igual que antes/);
+    canonTramos();
+    await waitFor(() => expect(ends()).toHaveTextContent(/calculando…/));
+    expect(ends()).not.toHaveTextContent(/igual que antes/);
+    await waitFor(() => expect(api.replanPreview).toHaveBeenCalled());
+    resolve(tramosPreview());
+    await waitFor(() => expect(ends()).toHaveTextContent(/igual que antes/));
   });
 
   it('no pide la vista previa con un tramo incompleto y dice qué falta', async () => {
@@ -105,7 +128,7 @@ describe('reacomodo por tramos', () => {
     show();
     await loaded();
     canonTramos();
-    await screen.findByText(/31 × 531\.70/);
+    await screen.findByText(/31 × US\$ 531\.70/);
     expect(save()).toBeDisabled();
     fireEvent.change(screen.getByLabelText(/Motivo/), { target: { value: 'Pidió bajar la cuota' } });
     await waitFor(() => expect(save()).toBeEnabled());
@@ -121,7 +144,7 @@ describe('reacomodo por tramos', () => {
     expect(screen.getByLabelText(/Motivo/)).toBeInTheDocument();
     expect(screen.getByText(/opcional/)).toBeInTheDocument();
     canonTramos();
-    await screen.findByText(/31 × 531\.70/);
+    await screen.findByText(/31 × US\$ 531\.70/);
     await waitFor(() => expect(save()).toBeEnabled());
     api.replan.mockResolvedValue({ revision: { id: 'r1', version: 1, reason: 'Sin motivo', previous_items: [], created_by: 1, created_by_name: 'Ana', created_at: '2026-04-10T15:00:00Z' }, sale: replanSale() });
     fireEvent.click(save());
@@ -132,7 +155,7 @@ describe('reacomodo por tramos', () => {
     show({ preview: { ...tramosPreview(), warnings: ['termina_despues_de_la_entrega', 'cuota_bajo_el_minimo'] } });
     await loaded();
     canonTramos();
-    await screen.findByText(/31 × 531\.70/);
+    await screen.findByText(/31 × US\$ 531\.70/);
     // los avisos ya se listan sobre el botón
     expect(screen.getAllByText(/vence después de la fecha de entrega/).length).toBeGreaterThan(0);
     fireEvent.change(screen.getByLabelText(/Motivo/), { target: { value: 'Por la regalía' } });
@@ -153,7 +176,7 @@ describe('reacomodo por tramos', () => {
     show();
     await loaded();
     canonTramos();
-    await screen.findByText(/31 × 531\.70/);
+    await screen.findByText(/31 × US\$ 531\.70/);
     fireEvent.change(screen.getByLabelText(/Motivo/), { target: { value: 'ok' } });
     api.replan.mockResolvedValue({ revision: { id: 'r1', version: 2, reason: 'ok', previous_items: [], created_by: 1, created_by_name: 'Ana', created_at: '2026-04-10T15:00:00Z' }, sale: replanSale() });
     await waitFor(() => expect(save()).toBeEnabled());
@@ -166,16 +189,16 @@ describe('reacomodo por tramos', () => {
     expect(await screen.findByRole('heading', { name: 'Enviar balance de cuotas' })).toBeInTheDocument();
   });
 
-  it('un 400 separacion_pendiente muestra su mensaje', async () => {
+  it('un 400 separacion_pendiente muestra su mensaje y añade el detalle del servidor (cuánto falta)', async () => {
     show();
     await loaded();
     canonTramos();
-    await screen.findByText(/31 × 531\.70/);
+    await screen.findByText(/31 × US\$ 531\.70/);
     fireEvent.change(screen.getByLabelText(/Motivo/), { target: { value: 'ok' } });
     api.replan.mockRejectedValue(axiosError(400, { detail: 'A la separación le faltan 500.00', code: 'separacion_pendiente' }));
     await waitFor(() => expect(save()).toBeEnabled());
     fireEvent.click(save());
-    expect(await screen.findByText(/La separación todavía no está saldada/)).toBeInTheDocument();
+    expect(await screen.findByText('La separación todavía no está saldada: el plan nuevo debe incluir una sola separación por lo que falta. A la separación le faltan 500.00')).toBeInTheDocument();
   });
 
   it('un error de la vista previa se muestra y deja el botón deshabilitado', async () => {

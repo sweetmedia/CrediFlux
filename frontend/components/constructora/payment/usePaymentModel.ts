@@ -74,8 +74,8 @@ export function usePaymentModel(sale: SaleDetail, rules: ConstructoraRules) {
   const rateMissing = !sameCurrency && !todayQ.isLoading && !prefill && !(canOverride && !manualMissing);
   const rateReadOnly = !canOverride;
   const rateLoading = !sameCurrency && todayQ.isLoading;
-  const credit = !sameCurrency && todayRate?.credit && (rules.show_rate_credit || (todayRate.source === 'bcrd' && !rateEdited))
-    ? todayRate.credit : null;
+  // El crédito lo decide el servidor en `today/` (sólo viene con la tasa de Divisa); una tasa escrita a mano no se le atribuye.
+  const credit = !sameCurrency && todayRate?.credit && !rateEdited ? todayRate.credit : null;
 
   // --- Monto ---
   const amount = parseAmount(draft.amount);

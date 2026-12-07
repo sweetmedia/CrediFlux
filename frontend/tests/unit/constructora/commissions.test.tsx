@@ -286,9 +286,26 @@ describe('Pagar una comisión', () => {
     fireEvent.click(go);
     fireEvent.submit(dialog.querySelector('form') as HTMLFormElement);
     await waitFor(() => expect(api.payCommission).toHaveBeenCalledTimes(1));
-    expect(api.payCommission).toHaveBeenCalledWith('c1', { destination: 'banco', bank_account: 'acc-usd', reference: 'TRF 55', date: '2026-04-10' });
+    expect(api.payCommission).toHaveBeenCalledWith('c1', { destination: 'banco', bank_account: 'acc-usd', reference: 'TRF 55' });
     resolve(commission({ status: 'pagada' }));
     expect(await screen.findByText(/Se pagó 1 comisión por/)).toHaveTextContent('US$ 2,900.00');
+  });
+
+  it('la fecha sólo viaja si se cambió: con la de hoy el servidor pone la suya (la del tenant)', async () => {
+    api.payCommission.mockResolvedValue(commission({ status: 'pagada' }));
+    show();
+    const dialog = await open();
+    await waitFor(() => expect(within(dialog).getByLabelText('Cuenta')).toHaveValue('acc-usd'));
+    fireEvent.change(within(dialog).getByLabelText('Fecha del pago'), { target: { value: '2026-04-08' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Pagar' }));
+    await waitFor(() => expect(api.payCommission).toHaveBeenCalledWith('c1', { destination: 'banco', bank_account: 'acc-usd', reference: '', date: '2026-04-08' }));
+  });
+
+  it('un 403 al leer las cuentas nombra el permiso que falta: cashbox.view', async () => {
+    vi.mocked(bankAccountsAPI.list).mockRejectedValue(axiosError(403, { detail: 'No tiene permiso.' }));
+    show();
+    const dialog = await open();
+    expect(await within(dialog).findByText(/Te falta el permiso «cashbox\.view» para ver las cuentas de banco/)).toBeInTheDocument();
   });
 
   it('un 400 {detail, code} se muestra en el diálogo y el diálogo sigue abierto', async () => {
@@ -348,7 +365,7 @@ describe('Pagar con código (commission_pay_requires_totp)', () => {
     fireEvent.change(codeInput(), { target: { value: '123456' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Pagar' }));
     await waitFor(() => expect(api.payCommission).toHaveBeenCalledWith('c1', {
-      destination: 'banco', bank_account: 'acc-usd', reference: '', date: '2026-04-10', authorizer_id: 3, code: '123456',
+      destination: 'banco', bank_account: 'acc-usd', reference: '', authorizer_id: 3, code: '123456',
     }));
     expect(await screen.findByText(/Se pagó 1 comisión por/)).toBeInTheDocument();
   });
@@ -418,7 +435,7 @@ describe('Pagar las ganadas (lote)', () => {
     expect(within(dialog).getByTestId('pay-total')).toHaveTextContent('RD$ 0.30');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Pagar RD$ 0.30' }));
     await waitFor(() => expect(api.payCommissionsBatch).toHaveBeenCalledWith({
-      ids: ['1', '2'], destination: 'caja', reference: '', date: '2026-04-10',
+      ids: ['1', '2'], destination: 'caja', reference: '',
     }));
     expect(await screen.findByText(/Se pagaron 2 comisiones por/)).toHaveTextContent('RD$ 0.30');
     // La selección se limpia.
@@ -485,7 +502,7 @@ describe('Pagar las ganadas (lote)', () => {
     fireEvent.change(codeInput(), { target: { value: '654321' } });
     fireEvent.click(within(auth2).getByRole('button', { name: 'Pagar las comisiones' }));
     await waitFor(() => expect(api.payCommissionsBatch).toHaveBeenCalledWith({
-      ids: ['1', '2'], destination: 'caja', reference: '', date: '2026-04-10', authorizer_id: 3, code: '654321',
+      ids: ['1', '2'], destination: 'caja', reference: '', authorizer_id: 3, code: '654321',
     }));
   });
 });
@@ -555,7 +572,7 @@ describe('Ajustes de la ronda 1', () => {
     mockList(rows);
     fireEvent.click(within(dialog).getByRole('button', { name: /^Pagar RD\$/ }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(screen.getByText('1 de las comisiones marcadas ya no estaban ganadas. La lista se actualizó; revisa la selección y vuelve a pagar.')).toBeInTheDocument();
+    expect(screen.getByText('1 de las comisiones marcadas ya no se podían pagar. La lista se actualizó; revisa la selección y vuelve a pagar.')).toBeInTheDocument();
     const again = await screen.findByRole('button', { name: 'Pagar las ganadas (2)' });
     api.payCommissionsBatch.mockResolvedValue({ paid: 2, total: '3000.00', currency: 'DOP', commissions: [] });
     fireEvent.click(again);
@@ -571,7 +588,7 @@ describe('Ajustes de la ronda 1', () => {
     tick(/venta VT-1$/); tick(/venta VT-2$/);
     fireEvent.click(screen.getByRole('button', { name: 'Pagar las ganadas (2)' }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /^Pagar RD\$/ }));
-    expect(await screen.findByText(/2 de las comisiones marcadas ya no estaban ganadas/)).toBeInTheDocument();
+    expect(await screen.findByText(/2 de las comisiones marcadas ya no se podían pagar/)).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 

@@ -1,19 +1,19 @@
 import { FieldRow } from '@/components/constructora/FieldRow';
-import { SaveButton, SettingsSection, ToggleRow } from '@/components/constructora/settings/SettingsParts';
+import { SaveButton, SettingsSection } from '@/components/constructora/settings/SettingsParts';
 import { useSettingsSave } from '@/components/constructora/settings/useSettingsSave';
 import { useBaselineDraft } from '@/components/constructora/settings/useBaselineDraft';
 import { RATE_SIDE_LABELS } from '@/lib/constructora/settings';
 import type { ConstructoraSettings, Currency, RateSide } from '@/types/constructora';
 
-const FIELDS = ['accepted_currencies', 'rate_side', 'show_rate_credit'] as const;
+const FIELDS = ['accepted_currencies', 'rate_side'] as const;
 const CURRENCIES: { code: Currency; label: string }[] = [
   { code: 'DOP', label: 'RD$ (pesos)' },
   { code: 'USD', label: 'US$ (dólares)' },
 ];
 
-const pick = (s: ConstructoraSettings) => ({ accepted_currencies: s.accepted_currencies, rate_side: s.rate_side, show_rate_credit: s.show_rate_credit });
+const pick = (s: ConstructoraSettings) => ({ accepted_currencies: s.accepted_currencies, rate_side: s.rate_side });
 
-/** Monedas en las que se aceptan pagos, de dónde sale la tasa y si se muestra el crédito de Divisa. */
+/** Monedas en las que se aceptan pagos y de dónde sale la tasa; el crédito de Divisa no se configura (lo decide el servidor). */
 export function CurrencySection({ settings }: { settings: ConstructoraSettings }) {
   const { draft, set, changes: changesOf, commit } = useBaselineDraft(pick(settings));
   const { submit, errors, pending } = useSettingsSave(FIELDS);
@@ -61,13 +61,9 @@ export function CurrencySection({ settings }: { settings: ConstructoraSettings }
           )}
         </FieldRow>
 
-        <ToggleRow
-          id="cs-credit" label="Mostrar el crédito de la tasa"
-          hint="Con la tasa automática el crédito «Tasa: Divisa» siempre se muestra, aunque apagues esto. Sólo se oculta cuando la tasa del pago la escribió la oficina a mano."
-          checked={draft.show_rate_credit}
-          onChange={(v) => set('show_rate_credit', v)}
-        />
-        {errors.show_rate_credit && <p className="cf-error" role="alert">{errors.show_rate_credit}</p>}
+        <p className="text-[12px] text-sage-600" role="note">
+          El crédito “Tasa: Divisa” aparece en el recibo y junto a la tasa siempre que la tasa venga de Divisa. Con una tasa puesta a mano no aparece.
+        </p>
 
         <div className="flex justify-end">
           <SaveButton dirty={dirty} pending={pending} onClick={() => submit(changes, (saved) => commit(pick(saved), FIELDS))} />

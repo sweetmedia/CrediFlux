@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { UnitMap } from '@/components/constructora/UnitMap';
+import { abbreviatePrice, UnitMap } from '@/components/constructora/UnitMap';
 import type { Building, Unit, UnitStatus } from '@/types/constructora';
 
 const building: Building = { id: 'b1', project: 'p1', name: 'Ed. 1', floors: 6, created_at: '', updated_at: '' };
@@ -16,6 +16,18 @@ function unit(floor: number, pos: number, status: UnitStatus = 'disponible', pri
 
 const units24: Unit[] = [];
 for (let floor = 1; floor <= 6; floor += 1) for (let pos = 1; pos <= 4; pos += 1) units24.push(unit(floor, pos));
+
+describe('abbreviatePrice', () => {
+  it('miles con un decimal y millones con dos; nunca «1000.0k»', () => {
+    expect(abbreviatePrice('138900.00')).toBe('138.9k');
+    expect(abbreviatePrice('155000.00')).toBe('155.0k');
+    expect(abbreviatePrice('999949.99')).toBe('999.9k');
+    expect(abbreviatePrice('999950.00')).toBe('1.00M');
+    expect(abbreviatePrice('999999.99')).toBe('1.00M');
+    expect(abbreviatePrice('1000000.00')).toBe('1.00M');
+    expect(abbreviatePrice('1250000.00')).toBe('1.25M');
+  });
+});
 
 describe('UnitMap', () => {
   it('pinta una rejilla de 6 filas por 4 con el piso 6 arriba', () => {

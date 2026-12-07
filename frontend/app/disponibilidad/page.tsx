@@ -6,6 +6,7 @@ import { useConfig } from '@/lib/contexts/ConfigContext';
 import { publicAPI, PublicApiError, type PublicProject, type PublicUnit } from '@/lib/api/constructora-public';
 import { INVALID_LINK, isPublicKeyShape, rateLimitedMessage } from '@/lib/constructora/public-messages';
 import { formatMonthYear } from '@/lib/constructora/dates';
+import { currencySymbol } from '@/lib/constructora/money';
 import { InquiryForm } from '@/components/constructora/public/InquiryForm';
 import { PhotoCarousel } from '@/components/constructora/public/PhotoCarousel';
 import { PublicUnitMap } from '@/components/constructora/public/PublicUnitMap';
@@ -90,7 +91,7 @@ function ProjectView({ apiKey, project }: { apiKey: string; project: PublicProje
               <PublicUnitMap units={units.data.units} selectedId={selectedUnit?.id ?? null} onSelect={setSelected} />
               {units.data.units.some((u) => u.price !== null) && (
                 <p className="mt-3 text-[12px] text-sage-600">
-                  Precios abreviados en miles (138.9k = 138,900). Toque una unidad disponible para ver el detalle.
+                  Precios en {currencySymbol(units.data.project.currency)}, en miles (138.9k = {currencySymbol(units.data.project.currency)} 138,900). Toque una unidad disponible para ver el detalle.
                 </p>
               )}
             </>

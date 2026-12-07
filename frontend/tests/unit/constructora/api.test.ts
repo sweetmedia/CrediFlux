@@ -10,6 +10,7 @@ vi.mock('@/lib/api/session', () => ({
 import { apiClient } from '@/lib/api/client';
 import { bankAccountsAPI } from '@/lib/api/cashbox';
 import { constructoraAPI } from '@/lib/api/constructora';
+import { paymentsAPI } from '@/lib/api/loans';
 import { constructoraError } from '@/lib/constructora/errors';
 
 const BASE = '/api/constructora';
@@ -55,6 +56,21 @@ describe('constructoraAPI', () => {
     expect(get).toHaveBeenLastCalledWith(`${BASE}/projects/p1/units/`, SKIP);
     await constructoraAPI.listBuildings({ project: 'p1' });
     expect(get).toHaveBeenLastCalledWith(`${BASE}/buildings/`, expect.objectContaining({ skipForbiddenRedirect: true, params: { project: 'p1' } }));
+  });
+
+  it('holdImpact pregunta por `days` sin saltar a /access-denied', async () => {
+    await constructoraAPI.holdImpact(15);
+    expect(get).toHaveBeenLastCalledWith(`${BASE}/settings/hold-impact/`, { params: { days: 15 }, skipForbiddenRedirect: true });
+  });
+
+  it('getSale no salta a /access-denied en un 403: cada página lo explica', async () => {
+    await constructoraAPI.getSale('s1');
+    expect(get).toHaveBeenLastCalledWith(`${BASE}/sales/s1/`, SKIP);
+  });
+
+  it('la lista de autorizadores no salta a /access-denied en un 403: el diálogo muestra el error', async () => {
+    await paymentsAPI.getReverseAuthorizers();
+    expect(get).toHaveBeenLastCalledWith('/api/users/authorizers/', SKIP);
   });
 
   it('registerPayment hace POST a payments/ y no salta a /access-denied en un 403', async () => {

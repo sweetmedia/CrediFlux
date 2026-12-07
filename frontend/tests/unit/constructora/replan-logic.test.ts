@@ -59,6 +59,9 @@ describe('compareRows', () => {
     expect(cuotaBase(items)).toEqual({ before: 5, after: 5 });
     const rows = compareRows(before, before, cuotaBase(items));
     expect(rows).toEqual([{ slot: 'Cuotas', before: ['Cuotas 6 a 39 · 34 × 511.84', 'Cuota 40 · 511.74'], after: ['Cuotas 6 a 39 · 34 × 511.84', 'Cuota 40 · 511.74'] }]);
+    // Con formato de moneda, cada monto lleva su símbolo.
+    const usd = compareRows(before, before, cuotaBase(items), (a) => `US$ ${a}`);
+    expect(usd[0].before).toEqual(['Cuotas 6 a 39 · 34 × US$ 511.84', 'Cuota 40 · US$ 511.74']);
   });
 
   it('formatDiff lleva signo y moneda', () => {

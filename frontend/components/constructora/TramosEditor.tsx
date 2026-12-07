@@ -1,6 +1,6 @@
 import { MoneyText } from '@/components/constructora/MoneyText';
 import { formatShortDate } from '@/lib/constructora/dates';
-import { formatAmount, fromCents, toCents } from '@/lib/constructora/money';
+import { currencySymbol, formatMoneyIn, fromCents, toCents } from '@/lib/constructora/money';
 import type { TramoRow } from '@/lib/constructora/replan';
 import type { Currency, PlanLine } from '@/types/constructora';
 
@@ -76,23 +76,26 @@ export function TramosEditor({ currency, rows, onChange, dates, counts, base, pr
                     {isRest ? (
                       slice && slice.length > 0 ? (
                         <span className="cf-amount">
-                          {formatAmount(slice[0].amount)}
+                          {formatMoneyIn(slice[0].amount, currency)}
                           {slice.length > 1 && slice[slice.length - 1].amount !== slice[0].amount && (
-                            <span className="cf-table__sub">la última {formatAmount(slice[slice.length - 1].amount)}</span>
+                            <span className="cf-table__sub">la última {formatMoneyIn(slice[slice.length - 1].amount, currency)}</span>
                           )}
                         </span>
                       ) : (
                         <span className="text-sage-600">—</span>
                       )
                     ) : (
-                      <input
-                        inputMode="decimal"
-                        aria-label={`Cuota del tramo ${n}`}
-                        className="cf-input cf-input--mono text-right"
-                        style={{ width: 100 }}
-                        value={row.amount}
-                        onChange={(e) => patch(i, { amount: e.target.value })}
-                      />
+                      <span className="inline-flex items-baseline justify-end gap-1.5 whitespace-nowrap">
+                        <span className="cf-mono text-[12px] text-sage-500">{currencySymbol(currency)}</span>
+                        <input
+                          inputMode="decimal"
+                          aria-label={`Cuota del tramo ${n}`}
+                          className="cf-input cf-input--mono text-right"
+                          style={{ width: 100 }}
+                          value={row.amount}
+                          onChange={(e) => patch(i, { amount: e.target.value })}
+                        />
+                      </span>
                     )}
                   </td>
                   <td className="cf-num cf-amount">{suma === null ? '—' : <MoneyText amount={fromCents(suma)} currency={currency} />}</td>

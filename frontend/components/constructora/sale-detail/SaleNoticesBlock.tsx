@@ -51,7 +51,7 @@ export function SaleNoticesBlock({ sale, canEdit, canSettings }: { sale: SaleDet
       <h2 id="av-t" className="font-mono text-[10px] uppercase tracking-widest text-forest-900">Avisos a {sale.customer_name}</h2>
       <ul className="mt-3 space-y-3 text-[13px]">
         <li className="flex items-start gap-3">
-          <span className="flex-1 text-forest-900">Aviso automático de cada pago<span className="block text-[12px] text-sage-600">{sale.notify_buyer ? 'encendido' : 'apagado'} para esta venta</span></span>
+          {/* El interruptor va a la izquierda: a la derecha quedaba debajo del botón flotante del asistente (1440 × 900, al cargar). */}
           <label className="cf-toggle">
             <input
               type="checkbox"
@@ -62,6 +62,7 @@ export function SaleNoticesBlock({ sale, canEdit, canSettings }: { sale: SaleDet
             />
             <span className="cf-toggle__track" />
           </label>
+          <span className="flex-1 text-forest-900">Aviso automático de cada pago<span className="block text-[12px] text-sage-600">{sale.notify_buyer ? 'encendido' : 'apagado'} para esta venta</span></span>
         </li>
         <li className="text-forest-900">
           {reminder ?? (

@@ -64,6 +64,21 @@ function show(permissions: string[], sale: Partial<SaleDetail> = {}) {
   );
 }
 const loaded = () => screen.findByText('Pagos recibidos');
+/** Las acciones de un pago (comprobante, confirmar depósito, anular) viven en el menú «Más» de su fila. */
+const moreButton = (number: string) => screen.queryByRole('button', { name: `Más acciones del pago ${number}` });
+async function rowAction(name: string, number = 'RC-0902') {
+  await screen.findByRole('button', { name: `Más acciones del pago ${number}` });
+  fireEvent.click(moreButton(number) as HTMLElement);
+  return screen.getByRole('menuitem', { name });
+}
+/** Las opciones que ofrece el menú de la fila (vacío si la fila no tiene menú); lo deja cerrado. */
+function rowActions(number = 'RC-0902'): string[] {
+  if (!moreButton(number)) return [];
+  fireEvent.click(moreButton(number) as HTMLElement);
+  const names = screen.queryAllByRole('menuitem').map((i) => i.textContent ?? '');
+  fireEvent.click(moreButton(number) as HTMLElement);
+  return names;
+}
 const codeInput = () => screen.getByLabelText('Código de verificación del autorizador') as HTMLInputElement;
 
 beforeEach(() => {
@@ -76,7 +91,7 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 async function openVoid() {
-  fireEvent.click(await screen.findByRole('button', { name: 'Anular' }));
+  fireEvent.click(await rowAction('Anular'));
   fireEvent.change(await screen.findByLabelText(/Motivo/), { target: { value: 'Depositado dos veces' } });
   await waitFor(() => expect(screen.getByLabelText('Autoriza')).toHaveValue('7'));
   fireEvent.change(codeInput(), { target: { value: '123456' } });
@@ -87,13 +102,13 @@ describe('Anular un pago con código', () => {
   it('sin payments.void no se dibuja «Anular»; tampoco en una venta entregada', async () => {
     show([CREATE]);
     await loaded();
-    expect(screen.queryByRole('button', { name: 'Anular' })).not.toBeInTheDocument();
+    expect(rowActions()).not.toContain('Anular');
   });
 
   it('en una venta entregada no se ofrece anular', async () => {
     show([VOID], { status: 'entregada' });
     await loaded();
-    expect(screen.queryByRole('button', { name: 'Anular' })).not.toBeInTheDocument();
+    expect(rowActions()).not.toContain('Anular');
   });
 
   it('manda motivo, autorizador y código; el éxito invalida la venta y avisa', async () => {
@@ -135,11 +150,61 @@ describe('Anular un pago con código', () => {
   });
 });
 
+describe('Fila de un pago: «Recibo» en línea, lo demás en el menú y destino y estado bajo el método', () => {
+  it('con todos los permisos el menú ofrece subir comprobante, confirmar depósito y anular; «Recibo» queda fuera', async () => {
+    show([CREATE, CONFIRM, VOID]);
+    await loaded();
+    expect(screen.getByRole('button', { name: 'Recibo RC-0902' })).toBeInTheDocument();
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(rowActions()).toEqual(['Subir comprobante', 'Confirmar depósito', 'Anular']);
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('el menú se cierra con Escape y al elegir una opción', async () => {
+    show([CREATE, VOID]);
+    await rowAction('Anular');
+    expect(moreButton('RC-0902')).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('menuitem', { name: 'Subir comprobante' })).toHaveFocus();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(moreButton('RC-0902')).toHaveAttribute('aria-expanded', 'false');
+    expect(moreButton('RC-0902')).toHaveFocus();
+    fireEvent.mouseDown(document.body);
+    fireEvent.click(await rowAction('Subir comprobante'));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('sin ninguna acción disponible la fila no tiene menú', async () => {
+    show([]);
+    await loaded();
+    expect(screen.getByRole('button', { name: 'Recibo RC-0902' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Más acciones/ })).not.toBeInTheDocument();
+  });
+
+  it('no hay columnas «Estado» ni «Destino»: bajo el método va el destino, «por confirmar» o la insignia y el motivo del anulado', async () => {
+    show([], { payments: [payment(), payment({ id: 'pay-6', number: 'RC-0903', status: 'anulado', void_reason: 'Depositado dos veces' })] });
+    await loaded();
+    const pagos = screen.getByText('Pagos recibidos').closest('section') as HTMLElement;
+    expect(within(pagos).queryByRole('columnheader', { name: /Estado/ })).not.toBeInTheDocument();
+    expect(within(pagos).queryByRole('columnheader', { name: /Destino/ })).not.toBeInTheDocument();
+    expect(within(pagos).getAllByRole('columnheader').map((h) => h.textContent?.trim())).toEqual(['Número', 'Fecha', 'Recibido', 'Aplicado', 'Método', 'Recibo']);
+    const fila = (n: string) => within(pagos).getByText(n).closest('tr') as HTMLElement;
+    expect(within(fila('RC-0902')).getByText('por confirmar')).toBeInTheDocument();
+    expect(within(fila('RC-0902')).getByText('por confirmar').parentElement).toHaveTextContent('Banco · por confirmar');
+    expect(within(fila('RC-0903')).getByText('Banco')).toBeInTheDocument();
+    expect(within(fila('RC-0902')).queryByText('Completado')).not.toBeInTheDocument();
+    expect(within(fila('RC-0903')).getByText('Anulado')).toBeInTheDocument();
+    expect(within(fila('RC-0903')).getByText('Depositado dos veces')).toBeInTheDocument();
+    expect(within(fila('RC-0903')).queryByText('por confirmar')).not.toBeInTheDocument();
+    expect(within(fila('RC-0902')).getByText('RC-0902')).toHaveClass('whitespace-nowrap');
+  });
+});
+
 describe('Confirmar depósito', () => {
   it('abre la confirmación y llama a confirm-deposit; sin confirm_deposit no se dibuja', async () => {
     api.confirmDeposit.mockResolvedValue(payment({ deposit_confirmed: true }));
     show([CONFIRM]);
-    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar depósito' }));
+    fireEvent.click(await rowAction('Confirmar depósito'));
     const dialog = await screen.findByRole('alertdialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Confirmar depósito' }));
     await waitFor(() => expect(api.confirmDeposit).toHaveBeenCalledWith('pay-5'));
@@ -149,7 +214,7 @@ describe('Confirmar depósito', () => {
   it('un error de la confirmación se avisa y el diálogo sigue abierto', async () => {
     api.confirmDeposit.mockRejectedValue(axiosError(400, { detail: 'x', code: 'ya_confirmado' }));
     show([CONFIRM]);
-    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar depósito' }));
+    fireEvent.click(await rowAction('Confirmar depósito'));
     const dialog = await screen.findByRole('alertdialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Confirmar depósito' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('El depósito ya estaba confirmado.'));
@@ -159,7 +224,7 @@ describe('Confirmar depósito', () => {
   it('sin el permiso no se dibuja', async () => {
     show([VOID]);
     await loaded();
-    expect(screen.queryByRole('button', { name: 'Confirmar depósito' })).not.toBeInTheDocument();
+    expect(rowActions()).not.toContain('Confirmar depósito');
   });
 });
 
@@ -167,7 +232,7 @@ describe('Un error de fila vencida refresca la venta', () => {
   it.each([['ya_confirmado'], ['ya_anulado']])('%s al confirmar o anular vuelve a leer la venta', async (code) => {
     api.confirmDeposit.mockRejectedValue(axiosError(400, { detail: 'x', code }));
     show([CONFIRM]);
-    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar depósito' }));
+    fireEvent.click(await rowAction('Confirmar depósito'));
     const reads = api.getSale.mock.calls.length;
     const dialog = await screen.findByRole('alertdialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Confirmar depósito' }));
@@ -178,7 +243,7 @@ describe('Un error de fila vencida refresca la venta', () => {
   it('un error cualquiera no invalida', async () => {
     api.confirmDeposit.mockRejectedValue(axiosError(500, { detail: 'x' }));
     show([CONFIRM]);
-    fireEvent.click(await screen.findByRole('button', { name: 'Confirmar depósito' }));
+    fireEvent.click(await rowAction('Confirmar depósito'));
     const reads = api.getSale.mock.calls.length;
     const dialog = await screen.findByRole('alertdialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Confirmar depósito' }));
@@ -197,7 +262,7 @@ describe('Comprobante de un pago existente', () => {
   it('«Subir comprobante» manda el archivo; un archivo no permitido no se envía', async () => {
     api.setVoucher.mockResolvedValue(payment({ has_voucher: true, voucher_name: 'v.pdf' }));
     show([CREATE]);
-    fireEvent.click(await screen.findByRole('button', { name: 'Subir comprobante' }));
+    fireEvent.click(await rowAction('Subir comprobante'));
     const upload = await screen.findByRole('button', { name: 'Subir' });
     fireEvent.change(screen.getByLabelText('Comprobante'), { target: { files: [file('v.docx')] } });
     expect(upload).toBeDisabled();
@@ -210,7 +275,7 @@ describe('Comprobante de un pago existente', () => {
   it('«Cambiar comprobante» y «Quitar» (con confirmación) sólo si ya tiene uno', async () => {
     api.clearVoucher.mockResolvedValue(payment());
     show([CREATE], { payments: [payment({ has_voucher: true, voucher_name: 'v.pdf' })] });
-    fireEvent.click(await screen.findByRole('button', { name: 'Cambiar comprobante' }));
+    fireEvent.click(await rowAction('Cambiar comprobante'));
     fireEvent.click(await screen.findByRole('button', { name: 'Quitar comprobante' }));
     expect(api.clearVoucher).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Sí, quitar' }));
@@ -220,14 +285,14 @@ describe('Comprobante de un pago existente', () => {
   it('en un pago anulado no se ofrece subir ni cambiar', async () => {
     show([CREATE, VOID], { payments: [payment({ status: 'anulado' })] });
     await loaded();
-    expect(screen.queryByRole('button', { name: /comprobante/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Anular' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Más acciones del pago RC-0902' })).not.toBeInTheDocument();
+    expect(rowActions()).toEqual([]);
   });
 
   it('un comprobante_invalido del servidor se muestra en el diálogo', async () => {
     api.setVoucher.mockRejectedValue(axiosError(400, { detail: 'El archivo no es un PDF válido.', code: 'comprobante_invalido' }));
     show([CREATE]);
-    fireEvent.click(await screen.findByRole('button', { name: 'Subir comprobante' }));
+    fireEvent.click(await rowAction('Subir comprobante'));
     fireEvent.change(await screen.findByLabelText('Comprobante'), { target: { files: [file('v.pdf')] } });
     fireEvent.click(screen.getByRole('button', { name: 'Subir' }));
     expect(await screen.findByText('El archivo no es un PDF válido.')).toBeInTheDocument();

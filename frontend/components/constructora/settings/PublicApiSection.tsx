@@ -35,6 +35,8 @@ export function PublicApiSection({ settings }: { settings: ConstructoraSettings 
   const { submit, errors, pending } = useSettingsSave(['allowed_origins'] as const);
   const rotate = useConstructoraMutation(() => constructoraAPI.rotateKey());
   const rotateBusy = useRef(false);
+  // Aviso tras rotar en esta visita: se queda hasta que la persona lo cierre o salga de la página.
+  const [rotatedNotice, setRotatedNotice] = useState(false);
 
   const activeFresh = fresh && fresh.replaced === settings.public_key ? fresh.key : null;
   const key = activeFresh ?? settings.public_key;
@@ -56,6 +58,7 @@ export function PublicApiSection({ settings }: { settings: ConstructoraSettings 
       const res = await rotate.mutateAsync();
       setFresh({ key: res.public_key, replaced: settings.public_key });
       setRevealed(true);
+      setRotatedNotice(true);
       toast.success('Clave rotada. La anterior ya no funciona.');
     } catch (err) {
       toast.error(constructoraError(err, 'No se pudo rotar la clave.'));
@@ -87,11 +90,18 @@ export function PublicApiSection({ settings }: { settings: ConstructoraSettings 
               <button type="button" className="cf-btn cf-btn--secondary cf-btn--sm" disabled={rotate.isPending} onClick={() => setRotating(true)}>Rotar clave</button>
             </div>
           )}
-          <p className="cf-hint">
-            {settings.public_key_rotated_at && !activeFresh
-              ? `Última rotación: ${formatShortDate(settings.public_key_rotated_at)}.`
-              : activeFresh ? 'Clave nueva: pásasela a tu programador.' : 'Nunca se ha rotado.'}
-          </p>
+          {rotatedNotice ? (
+            <p className="cf-hint flex flex-wrap items-center gap-3 text-forest-900" role="status">
+              <span>Clave nueva: pásasela a tu programador. La anterior ya no funciona.</span>
+              <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" onClick={() => setRotatedNotice(false)}>Cerrar</button>
+            </p>
+          ) : (
+            <p className="cf-hint">
+              {settings.public_key_rotated_at || activeFresh
+                ? `Última rotación: ${formatShortDate(settings.public_key_rotated_at ?? new Date().toISOString())}.`
+                : 'Nunca se ha rotado.'}
+            </p>
+          )}
         </div>
 
         <ListEditor

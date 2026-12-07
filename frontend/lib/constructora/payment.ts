@@ -7,6 +7,7 @@ import type { Currency, PlanItem, RegisterPaymentBody, TodayRate } from '@/types
 import { constructoraError } from './errors';
 import { fromCents, toCents } from './money';
 import { pendingCents } from './plan';
+import { parseRate } from './settings';
 
 export type RateSide = 'auto' | 'sell' | 'buy' | 'manual';
 
@@ -23,19 +24,23 @@ export function prefilledRate(rate: TodayRate['rate'], currency: Currency, ruleS
   return currency === 'DOP' ? rate.sell : rate.buy;
 }
 
-/** «62.85» → «62.8500» (el servidor exige 4 decimales como máximo); `null` si no es una tasa válida. */
+/**
+ * «62.85» o «62,85» → «62.8500»; `null` si no es una tasa válida. La regla es la de Configuración
+ * (`parseRate`): coma o punto decimal, 4 decimales y 8 enteros como máximo, mayor que cero.
+ */
 export function normalizeRate(text: string): string | null {
-  const match = /^(\d+)(?:\.(\d{0,4}))?$/.exec(text.trim());
-  if (!match) return null;
-  const value = `${match[1]}.${((match[2] ?? '') + '0000').slice(0, 4)}`;
-  return Number(value) > 0 ? value : null;
+  const parsed = parseRate(text);
+  return 'value' in parsed ? parsed.value : null;
 }
 
-/** «32,169.14» → «32169.14»; `null` si no es > 0 o trae más de 2 decimales. */
+/**
+ * «32,169.14» → «32169.14»; `null` si no es > 0 o trae más de 2 decimales. La coma sólo vale como
+ * separador de miles bien puesto (grupos de tres): «100,50» no es 10,050.00, es un error.
+ */
 export function parseAmount(text: string): string | null {
-  const clean = text.replace(/,/g, '').trim();
-  if (!/^\d+(?:\.\d{0,2})?$/.test(clean)) return null;
-  const cents = toCents(clean);
+  const t = text.trim();
+  if (!/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{0,2})?$/.test(t)) return null;
+  const cents = toCents(t.replace(/,/g, ''));
   return cents > 0 ? fromCents(cents) : null;
 }
 

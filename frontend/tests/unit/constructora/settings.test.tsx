@@ -9,7 +9,7 @@ vi.mock('@/lib/contexts/AuthContext', () => ({ useAuth: () => auth.current }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/lib/api/constructora', () => ({
   constructoraAPI: {
-    getSettings: vi.fn(), patchSettings: vi.fn(), rotateKey: vi.fn(), getRules: vi.fn(),
+    getSettings: vi.fn(), patchSettings: vi.fn(), rotateKey: vi.fn(), getRules: vi.fn(), holdImpact: vi.fn(),
     todayRate: vi.fn(), listRates: vi.fn(), setRate: vi.fn(),
     listSellers: vi.fn(), putSeller: vi.fn(),
     listProjects: vi.fn(), patchProject: vi.fn(), listTeam: vi.fn(),
@@ -87,6 +87,7 @@ beforeEach(() => {
   vi.mocked(constructoraAPI.getSettings).mockResolvedValue(settings());
   vi.mocked(constructoraAPI.patchSettings).mockImplementation(async (body) => settings(body as Partial<ConstructoraSettings>));
   vi.mocked(constructoraAPI.rotateKey).mockResolvedValue({ public_key: NEW_KEY });
+  vi.mocked(constructoraAPI.holdImpact).mockResolvedValue({ count: 0 });
   vi.mocked(constructoraAPI.getRules).mockResolvedValue({} as never);
   vi.mocked(constructoraAPI.todayRate).mockResolvedValue(today);
   vi.mocked(constructoraAPI.listRates).mockResolvedValue([manual()]);
@@ -157,14 +158,14 @@ describe('Monedas y tasa', () => {
     expect(screen.getByText(/al menos una moneda/i)).toBeTruthy();
   });
 
-  it('cambia de dónde sale la tasa y el crédito; la nota dice cuándo se puede ocultar', async () => {
+  it('ya no hay interruptor del crédito: una nota dice cuándo aparece y `show_rate_credit` no se manda', async () => {
     page();
     await loaded();
-    expect(screen.getByText(/con la tasa automática el crédito «Tasa: Divisa» siempre se muestra/i)).toBeTruthy();
+    expect(screen.queryByLabelText('Mostrar el crédito de la tasa')).toBeNull();
+    expect(within(region('Monedas y tasa')).getByText('El crédito “Tasa: Divisa” aparece en el recibo y junto a la tasa siempre que la tasa venga de Divisa. Con una tasa puesta a mano no aparece.')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('De dónde sale la tasa'), { target: { value: 'manual' } });
-    fireEvent.click(screen.getByLabelText('Mostrar el crédito de la tasa'));
     save('Monedas y tasa');
-    await waitFor(() => expect(constructoraAPI.patchSettings).toHaveBeenCalledWith({ rate_side: 'manual', show_rate_credit: false }));
+    await waitFor(() => expect(constructoraAPI.patchSettings).toHaveBeenCalledWith({ rate_side: 'manual' }));
   });
 
   it('un 400 se ve bajo el campo y el formulario queda como el usuario lo dejó', async () => {
@@ -255,6 +256,107 @@ describe('Reglas de las ventas', () => {
     fireEvent.change(screen.getByLabelText('Días de bloqueo de una separación'), { target: { value: '15' } });
     save('Reglas de las ventas');
     await waitFor(() => expect(constructoraAPI.patchSettings).toHaveBeenCalledWith({ hold_days: 15 }));
+    // Antes era 0 (no vencía): se pregunta primero a cuántas separaciones les caería el bloqueo.
+    expect(constructoraAPI.holdImpact).toHaveBeenCalledWith(15);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  describe('encender o acortar el bloqueo avisa de las separaciones que se cancelarían', () => {
+    const hold = () => screen.getByLabelText('Días de bloqueo de una separación');
+    const MSG = 'Hay 3 separaciones sin pago con más de 15 días. Se cancelarán solas en la corrida de mañana a las 6:00 a. m. y sus unidades volverán a estar disponibles.';
+
+    it('con separaciones afectadas pide confirmación; al confirmar guarda', async () => {
+      vi.mocked(constructoraAPI.holdImpact).mockResolvedValue({ count: 3 });
+      page();
+      await loaded();
+      fireEvent.change(hold(), { target: { value: '15' } });
+      save('Reglas de las ventas');
+      const dialog = await screen.findByRole('alertdialog');
+      expect(within(dialog).getByText(MSG)).toBeTruthy();
+      expect(constructoraAPI.patchSettings).not.toHaveBeenCalled();
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Guardar de todos modos' }));
+      await waitFor(() => expect(constructoraAPI.patchSettings).toHaveBeenCalledWith({ hold_days: 15 }));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    });
+
+    it('cancelar la confirmación no guarda y deja lo escrito', async () => {
+      vi.mocked(constructoraAPI.holdImpact).mockResolvedValue({ count: 3 });
+      page();
+      await loaded();
+      fireEvent.change(hold(), { target: { value: '15' } });
+      save('Reglas de las ventas');
+      fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancelar' }));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      expect(constructoraAPI.patchSettings).not.toHaveBeenCalled();
+      expect((hold() as HTMLInputElement).value).toBe('15');
+    });
+
+    it('una sola separación y un solo día van en singular', async () => {
+      vi.mocked(constructoraAPI.holdImpact).mockResolvedValue({ count: 1 });
+      page();
+      await loaded();
+      fireEvent.change(hold(), { target: { value: '1' } });
+      save('Reglas de las ventas');
+      expect(await screen.findByText('Hay 1 separación sin pago con más de 1 día. Se cancelará sola en la corrida de mañana a las 6:00 a. m. y su unidad volverá a estar disponible.')).toBeTruthy();
+    });
+
+    it('acortar los días también pregunta; alargarlos o ponerlos en 0 no', async () => {
+      vi.mocked(constructoraAPI.getSettings).mockResolvedValue(settings({ hold_days: 30 }));
+      page();
+      await loaded();
+      await waitFor(() => expect((hold() as HTMLInputElement).value).toBe('30'));
+      fireEvent.change(hold(), { target: { value: '45' } });
+      save('Reglas de las ventas');
+      await waitFor(() => expect(constructoraAPI.patchSettings).toHaveBeenCalledWith({ hold_days: 45 }));
+      expect(constructoraAPI.holdImpact).not.toHaveBeenCalled();
+    });
+
+    it('poner 0 (no vence) no pregunta', async () => {
+      vi.mocked(constructoraAPI.getSettings).mockResolvedValue(settings({ hold_days: 30 }));
+      page();
+      await loaded();
+      await waitFor(() => expect((hold() as HTMLInputElement).value).toBe('30'));
+      fireEvent.change(hold(), { target: { value: '0' } });
+      save('Reglas de las ventas');
+      await waitFor(() => expect(constructoraAPI.patchSettings).toHaveBeenCalledWith({ hold_days: 0 }));
+      expect(constructoraAPI.holdImpact).not.toHaveBeenCalled();
+    });
+
+    it('de 30 a 10 pregunta con los días nuevos', async () => {
+      vi.mocked(constructoraAPI.getSettings).mockResolvedValue(settings({ hold_days: 30 }));
+      page();
+      await loaded();
+      await waitFor(() => expect((hold() as HTMLInputElement).value).toBe('30'));
+      fireEvent.change(hold(), { target: { value: '10' } });
+      save('Reglas de las ventas');
+      await waitFor(() => expect(constructoraAPI.patchSettings).toHaveBeenCalledWith({ hold_days: 10 }));
+      expect(constructoraAPI.holdImpact).toHaveBeenCalledWith(10);
+    });
+
+    it('si la consulta falla no se guarda nada y se dice', async () => {
+      vi.mocked(constructoraAPI.holdImpact).mockRejectedValue(bad({ detail: 'Error interno.' }, 500));
+      page();
+      await loaded();
+      fireEvent.change(hold(), { target: { value: '15' } });
+      fireEvent.click(screen.getByLabelText('Reacomodar el plan pide un motivo'));
+      save('Reglas de las ventas');
+      expect(await within(region('Reglas de las ventas')).findByText(/No se pudo consultar cuántas separaciones se cancelarían\. No se guardó nada\./)).toBeTruthy();
+      expect(constructoraAPI.patchSettings).not.toHaveBeenCalled();
+      expect((hold() as HTMLInputElement).value).toBe('15');
+    });
+
+    it('doble clic en «Guardar» mientras se consulta: una sola consulta y un solo guardado', async () => {
+      let resolve!: (v: { count: number }) => void;
+      vi.mocked(constructoraAPI.holdImpact).mockReturnValue(new Promise((r) => { resolve = r; }));
+      page();
+      await loaded();
+      fireEvent.change(hold(), { target: { value: '15' } });
+      save('Reglas de las ventas');
+      fireEvent.click(within(region('Reglas de las ventas')).getByRole('button', { name: /Guarda/ }));
+      resolve({ count: 0 });
+      await waitFor(() => expect(constructoraAPI.patchSettings).toHaveBeenCalledTimes(1));
+      expect(constructoraAPI.holdImpact).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('explica que 0 no vence y que sólo se liberan las separaciones sin pago', async () => {
@@ -374,6 +476,19 @@ describe('Promesa de compraventa', () => {
     expect(constructoraAPI.patchSettings).not.toHaveBeenCalled();
   });
 
+  it('doble clic en «Ver ejemplo» abre una sola pestaña', async () => {
+    let resolve!: () => void;
+    vi.mocked(openPdf).mockReturnValue(new Promise<void>((r) => { resolve = r; }));
+    page();
+    await loaded();
+    const button = within(region('Promesa de compraventa')).getByRole('button', { name: 'Ver ejemplo' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    resolve();
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    expect(openPdf).toHaveBeenCalledTimes(1);
+  });
+
   it('«Ver ejemplo» sin texto manda vacío (cláusulas modelo) y un error se avisa', async () => {
     vi.mocked(openPdf).mockRejectedValue(new Error('No se pudo obtener el PDF. Intenta de nuevo.'));
     page();
@@ -431,6 +546,28 @@ describe('Página web y API pública', () => {
     await waitFor(() => expect(constructoraAPI.rotateKey).toHaveBeenCalledTimes(1));
     expect(await within(sec).findByText(NEW_KEY)).toBeTruthy();
     expect(JSON.stringify(vi.mocked(toast.success).mock.calls)).not.toContain('pk_live_');
+  });
+
+  it('tras rotar, «Clave nueva: pásasela a tu programador» se queda aunque lleguen los datos nuevos, hasta cerrarlo', async () => {
+    const { client } = page();
+    await loaded();
+    const sec = region('Página web y API pública');
+    expect(within(sec).queryByText(/Clave nueva: pásasela a tu programador/)).toBeNull();
+    vi.mocked(constructoraAPI.rotateKey).mockImplementation(async () => {
+      // Como el servidor: desde la rotación, `settings/` ya devuelve la clave nueva y su fecha.
+      vi.mocked(constructoraAPI.getSettings).mockResolvedValue(settings({ public_key: NEW_KEY, public_key_rotated_at: '2026-04-10T15:00:00Z' }));
+      return { public_key: NEW_KEY };
+    });
+    fireEvent.click(within(sec).getByRole('button', { name: 'Rotar clave' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Rotar la clave' }));
+    expect(await within(sec).findByText(NEW_KEY)).toBeTruthy();
+    await client.invalidateQueries({ queryKey: ['constructora', 'settings'] });
+    await waitFor(() => expect(vi.mocked(constructoraAPI.getSettings).mock.calls.length).toBeGreaterThan(1));
+    const notice = await within(sec).findByText(/Clave nueva: pásasela a tu programador/);
+    expect(within(sec).getByText(NEW_KEY)).toBeTruthy();
+    fireEvent.click(within(notice.closest('[role="status"]') as HTMLElement).getByRole('button', { name: 'Cerrar' }));
+    expect(within(sec).queryByText(/Clave nueva: pásasela a tu programador/)).toBeNull();
+    expect(within(sec).getByText(/Última rotación/)).toBeTruthy();
   });
 
   it('cancelar la confirmación no rota nada', async () => {

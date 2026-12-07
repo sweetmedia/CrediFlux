@@ -48,6 +48,8 @@ export const CODE_MESSAGES: Record<string, string> = {
   demasiadas_filas: 'Hay demasiadas filas para exportar. Filtra por proyecto, estado o búsqueda y vuelve a intentar.',
 };
 
+const WITH_DETAIL = new Set(['separacion_pendiente']);
+
 type ErrorBody = { code?: unknown; detail?: unknown };
 
 function bodyOf(err: unknown): ErrorBody | null {
@@ -58,7 +60,11 @@ function bodyOf(err: unknown): ErrorBody | null {
 export function constructoraError(err: unknown, fallback?: string): string {
   const body = bodyOf(err);
   const code = body?.code;
-  if (typeof code === 'string' && CODE_MESSAGES[code]) return CODE_MESSAGES[code];
+  if (typeof code === 'string' && CODE_MESSAGES[code]) {
+    // El detalle de estos códigos trae un dato que el texto fijo no tiene (cuánto le falta a la separación).
+    const detail = WITH_DETAIL.has(code) && typeof body?.detail === 'string' ? body.detail.trim() : '';
+    return detail ? `${CODE_MESSAGES[code]} ${detail}` : CODE_MESSAGES[code];
+  }
   if (Array.isArray(code) && typeof code[0] === 'string' && code[0]) return code[0];
   if (typeof body?.detail === 'string' && body.detail) return body.detail;
   return getApiErrorMessage(err, fallback);

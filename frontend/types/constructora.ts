@@ -404,8 +404,11 @@ export interface ConstructoraSettings {
   reminder_days: number;
 }
 
-/** Lo que `PATCH settings/` acepta (la clave y su fecha son de sólo lectura). */
-export type ConstructoraSettingsPatch = Partial<Omit<ConstructoraSettings, 'public_key' | 'public_key_rotated_at'>>;
+/**
+ * Lo que `PATCH settings/` manda (la clave y su fecha son de sólo lectura). `show_rate_credit` sigue llegando
+ * por compatibilidad pero ya no decide nada (el crédito lo decide el servidor en `today/`): no se manda.
+ */
+export type ConstructoraSettingsPatch = Partial<Omit<ConstructoraSettings, 'public_key' | 'public_key_rotated_at' | 'show_rate_credit'>>;
 
 /** Lo que `PATCH projects/{id}/` cambia desde Configuración (exige `constructora.settings`). */
 export type ProjectRulesPatch = Partial<

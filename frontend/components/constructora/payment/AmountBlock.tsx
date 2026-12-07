@@ -85,7 +85,8 @@ export function AmountBlock({ m, amountError }: { m: PaymentModel; amountError?:
             const value = m.shortcutAmount(s.cents);
             return (
               <button key={s.key} type="button" className="cf-chip" disabled={value === null} onClick={() => value !== null && m.set({ amount: value })}>
-                {s.label} · {formatAmount(fromCents(s.cents))}
+                {/* Lo que el atajo pone en el campo, en la moneda de la pestaña; sin tasa para convertir, el monto de la venta. */}
+                {s.label} · {value !== null ? formatMoneyIn(value, currency) : formatMoneyIn(fromCents(s.cents), sale.currency)}
               </button>
             );
           })}

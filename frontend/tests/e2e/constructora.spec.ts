@@ -69,12 +69,12 @@ test('proyecto → mapa → venta canónica → balance en PDF → pago por Zell
   await expect(resultado.getByText(/Adjunto: comprobante\.png/)).toBeVisible();
   const numero = (await resultado.getByRole('heading', { level: 2 }).innerText()).split('·')[1].trim();
 
-  // De vuelta en la venta, el pago aparece sin confirmar.
+  // De vuelta en la venta, el pago aparece por confirmar.
   await resultado.getByRole('link', { name: 'Volver a la venta' }).click();
   const fila = page.getByRole('row').filter({ hasText: numero });
   await expect(fila).toBeVisible();
   await expect(fila.getByText('Zelle', { exact: true })).toBeVisible();
-  await expect(fila.getByText(/sin confirmar/i)).toBeVisible();
+  await expect(fila.getByText(/por confirmar/i)).toBeVisible();
 
   expect(errores).toEqual([]);
 });

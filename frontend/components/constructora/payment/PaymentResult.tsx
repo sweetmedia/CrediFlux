@@ -40,7 +40,7 @@ export function PaymentResult({ sale, payment }: { sale: SaleDetail; payment: Sa
         <div className="flex justify-between gap-4 border-b border-forest-900/[0.06] py-2.5"><dt className="text-sage-600">Recibido</dt><dd><MoneyText amount={payment.amount} currency={payment.currency} />{converted && <span className="cf-mono text-sage-600"> × {payment.rate}</span>}</dd></div>
         <div className="flex justify-between gap-4 border-b border-forest-900/[0.06] py-2.5 font-medium"><dt className="text-forest-900">Aplicado a la venta</dt><dd><MoneyText amount={payment.converted_amount} currency={payment.converted_currency} /></dd></div>
         <div className="flex justify-between gap-4 border-b border-forest-900/[0.06] py-2.5"><dt className="text-sage-600">Comprobante</dt><dd>{payment.has_voucher ? `Adjunto${payment.voucher_name ? `: ${payment.voucher_name}` : ''}` : 'Sin comprobante'}</dd></div>
-        <div className="flex justify-between gap-4 border-b border-forest-900/[0.06] py-2.5"><dt className="text-sage-600">Destino</dt><dd>{payment.destination === 'caja' ? 'Caja' : 'Cuenta de banco'}{pending && <span className="cf-badge cf-badge--pendiente ml-2">Queda por confirmar</span>}</dd></div>
+        <div className="flex justify-between gap-4 border-b border-forest-900/[0.06] py-2.5"><dt className="text-sage-600">Destino</dt><dd>{payment.destination === 'caja' ? 'Caja' : 'Cuenta de banco'}{pending && <span className="cf-badge cf-badge--pendiente ml-2">por confirmar</span>}</dd></div>
       </dl>
 
       <h3 className="mt-8 mb-3 font-mono text-[10px] uppercase tracking-widest text-forest-900">Cómo se aplicó</h3>

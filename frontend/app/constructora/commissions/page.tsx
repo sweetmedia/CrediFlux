@@ -159,7 +159,7 @@ function CommissionsContent({ canManage, canViewSale }: { canManage: boolean; ca
         <Alert variant="destructive" role="status" className="mt-6">
           <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
             <span>
-              {stale === null ? 'Algunas de las comisiones marcadas' : `${stale} de las comisiones marcadas`} ya no estaban ganadas. La lista se actualizó; revisa la selección y vuelve a pagar.
+              {stale === null ? 'Algunas de las comisiones marcadas' : `${stale} de las comisiones marcadas`} ya no se podían pagar. La lista se actualizó; revisa la selección y vuelve a pagar.
             </span>
             <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" onClick={() => setStale(undefined)}>Cerrar</button>
           </AlertDescription>

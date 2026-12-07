@@ -88,22 +88,23 @@ export function PlanTable({ items, currency, today }: PlanTableProps) {
   const paidTotal = sumAmounts(plan.map((i) => i.paid_amount));
   const missing = fromCents(Math.max(0, toCents(initialTotal) - toCents(paidTotal)));
 
+  // Las celdas del pie no heredan el relleno de `.cf-table td` (el pie es de DataTable): se les da aquí.
   const footer = (
     <>
       {delivery && (
         <tr>
-          <td className="font-medium text-forest-900">Saldo a la entrega</td>
-          <td className="cf-mono">{formatMonthYear(delivery.due_date)}</td>
-          <td className="cf-num"><MoneyText amount={delivery.amount} currency={currency} /></td>
-          <td className="cf-num"><MoneyText amount={delivery.paid_amount} currency={currency} className="text-sage-600" /></td>
-          <td className="text-[12px] text-sage-600">Banco · fuera del plan</td>
+          <td className="px-3 py-2 font-medium text-forest-900">Saldo a la entrega</td>
+          <td className="cf-mono px-3 py-2">{formatMonthYear(delivery.due_date)}</td>
+          <td className="cf-num px-3 py-2"><MoneyText amount={delivery.amount} currency={currency} /></td>
+          <td className="cf-num px-3 py-2"><MoneyText amount={delivery.paid_amount} currency={currency} className="text-sage-600" /></td>
+          <td className="px-3 py-2 text-[12px] text-sage-600">Banco · fuera del plan</td>
         </tr>
       )}
       <tr data-fixed>
-        <td colSpan={2} className="text-[12px] text-sage-600">Total del inicial</td>
-        <td className="cf-num"><MoneyText amount={initialTotal} currency={currency} /></td>
-        <td className="cf-num"><MoneyText amount={paidTotal} currency={currency} /></td>
-        <td className="text-[12px] text-sage-600">falta <MoneyText amount={missing} currency={currency} /></td>
+        <td colSpan={2} className="px-3 py-2 text-[12px] text-sage-600">Total del inicial</td>
+        <td className="cf-num px-3 py-2"><MoneyText amount={initialTotal} currency={currency} /></td>
+        <td className="cf-num px-3 py-2"><MoneyText amount={paidTotal} currency={currency} /></td>
+        <td className="whitespace-nowrap px-3 py-2 text-[12px] text-sage-600">falta <MoneyText amount={missing} currency={currency} /></td>
       </tr>
     </>
   );

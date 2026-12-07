@@ -209,7 +209,8 @@ export const paymentsAPI = {
 
   // Quienes pueden autorizar un reverso: dueño y administradores con 2FA de la financiera
   async getReverseAuthorizers(): Promise<ReverseAuthorizer[]> {
-    return apiClient.get<ReverseAuthorizer[]>('/api/users/authorizers/');
+    // Sin redirección a /access-denied: quien abre el diálogo ve el error ahí mismo.
+    return apiClient.get<ReverseAuthorizer[]>('/api/users/authorizers/', { skipForbiddenRedirect: true });
   },
 
   // Download payment receipt PDF

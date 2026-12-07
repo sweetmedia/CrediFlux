@@ -19,16 +19,15 @@ import { SalePromiseBlock } from '@/components/constructora/sale-detail/SaleProm
 import { useConstructoraMutation, usePlanRevisions, useRules, useSale } from '@/hooks/useConstructora';
 import { constructoraAPI } from '@/lib/api/constructora';
 import { formatDayMonth, formatMonthYear, formatShortDate, localIsoDate } from '@/lib/constructora/dates';
-import { constructoraError, isNotFound } from '@/lib/constructora/errors';
-import { formatMoneyIn, fromCents, toCents } from '@/lib/constructora/money';
+import { constructoraError, forbiddenMessage, isNotFound } from '@/lib/constructora/errors';
+import { SELLER_KIND_LABELS } from '@/lib/constructora/labels';
+import { currencySymbol, formatMoneyIn, fromCents, toCents } from '@/lib/constructora/money';
 import { daysOverdue, itemLabel, nextDue } from '@/lib/constructora/plan';
 import { useModulesState } from '@/lib/modules';
 import { useParams } from '@/lib/navigation';
 import Link from '@/lib/navigation/link';
 import { useCan } from '@/lib/permissions';
 import type { SaleDetail } from '@/types/constructora';
-
-const SELLER_KIND = { externo: 'externo', oficina: 'oficina' } as const;
 
 function kpisOf(sale: SaleDetail, today: string): KpiItem[] {
   const { currency } = sale;
@@ -87,8 +86,8 @@ function SaleBody({ sale, today }: { sale: SaleDetail; today: string }) {
               : <span className="ml-2 text-sage-600">el bloqueo vence el {formatDayMonth(sale.hold_expires_on)}</span>
           )}
         </Fact>
-        <Fact label="Vendedor">{sale.seller_name} · {SELLER_KIND[sale.seller_kind] ?? sale.seller_kind}</Fact>
-        <Fact label="Moneda">{sale.currency === 'USD' ? 'US$' : 'RD$'}</Fact>
+        <Fact label="Vendedor">{sale.seller_name} · {SELLER_KIND_LABELS[sale.seller_kind] ?? sale.seller_kind}</Fact>
+        <Fact label="Moneda">{currencySymbol(sale.currency)}</Fact>
         <Fact label="Separada el"><span className="cf-mono">{formatShortDate(sale.reservation_date)}</span></Fact>
         {coBuyerOpen || sale.co_buyer_detail ? <Fact label="Co-comprador"><SaleCoBuyer sale={sale} canEdit={canEditSale && coBuyerOpen} /></Fact> : null}
       </dl>
@@ -101,7 +100,7 @@ function SaleBody({ sale, today }: { sale: SaleDetail; today: string }) {
             <h2 id="pl-t" className="cf-sec__title mb-4" style={{ fontSize: 18 }}>Plan de pagos</h2>
             <PlanTable items={sale.items} currency={sale.currency} today={today} />
             <p className="mt-3 text-[12px] text-sage-600">
-              Montos en {sale.currency === 'USD' ? 'dólares' : 'pesos'}, la moneda del proyecto. Un pago en otra moneda se convierte a la tasa del día y se guarda con su monto original.
+              Montos en {currencySymbol(sale.currency)}, la moneda del proyecto. Un pago en otra moneda se convierte a la tasa del día y se guarda con su monto original.
               {upcoming ? ` Próximo vencimiento: ${formatShortDate(upcoming.due_date)}.` : ''}
             </p>
           </section>
@@ -130,7 +129,7 @@ function SaleBody({ sale, today }: { sale: SaleDetail; today: string }) {
             <section className="cf-card" style={{ padding: 22 }} aria-labelledby="cm-t">
               <h2 id="cm-t" className="font-mono text-[10px] uppercase tracking-widest text-forest-900">Comisión</h2>
               <dl className="mt-3 border-t border-forest-900/[0.06] text-[13px]">
-                <div className="flex justify-between gap-4 border-b border-forest-900/[0.06] py-2.5"><dt className="text-sage-600">Vendedor</dt><dd className="text-forest-900">{sale.seller_name} · {SELLER_KIND[sale.seller_kind] ?? sale.seller_kind}</dd></div>
+                <div className="flex justify-between gap-4 border-b border-forest-900/[0.06] py-2.5"><dt className="text-sage-600">Vendedor</dt><dd className="text-forest-900">{sale.seller_name} · {SELLER_KIND_LABELS[sale.seller_kind] ?? sale.seller_kind}</dd></div>
                 <div className="flex justify-between gap-4 border-b border-forest-900/[0.06] py-2.5"><dt className="text-sage-600">Monto</dt><dd><MoneyText amount={sale.commission.amount} currency={sale.commission.currency} /></dd></div>
                 <div className="flex justify-between gap-4 py-2.5">
                   <dt className="text-sage-600">Estado</dt>
@@ -202,7 +201,7 @@ export default function SaleDetailPage() {
       actions={data ? <SaleActions sale={data} can={can} rulesReady={rules.isSuccess} onOpen={setDialog} /> : undefined}
     >
       {sale.error ? (
-        <Alert variant="destructive"><AlertDescription>{isNotFound(sale.error) ? 'La venta no existe o fue eliminada.' : constructoraError(sale.error, 'No se pudo cargar la venta.')}</AlertDescription></Alert>
+        <Alert variant="destructive"><AlertDescription>{isNotFound(sale.error) ? 'La venta no existe o fue eliminada.' : (forbiddenMessage(sale.error, 'constructora.sales.view', 'la venta') ?? constructoraError(sale.error, 'No se pudo cargar la venta.'))}</AlertDescription></Alert>
       ) : !data ? (
         <p role="status" aria-busy="true">Cargando…</p>
       ) : (

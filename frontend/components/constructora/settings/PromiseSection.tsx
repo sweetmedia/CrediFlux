@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { FieldRow } from '@/components/constructora/FieldRow';
@@ -20,17 +20,21 @@ export function PromiseSection({ settings }: { settings: ConstructoraSettings })
   const { draft, set, changes, commit } = useBaselineDraft({ promise_clauses: settings.promise_clauses });
   const { submit, errors, pending } = useSettingsSave(['promise_clauses'] as const);
   const [previewing, setPreviewing] = useState(false);
+  const previewBusy = useRef(false);
   const text = draft.promise_clauses;
   const dirty = Object.keys(changes(['promise_clauses'])).length > 0;
 
   async function preview() {
-    if (previewing) return;
+    // El estado llega un render tarde: la ref es la que evita dos pestañas con un doble clic.
+    if (previewBusy.current) return;
+    previewBusy.current = true;
     setPreviewing(true);
     try {
       await openPdf(constructoraAPI.promisePreviewUrl(), { promise_clauses: text });
     } catch (err) {
       toast.error(constructoraError(err, 'No se pudo generar el ejemplo.'));
     } finally {
+      previewBusy.current = false;
       setPreviewing(false);
     }
   }

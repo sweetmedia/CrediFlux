@@ -109,7 +109,7 @@ export const constructoraAPI = {
   // Ventas
   planPreview: (body: PlanPreviewBody) => apiClient.post<PlanPreview>(`${BASE}/plan-preview/`, body, WRITE),
   listSales: (params?: SalesListParams) => list<Sale>('sales', params),
-  getSale: (id: string) => apiClient.get<SaleDetail>(`${BASE}/sales/${id}/`),
+  getSale: (id: string) => apiClient.get<SaleDetail>(`${BASE}/sales/${id}/`, WRITE),
   createSale: (body: SaleCreateBody) => apiClient.post<SaleDetail>(`${BASE}/sales/`, body, WRITE),
   /** Con `cancel_requires_totp` el servidor pide además `authorizer_id` + `code` (como anular un pago). */
   cancelSale: (saleId: string, reason: string, authorization?: TotpAuthorization) =>
@@ -185,6 +185,8 @@ export const constructoraAPI = {
   getSettings: () => apiClient.get<ConstructoraSettings>(`${BASE}/settings/`),
   patchSettings: (body: ConstructoraSettingsPatch) =>
     apiClient.patch<ConstructoraSettings>(`${BASE}/settings/`, body, WRITE),
+  /** Cuántas separaciones sin pago se cancelarían solas con `days` días de bloqueo (antes de guardar el ajuste). */
+  holdImpact: (days: number) => apiClient.get<{ count: number }>(`${BASE}/settings/hold-impact/`, { params: { days }, ...WRITE }),
   /** Ruta del PDF de ejemplo de la promesa (POST con `{promise_clauses}`): se abre con `openPdf(ruta, cuerpo)`. */
   promisePreviewUrl: () => `${BASE}/settings/promise-preview/`,
   rotateKey: () => apiClient.post<{ public_key: string }>(`${BASE}/settings/rotate-key/`, {}, WRITE),

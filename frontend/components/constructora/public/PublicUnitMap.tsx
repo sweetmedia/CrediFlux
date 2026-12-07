@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { cn } from '@/lib/utils';
 import { abbreviatePrice } from '@/components/constructora/UnitMap';
+import { formatMoneyIn } from '@/lib/constructora/money';
 import type { PublicUnit } from '@/lib/api/constructora-public';
 
 const columnOf = (u: PublicUnit) => u.number.slice(-2);
@@ -42,7 +43,9 @@ export function PublicUnitMap({ units, selectedId, onSelect }: {
                       const unit = own.find((u) => u.floor === floor && columnOf(u) === col);
                       if (!unit) return <span key={col} aria-hidden="true" />;
                       const available = unit.status === 'disponible';
-                      const label = `${unit.building} · ${unit.number} · ${STATUS_LABEL[unit.status]}`;
+                      const priced = available && unit.price !== null;
+                      // El precio de la celda va abreviado y sin símbolo: el nombre accesible lo dice entero.
+                      const label = `${unit.building} · ${unit.number} · ${STATUS_LABEL[unit.status]}${priced ? ` · ${formatMoneyIn(unit.price as string, unit.currency)}` : ''}`;
                       return (
                         <button
                           key={col}
@@ -63,7 +66,7 @@ export function PublicUnitMap({ units, selectedId, onSelect }: {
                         >
                           <span className="font-mono text-[12px] font-medium">{unit.number}</span>
                           <span className="text-[9px] uppercase tracking-wide">{available ? 'Libre' : 'No disp.'}</span>
-                          {available && unit.price !== null && <span className="font-mono text-[10px]">{abbreviatePrice(unit.price)}</span>}
+                          {priced && <span className="font-mono text-[10px]">{abbreviatePrice(unit.price as string)}</span>}
                         </button>
                       );
                     })}

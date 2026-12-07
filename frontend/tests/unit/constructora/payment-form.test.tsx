@@ -151,7 +151,7 @@ describe('Registrar pago — moneda, tasa y body', () => {
     type('Tasa del día', '63');
     type('Monto recibido', '630');
     await waitFor(() => expect(field('Equivale a').value).toBe('10.00'));
-    expect(screen.getByRole('link', { name: 'Tasa: Divisa' })).toBeInTheDocument(); // show_rate_credit encendido: se ve aunque la edites
+    expect(screen.queryByRole('link', { name: 'Tasa: Divisa' })).not.toBeInTheDocument(); // una tasa puesta a mano nunca se atribuye a Divisa
     await waitFor(() => expect(field('Cuenta').value).toBe('acc-dop'));
     fireEvent.click(submit());
     await waitFor(() => expect(api.registerPayment).toHaveBeenCalled());
@@ -184,13 +184,33 @@ describe('Registrar pago — moneda, tasa y body', () => {
     expect(await screen.findByRole('link', { name: 'Poner la tasa' })).toHaveAttribute('href', '/settings/constructora');
   });
 
-  it('el crédito de la tasa: oculto con el ajuste apagado y la tasa editada; visible con la de Divisa sin tocar', async () => {
-    show({ rules: { show_rate_credit: false }, permissions: [...PAY, OVERRIDE] });
+  it.each([[true], [false]])('el crédito de la tasa no depende de show_rate_credit (%s): visible con la de Divisa sin tocar, oculto al editarla', async (flag) => {
+    show({ rules: { show_rate_credit: flag }, permissions: [...PAY, OVERRIDE] });
     await loaded();
     pickRD();
     expect(screen.getByRole('link', { name: 'Tasa: Divisa' })).toHaveAttribute('href', 'https://divisa.do');
     type('Tasa del día', '63');
     await waitFor(() => expect(screen.queryByRole('link', { name: 'Tasa: Divisa' })).not.toBeInTheDocument());
+    type('Tasa del día', '62,85'); // la misma de Divisa, escrita con coma: vuelve a ser la de referencia
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Tasa: Divisa' })).toBeInTheDocument());
+  });
+
+  it('sin crédito en la respuesta de today/ (tasa manual del día) no se muestra aunque el ajuste viejo esté encendido', async () => {
+    show({ rules: { show_rate_credit: true }, rate: { rate: { buy: '61.1000', sell: '62.8500', date: '2026-04-10', source: 'manual', is_fallback: false } } });
+    await loaded();
+    pickRD();
+    expect(field('Tasa del día').value).toBe('62.8500');
+    expect(screen.queryByRole('link', { name: 'Tasa: Divisa' })).not.toBeInTheDocument();
+  });
+
+  it('«100,50» no es un monto: se pide corregirlo y no se puede registrar', async () => {
+    show();
+    await loaded();
+    type('Monto recibido', '100,50');
+    expect(screen.getByText('Escribe un monto mayor que cero, con dos decimales como máximo.')).toBeInTheDocument();
+    expect(submit()).toBeDisabled();
+    type('Monto recibido', '1,000.50');
+    expect(screen.queryByText('Escribe un monto mayor que cero, con dos decimales como máximo.')).not.toBeInTheDocument();
   });
 
   it('con una sola moneda aceptada no hay selector', async () => {
@@ -552,16 +572,25 @@ describe('Registrar pago — a qué se aplica', () => {
   it('los atajos ponen el monto (convertido a la moneda del pago)', async () => {
     show();
     await loaded();
-    fireEvent.click(screen.getByRole('button', { name: /Atrasada \+ próxima · 1,023\.68/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Atrasada + próxima · US$ 1,023.68' }));
     expect(field('Monto recibido').value).toBe('1023.68');
     pickRD();
-    fireEvent.click(screen.getByRole('button', { name: /Cuota atrasada · 511\.84/ }));
+    // En la pestaña RD$ el atajo dice lo que de verdad pone en el campo: pesos, con su símbolo.
+    expect(screen.queryByRole('button', { name: /Cuota atrasada · (US\$ )?511\.84/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cuota atrasada · RD$ 32,169.14' }));
     expect(field('Monto recibido').value).toBe('32169.14');
+  });
+
+  it('sin tasa para convertir, el atajo queda deshabilitado y muestra el monto en la moneda de la venta', async () => {
+    show({ rate: { rate: null } });
+    await loaded();
+    pickRD();
+    expect(screen.getByRole('button', { name: 'Cuota atrasada · US$ 511.84' })).toBeDisabled();
   });
 });
 
 describe('Registrar pago — resultado', () => {
-  it('muestra el reparto real, «Queda por confirmar», imprime el recibo y vuelve a la venta', async () => {
+  it('muestra el reparto real, «por confirmar», imprime el recibo y vuelve a la venta', async () => {
     show();
     await loaded();
     pickRD();
@@ -571,7 +600,8 @@ describe('Registrar pago — resultado', () => {
     const result = await screen.findByTestId('payment-result');
     expect(toast.success).toHaveBeenCalled();
     expect(within(result).getByText(/Pago registrado · RC-0941/)).toBeInTheDocument();
-    expect(within(result).getByText('Queda por confirmar')).toBeInTheDocument();
+    expect(within(result).getByText('por confirmar')).toBeInTheDocument();
+    expect(within(result).queryByText(/Queda por confirmar|sin confirmar/)).not.toBeInTheDocument();
     expect(within(result).getByText('Cuota 6 / 40')).toBeInTheDocument();
     expect(within(result).getByText('Sin comprobante')).toBeInTheDocument();
     fireEvent.click(within(result).getByRole('button', { name: 'Imprimir recibo' }));
@@ -589,7 +619,7 @@ describe('Registrar pago — resultado', () => {
     await waitFor(() => expect(submit()).toBeEnabled());
     fireEvent.click(submit());
     const result = await screen.findByTestId('payment-result');
-    expect(within(result).queryByText('Queda por confirmar')).not.toBeInTheDocument();
+    expect(within(result).queryByText(/por confirmar/)).not.toBeInTheDocument();
   });
 });
 

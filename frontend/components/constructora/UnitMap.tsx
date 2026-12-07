@@ -24,11 +24,12 @@ const TONE: Record<UnitStatus, string> = {
   vendida: 'border border-forest-900 bg-forest-900 text-white',
 };
 
-/** «155.0k», «1.25M»: el precio cabe en una celda. */
+/** «155.0k», «1.25M»: el precio cabe en una celda. Lo que redondearía a «1000.0k» ya sale en millones. */
 export function abbreviatePrice(amount: string): string {
-  const value = toCents(amount) / 100;
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`;
-  return `${(value / 1000).toFixed(1)}k`;
+  const cents = toCents(amount);
+  // 999,950.00 en adelante redondea a 1000.0k con un decimal: es «1.00M».
+  if (cents >= 99_995_000) return `${(cents / 100_000_000).toFixed(2)}M`;
+  return `${(cents / 100_000).toFixed(1)}k`;
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;

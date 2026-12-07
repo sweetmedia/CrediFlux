@@ -36,6 +36,15 @@ describe('normalizeRate y parseAmount', () => {
     expect(normalizeRate('abc')).toBeNull();
     expect(normalizeRate('')).toBeNull();
   });
+  it('la tasa del pago sigue la misma regla que la de Configuración (parseRate): coma decimal y tope de dígitos', () => {
+    expect(normalizeRate('62,85')).toBe('62.8500');
+    expect(normalizeRate('062.85')).toBe('62.8500');
+    expect(normalizeRate('1,062.85')).toBeNull();
+    expect(normalizeRate('62,8,5')).toBeNull();
+    expect(normalizeRate('12345678')).toBe('12345678.0000');
+    expect(normalizeRate('123456789')).toBeNull();
+    expect(normalizeRate('0.0000')).toBeNull();
+  });
   it('el monto acepta miles con coma, exige > 0 y 2 decimales como máximo', () => {
     expect(parseAmount('32,169.14')).toBe('32169.14');
     expect(parseAmount('600')).toBe('600.00');
@@ -43,6 +52,20 @@ describe('normalizeRate y parseAmount', () => {
     expect(parseAmount('10.123')).toBeNull();
     expect(parseAmount('')).toBeNull();
     expect(parseAmount('-5')).toBeNull();
+  });
+  it('la coma sólo vale como separador de miles bien puesto: «100,50» no se registra como 10,050.00', () => {
+    expect(parseAmount('100,50')).toBeNull();
+    expect(parseAmount('1,00')).toBeNull();
+    expect(parseAmount('1,000.50')).toBe('1000.50');
+    expect(toCents(parseAmount('1,000.50') as string)).toBe(100050);
+    expect(parseAmount('10,000')).toBe('10000.00');
+    expect(toCents(parseAmount('10,000') as string)).toBe(1000000);
+    expect(parseAmount('1,234,567.8')).toBe('1234567.80');
+    expect(parseAmount('1234,567')).toBeNull();
+    expect(parseAmount(',500')).toBeNull();
+    expect(parseAmount('1,000,50')).toBeNull();
+    expect(parseAmount('1000.50')).toBe('1000.50');
+    expect(parseAmount(' 600. ')).toBe('600.00');
   });
 });
 
