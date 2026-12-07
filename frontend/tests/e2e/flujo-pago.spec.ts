@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import { entrar } from './sesion';
 
 /**
  * Punta a punta del cobro: Pagos → Registrar pago → buscar un préstamo en mora → «Ponerse al
@@ -30,14 +31,6 @@ const PRESTAMO: Record<string, { buscar: string; cliente: string; vencidas: numb
   },
   mobile: { buscar: 'Torres Bautista', cliente: 'Miguel Torres Bautista', vencidas: 1 },
 };
-
-async function entrar(page: Page) {
-  await page.goto('/login');
-  await page.getByLabel('Correo').fill(process.env.E2E_EMAIL!);
-  await page.getByLabel('Contraseña', { exact: true }).fill(process.env.E2E_PASSWORD!);
-  await page.getByRole('button', { name: 'Entrar' }).click();
-  await page.waitForURL((url) => !url.pathname.startsWith('/login'));
-}
 
 test('pagos → registrar → ponerse al día → detalle con su reparto → primero en la lista', async ({ page }, testInfo) => {
   test.setTimeout(90_000);

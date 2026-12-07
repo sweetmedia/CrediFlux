@@ -51,3 +51,8 @@ SWAGGER_SETTINGS = {
     'USE_SESSION_AUTH': False,
     'JSON_EDITOR': True,
 }
+
+# Las pruebas e2e corren escritorio y móvil a la vez con un mismo usuario y el tope de
+# producción (300/min por usuario) las corta con 429. En desarrollo el tope es más alto;
+# DRF_THROTTLE_USER sigue mandando si está definido.
+REST_FRAMEWORK['DEFAULT_THROTTLE_RATES']['user'] = config('DRF_THROTTLE_USER', default='3000/minute')

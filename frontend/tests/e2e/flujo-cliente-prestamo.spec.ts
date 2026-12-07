@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { entrar } from './sesion';
 
 /**
  * Punta a punta del núcleo: cliente nuevo (sin datos laborales) → solicitud de préstamo de
@@ -22,14 +23,6 @@ test.skip(!CON_SESION, 'Requiere E2E_EMAIL y E2E_PASSWORD de una financiera');
 function cedulaNueva(): string {
   const n = `${Date.now()}${Math.floor(Math.random() * 10)}`.slice(-10);
   return `4${n}`;
-}
-
-async function entrar(page: Page) {
-  await page.goto('/login');
-  await page.getByLabel('Correo').fill(process.env.E2E_EMAIL!);
-  await page.getByLabel('Contraseña', { exact: true }).fill(process.env.E2E_PASSWORD!);
-  await page.getByRole('button', { name: 'Entrar' }).click();
-  await page.waitForURL((url) => !url.pathname.startsWith('/login'));
 }
 
 async function continuar(page: Page) {

@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import { entrar } from './sesion';
 
 /**
  * Recorrido del cobro en teléfono (proyecto `mobile`, Pixel 7, < 768 px): Inicio → barra inferior
@@ -18,14 +19,6 @@ const CON_SESION = Boolean(process.env.E2E_EMAIL && process.env.E2E_PASSWORD);
 
 test.use({ actionTimeout: 15_000 });
 test.skip(!CON_SESION, 'Requiere E2E_EMAIL y E2E_PASSWORD de una financiera');
-
-async function entrar(page: Page) {
-  await page.goto('/login');
-  await page.getByLabel('Correo').fill(process.env.E2E_EMAIL!);
-  await page.getByLabel('Contraseña', { exact: true }).fill(process.env.E2E_PASSWORD!);
-  await page.getByRole('button', { name: 'Entrar' }).click();
-  await page.waitForURL((url) => !url.pathname.startsWith('/login'));
-}
 
 test('inicio → clientes → ficha → préstamo → registrar pago al día → detalle del pago', async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== 'mobile', 'Recorrido sólo para teléfono');

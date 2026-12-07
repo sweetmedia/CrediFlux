@@ -24,7 +24,9 @@ export default defineConfig({
         timeout: 120_000,
       },
   projects: [
-    { name: "chromium", use: { ...devices["Desktop Chrome"] } },
-    { name: "mobile", use: { ...devices["Pixel 7"] } },
+    // Un login por corrida (ver tests/e2e/sesion.ts); los demás proyectos lo reutilizan.
+    { name: "sesion", testMatch: /sesion\.setup\.ts/ },
+    { name: "chromium", use: { ...devices["Desktop Chrome"] }, dependencies: ["sesion"] },
+    { name: "mobile", use: { ...devices["Pixel 7"] }, dependencies: ["sesion"] },
   ],
 });

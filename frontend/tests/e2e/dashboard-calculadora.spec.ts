@@ -1,4 +1,5 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import { entrar } from './sesion';
 
 /**
  * Punta a punta del dashboard y la calculadora: el dueño entra y ve el dashboard de Gerencia
@@ -16,14 +17,6 @@ const CON_SESION = Boolean(process.env.E2E_EMAIL && process.env.E2E_PASSWORD);
 
 test.use({ actionTimeout: 15_000 });
 test.skip(!CON_SESION, 'Requiere E2E_EMAIL y E2E_PASSWORD del dueño de una financiera');
-
-async function entrar(page: Page) {
-  await page.goto('/login');
-  await page.getByLabel('Correo').fill(process.env.E2E_EMAIL!);
-  await page.getByLabel('Contraseña', { exact: true }).fill(process.env.E2E_PASSWORD!);
-  await page.getByRole('button', { name: 'Entrar' }).click();
-  await page.waitForURL((url) => !url.pathname.startsWith('/login'));
-}
 
 test('gerencia → trimestre → calculadora → francés → crear préstamo con el monto', async ({ page }, testInfo) => {
   const movil = testInfo.project.name === 'mobile';
