@@ -13,7 +13,7 @@ import { paymentFormData } from '@/lib/constructora/payment';
 import type {
   Building, BulkUnitsBody, BulkUnitsResult, CancelSaleResult, Commission, CommissionSummaryRow,
   CommissionsParams, ConstructoraRules, ConstructoraSettings, InventoryParams, Lead, LeadsListParams, ManualRate,
-  NotificationChannel, PayCommissionBody, PlanPreview, PlanPreviewBody,
+  NotificationChannel, PayCommissionBody, PayCommissionsBatchBody, PayCommissionsBatchResult, PlanPreview, PlanPreviewBody,
   PlanRevision, Project, ProjectPhoto, ProjectSummary, RateBody, RegisterPaymentBody, ReplanBody, ReplanPreview,
   ReplanResult, Sale, SaleCreateBody, SaleDetail, SaleDraft, SaleDraftBody, SaleNotification, SalePayment, SalesListParams, Seller,
   TodayRate, TotpAuthorization, Unit, UnitType, VoidPaymentBody,
@@ -200,6 +200,11 @@ export const constructoraAPI = {
   earnCommission: (id: string) => apiClient.post<Commission>(`${BASE}/commissions/${id}/earn/`, {}, WRITE),
   payCommission: (id: string, body: PayCommissionBody) =>
     apiClient.post<Commission>(`${BASE}/commissions/${id}/pay/`, body, WRITE),
+  /** Paga varias comisiones `ganada` de una moneda: todas o ninguna. */
+  payCommissionsBatch: (body: PayCommissionsBatchBody) =>
+    apiClient.post<PayCommissionsBatchResult>(`${BASE}/commissions/pay-batch/`, body, WRITE),
+  /** Ruta del CSV de comisiones (mismos filtros que la lista): se baja con `downloadFile`. */
+  commissionsExportUrl: () => `${BASE}/commissions/export/`,
   cancelCommission: (id: string, reason: string) =>
     apiClient.post<Commission>(`${BASE}/commissions/${id}/cancel/`, { reason }, WRITE),
 

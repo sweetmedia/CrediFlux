@@ -346,6 +346,7 @@ export interface Commission {
   project_name: string;
   seller: number;
   seller_name: string;
+  seller_kind: SellerKind;
   kind: CommissionType;
   value: string;
   base: string;
@@ -373,6 +374,7 @@ export interface CommissionSummaryBucket {
 export interface CommissionSummaryRow {
   seller: number;
   seller_name: string;
+  seller_kind: SellerKind;
   currency: Currency;
   pendiente: CommissionSummaryBucket;
   ganada: CommissionSummaryBucket;
@@ -527,6 +529,22 @@ export interface PayCommissionBody {
   bank_account?: string | null;
   reference?: string;
   date?: string | null;
+  /** Con `commission_pay_requires_totp`: quién autoriza y su código de 6 dígitos. */
+  authorizer_id?: number;
+  code?: string;
+}
+
+/** Pago de varias comisiones `ganada` de una misma moneda (`commissions/pay-batch/`, 1 a 100 ids). */
+export interface PayCommissionsBatchBody extends PayCommissionBody {
+  ids: string[];
+}
+
+export interface PayCommissionsBatchResult {
+  paid: number;
+  /** Suma pagada, texto decimal. */
+  total: string;
+  currency: Currency;
+  commissions: Commission[];
 }
 
 /** Cuenta de banco de caja (`/api/cashbox/bank-accounts/`). */
@@ -568,6 +586,7 @@ export interface LeadsListParams {
 export interface CommissionsParams {
   status?: CommissionStatus;
   seller?: number;
+  seller_kind?: SellerKind;
   project?: string;
   from?: string;
   to?: string;

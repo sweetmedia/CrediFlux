@@ -148,6 +148,13 @@ describe('constructoraAPI', () => {
     expect(post).toHaveBeenLastCalledWith(`${BASE}/commissions/c1/earn/`, {}, SKIP);
     await constructoraAPI.cancelCommission('c1', 'error');
     expect(post).toHaveBeenLastCalledWith(`${BASE}/commissions/c1/cancel/`, { reason: 'error' }, SKIP);
+    await constructoraAPI.payCommissionsBatch({ ids: ['c1', 'c2'], destination: 'banco', bank_account: 'a1', date: '2026-04-10', authorizer_id: 3, code: '123456' });
+    expect(post).toHaveBeenLastCalledWith(
+      `${BASE}/commissions/pay-batch/`,
+      { ids: ['c1', 'c2'], destination: 'banco', bank_account: 'a1', date: '2026-04-10', authorizer_id: 3, code: '123456' },
+      SKIP,
+    );
+    expect(constructoraAPI.commissionsExportUrl()).toBe(`${BASE}/commissions/export/`);
   });
 
   it('las lecturas con filtros mandan los parámetros', async () => {

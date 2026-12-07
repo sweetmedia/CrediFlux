@@ -3,7 +3,7 @@ import type {
   CommissionEarnedOn, CommissionStatus, CommissionType, Currency, LeadSource, LeadStatus,
   NotificationChannel, NotificationKind, NotificationStatus, NotifyChannel, PaymentDestination,
   PaymentMethod, PaymentStatus, PlanItemKind, PlanItemStatus, ProjectStatus, RateSource,
-  SaleStatus, UnitStatus,
+  SaleStatus, SellerKind, UnitStatus,
 } from '@/types/constructora';
 
 export const PROJECT_STATUS_LABELS: Record<ProjectStatus, string> = {
@@ -85,6 +85,11 @@ export const COMMISSION_STATUS_LABELS: Record<CommissionStatus, string> = {
   ganada: 'Ganada',
   pagada: 'Pagada',
   cancelada: 'Cancelada',
+};
+
+export const SELLER_KIND_LABELS: Record<SellerKind, string> = {
+  externo: 'externo',
+  oficina: 'oficina',
 };
 
 export const COMMISSION_TYPE_LABELS: Record<CommissionType, string> = {

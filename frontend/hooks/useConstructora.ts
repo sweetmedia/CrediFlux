@@ -15,7 +15,7 @@ type Opts = { enabled?: boolean };
 const STALE = 30 * 1000;
 
 /** Códigos de error que dicen que lo que la pantalla muestra ya no es cierto. */
-const STALE_CODES = new Set(['ya_anulado', 'ya_confirmado', 'venta_entregada', 'venta_cerrada']);
+const STALE_CODES = new Set(['ya_anulado', 'ya_confirmado', 'venta_entregada', 'venta_cerrada', 'estado', 'no_ganada', 'no_existe']);
 
 function useRead<T>(
   key: readonly unknown[],

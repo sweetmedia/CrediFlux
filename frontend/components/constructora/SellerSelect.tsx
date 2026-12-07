@@ -12,14 +12,17 @@ interface SellerSelectProps {
   id?: string;
   /** Mensaje del servidor sobre el vendedor (un 400 al confirmar la venta). */
   error?: string;
+  /** Para filtrar: etiqueta del campo, texto de la opción vacía (en vez de «Yo…») y sin pista. */
+  filter?: { label: string; emptyLabel: string };
 }
 
 /** Vendedores desde `sellers/` («Carlos Tejada · externo»); sólo los activos se pueden elegir. */
-export function SellerSelect({ value, onChange, id = 'sale-seller', error }: SellerSelectProps) {
+export function SellerSelect({ value, onChange, id = 'sale-seller', error, filter }: SellerSelectProps) {
   const query = useSellers();
-  const active = (query.data ?? []).filter((s) => s.is_active);
+  // Al filtrar también salen los inactivos: sus comisiones siguen en el reporte.
+  const active = (query.data ?? []).filter((s) => filter || s.is_active);
   return (
-    <FieldRow id={id} label="Quién cerró la venta" hint="Queda en la venta para el reporte de comisiones." error={error ?? (query.error ? (forbiddenMessage(query.error, 'constructora.sales.view', 'los vendedores') ?? 'No se pudo cargar la lista de vendedores.') : undefined)}>
+    <FieldRow id={id} label={filter?.label ?? 'Quién cerró la venta'} hint={filter ? undefined : 'Queda en la venta para el reporte de comisiones.'} error={error ?? (query.error ? (forbiddenMessage(query.error, 'constructora.sales.view', 'los vendedores') ?? 'No se pudo cargar la lista de vendedores.') : undefined)}>
       {(p) => (
         <select
           {...p}
@@ -27,7 +30,7 @@ export function SellerSelect({ value, onChange, id = 'sale-seller', error }: Sel
           value={value === null ? '' : String(value)}
           onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}
         >
-          <option value="">Yo (quien registra la venta)</option>
+          <option value="">{filter?.emptyLabel ?? 'Yo (quien registra la venta)'}</option>
           {active.map((s) => (
             <option key={s.id} value={s.id}>{sellerLabel(s)}</option>
           ))}
