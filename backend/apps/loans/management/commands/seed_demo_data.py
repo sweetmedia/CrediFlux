@@ -35,6 +35,7 @@ pagada sin un pago que la cubra y ningún préstamo saldado conserva balance.
 """
 import io
 import itertools
+import secrets
 from contextlib import contextmanager
 from datetime import datetime, time, timedelta
 from decimal import Decimal
@@ -58,6 +59,14 @@ from apps.tenants.timezones import use_tenant_timezone
 
 MARCA = 'maria.perez@demo.com'  # si este cliente existe, el demo ya está sembrado
 DEMO_SCHEMA = 'demo'  # único tenant que --reset borra sin --no-es-produccion
+
+# Equipo del demo (sin credenciales en el repo: la contraseña del cobrador es aleatoria).
+COBRADOR_DEMO = {'email': 'cobrador@demo.com', 'first_name': 'Ramón', 'last_name': 'Cobrador'}
+ROL_PROPIO_DEMO = {
+    'key': 'supervisor-de-zona', 'name': 'Supervisor de zona', 'base': 'collection_supervisor',
+    'description': 'Supervisa a los cobradores de una zona.',
+}
+SIN_COBRADOR_DEMO = 'francisca.espinal@demo.com'  # el préstamo en mora que queda sin cobrador
 
 DEMO_CUSTOMERS = [
     {
@@ -375,9 +384,12 @@ class Command(BaseCommand):
         with use_tenant_timezone(tenant), transaction.atomic():
             if options['reset']:
                 self._borrar()
-            if tenant.schema_name == DEMO_SCHEMA or options['no_es_produccion']:
+            es_demo = tenant.schema_name == DEMO_SCHEMA or options['no_es_produccion']
+            if es_demo:
                 self._mora_demo(tenant)
             self._sembrar(api, tenant)
+            if es_demo:
+                self._equipo_demo(tenant)
 
     # ------------------------------------------------------------------ helpers
 
@@ -396,6 +408,51 @@ class Command(BaseCommand):
         # (el de la conexión) no cambia.
         type(tenant).objects.filter(pk=tenant.pk).update(**MORA_DEMO)
         self.stdout.write('Mora del demo: RD$ 500 por cuota vencida, tras 5 días de gracia.')
+
+    def _equipo_demo(self, tenant):
+        """Un cobrador y un rol propio para probar mora, equipo y roles (sólo en el demo).
+
+        El cobrador entra con una contraseña aleatoria que no se imprime ni se guarda en ningún
+        lado: para entrar como él, el dueño se la restablece desde Equipo. Tres de los préstamos
+        en mora quedan a su nombre y uno sin cobrador.
+        """
+        from apps.loans.services.collectors import asignar_cobrador
+        from apps.users.models import Role
+        from apps.users.models_roles import ensure_system_roles
+        from apps.users.permissions_catalog import DEFAULT_ROLE_PERMISSIONS
+
+        ensure_system_roles(tenant)
+        Role.objects.update_or_create(
+            tenant=tenant, key=ROL_PROPIO_DEMO['key'],
+            defaults={
+                'name': ROL_PROPIO_DEMO['name'], 'description': ROL_PROPIO_DEMO['description'],
+                'is_system': False,
+                'permissions': sorted(DEFAULT_ROLE_PERMISSIONS[ROL_PROPIO_DEMO['base']]),
+            },
+        )
+
+        User = get_user_model()
+        cobrador, _ = User.objects.update_or_create(
+            email=COBRADOR_DEMO['email'],
+            defaults={
+                'username': COBRADOR_DEMO['email'], 'first_name': COBRADOR_DEMO['first_name'],
+                'last_name': COBRADOR_DEMO['last_name'], 'tenant': tenant, 'role': 'collector',
+                'is_active': True, 'is_tenant_owner': False, 'is_superuser': False, 'is_staff': False,
+                'email_verified': True,
+            },
+        )
+        cobrador.set_password(secrets.token_urlsafe(24))
+        cobrador.save(update_fields=['password', 'password_changed_at'])
+
+        dueno = self._usuario(tenant, None)
+        en_mora = list(
+            Loan.objects.filter(status='active', payment_schedules__status='overdue')
+            .distinct().order_by('-loan_number')
+        )
+        # El que queda sin cobrador es Francisca: los recorridos de pago cobran a los otros tres.
+        asignados = [l for l in en_mora if l.customer.email != SIN_COBRADOR_DEMO][:3]
+        asignar_cobrador([l.pk for l in asignados], cobrador, dueno)
+        self.stdout.write(f'Cobrador del demo: {cobrador.email} con {len(asignados)} préstamos en mora.')
 
     def _borrar(self):
         try:

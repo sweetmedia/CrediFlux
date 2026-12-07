@@ -229,3 +229,34 @@ def test_seed_demo_dashboard_con_datos(tenant_schema, auth_client, media_tmp):
     assert len(set(gestiones.values_list('outcome', flat=True))) >= 4
     assert not gestiones.filter(contacted_by__isnull=True).exists()
     assert set(gestiones.values_list('contacted_by__tenant', flat=True)) == {tenant_schema.pk}
+
+
+@pytest.mark.django_db
+def test_seed_demo_equipo_cobrador_y_rol_propio(tenant_schema, admin_user, media_tmp):
+    """El demo trae un cobrador (3 préstamos en mora a su nombre, 1 sin cobrador) y un rol propio;
+    una financiera real no recibe nada de eso."""
+    from apps.users.models import Role, User
+
+    _sembrar()  # sin --no-es-produccion y fuera de «demo»: nada de equipo de muestra
+    assert not User.objects.filter(email='cobrador@demo.com').exists()
+    assert not Role.objects.filter(tenant=tenant_schema, key='supervisor-de-zona').exists()
+
+    _sembrar(reset=True, no_input=True, no_es_produccion=True)
+    cobrador = User.objects.get(email='cobrador@demo.com')
+    assert (cobrador.tenant_id, cobrador.role, cobrador.is_active) == (tenant_schema.pk, 'collector', True)
+    assert cobrador.has_usable_password()  # aleatoria, no se imprime
+    rol = Role.objects.get(tenant=tenant_schema, key='supervisor-de-zona')
+    assert rol.name == 'Supervisor de zona' and not rol.is_system and rol.permissions
+
+    en_mora = Loan.objects.filter(status='active', payment_schedules__status='overdue').distinct()
+    assert en_mora.count() == 4
+    assert en_mora.filter(collector=cobrador).count() == 3
+    assert list(en_mora.filter(collector__isnull=True).values_list('customer__email', flat=True)) == [
+        'francisca.espinal@demo.com'
+    ]
+
+    # Otra siembra no duplica ni al usuario ni al rol.
+    _sembrar(reset=True, no_input=True, no_es_produccion=True)
+    assert User.objects.filter(email='cobrador@demo.com').count() == 1
+    assert Role.objects.filter(tenant=tenant_schema, key='supervisor-de-zona').count() == 1
+    assert Loan.objects.filter(collector=cobrador).count() == 3
