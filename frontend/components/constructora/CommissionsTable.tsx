@@ -185,11 +185,13 @@ export function CommissionsTable({ commissions, canManage, canViewSale, payReady
   }, [canManage, canViewSale, payReady, busy, selected, allOn, earnedIds, onToggle, onToggleAll, actions]);
 
   return (
-    <DataTable
-      columns={columns}
-      data={commissions}
-      initialSort={{ id: 'status', desc: false }}
-      empty={<p className="py-4 text-center text-[13px] text-sage-600">No hay comisiones en esta vista.</p>}
-    />
+    <div className="relative overflow-x-auto">
+      <DataTable
+        columns={columns}
+        data={commissions}
+        initialSort={{ id: 'status', desc: false }}
+        empty={<p className="py-4 text-center text-[13px] text-sage-600">No hay comisiones en esta vista.</p>}
+      />
+    </div>
   );
 }

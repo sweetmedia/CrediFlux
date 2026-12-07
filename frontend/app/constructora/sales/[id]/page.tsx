@@ -95,8 +95,8 @@ function SaleBody({ sale, today }: { sale: SaleDetail; today: string }) {
 
       <div data-testid="kpis"><KpiStrip items={kpis} /></div>
 
-      <div className="mt-10 grid grid-cols-12 gap-10">
-        <div className="col-span-12 space-y-10 lg:col-span-8">
+      <div className="mt-10 grid grid-cols-12 gap-y-10 lg:gap-x-10">
+        <div className="col-span-12 min-w-0 space-y-10 lg:col-span-8">
           <section aria-labelledby="pl-t">
             <h2 id="pl-t" className="cf-sec__title mb-4" style={{ fontSize: 18 }}>Plan de pagos</h2>
             <PlanTable items={sale.items} currency={sale.currency} today={today} />
@@ -112,7 +112,7 @@ function SaleBody({ sale, today }: { sale: SaleDetail; today: string }) {
           </section>
         </div>
 
-        <aside className="col-span-12 space-y-6 lg:col-span-4">
+        <aside className="col-span-12 min-w-0 space-y-6 lg:col-span-4">
           <section className="cf-card" style={{ padding: 22 }} aria-labelledby="im-t">
             <h2 id="im-t" className="font-mono text-[10px] uppercase tracking-widest text-forest-900">Imprimir</h2>
             <div className="mt-3">

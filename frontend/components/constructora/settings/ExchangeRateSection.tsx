@@ -107,10 +107,12 @@ export function ExchangeRateSection() {
         </form>
 
         {canRead && ratesQ.data && (
-          <DataTable
-            columns={columns} data={ratesQ.data} initialSort={{ id: 'date', desc: true }}
-            empty={<span className="text-sage-600">Todavía no se ha puesto ninguna tasa a mano.</span>}
-          />
+          <div className="relative overflow-x-auto">
+            <DataTable
+              columns={columns} data={ratesQ.data} initialSort={{ id: 'date', desc: true }}
+              empty={<span className="text-sage-600">Todavía no se ha puesto ninguna tasa a mano.</span>}
+            />
+          </div>
         )}
       </div>
     </SettingsSection>

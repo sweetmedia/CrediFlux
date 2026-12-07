@@ -106,7 +106,7 @@ export function HeldSalesTable({ sales, today, showHold, onRelease, onConfirmDep
   );
 
   return (
-    <div className="rounded border border-forest-900/10 bg-white">
+    <div className="relative overflow-x-auto rounded border border-forest-900/10 bg-white">
       <DataTable
         columns={columns}
         data={sales}

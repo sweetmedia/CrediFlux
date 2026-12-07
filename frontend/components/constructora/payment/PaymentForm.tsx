@@ -61,15 +61,15 @@ export function PaymentForm({ sale, rules, onRegistered }: { sale: SaleDetail; r
   const hint = m.blockers.includes('rate') && !m.sameCurrency && !m.rate.invalid ? 'Falta la tasa del día.' : null;
 
   return (
-    <form id="payment-form" onSubmit={submit} noValidate className="grid grid-cols-12 gap-12">
-      <div className="col-span-12 lg:col-span-7">
+    <form id="payment-form" onSubmit={submit} noValidate className="grid grid-cols-12 gap-y-12 lg:gap-x-12">
+      <div className="col-span-12 min-w-0 lg:col-span-7">
         {error && <Alert variant="destructive" className="mb-6" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
         <AmountBlock m={m} amountError={fieldErrors.amount ?? fieldErrors.rate} />
         <MethodBlock m={m} fieldErrors={fieldErrors} />
         <AllocationBlock m={m} itemsError={fieldErrors.item_ids} />
       </div>
 
-      <aside className="col-span-12 space-y-6 lg:col-span-5">
+      <aside className="col-span-12 min-w-0 space-y-6 lg:col-span-5">
         <div className="rounded border border-forest-900/10 bg-white">
           <div className="border-b border-forest-900/[0.06] px-6 pb-4 pt-5">
             <span className="font-mono text-[10px] uppercase tracking-widest text-sage-600">Resumen del pago</span>

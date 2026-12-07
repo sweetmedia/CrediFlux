@@ -134,7 +134,9 @@ export function BankAccountsSection() {
       {accountsQ.error ? (
         <p className="cf-error" role="alert">{forbiddenMessage(accountsQ.error, 'cashbox.view', 'las cuentas de banco') ?? 'No se pudieron cargar las cuentas.'}</p>
       ) : (
-        <DataTable columns={columns} data={accountsQ.data ?? []} initialSort={{ id: 'bank', desc: false }} empty={<span className="text-sage-600">{accountsQ.isLoading ? 'Cargando…' : 'Todavía no hay cuentas de banco.'}</span>} />
+        <div className="relative overflow-x-auto">
+          <DataTable columns={columns} data={accountsQ.data ?? []} initialSort={{ id: 'bank', desc: false }} empty={<span className="text-sage-600">{accountsQ.isLoading ? 'Cargando…' : 'Todavía no hay cuentas de banco.'}</span>} />
+        </div>
       )}
       {dialog && <AccountDialog key={dialog.account?.id ?? 'new'} account={dialog.account} onClose={() => setDialog(null)} />}
     </SettingsSection>

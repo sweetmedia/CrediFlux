@@ -217,7 +217,7 @@ export function ProjectForm({ project, onSaved }: ProjectFormProps) {
         </div>
       </section>
 
-      <div className="mt-8 flex items-center gap-3">
+      <div className="mt-8 flex flex-wrap items-center gap-3">
         <button type="submit" className="cf-btn cf-btn--primary" disabled={save.isPending}>
           {save.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
           {save.isPending ? 'Guardando…' : project ? 'Guardar cambios' : 'Crear proyecto'}

@@ -33,8 +33,8 @@ export function StepUnit({ state, onChange, notice }: StepUnitProps) {
     });
 
   return (
-    <div className="grid grid-cols-12 gap-12">
-      <section className="col-span-12 lg:col-span-8">
+    <div className="grid grid-cols-12 gap-y-12 lg:gap-x-12">
+      <section className="col-span-12 min-w-0 lg:col-span-8">
         <div className="cf-sec__head" style={{ marginBottom: 20 }}>
           <div className="cf-sec__eyebrow">Paso 02</div>
           <h2 className="cf-sec__title">¿Qué unidad compra?</h2>
@@ -64,7 +64,7 @@ export function StepUnit({ state, onChange, notice }: StepUnitProps) {
         )}
       </section>
 
-      <aside className="col-span-12 lg:col-span-4">
+      <aside className="col-span-12 min-w-0 lg:col-span-4">
         <div className="rounded border border-forest-900/10 bg-white">
           <div className="border-b border-forest-900/[0.06] px-5 pb-3 pt-4">
             <div className="font-mono text-[10px] uppercase tracking-widest text-sage-600">Unidad elegida</div>

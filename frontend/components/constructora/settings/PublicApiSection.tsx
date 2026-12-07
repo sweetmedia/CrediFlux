@@ -108,7 +108,7 @@ export function PublicApiSection({ settings }: { settings: ConstructoraSettings 
         <div className="rounded border border-forest-900/10 bg-white p-4">
           <h3 className="font-medium text-forest-900">Para tu programador</h3>
           <p className="mt-1 text-[13px] text-sage-600">
-            Disponibilidad: <code className="cf-mono">GET /api/public/v1/projects/&#123;código&#125;/units/</code> · Solicitudes: <code className="cf-mono">POST /api/public/v1/projects/&#123;código&#125;/inquiries/</code> con el encabezado <code className="cf-mono">X-CrediFlux-Key</code>. La guía completa es el documento «api-publica» de Constructora.
+            Disponibilidad: <code className="cf-mono break-all">GET /api/public/v1/projects/&#123;código&#125;/units/</code> · Solicitudes: <code className="cf-mono break-all">POST /api/public/v1/projects/&#123;código&#125;/inquiries/</code> con el encabezado <code className="cf-mono break-all">X-CrediFlux-Key</code>. La guía completa es el documento «api-publica» de Constructora.
           </p>
           <p className="mt-2 text-[13px] text-sage-600">¿Sin programador? La página de disponibilidad de ejemplo ya funciona: se comparte como link.</p>
           <button

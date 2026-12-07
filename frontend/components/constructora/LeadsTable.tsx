@@ -144,11 +144,13 @@ export function LeadsTable({ leads, now, canManage, canCreateSale, canViewSale, 
   );
 
   return (
-    <DataTable
-      columns={columns}
-      data={leads}
-      initialSort={{ id: 'created_at', desc: true }}
-      empty={<p className="py-4 text-center text-[13px] text-sage-600">No hay prospectos en esta vista.</p>}
-    />
+    <div className="relative overflow-x-auto">
+      <DataTable
+        columns={columns}
+        data={leads}
+        initialSort={{ id: 'created_at', desc: true }}
+        empty={<p className="py-4 text-center text-[13px] text-sage-600">No hay prospectos en esta vista.</p>}
+      />
+    </div>
   );
 }

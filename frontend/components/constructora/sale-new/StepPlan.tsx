@@ -82,8 +82,8 @@ export function StepPlan({ state, onChange, currency, preview, error, loading, t
   const delivery = lineMode ? totals?.delivery : preview?.delivery_balance;
 
   return (
-    <div className="grid grid-cols-12 gap-12">
-      <section className="col-span-12 lg:col-span-7">
+    <div className="grid grid-cols-12 gap-y-12 lg:gap-x-12">
+      <section className="col-span-12 min-w-0 lg:col-span-7">
         <div className="cf-sec__head" style={{ marginBottom: 20 }}>
           <div className="cf-sec__eyebrow">Paso 03</div>
           <h2 className="cf-sec__title">Plan de pagos</h2>
@@ -166,7 +166,7 @@ export function StepPlan({ state, onChange, currency, preview, error, loading, t
               </div>
               {loading && !preview && <p role="status" aria-busy="true" className="text-[13px] text-sage-600">Calculando…</p>}
               {preview && (
-                <div className="max-h-[420px] overflow-y-auto rounded border border-forest-900/10 bg-white" aria-busy={loading}>
+                <div className="relative max-h-[420px] overflow-auto rounded border border-forest-900/10 bg-white" aria-busy={loading}>
                   <DataTable columns={columns} data={rows} initialSort={{ id: 'due_date', desc: false }} className="cf-table--dense" />
                 </div>
               )}
@@ -175,7 +175,7 @@ export function StepPlan({ state, onChange, currency, preview, error, loading, t
         )}
       </section>
 
-      <aside className="col-span-12 lg:col-span-5">
+      <aside className="col-span-12 min-w-0 lg:col-span-5">
         <div className="sticky top-6 rounded border border-forest-900/10 bg-white px-6 py-5">
           <div className="mb-3 font-mono text-[10px] uppercase tracking-widest text-sage-600">Resumen del plan</div>
           {totals ? <Summary totals={totals} currency={currency} /> : <p className="text-[13px] text-sage-600">{loading ? 'Calculando…' : 'Completa el plan para ver el resumen.'}</p>}

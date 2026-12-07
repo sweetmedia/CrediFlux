@@ -128,11 +128,13 @@ export function SalesTable({ sales, today }: { sales: Sale[]; today: string }) {
   );
 
   return (
-    <DataTable
-      columns={columns}
-      data={sales}
-      initialSort={{ id: 'number', desc: true }}
-      empty={<p className="py-4 text-center text-[13px] text-sage-600">No hay ventas en esta vista.</p>}
-    />
+    <div className="relative overflow-x-auto">
+      <DataTable
+        columns={columns}
+        data={sales}
+        initialSort={{ id: 'number', desc: true }}
+        empty={<p className="py-4 text-center text-[13px] text-sage-600">No hay ventas en esta vista.</p>}
+      />
+    </div>
   );
 }

@@ -161,7 +161,7 @@ export function SaleWizard({ initial, draftId: initialDraftId, lead, notice: ini
 
   return (
     <div>
-      <nav className="cf-steps py-6" aria-label="Pasos">
+      <nav className="cf-steps flex-wrap py-6" aria-label="Pasos">
         {STEPS.map((step, i) => (
           <span key={step.id} className="contents">
             <span

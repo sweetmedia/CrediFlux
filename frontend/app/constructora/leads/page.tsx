@@ -62,7 +62,7 @@ function LeadsContent({ canManage, canCreateSale, canViewSale }: { canManage: bo
 
   const leads: Lead[] = leadsQ.data?.results ?? [];
   // Un solo «ahora» por carga de datos: los «hace N», el aviso de 24 h y «este mes» salen del mismo instante.
-  const now = useMemo(() => Date.now(), [leadsQ.dataUpdatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  const now = useMemo(() => Date.now(), [leadsQ.dataUpdatedAt]); // eslint-disable-line react-hooks/exhaustive-deps, react-hooks/purity
 
   // Con la lista sin filtro truncada las cifras son sobre lo recibido: se marcan con «+».
   const partial = !!leadsQ.data && leadsQ.data.count > leads.length;

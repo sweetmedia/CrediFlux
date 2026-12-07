@@ -34,11 +34,11 @@ export function ProjectCard({ project, summary, canSales, canCreateSale }: Proje
 
   return (
     <article className="flex flex-col rounded border border-forest-900/10 bg-white">
-      <div className="flex flex-1 gap-6 p-6">
+      <div className="flex flex-1 flex-col gap-4 p-4 sm:flex-row sm:gap-6 sm:p-6">
         {project.photo ? (
-          <Image src={project.photo} alt="" className="h-[132px] w-[176px] shrink-0 rounded object-cover" />
+          <Image src={project.photo} alt="" className="h-[132px] w-full shrink-0 rounded object-cover sm:w-[176px]" />
         ) : (
-          <div className="h-[132px] w-[176px] shrink-0 rounded bg-forest-900/10" aria-hidden="true" />
+          <div className="h-[132px] w-full shrink-0 rounded bg-forest-900/10 sm:w-[176px]" aria-hidden="true" />
         )}
         <div className="min-w-0 flex-1">
           <div className="flex items-start justify-between gap-4">

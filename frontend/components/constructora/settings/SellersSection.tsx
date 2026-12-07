@@ -112,7 +112,9 @@ export function SellersSection() {
       {sellersQ.error ? (
         <p className="cf-error" role="alert">{forbiddenMessage(sellersQ.error, 'constructora.sales.view', 'los vendedores') ?? 'No se pudo cargar la lista de vendedores.'}</p>
       ) : (
-        <DataTable columns={columns} data={sellersQ.data ?? []} initialSort={{ id: 'name', desc: false }} empty={<span className="text-sage-600">{sellersQ.isLoading ? 'Cargando…' : 'No hay vendedores.'}</span>} />
+        <div className="relative overflow-x-auto">
+          <DataTable columns={columns} data={sellersQ.data ?? []} initialSort={{ id: 'name', desc: false }} empty={<span className="text-sage-600">{sellersQ.isLoading ? 'Cargando…' : 'No hay vendedores.'}</span>} />
+        </div>
       )}
       {editing && <SellerDialog key={editing.id} seller={editing} onClose={() => setEditing(null)} />}
     </SettingsSection>

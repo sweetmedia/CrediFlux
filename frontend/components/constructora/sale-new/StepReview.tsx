@@ -34,8 +34,8 @@ export function StepReview({ state, totals, currency, projectName, sellerName, o
     count('cuota') ? `${count('cuota')} cuotas` : '',
   ].filter(Boolean);
   return (
-    <div className="grid grid-cols-12 gap-12">
-      <section className="col-span-12 lg:col-span-7">
+    <div className="grid grid-cols-12 gap-y-12 lg:gap-x-12">
+      <section className="col-span-12 min-w-0 lg:col-span-7">
         <div className="cf-sec__head" style={{ marginBottom: 20 }}>
           <div className="cf-sec__eyebrow">Paso 04</div>
           <h2 className="cf-sec__title">Revisar y confirmar</h2>
@@ -64,7 +64,7 @@ export function StepReview({ state, totals, currency, projectName, sellerName, o
           </label>
         </div>
       </section>
-      <aside className="col-span-12 lg:col-span-5">
+      <aside className="col-span-12 min-w-0 lg:col-span-5">
         <div className="rounded border border-sun-500/60 bg-sun-100 px-5 py-4 text-[13px] text-forest-900">
           <div className="font-medium">Al confirmar</div>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-[12px]">

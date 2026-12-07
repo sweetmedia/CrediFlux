@@ -15,13 +15,17 @@ export interface KpiItem {
 /** Franja de cifras del DS: números en mono medium, nunca en display. */
 export function KpiStrip({ items }: { items: KpiItem[] }) {
   return (
-    <div className="cf-kpi-strip" style={{ gridTemplateColumns: `repeat(${Math.max(items.length, 1)}, minmax(0, 1fr))` }}>
+    // En pantallas angostas, dos columnas y cifras más chicas: cuatro cifras de 32 px no caben en 390 px.
+    <div
+      className="cf-kpi-strip max-sm:!grid-cols-2 max-sm:gap-y-6 max-sm:[&_.cf-kpi:nth-child(2n)]:border-r-0 max-sm:[&_.cf-kpi:nth-child(2n+1)]:pl-0"
+      style={{ gridTemplateColumns: `repeat(${Math.max(items.length, 1)}, minmax(0, 1fr))` }}
+    >
       {items.map((item) => (
         <div key={item.label} className="cf-kpi">
           <div className="cf-kpi__label">{item.label}</div>
           <div className="cf-kpi__value">
             {item.currency && <span className="cf-kpi__currency">{currencySymbol(item.currency)}</span>}
-            <span className={cn('cf-kpi__number', item.tone === 'overdue' && 'cf-kpi__number--overdue')}>
+            <span className={cn('cf-kpi__number max-sm:!text-[22px]', item.tone === 'overdue' && 'cf-kpi__number--overdue')}>
               {item.currency ? formatAmount(item.value) : item.value}
             </span>
           </div>

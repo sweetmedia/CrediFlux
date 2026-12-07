@@ -47,7 +47,7 @@ export function AllocationBlock({ m, itemsError }: { m: PaymentModel; itemsError
       {rows.length === 0 ? (
         <p className="text-[13px] text-sage-600">No queda nada por cobrar en el plan.</p>
       ) : (
-        <div className="max-h-96 overflow-auto rounded border border-forest-900/10 bg-white">
+        <div className="relative max-h-96 overflow-auto rounded border border-forest-900/10 bg-white">
           <table className="cf-table cf-table--dense">
             <thead>
               <tr>

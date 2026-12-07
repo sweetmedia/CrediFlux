@@ -184,8 +184,8 @@ function ProjectDetail({ project, canManage, canSales, canCreateSale }: {
           {canManage && <div className="cf-empty__actions"><button type="button" className="cf-btn cf-btn--primary" onClick={() => setView('inventario')}>Ir a Inventario</button></div>}
         </div>
       ) : (
-        <div className="mt-10 grid grid-cols-12 gap-10">
-          <div className="col-span-12 xl:col-span-9">
+        <div className="mt-10 grid grid-cols-12 gap-y-10 xl:gap-x-10">
+          <div className="col-span-12 min-w-0 xl:col-span-9">
             <section aria-labelledby="um-t">
               <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
                 <h2 id="um-t" className="cf-sec__title" style={{ fontSize: 18 }}>Mapa de unidades</h2>
@@ -224,7 +224,7 @@ function ProjectDetail({ project, canManage, canSales, canCreateSale }: {
                   ))}
                 </div>
               </div>
-              <div className="rounded border border-forest-900/10 bg-white" role="tabpanel">
+              <div className="relative overflow-x-auto rounded border border-forest-900/10 bg-white" role="tabpanel">
                 <DataTable
                   columns={columns}
                   data={tableUnits}
@@ -235,7 +235,7 @@ function ProjectDetail({ project, canManage, canSales, canCreateSale }: {
             </section>
           </div>
 
-          <aside className="col-span-12 space-y-6 xl:col-span-3" aria-label="Ficha de la unidad">
+          <aside className="col-span-12 min-w-0 space-y-6 xl:col-span-3" aria-label="Ficha de la unidad">
             {selected ? (
               <UnitPanel
                 key={selected.id}

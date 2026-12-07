@@ -44,14 +44,14 @@ export function ConstructoraPage({ permission, eyebrow, title, description, acti
   }
 
   return (
-    <div className="cf-root">
-      <header className="cf-page-header">
+    <div className="cf-root min-w-0 p-4 sm:p-6 lg:p-8">
+      <header className="cf-page-header flex-wrap max-sm:items-start">
         <div>
           {eyebrow && <div className="cf-page-header__eyebrow">{eyebrow}</div>}
           <h1 className="cf-page-header__title">{title}</h1>
           {description && <p className="cf-page-header__desc">{description}</p>}
         </div>
-        {actions && <div className="cf-page-header__actions">{actions}</div>}
+        {actions && <div className="cf-page-header__actions max-w-full flex-wrap">{actions}</div>}
       </header>
       {children}
     </div>

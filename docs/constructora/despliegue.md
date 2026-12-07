@@ -58,7 +58,7 @@ python manage.py sync_whatsapp_templates --tenant <schema>
 ```
 
 Meta tiene que aprobarlas antes de que salgan los avisos; mientras estén pendientes, los envíos por
-WhatsApp quedan omitidos (no fallan) y el correo sigue saliendo. `venta_recordatorio` es una plantilla
+WhatsApp quedan omitidos (no fallan) y el correo sigue saliendo. `venta_recordatorio` (en Meta: `crediflux_venta_recordatorio`) es una plantilla
 nueva (6 variables: nombre, negocio, concepto, unidad, fecha, monto): hay que sincronizarla y esperar su
 aprobación de Meta en cada tenant que use WhatsApp antes de encender el recordatorio.
 
@@ -75,3 +75,20 @@ disponibilidad durante ese minuto. Si pasa:
 Lo mismo vale para el techo de solicitudes por tenant (`DRF_THROTTLE_PUBLIC_INQUIRY_TENANT`,
 1000/día) y el tope de avisos al equipo (`CONSTRUCTORA_LEAD_NOTICES_PER_DAY`, 200/día): limitan el
 daño, no lo evitan.
+
+## 6. Frontend y migraciones
+
+- **Migraciones del backend** `constructora` 0011 a 0016 (comprobante de Zelle y reglas de pago, co-comprador,
+  borradores y promesa, galería y vencimiento del bloqueo, recordatorio de vencimiento, ficha del vendedor y
+  pago en lote, crédito de la tasa) y `users` 0012 y 0013 (permisos del módulo): correr
+  `python manage.py migrate_schemas` antes de publicar el frontend nuevo.
+- **Build**: el frontend se construye con `VITE_API_URL` y `VITE_APP_URL` (se incrustan al compilar; ver
+  `frontend/Dockerfile`). No hay variable propia del módulo.
+- **Página pública** `/disponibilidad?key=<clave pública>&project=<código>`: no pide sesión. La clave se genera
+  en Configuración → Constructora (si el tenant no tiene una, «Rotar clave»), y el origen desde el que se abre
+  la página tiene que estar en los **Páginas que pueden usar la clave** de esa misma pantalla; si no, el navegador bloquea la
+  petición. Sin clave o con una clave inválida muestra «Enlace no válido».
+- **Rutas del módulo**: `/constructora/{projects,sales,leads,commissions}` y `/settings/constructora`; cada una
+  pide su permiso (el cajero sólo ve proyectos, ventas y registra pagos).
+- **Prueba de punta a punta**: `frontend/tests/e2e/constructora.spec.ts` registra un pago de verdad. Correrla sólo
+  contra una base con `constructora_demo` cargado, nunca contra producción.

@@ -27,8 +27,8 @@ export function StepCustomer({ state, onChange, lead, error }: StepCustomerProps
     onChange({ customer, ...(customer && state.coBuyer?.id === customer.id ? { coBuyer: null } : {}) });
 
   return (
-    <div className="grid grid-cols-12 gap-12">
-      <section className="col-span-12 lg:col-span-7">
+    <div className="grid grid-cols-12 gap-y-12 lg:gap-x-12">
+      <section className="col-span-12 min-w-0 lg:col-span-7">
         <div className="cf-sec__head" style={{ marginBottom: 20 }}>
           <div className="cf-sec__eyebrow">Paso 01</div>
           <h2 className="cf-sec__title">¿Quién compra?</h2>
@@ -77,7 +77,7 @@ export function StepCustomer({ state, onChange, lead, error }: StepCustomerProps
         </div>
       </section>
 
-      <aside className="col-span-12 lg:col-span-5">
+      <aside className="col-span-12 min-w-0 lg:col-span-5">
         <div className="cf-card" style={{ padding: 22 }}>
           <div className="font-mono text-[10px] uppercase tracking-widest text-sage-600">Vendedor</div>
           <div className="mt-3">

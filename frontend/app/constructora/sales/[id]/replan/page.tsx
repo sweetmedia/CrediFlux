@@ -144,8 +144,8 @@ function ReplanForm({ sale, rules, onSaved }: { sale: SaleDetail; rules: Constru
         { label: 'Termina', value: formatMonthYear(ends), hint: ends === endsBefore ? 'igual que antes' : `antes: ${formatMonthYear(endsBefore)}` },
       ]} />
 
-      <div className="mt-10 grid grid-cols-12 gap-12">
-        <div className="col-span-12 lg:col-span-7">
+      <div className="mt-10 grid grid-cols-12 gap-y-12 lg:gap-x-12">
+        <div className="col-span-12 min-w-0 lg:col-span-7">
           <section className="cf-sec" style={{ paddingTop: 0 }} aria-labelledby="rp-plan">
             <div className="cf-sec__head">
               <div className="cf-sec__eyebrow">01</div>
@@ -194,7 +194,7 @@ function ReplanForm({ sale, rules, onSaved }: { sale: SaleDetail; rules: Constru
           </section>
         </div>
 
-        <aside className="col-span-12 space-y-6 lg:col-span-5">
+        <aside className="col-span-12 min-w-0 space-y-6 lg:col-span-5">
           <ReplanCompare currency={currency} before={before} after={after} base={base} />
           <div className="cf-card" style={{ padding: 22 }}>
             <div className="font-mono text-[10px] uppercase tracking-widest text-forest-900">Lo que no cambia</div>
