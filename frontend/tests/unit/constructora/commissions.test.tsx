@@ -74,7 +74,8 @@ const PROJECTS = [
 function mockList(rows: Commission[]) {
   api.listCommissions.mockImplementation((async (params?: { status?: string }) => {
     const out = params?.status ? rows.filter((c) => c.status === params.status) : rows;
-    return { count: out.length, next: null, previous: null, results: out };
+    // Copia: la caché de la consulta no debe compartir el arreglo que el test cambia a mano.
+    return { count: out.length, next: null, previous: null, results: [...out] };
   }) as never);
 }
 
@@ -343,7 +344,7 @@ describe('Pagar con código (commission_pay_requires_totp)', () => {
     const dialog = await openAndContinue();
     expect(api.payCommission).not.toHaveBeenCalled();
     await waitFor(() => expect(within(dialog).getByLabelText('Autoriza')).toHaveValue('3'));
-    expect(within(dialog).getByLabelText(/Concepto/)).toHaveValue('Pago de comisión');
+    expect(within(dialog).queryByLabelText(/Concepto|Motivo/)).not.toBeInTheDocument();
     fireEvent.change(codeInput(), { target: { value: '123456' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Pagar' }));
     await waitFor(() => expect(api.payCommission).toHaveBeenCalledWith('c1', {
@@ -458,16 +459,13 @@ describe('Pagar las ganadas (lote)', () => {
     expect(screen.getByRole('button', { name: /Pagar las ganadas/ })).toBeDisabled();
   });
 
-  it('errores del servidor del lote (monedas_mezcladas, no_ganada) se muestran en el diálogo', async () => {
-    api.payCommissionsBatch.mockRejectedValue(axiosError(400, { detail: 'Sólo se pagan comisiones ganadas: quite las que no lo están.', code: 'no_ganada', ids: ['2'] }));
+  it('monedas_mezcladas del servidor se muestra en el diálogo', async () => {
+    api.payCommissionsBatch.mockRejectedValue(axiosError(400, { detail: 'Un lote lleva comisiones de una sola moneda (RD$ o US$): sepárelas.', code: 'monedas_mezcladas' }));
     await ready();
     tick(/venta VT-1$/);
     tick(/venta VT-2$/);
     fireEvent.click(screen.getByRole('button', { name: 'Pagar las ganadas (2)' }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Pagar RD$ 0.30' }));
-    expect(await within(dialog).findByText('Sólo se pagan comisiones ganadas: quite las que no lo están.')).toBeInTheDocument();
-    api.payCommissionsBatch.mockRejectedValue(axiosError(400, { detail: 'Un lote lleva comisiones de una sola moneda (RD$ o US$): sepárelas.', code: 'monedas_mezcladas' }));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Pagar RD$ 0.30' }));
     expect(await within(dialog).findByText(/de una sola moneda/)).toBeInTheDocument();
   });
@@ -482,7 +480,7 @@ describe('Pagar las ganadas (lote)', () => {
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Continuar' }));
     const auth2 = await screen.findByRole('alertdialog');
-    expect(within(auth2).getByLabelText(/Concepto/)).toHaveValue('Pago de comisiones');
+    expect(within(auth2).queryByLabelText(/Concepto|Motivo/)).not.toBeInTheDocument();
     await waitFor(() => expect(within(auth2).getByLabelText('Autoriza')).toHaveValue('3'));
     fireEvent.change(codeInput(), { target: { value: '654321' } });
     fireEvent.click(within(auth2).getByRole('button', { name: 'Pagar las comisiones' }));
@@ -533,5 +531,120 @@ describe('Comisiones — errores de lectura', () => {
     show();
     expect(await screen.findByText('No tienes permiso para ver esta sección.')).toBeInTheDocument();
     expect(api.listCommissions).not.toHaveBeenCalled();
+  });
+});
+
+describe('Ajustes de la ronda 1', () => {
+  const tick = (name: RegExp | string) => fireEvent.click(screen.getByRole('checkbox', { name }));
+  const readyBatch = async () => {
+    show();
+    await screen.findByText('Comprador 1');
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: /venta VT-1$/ })).toBeEnabled());
+  };
+
+  it('I1: no_ganada en el lote cierra el diálogo, avisa cuántas y el segundo intento manda sólo las que quedan', async () => {
+    const rows = [dop('1'), dop('2'), dop('3')];
+    mockList(rows);
+    api.payCommissionsBatch.mockRejectedValueOnce(axiosError(400, { detail: 'Sólo se pagan comisiones ganadas', code: 'no_ganada', ids: ['2'] }));
+    await readyBatch();
+    tick(/venta VT-1$/); tick(/venta VT-2$/); tick(/venta VT-3$/);
+    fireEvent.click(screen.getByRole('button', { name: 'Pagar las ganadas (3)' }));
+    let dialog = await screen.findByRole('dialog');
+    // Mientras tanto la comisión 2 se pagó en otra pantalla.
+    rows[1] = dop('2', { status: 'pagada' });
+    mockList(rows);
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Pagar RD\$/ }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByText('1 de las comisiones marcadas ya no estaban ganadas. La lista se actualizó; revisa la selección y vuelve a pagar.')).toBeInTheDocument();
+    const again = await screen.findByRole('button', { name: 'Pagar las ganadas (2)' });
+    api.payCommissionsBatch.mockResolvedValue({ paid: 2, total: '3000.00', currency: 'DOP', commissions: [] });
+    fireEvent.click(again);
+    dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Pagar RD\$/ }));
+    await waitFor(() => expect(api.payCommissionsBatch).toHaveBeenLastCalledWith(expect.objectContaining({ ids: ['1', '3'] })));
+  });
+
+  it('I1: no_existe también cierra el diálogo y avisa', async () => {
+    mockList([dop('1'), dop('2')]);
+    api.payCommissionsBatch.mockRejectedValue(axiosError(400, { detail: 'Hay comisiones que no existen.', code: 'no_existe', ids: ['1', '2'] }));
+    await readyBatch();
+    tick(/venta VT-1$/); tick(/venta VT-2$/);
+    fireEvent.click(screen.getByRole('button', { name: 'Pagar las ganadas (2)' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /^Pagar RD\$/ }));
+    expect(await screen.findByText(/2 de las comisiones marcadas ya no estaban ganadas/)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('I2: más de 100 marcadas deshabilita el lote y lo explica', async () => {
+    mockList(Array.from({ length: 101 }, (_, i) => dop(String(i + 1))));
+    show();
+    await screen.findByText('Comprador 1');
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Marcar todas las ganadas' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Marcar todas las ganadas' }));
+    expect(screen.getByRole('button', { name: /Pagar las ganadas/ })).toBeDisabled();
+    expect(screen.getByText('Se pagan como máximo 100 comisiones por lote; hay 101 marcadas.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: /venta VT-101$/ }));
+    expect(screen.getByRole('button', { name: /Pagar las ganadas/ })).toBeEnabled();
+  });
+
+  it('M3: con código obligatorio, un error que no es del código vuelve al formulario con el mensaje', async () => {
+    api.getRules.mockResolvedValue({ ...RULES, commission_pay_requires_totp: true });
+    mockList([dop('1')]);
+    api.payCommission.mockRejectedValue(axiosError(400, { detail: 'x', code: 'sin_turno' }));
+    show();
+    const pay = await screen.findByRole('button', { name: 'Pagar' });
+    await waitFor(() => expect(pay).toBeEnabled());
+    fireEvent.click(pay);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Continuar' }));
+    const auth2 = await screen.findByRole('alertdialog');
+    await waitFor(() => expect(within(auth2).getByLabelText('Autoriza')).toHaveValue('3'));
+    fireEvent.change(codeInput(), { target: { value: '123456' } });
+    fireEvent.click(within(auth2).getByRole('button', { name: 'Pagar' }));
+    const form = await screen.findByRole('dialog');
+    expect(await within(form).findByText(/No hay un turno de caja abierto/)).toBeInTheDocument();
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
+  it('M4: el paso del código pide sólo autorizador y código', async () => {
+    api.getRules.mockResolvedValue({ ...RULES, commission_pay_requires_totp: true });
+    show();
+    const pay = await screen.findByRole('button', { name: 'Pagar' });
+    await waitFor(() => expect(pay).toBeEnabled());
+    fireEvent.click(pay);
+    const form = await screen.findByRole('dialog');
+    await waitFor(() => expect(within(form).getByLabelText('Cuenta')).toHaveValue('acc-usd'));
+    fireEvent.click(within(form).getByRole('button', { name: 'Continuar' }));
+    const auth2 = await screen.findByRole('alertdialog');
+    await waitFor(() => expect(within(auth2).getByLabelText('Autoriza')).toHaveValue('3'));
+    expect(within(auth2).getByRole('button', { name: 'Pagar' })).toBeDisabled();
+    fireEvent.change(codeInput(), { target: { value: '123456' } });
+    expect(within(auth2).getByRole('button', { name: 'Pagar' })).toBeEnabled();
+  });
+
+  it('M5: con desde > hasta no se manda el rango a lista, resumen ni exportación y «Exportar» queda deshabilitado', async () => {
+    show();
+    await screen.findByText('José Ureña');
+    fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2026-04-10' } });
+    fireEvent.change(screen.getByLabelText('Hasta'), { target: { value: '2026-04-01' } });
+    expect(screen.getByText('La fecha inicial es posterior a la final.')).toBeInTheDocument();
+    // Nunca viajan las dos fechas (ni la «hasta» sola): el rango al revés no se manda.
+    expect(api.listCommissions.mock.calls.some(([p]) => (p as { to?: string }).to)).toBe(false);
+    expect(api.commissionsSummary.mock.calls.some(([p]) => (p as { to?: string } | undefined)?.to)).toBe(false);
+    expect(screen.getByRole('button', { name: 'Exportar' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2026-03-01' } });
+    expect(screen.getByRole('button', { name: 'Exportar' })).toBeEnabled();
+  });
+
+  it('M6: un error de recarga de las reglas no cierra el diálogo abierto y deshabilita confirmar', async () => {
+    const { client } = show();
+    const pay = await screen.findByRole('button', { name: 'Pagar' });
+    await waitFor(() => expect(pay).toBeEnabled());
+    fireEvent.click(pay);
+    const dialog = await screen.findByRole('dialog');
+    await waitFor(() => expect(within(dialog).getByLabelText('Cuenta')).toHaveValue('acc-usd'));
+    api.getRules.mockRejectedValue(axiosError(500, { detail: 'caída' }));
+    await client.refetchQueries({ queryKey: ['constructora', 'rules'] });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pagar' })).toBeDisabled());
   });
 });

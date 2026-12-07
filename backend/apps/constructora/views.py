@@ -1232,14 +1232,18 @@ RULE_FIELDS = (
 
 
 class ConstructoraRulesView(APIView):
-    """GET: las reglas de comportamiento del tenant que las pantallas de ventas necesitan, sin la clave
+    """GET (con `sales.view` o `commissions.view`): las reglas de comportamiento del tenant que las pantallas de ventas necesitan, sin la clave
     pública, los orígenes ni los destinatarios (eso es `settings/`, sólo con `constructora.settings`).
     No crea la fila de configuración: sin ella devuelve los valores por defecto."""
 
     permission_classes = PERMISSION_CLASSES
-    permission_codes = {'GET': SALES_VIEW}
+    # Sesión y módulo aquí; el código (ventas o comisiones) se revisa en `get`: quien paga comisiones
+    # necesita saber si el pago pide código aunque su rol no vea ventas.
+    permission_codes = {'GET': None}
 
     def get(self, request):
+        if not (has_perm(request.user, SALES_VIEW) or has_perm(request.user, COMMISSIONS_VIEW)):
+            raise PermissionDenied(MENSAJE_DENEGADO)
         row = ConstructoraSettings.objects.filter(singleton=1).first() or ConstructoraSettings()
         return Response({field: getattr(row, field) for field in RULE_FIELDS})
 

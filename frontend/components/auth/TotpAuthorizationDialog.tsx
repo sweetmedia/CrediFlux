@@ -25,6 +25,8 @@ interface TotpAuthorizationDialogProps {
   reasonPlaceholder?: string;
   /** Motivo con el que arranca el campo (editable); al cerrar vuelve a él. */
   initialReason?: string;
+  /** Sin campo de motivo (la acción no lo usa): sólo autorizador y código; `onSubmit` recibe ''. */
+  hideReason?: boolean;
   /** Mensaje si el error no trae nada que mostrar. */
   errorFallback?: string;
   /** Resumen de lo afectado que muestra el diálogo (cliente y monto). */
@@ -73,6 +75,7 @@ export function TotpAuthorizationDialog({
   reasonLabel = 'Motivo',
   reasonPlaceholder,
   initialReason = '',
+  hideReason = false,
   errorFallback = 'No se pudo completar la acción',
   customer,
   amount,
@@ -126,7 +129,7 @@ export function TotpAuthorizationDialog({
     await onSuccess?.();
   };
 
-  const ready = !!reason.trim() && !!authorizerId && /^\d{6}$/.test(code);
+  const ready = (hideReason || !!reason.trim()) && !!authorizerId && /^\d{6}$/.test(code);
   const sinAutorizadores = authorizers !== null && authorizers.length === 0;
   const ids = { reason: `${uid}-reason`, authorizer: `${uid}-authorizer`, code: `${uid}-code`, error: `${uid}-error` };
 
@@ -147,18 +150,20 @@ export function TotpAuthorizationDialog({
       onConfirm={handleConfirm}
     >
       <div className="space-y-4">
-        <div className="space-y-2">
-          <Label htmlFor={ids.reason}>
-            {reasonLabel} <span className="font-normal text-fg-muted">(obligatorio)</span>
-          </Label>
-          <Textarea
-            id={ids.reason}
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            rows={3}
-            placeholder={reasonPlaceholder}
-          />
-        </div>
+        {!hideReason && (
+          <div className="space-y-2">
+            <Label htmlFor={ids.reason}>
+              {reasonLabel} <span className="font-normal text-fg-muted">(obligatorio)</span>
+            </Label>
+            <Textarea
+              id={ids.reason}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              rows={3}
+              placeholder={reasonPlaceholder}
+            />
+          </div>
+        )}
 
         <div className="space-y-2">
           <Label htmlFor={ids.authorizer}>Autoriza</Label>

@@ -33,6 +33,9 @@ interface Filters {
 }
 const NO_FILTERS: Filters = { project: '', seller: null, kind: '', from: '', to: '', status: '' };
 
+/** El servidor paga de 1 a 100 comisiones por lote. */
+const MAX_BATCH = 100;
+
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 function CommissionsContent({ canManage, canViewSale }: { canManage: boolean; canViewSale: boolean }) {
@@ -41,6 +44,7 @@ function CommissionsContent({ canManage, canViewSale }: { canManage: boolean; ca
   const [paying, setPaying] = useState<Commission[] | null>(null);
   const [amountOf, setAmountOf] = useState<Commission | null>(null);
   const [cancelOf, setCancelOf] = useState<Commission | null>(null);
+  const [stale, setStale] = useState<number | null | undefined>(undefined);
   const [paid, setPaid] = useState<CommissionPayResult | null>(null);
   const [exporting, setExporting] = useState(false);
   const exportingRef = useRef(false);
@@ -49,18 +53,21 @@ function CommissionsContent({ canManage, canViewSale }: { canManage: boolean; ca
   const update = useCallback((patch: Partial<Filters>) => {
     setFilters((f) => ({ ...f, ...patch }));
     setSelected(new Set());
+    setStale(undefined);
   }, []);
 
   const rulesQ = useRules({ enabled: canManage });
   // Sin las reglas no se sabe si el pago pide código, y nunca se ofrece pagar sin él cuando lo pide.
   const payReady = canManage && rulesQ.isSuccess;
 
+  // Con el rango al revés no se manda ninguna de las dos fechas: el servidor devolvería una lista vacía.
+  const badRange = !!filters.from && !!filters.to && filters.from > filters.to;
   const narrowing: CommissionsParams = {
     ...(filters.project ? { project: filters.project } : {}),
     ...(filters.seller !== null ? { seller: filters.seller } : {}),
     ...(filters.kind ? { seller_kind: filters.kind } : {}),
-    ...(filters.from ? { from: filters.from } : {}),
-    ...(filters.to ? { to: filters.to } : {}),
+    ...(filters.from && !badRange ? { from: filters.from } : {}),
+    ...(filters.to && !badRange ? { to: filters.to } : {}),
   };
   const base: CommissionsParams = { page_size: 500, ...narrowing };
   const summaryQ = useCommissionsSummary(narrowing);
@@ -70,7 +77,7 @@ function CommissionsContent({ canManage, canViewSale }: { canManage: boolean; ca
   const tableQ = narrowed ? statusQ : allQ;
 
   const all: Commission[] = allQ.data?.results ?? [];
-  const rows: Commission[] = tableQ.data?.results ?? [];
+  const rows = useMemo<Commission[]>(() => tableQ.data?.results ?? [], [tableQ.data]);
   const total = tableQ.data?.count ?? 0;
   const partial = !!allQ.data && allQ.data.count > all.length;
   const plus = partial ? '+' : '';
@@ -82,6 +89,7 @@ function CommissionsContent({ canManage, canViewSale }: { canManage: boolean; ca
   const chosen = useMemo(() => rows.filter((c) => c.status === 'ganada' && selected.has(c.id)), [rows, selected]);
   const chosenCurrencies = currenciesOf(chosen);
   const mixed = chosenCurrencies.length > 1;
+  const tooMany = chosen.length > MAX_BATCH;
   const chosenTotal = !mixed && chosen.length > 0 ? formatMoneyIn(fromCents(chosen.reduce((t, c) => t + toCents(c.amount), 0)), chosenCurrencies[0]) : null;
 
   const earn = useConstructoraMutation((id: string) => constructoraAPI.earnCommission(id));
@@ -126,7 +134,6 @@ function CommissionsContent({ canManage, canViewSale }: { canManage: boolean; ca
   }
 
   const error = allQ.error ?? (narrowed ? statusQ.error : null);
-  const badRange = !!filters.from && !!filters.to && filters.from > filters.to;
 
   return (
     <>
@@ -134,7 +141,7 @@ function CommissionsContent({ canManage, canViewSale }: { canManage: boolean; ca
         <Alert variant="destructive"><AlertDescription>{constructoraError(summaryQ.error, 'No se pudo cargar el resumen de comisiones.')}</AlertDescription></Alert>
       ) : (
         <div data-testid="kpis" className="space-y-4">
-          {sets.map((items, i) => <KpiStrip key={items[0].label} items={items} />)}
+          {sets.map((items) => <KpiStrip key={items[0].label} items={items} />)}
         </div>
       )}
 
@@ -145,6 +152,16 @@ function CommissionsContent({ canManage, canViewSale }: { canManage: boolean; ca
               {paid.paid === 1 ? 'Se pagó 1 comisión' : `Se pagaron ${paid.paid} comisiones`} por <span className="font-mono tabular-nums">{formatMoneyIn(paid.total, paid.currency)}</span>.
             </span>
             <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" onClick={() => setPaid(null)}>Cerrar</button>
+          </AlertDescription>
+        </Alert>
+      )}
+      {stale !== undefined && (
+        <Alert variant="destructive" role="status" className="mt-6">
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+            <span>
+              {stale === null ? 'Algunas de las comisiones marcadas' : `${stale} de las comisiones marcadas`} ya no estaban ganadas. La lista se actualizó; revisa la selección y vuelve a pagar.
+            </span>
+            <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" onClick={() => setStale(undefined)}>Cerrar</button>
           </AlertDescription>
         </Alert>
       )}
@@ -190,15 +207,16 @@ function CommissionsContent({ canManage, canViewSale }: { canManage: boolean; ca
 
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div className="text-[13px] text-sage-600" aria-live="polite">
-            {canManage && chosen.length > 0 && !mixed && <>Marcadas: {plural(chosen.length, 'comisión ganada', 'comisiones ganadas')} · <span className="font-mono tabular-nums text-forest-900">{chosenTotal}</span></>}
+            {canManage && chosen.length > 0 && !mixed && !tooMany && <>Marcadas: {plural(chosen.length, 'comisión ganada', 'comisiones ganadas')} · <span className="font-mono tabular-nums text-forest-900">{chosenTotal}</span></>}
+            {canManage && tooMany && <span role="alert">Se pagan como máximo {MAX_BATCH} comisiones por lote; hay {chosen.length} marcadas.</span>}
             {canManage && mixed && <span role="alert">La selección mezcla {chosenCurrencies.map(currencySymbol).join(' y ')}: paga cada moneda por separado.</span>}
           </div>
           <div className="flex flex-wrap gap-3">
-            <button type="button" className="cf-btn cf-btn--secondary" onClick={() => void exportCsv()} disabled={exporting}>
+            <button type="button" className="cf-btn cf-btn--secondary" onClick={() => void exportCsv()} disabled={exporting || badRange}>
               {exporting ? 'Exportando…' : 'Exportar'}
             </button>
             {canManage && (
-              <button type="button" className="cf-btn cf-btn--primary" disabled={!payReady || chosen.length === 0 || mixed} onClick={() => setPaying(chosen)}>
+              <button type="button" className="cf-btn cf-btn--primary" disabled={!payReady || chosen.length === 0 || mixed || tooMany} onClick={() => { setStale(undefined); setPaying(chosen); }}>
                 Pagar las ganadas{chosen.length > 0 ? ` (${chosen.length})` : ''}
               </button>
             )}
@@ -232,10 +250,12 @@ function CommissionsContent({ canManage, canViewSale }: { canManage: boolean; ca
         </p>
       </section>
 
-      {paying && payReady && (
+      {paying && (
         <PayCommissionDialog
           commissions={paying}
           requiresTotp={rulesQ.data?.commission_pay_requires_totp === true}
+          rulesReady={payReady}
+          onStale={setStale}
           onPaid={(result) => { setPaid(result); setSelected(new Set()); }}
           onClose={() => setPaying(null)}
         />

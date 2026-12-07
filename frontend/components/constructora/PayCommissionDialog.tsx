@@ -23,8 +23,23 @@ interface PayCommissionDialogProps {
   commissions: Commission[];
   /** `commission_pay_requires_totp`: tras llenar el pago pide quién autoriza y su código. */
   requiresTotp: boolean;
+  /** Las reglas están cargadas ahora mismo: sin ellas no se confirma (el diálogo ya abierto no se cierra). */
+  rulesReady: boolean;
   onPaid: (result: CommissionPayResult) => void;
+  /** El lote ya no se puede pagar tal cual (alguna comisión dejó de estar ganada o no existe): cuántas, si el servidor lo dice. */
+  onStale: (count: number | null) => void;
   onClose: () => void;
+}
+
+const STALE_BATCH = new Set(['no_ganada', 'no_existe']);
+
+const dataOf = (err: unknown) => (err as { response?: { data?: Record<string, unknown> } } | null)?.response?.data ?? {};
+
+/** Errores del paso del código (código mal escrito o errado, autorizador, bloqueo): se quedan en ese paso. */
+function isAuthorizationError(err: unknown): boolean {
+  const status = (err as { response?: { status?: number } } | null)?.response?.status;
+  const data = dataOf(err);
+  return status === 429 || Array.isArray(data.code) || 'authorizer_id' in data;
 }
 
 const FIELDS = ['bank_account', 'date', 'reference', 'destination'] as const;
@@ -34,7 +49,7 @@ const FIELDS = ['bank_account', 'date', 'reference', 'destination'] as const;
  * referencia y fecha. Con `commission_pay_requires_totp` el servidor pide `authorizer_id` + `code`: la
  * interfaz abre `TotpAuthorizationDialog` antes de mandar nada. El total se suma en centavos enteros.
  */
-export function PayCommissionDialog({ commissions, requiresTotp, onPaid, onClose }: PayCommissionDialogProps) {
+export function PayCommissionDialog({ commissions, requiresTotp, rulesReady, onPaid, onStale, onClose }: PayCommissionDialogProps) {
   const currencies = currenciesOf(commissions);
   const currency = currencies[0] ?? 'DOP';
   const mixed = currencies.length > 1;
@@ -52,6 +67,8 @@ export function PayCommissionDialog({ commissions, requiresTotp, onPaid, onClose
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<(typeof FIELDS)[number], string>>>({});
   const [authorizing, setAuthorizing] = useState(false);
   const inFlight = useRef(false);
+  // Al volver del paso del código al formulario, el cierre del diálogo del código no cierra todo.
+  const keepOpen = useRef(false);
 
   const bank = destination === 'banco';
   const accounts = useBankAccounts({ active: true }, { enabled: bank });
@@ -76,14 +93,40 @@ export function PayCommissionDialog({ commissions, requiresTotp, onPaid, onClose
     date,
   });
 
+  /** Un error del pago: en el formulario, por el mismo camino con o sin código. */
+  function showError(err: unknown) {
+    const fields = fieldErrorsFrom(err, FIELDS);
+    setFieldErrors(fields);
+    if (Object.keys(fields).length === 0) setError(constructoraError(err, 'No se pudo pagar la comisión.'));
+  }
+
+  /** Devuelve normal cuando el paso del código ya no tiene nada que hacer (pagó, o el error se muestra en otro lado). */
   async function run(authorization?: TotpAuthorization) {
-    const result = await pay.mutateAsync({ body: body(), authorization });
-    onPaid(result);
+    try {
+      const result = await pay.mutateAsync({ body: body(), authorization });
+      onPaid(result);
+    } catch (err) {
+      const code = dataOf(err).code;
+      if (batch && typeof code === 'string' && STALE_BATCH.has(code)) {
+        const ids = dataOf(err).ids;
+        onStale(Array.isArray(ids) ? ids.length : null);
+        onClose();
+        return;
+      }
+      if (authorization && !isAuthorizationError(err)) {
+        // No es del código: se vuelve al formulario con el error y el diálogo del código se va sin cerrar todo.
+        keepOpen.current = true;
+        showError(err);
+        setAuthorizing(false);
+        return;
+      }
+      throw err;
+    }
   }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (blocked || pay.isPending || inFlight.current) return;
+    if (blocked || !rulesReady || pay.isPending || inFlight.current) return;
     setError(null);
     setFieldErrors({});
     if (requiresTotp) {
@@ -95,9 +138,7 @@ export function PayCommissionDialog({ commissions, requiresTotp, onPaid, onClose
       await run();
       onClose();
     } catch (err) {
-      const fields = fieldErrorsFrom(err, FIELDS);
-      setFieldErrors(fields);
-      if (Object.keys(fields).length === 0) setError(constructoraError(err, 'No se pudo pagar la comisión.'));
+      showError(err);
     } finally {
       inFlight.current = false;
     }
@@ -112,12 +153,15 @@ export function PayCommissionDialog({ commissions, requiresTotp, onPaid, onClose
     return (
       <TotpAuthorizationDialog
         open
-        onOpenChange={(open) => !open && onClose()}
+        onOpenChange={(open) => {
+          if (open) return;
+          if (keepOpen.current) keepOpen.current = false;
+          else onClose();
+        }}
         title={title}
         description={`${who}. Sale ${totalText} ${bank ? 'de la cuenta de banco' : 'de la caja'}. Lo autoriza el dueño o un administrador con su código de verificación.`}
         confirmLabel={batch ? 'Pagar las comisiones' : 'Pagar'}
-        reasonLabel="Concepto"
-        initialReason={batch ? 'Pago de comisiones' : 'Pago de comisión'}
+        hideReason
         errorFallback="No se pudo pagar la comisión."
         variant="default"
         onSubmit={(_reason, authorizerId, code) => run({ authorizer_id: authorizerId, code })}
@@ -184,7 +228,7 @@ export function PayCommissionDialog({ commissions, requiresTotp, onPaid, onClose
 
           <div className="flex justify-end gap-3 pt-2">
             <button type="button" className="cf-btn cf-btn--secondary" onClick={onClose} disabled={pay.isPending}>Cancelar</button>
-            <button type="submit" className="cf-btn cf-btn--primary" disabled={pay.isPending || blocked}>
+            <button type="submit" className="cf-btn cf-btn--primary" disabled={pay.isPending || blocked || !rulesReady}>
               {pay.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />}
               {requiresTotp ? 'Continuar' : batch ? `Pagar ${totalText}` : 'Pagar'}
             </button>

@@ -55,8 +55,8 @@ export function CommissionsTable({ commissions, canManage, canViewSale, payReady
   const earnedIds = useMemo(() => commissions.filter((c) => c.status === 'ganada').map((c) => c.id), [commissions]);
   const allOn = earnedIds.length > 0 && earnedIds.every((id) => selected.has(id));
 
-  const columns = useMemo<ColumnDef<Commission, any>[]>(() => {
-    const cols: ColumnDef<Commission, any>[] = [];
+  const columns = useMemo<ColumnDef<Commission, unknown>[]>(() => {
+    const cols: ColumnDef<Commission, unknown>[] = [];
     if (canManage) {
       cols.push({
         id: 'select',

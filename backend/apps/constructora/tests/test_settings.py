@@ -493,3 +493,31 @@ def test_reglas_las_ve_el_gerente_aunque_no_pueda_leer_los_ajustes(gerente_clien
 def test_reglas_sin_permiso_de_ventas_da_403(api_client, user_factory, constructora_on):
     api_client.force_authenticate(user=user_factory(role='viewer'))
     assert api_client.get(RULES_URL).status_code == 403
+
+
+def _rol_con(user, codigos):
+    from apps.users.models import Role
+
+    Role.objects.filter(tenant_id=user.tenant_id, key=user.role).update(permissions=list(codigos))
+
+
+def test_reglas_las_ve_quien_solo_tiene_comisiones(api_client, user_factory, constructora_on):
+    user = user_factory(role='manager')
+    _rol_con(user, ['constructora.commissions.view'])
+    api_client.force_authenticate(user=user)
+    r = api_client.get(RULES_URL)
+    assert r.status_code == 200 and set(r.json()) == CAMPOS_REGLAS
+
+
+def test_reglas_las_ve_quien_solo_tiene_ventas(api_client, user_factory, constructora_on):
+    user = user_factory(role='manager')
+    _rol_con(user, ['constructora.sales.view'])
+    api_client.force_authenticate(user=user)
+    assert api_client.get(RULES_URL).status_code == 200
+
+
+def test_reglas_sin_ventas_ni_comisiones_da_403(api_client, user_factory, constructora_on):
+    user = user_factory(role='manager')
+    _rol_con(user, ['constructora.leads.view'])
+    api_client.force_authenticate(user=user)
+    assert api_client.get(RULES_URL).status_code == 403
