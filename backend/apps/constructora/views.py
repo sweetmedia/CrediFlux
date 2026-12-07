@@ -1,5 +1,7 @@
 """Vistas del módulo Constructora: inventario, ventas e impresos."""
 import json
+import mimetypes
+import os
 from decimal import Decimal
 
 from django.db import IntegrityError, transaction
@@ -9,12 +11,13 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Count, DecimalField, F, Min, Prefetch, Q, Sum, Value
 from django.utils.dateparse import parse_date
 from django.db.models.functions import Coalesce
-from django.http import HttpResponse
+from django.http import FileResponse, HttpResponse
 from django.shortcuts import get_object_or_404
 from djmoney.money import Money
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.renderers import BaseRenderer, JSONRenderer
 from rest_framework.response import Response
@@ -50,7 +53,7 @@ from .notifications import (
     claim_balance_cooldown,
     send_balance,
 )
-from .payments import VENTA_ENTREGADA, PaymentError, register_payment, void_payment
+from .payments import VENTA_ENTREGADA, PaymentError, clear_voucher, register_payment, set_voucher, void_payment
 from .payments import confirm_deposit as confirm_payment_deposit
 from .plan import PlanLine
 from .rates import PAIR, rate_for
@@ -496,6 +499,7 @@ class SaleViewSet(
                 rate=data.get('rate'),
                 item_ids=data.get('item_ids'),
                 user=request.user,
+                voucher=data.get('voucher'),
             )
         except PaymentError as exc:
             return _payment_error(exc)
@@ -657,9 +661,57 @@ class SalePaymentViewSet(viewsets.GenericViewSet):
     """Acciones sobre un pago de venta. El listado vive en `sales/{id}/payments/`."""
 
     permission_classes = PERMISSION_CLASSES
-    permission_codes = {'confirm_deposit': PAYMENTS_CONFIRM_DEPOSIT, 'void': PAYMENTS_VOID}
+    permission_codes = {
+        'confirm_deposit': PAYMENTS_CONFIRM_DEPOSIT,
+        'void': PAYMENTS_VOID,
+        'voucher': {'GET': SALES_VIEW, 'POST': PAYMENTS_CREATE, 'DELETE': PAYMENTS_CREATE},
+    }
     queryset = SalePayment.objects.select_related('sale')
     serializer_class = SalePaymentSerializer
+
+    @action(
+        detail=True, methods=['get', 'post', 'delete'], url_path='voucher',
+        parser_classes=[MultiPartParser, FormParser, JSONParser],
+    )
+    def voucher(self, request, pk=None):
+        """GET: el comprobante (inline, sólo con sesión y permiso). POST: pone o reemplaza (multipart,
+        campo `voucher`). DELETE: lo quita."""
+        payment = self.get_object()
+        if request.method == 'GET':
+            if not payment.voucher:
+                return Response(
+                    {'detail': 'El pago no tiene comprobante.', 'code': 'sin_comprobante'},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            name = os.path.basename(payment.voucher.name)
+            try:
+                handle = payment.voucher.open('rb')
+            except (FileNotFoundError, OSError):
+                return Response(
+                    {'detail': 'El archivo del comprobante no está disponible.', 'code': 'sin_comprobante'},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            response = FileResponse(
+                handle, content_type=mimetypes.guess_type(name)[0] or 'application/octet-stream',
+            )
+            response['Content-Disposition'] = f'inline; filename="{name}"'
+            response['Cache-Control'] = 'private, no-store'  # comprobante del comprador
+            response['X-Content-Type-Options'] = 'nosniff'
+            return response
+        try:
+            if request.method == 'POST':
+                file = request.FILES.get('voucher')
+                if file is None:
+                    raise PaymentError('comprobante_invalido', 'Adjunta el archivo del comprobante.')
+                payment = set_voucher(payment, file, user=request.user)
+            else:
+                payment = clear_voucher(payment, user=request.user)
+        except PaymentError as exc:
+            return _payment_error(exc)
+        payment = SalePayment.objects.prefetch_related(
+            Prefetch('allocations', queryset=PaymentAllocation.objects.select_related('item')),
+        ).get(pk=payment.pk)
+        return Response(SalePaymentSerializer(payment).data)
 
     @action(detail=True, methods=['post'], url_path='confirm-deposit')
     def confirm_deposit(self, request, pk=None):
@@ -745,7 +797,8 @@ class ExchangeRateTodayView(APIView):
     permission_codes = {'GET': SALES_VIEW}
 
     def get(self, request):
-        rate = rate_for(timezone.localdate())
+        rate_side = get_settings().rate_side
+        rate = rate_for(timezone.localdate(), manual_only=rate_side == 'manual')
         if rate is None:
             return Response({'rate': None})
         data = {
@@ -757,6 +810,11 @@ class ExchangeRateTodayView(APIView):
         }
         if rate.source == 'bcrd':
             data['credit'] = {'label': 'Tasa: Divisa', 'url': 'https://divisa.do'}
+        if rate_side in ('buy', 'sell'):
+            # El lado que el tenant fijó: el formulario precarga éste, sea cual sea la moneda del pago.
+            data['side'] = rate_side
+        elif rate_side == 'manual':
+            data['side'] = 'manual'
         return Response({'rate': data})
 
 

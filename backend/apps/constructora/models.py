@@ -321,6 +321,7 @@ class SalePayment(UUIDModel, AuditModel):
         DEPOSIT = 'deposit', 'Depósito'
         CHECK = 'check', 'Cheque'
         CARD = 'card', 'Tarjeta'
+        ZELLE = 'zelle', 'Zelle'
 
     class Destination(models.TextChoices):
         CAJA = 'caja', 'Caja'
@@ -341,6 +342,10 @@ class SalePayment(UUIDModel, AuditModel):
     converted_amount = MoneyField(max_digits=14, decimal_places=2, default_currency='USD')
     method = models.CharField(max_length=10, choices=Method.choices)
     reference = models.CharField(max_length=100, blank=True)
+    # Comprobante adjunto (captura o PDF); se sirve sólo por el endpoint autenticado, nunca por su URL.
+    voucher = models.FileField(
+        upload_to=tenant_upload_to('constructora/vouchers'), max_length=255, blank=True, null=True,
+    )
     destination = models.CharField(max_length=10, choices=Destination.choices)
     bank_account = models.ForeignKey(
         'cashbox.BankAccount', on_delete=models.PROTECT, null=True, blank=True, related_name='+',
@@ -421,11 +426,21 @@ class ExchangeRate(UUIDModel, AuditModel):
         return f'{self.pair} {self.date} {self.buy}/{self.sell}'
 
 
+def default_accepted_currencies():
+    return ['DOP', 'USD']
+
+
 class ConstructoraSettings(UUIDModel, AuditModel):
     """Configuración del módulo en el tenant: una sola fila por schema (ver `settings_api.get_settings`).
 
     La clave pública va en claro: es pública por diseño (la lleva el JavaScript de la web del cliente).
     """
+
+    class RateSide(models.TextChoices):
+        AUTO = 'auto', 'Automático (venta en RD$, compra en US$)'
+        SELL = 'sell', 'Siempre venta'
+        BUY = 'buy', 'Siempre compra'
+        MANUAL = 'manual', 'Sólo la tasa manual del día'
 
     singleton = models.PositiveSmallIntegerField(default=1, unique=True, editable=False)
     public_key = models.CharField(max_length=64, blank=True, default='')
@@ -433,6 +448,10 @@ class ConstructoraSettings(UUIDModel, AuditModel):
     allowed_origins = models.JSONField(default=list, blank=True)
     inquiry_emails = models.JSONField(default=list, blank=True)
     inquiry_phones = models.JSONField(default=list, blank=True)
+    # Reglas de pago (R12). Los valores por defecto conservan la conducta de antes.
+    accepted_currencies = models.JSONField(default=default_accepted_currencies)
+    allocate_oldest_first = models.BooleanField(default=True)
+    rate_side = models.CharField(max_length=10, choices=RateSide.choices, default=RateSide.AUTO)
 
     class Meta:
         db_table = 'constructora_settings'

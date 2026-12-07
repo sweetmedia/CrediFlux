@@ -1,4 +1,5 @@
 """Serializers del inventario y las ventas de la constructora."""
+import os
 import re
 from decimal import Decimal
 
@@ -501,6 +502,15 @@ class SalePaymentSerializer(serializers.ModelSerializer):
     converted_amount = MoneyAmountField(max_digits=14, decimal_places=2, read_only=True)
     converted_currency = serializers.CharField(source='converted_amount_currency', read_only=True)
     allocations = PaymentAllocationSerializer(many=True, read_only=True)
+    has_voucher = serializers.SerializerMethodField()
+    voucher_name = serializers.SerializerMethodField()
+
+    def get_has_voucher(self, obj) -> bool:
+        return bool(obj.voucher)
+
+    def get_voucher_name(self, obj):
+        # Sólo el nombre: el archivo se baja por `payments/{id}/voucher/`, nunca por la URL del medio.
+        return os.path.basename(obj.voucher.name) if obj.voucher else None
 
     class Meta:
         model = SalePayment
@@ -509,7 +519,7 @@ class SalePaymentSerializer(serializers.ModelSerializer):
             'rate_original', 'converted_amount', 'converted_currency', 'method', 'reference',
             'destination', 'bank_account', 'deposit_confirmed', 'deposit_confirmed_by',
             'deposit_confirmed_at', 'status', 'voided_at', 'void_reason', 'allocations',
-            'created_by', 'created_at',
+            'created_by', 'created_at', 'has_voucher', 'voucher_name',
         ]
         read_only_fields = fields
 
@@ -526,6 +536,8 @@ class SalePaymentCreateSerializer(serializers.Serializer):
     reference = serializers.CharField(max_length=100, required=False, allow_blank=True, default='')
     rate = serializers.DecimalField(max_digits=12, decimal_places=4, required=False, allow_null=True)
     item_ids = serializers.ListField(child=serializers.UUIDField(), required=False, allow_empty=True)
+    # Comprobante (multipart). Lo valida `register_payment` (extensión, tamaño y firma PDF).
+    voucher = serializers.FileField(required=False, allow_null=True, max_length=255)
 
     def validate_amount(self, value):
         if value <= 0:
@@ -750,11 +762,25 @@ class ConstructoraSettingsSerializer(serializers.ModelSerializer):
         child=serializers.CharField(), max_length=MAX_RECIPIENTS, required=False,
         error_messages={'max_length': f'Como máximo {MAX_RECIPIENTS} teléfonos.'},
     )
+    accepted_currencies = serializers.ListField(
+        child=serializers.ChoiceField(
+            choices=['DOP', 'USD'],
+            error_messages={'invalid_choice': 'Moneda no aceptada: sólo RD$ (DOP) y US$ (USD).'},
+        ),
+        allow_empty=False, required=False,
+        error_messages={'empty': 'Debe aceptarse al menos una moneda.'},
+    )
 
     class Meta:
         model = ConstructoraSettings
-        fields = ['public_key', 'public_key_rotated_at', 'allowed_origins', 'inquiry_emails', 'inquiry_phones']
+        fields = [
+            'public_key', 'public_key_rotated_at', 'allowed_origins', 'inquiry_emails', 'inquiry_phones',
+            'accepted_currencies', 'allocate_oldest_first', 'rate_side',
+        ]
         read_only_fields = ['public_key', 'public_key_rotated_at']
+
+    def validate_accepted_currencies(self, value):
+        return list(dict.fromkeys(value))
 
     def validate_allowed_origins(self, value):
         try:

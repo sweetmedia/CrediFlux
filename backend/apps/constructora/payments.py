@@ -4,12 +4,15 @@ Orden de bloqueo (el del módulo): venta → turno de caja o cuenta de banco →
 primero la venta con `select_for_update` y sólo entonces lee lo pendiente, así que dos pagos
 simultáneos se ordenan y el segundo ve lo que dejó el primero.
 """
+import os
 from datetime import date as date_cls
 from decimal import Decimal
 
+from django.core.files.storage import default_storage
 from django.db import transaction
 from django.utils import timezone
 from djmoney.money import Money
+from rest_framework.exceptions import ValidationError
 
 from apps.audit.models import AuditLog
 from apps.cashbox.models import BankAccount, BankMovement, CashMovement
@@ -19,7 +22,7 @@ from apps.users.authz import has_perm
 from .models import PaymentAllocation, PlanItem, Sale, SalePayment, SaleSequence
 from .notifications import queue_payment_notice
 from .printouts import fmt_money, symbol
-from .rates import CURRENCIES, convert, rate_for
+from .rates import CURRENCIES, convert, rate_for, side_value
 from .sales import (
     MIN_DATE,
     MIN_DATE_MESSAGE,
@@ -30,6 +33,8 @@ from .sales import (
     next_number,
     refresh_sale_status,
 )
+from .settings_api import get_settings
+from .validators import validate_upload
 
 RATE_OVERRIDE = 'constructora.rate.override'
 RATE_PLACES = Decimal('0.0001')
@@ -142,6 +147,8 @@ def _validate_input(amount, date, method, destination):
         raise PaymentError('metodo_invalido', 'Método de pago no válido.')
     if destination not in SalePayment.Destination.values:
         raise PaymentError('destino_invalido', 'El destino del pago debe ser caja o banco.')
+    if method == SalePayment.Method.ZELLE and destination != SalePayment.Destination.BANCO:
+        raise PaymentError('zelle_destino', 'Un pago por Zelle entra siempre a una cuenta de banco.')
     if destination == SalePayment.Destination.CAJA and currency != CASH_CURRENCY:
         # El cuadre del turno suma montos sin mirar la moneda: la caja sólo recibe pesos.
         raise PaymentError(
@@ -151,12 +158,14 @@ def _validate_input(amount, date, method, destination):
         )
 
 
-def _resolve_rate(*, currency, project_currency, date, rate, user):
+def _resolve_rate(*, currency, project_currency, date, rate, user, rate_side='auto'):
     """Devuelve `(tasa, fuente, editada, original)`.
 
     DOP a un proyecto en USD divide por la venta; USD a un proyecto en DOP multiplica por la
     compra. En otra moneda la tasa viene siempre en el cuerpo: el servidor nunca la elige solo.
     Igual a la precargada no es una edición; distinta (o sin precargada) exige permiso.
+    `rate_side` (ajuste del tenant) fija el lado de la tasa de referencia; con `manual` se ignora la
+    de referencia y hace falta la tasa manual del día.
     """
     if currency == project_currency:
         return Decimal('1'), SalePayment.RateSource.NONE, False, None
@@ -169,10 +178,16 @@ def _resolve_rate(*, currency, project_currency, date, rate, user):
     rate = Decimal(rate)
     if rate <= 0 or rate.quantize(RATE_PLACES) != rate:
         raise PaymentError('tasa_invalida', 'La tasa debe ser mayor que 0 y tener como máximo 4 decimales.')
-    prefilled = rate_for(date)
+    manual_only = rate_side == 'manual'
+    prefilled = rate_for(date, manual_only=manual_only)
+    if prefilled is None and manual_only:
+        raise PaymentError(
+            'sin_tasa',
+            'La configuración exige la tasa manual del día y no hay una registrada para esta fecha.',
+        )
     side = None
     if prefilled is not None:
-        side = prefilled.sell if currency == 'DOP' else prefilled.buy
+        side = side_value(prefilled, currency, rate_side)
     if rate == side:
         return side, prefilled.source, False, None
     if not has_perm(user, RATE_OVERRIDE):
@@ -197,13 +212,50 @@ def register_payment(
     rate: Decimal | None,
     item_ids,
     user,
+    voucher=None,
 ) -> SalePayment:
-    """Registra el pago, lo manda a caja o banco, lo reparte y recalcula el estado de la venta."""
+    """Registra el pago, lo manda a caja o banco, lo reparte y recalcula el estado de la venta.
+
+    `voucher` es el comprobante opcional (ya validado por quien llama o aquí mismo).
+    """
     _validate_input(amount, date, method, destination)
     currency = str(amount.currency)
     value = amount.amount
     reference = (reference or '').strip()
+    rules = get_settings()
+    if not rules.allocate_oldest_first and not item_ids:
+        raise PaymentError('elige_cuotas', 'Elige a qué cuotas se aplica el pago.')
+    if voucher:
+        try:
+            validate_upload(voucher, kind='comprobante')
+        except ValidationError as exc:
+            raise PaymentError('comprobante_invalido', _first_message(exc)) from exc
+    stored = []
 
+    try:
+        return _register(
+            sale=sale, currency=currency, value=value, date=date, method=method,
+            destination=destination, bank_account=bank_account, reference=reference, rate=rate,
+            item_ids=item_ids, user=user, voucher=voucher, rules=rules, stored=stored,
+        )
+    except BaseException:
+        # El archivo se escribe al guardar el pago: si la transacción se deshace, no queda huérfano.
+        for name in stored:
+            default_storage.delete(name)
+        raise
+
+
+def _first_message(exc) -> str:
+    detail = exc.detail
+    while isinstance(detail, list | tuple) and detail:
+        detail = detail[0]
+    return str(detail)
+
+
+def _register(
+    *, sale, currency, value, date, method, destination, bank_account, reference, rate,
+    item_ids, user, voucher, rules, stored,
+) -> SalePayment:
     with transaction.atomic():
         locked = _lock_sale(sale)
         pending = locked.pending_total
@@ -212,8 +264,15 @@ def register_payment(
                 'venta_cerrada', f'La venta {locked.number} no admite pagos ({locked.get_status_display()}).',
             )
         project_currency = locked.currency
+        if currency != project_currency and currency not in rules.accepted_currencies:
+            raise PaymentError(
+                'moneda_no_aceptada',
+                f'Esta constructora no recibe pagos en {symbol(currency)}. '
+                f'Las monedas aceptadas son: {", ".join(symbol(c) for c in rules.accepted_currencies)}.',
+            )
         used_rate, source, edited, original = _resolve_rate(
             currency=currency, project_currency=project_currency, date=date, rate=rate, user=user,
+            rate_side=rules.rate_side,
         )
         converted = convert(value, currency, project_currency, used_rate)
         if converted <= 0:
@@ -254,6 +313,8 @@ def register_payment(
             converted_amount=Money(converted, project_currency), method=method, reference=reference,
             destination=destination, created_by=user, updated_by=user,
         )
+        if voucher:
+            payment.voucher = voucher
         customer_name = locked.customer.get_full_name()
         if destination == SalePayment.Destination.CAJA:
             payment.cash_movement = CashMovement.objects.create(
@@ -270,6 +331,8 @@ def register_payment(
                 confirmed=False, recorded_by=user, created_by=user, updated_by=user,
             )
         payment.save()
+        if payment.voucher:
+            stored.append(payment.voucher.name)
 
         allocations = allocate(payment, items)
         refresh_sale_status(locked, user=user)
@@ -289,7 +352,7 @@ def register_payment(
                 'amount': str(value), 'currency': currency,
                 'converted_amount': str(converted), 'project_currency': project_currency,
                 'rate': str(used_rate), 'rate_source': source, 'rate_edited': edited,
-                'method': method, 'destination': destination,
+                'method': method, 'destination': destination, 'has_voucher': bool(payment.voucher),
                 'allocations': [
                     {'item': str(a.item_id), 'amount': str(a.amount.amount)} for a in allocations
                 ],
@@ -299,6 +362,71 @@ def register_payment(
             # Q15: el efectivo avisa al registrarse; el depósito, al confirmarse.
             queue_payment_notice(payment)
     sale.status = locked.status
+    return payment
+
+
+def _voucher_name(payment):
+    return os.path.basename(payment.voucher.name) if payment.voucher else None
+
+
+def set_voucher(payment, file, *, user) -> SalePayment:
+    """Pone o reemplaza el comprobante del pago. No se toca en un pago anulado."""
+    try:
+        validate_upload(file, kind='comprobante')
+    except ValidationError as exc:
+        raise PaymentError('comprobante_invalido', _first_message(exc)) from exc
+    if not file:
+        raise PaymentError('comprobante_invalido', 'Adjunta el archivo del comprobante.')
+    new_name = None
+    try:
+        with transaction.atomic():
+            sale = _lock_sale(payment.sale)
+            locked = SalePayment.objects.select_for_update().get(pk=payment.pk)
+            if locked.status == SalePayment.Status.ANULADO:
+                raise PaymentError('ya_anulado', 'El pago está anulado: no se le puede cambiar el comprobante.')
+            old_file = locked.voucher.name if locked.voucher else None
+            old = _voucher_name(locked)
+            locked.voucher = file
+            locked.updated_by = user
+            locked.save(update_fields=['voucher', 'updated_by', 'updated_at'])
+            new_name = locked.voucher.name
+            AuditLog.log(
+                tenant=_tenant(), user=user, action='update', model_name='SalePayment',
+                object_id=locked.pk, object_repr=str(locked),
+                changes={'voucher': {'old': old, 'new': _voucher_name(locked)}},
+                extra_data={'sale': sale.number},
+            )
+    except BaseException:
+        if new_name:
+            default_storage.delete(new_name)
+        raise
+    if old_file:
+        transaction.on_commit(lambda: default_storage.delete(old_file))
+    payment.refresh_from_db()
+    return payment
+
+
+def clear_voucher(payment, *, user) -> SalePayment:
+    """Quita el comprobante del pago (y borra el archivo)."""
+    with transaction.atomic():
+        sale = _lock_sale(payment.sale)
+        locked = SalePayment.objects.select_for_update().get(pk=payment.pk)
+        if locked.status == SalePayment.Status.ANULADO:
+            raise PaymentError('ya_anulado', 'El pago está anulado: no se le puede cambiar el comprobante.')
+        if not locked.voucher:
+            raise PaymentError('sin_comprobante', 'El pago no tiene comprobante.')
+        old_file = locked.voucher.name
+        old = _voucher_name(locked)
+        locked.voucher = None
+        locked.updated_by = user
+        locked.save(update_fields=['voucher', 'updated_by', 'updated_at'])
+        AuditLog.log(
+            tenant=_tenant(), user=user, action='update', model_name='SalePayment',
+            object_id=locked.pk, object_repr=str(locked),
+            changes={'voucher': {'old': old, 'new': None}}, extra_data={'sale': sale.number},
+        )
+        transaction.on_commit(lambda: default_storage.delete(old_file))
+    payment.refresh_from_db()
     return payment
 
 

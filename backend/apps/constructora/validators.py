@@ -6,6 +6,9 @@ from rest_framework import serializers
 MB = 1024 * 1024
 RULES = {
     'plano': {'ext': ('pdf', 'png', 'jpg', 'jpeg', 'webp'), 'max': 10 * MB, 'label': 'El plano'},
+    'comprobante': {
+        'ext': ('pdf', 'png', 'jpg', 'jpeg', 'webp'), 'max': 10 * MB, 'label': 'El comprobante',
+    },
     'foto': {'ext': ('png', 'jpg', 'jpeg', 'webp'), 'max': 5 * MB, 'label': 'La foto'},
 }
 
@@ -14,6 +17,7 @@ def validate_upload(file, *, kind: str) -> None:
     """Valida extensión, tamaño y (en PDF) la firma `%PDF`. Lanza `serializers.ValidationError`.
 
     `kind='plano'`: pdf, png, jpg, jpeg, webp, máx. 10 MB. `kind='foto'`: png, jpg, jpeg, webp, máx. 5 MB.
+    `kind='comprobante'`: como el plano (pdf, png, jpg, jpeg, webp, máx. 10 MB).
     """
     rule = RULES[kind]
     if not file:

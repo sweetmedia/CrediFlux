@@ -37,15 +37,33 @@ def _fallback(day, rate_date):
     return (day - rate_date).days > FALLBACK_DAYS
 
 
-def rate_for(day):
-    """Tasa manual del día; si no hay, la de referencia más reciente con fecha <= day."""
+def rate_for(day, *, manual_only=False):
+    """Tasa manual del día; si no hay, la de referencia más reciente con fecha <= day.
+
+    `manual_only` ignora la de referencia (regla `rate_side='manual'`).
+    """
     manual = ExchangeRate.objects.filter(date=day, pair=PAIR).first()
     if manual:
         return Rate(manual.buy, manual.sell, manual.date, SOURCE_MANUAL, False)
+    if manual_only:
+        return None
     ref = ReferenceRate.objects.filter(pair=PAIR, source=SOURCE_BCRD, date__lte=day).order_by('-date').first()
     if ref:
         return Rate(ref.buy, ref.sell, ref.date, SOURCE_BCRD, _fallback(day, ref.date))
     return None
+
+
+def side_value(rate, currency, rate_side='auto'):
+    """El lado de `rate` que se precarga y usa para un pago en `currency`.
+
+    `auto` (y `manual`, que sólo cambia de dónde sale la tasa): venta para RD$ y compra para US$.
+    `sell`/`buy` fijan el lado sin mirar la moneda.
+    """
+    if rate_side == 'sell':
+        return rate.sell
+    if rate_side == 'buy':
+        return rate.buy
+    return rate.sell if currency == 'DOP' else rate.buy
 
 
 def convert(amount, from_cur, to_cur, rate):

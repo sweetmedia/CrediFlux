@@ -243,6 +243,11 @@ CASES = [
     ('cstr_pago_confirmar_deposito', 'POST', '/api/constructora/payments/{pago_venta}/confirm-deposit/', {}),
     # Anular sin motivo: 400 antes de pedir el TOTP.
     ('cstr_pago_anular', 'POST', '/api/constructora/payments/{pago_venta}/void/', {}),
+    # Comprobante del pago: ver = sales.view (el pago de la prueba no tiene: 404); subir sin archivo y
+    # quitar sin comprobante dan 400 sin cambiar nada (payments.create).
+    ('cstr_pago_comprobante_ver', 'GET', '/api/constructora/payments/{pago_venta}/voucher/', {}),
+    ('cstr_pago_comprobante_subir', 'POST', '/api/constructora/payments/{pago_venta}/voucher/', {}),
+    ('cstr_pago_comprobante_quitar', 'DELETE', '/api/constructora/payments/{pago_venta}/voucher/', {}),
     # Plan de la venta
     ('cstr_plan_previsualizar', 'POST', '/api/constructora/sales/{venta_activa}/plan/preview/', {}),
     ('cstr_plan_aplicar', 'POST', '/api/constructora/sales/{venta_activa}/plan/', {}),
@@ -483,6 +488,9 @@ EXPECTED = {
     'cstr_venta_pago_crear': _matrix(CSTR_VER, {400}),
     'cstr_pago_confirmar_deposito': _matrix(CSTR_GERENTE, {400}),
     'cstr_pago_anular': _matrix(CSTR_GERENTE, {400}),
+    'cstr_pago_comprobante_ver': _matrix(CSTR_VER, {404}),
+    'cstr_pago_comprobante_subir': _matrix(CSTR_VER, {400}),
+    'cstr_pago_comprobante_quitar': _matrix(CSTR_VER, {400}),
     'cstr_plan_previsualizar': _matrix(CSTR_GERENTE, {400}),
     'cstr_plan_aplicar': _matrix(CSTR_GERENTE, {400}),
     'cstr_plan_revisiones': _matrix(CSTR_VER, {200}),
@@ -721,6 +729,9 @@ CODE = {
     'cstr_venta_pago_crear': 'constructora.payments.create',
     'cstr_pago_confirmar_deposito': 'constructora.payments.confirm_deposit',
     'cstr_pago_anular': 'constructora.payments.void',
+    'cstr_pago_comprobante_ver': 'constructora.sales.view',
+    'cstr_pago_comprobante_subir': 'constructora.payments.create',
+    'cstr_pago_comprobante_quitar': 'constructora.payments.create',
     'cstr_plan_previsualizar': 'constructora.sales.edit_plan',
     'cstr_plan_aplicar': 'constructora.sales.edit_plan',
     'cstr_plan_revisiones': 'constructora.sales.view',
