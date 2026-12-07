@@ -3,6 +3,7 @@ import json
 import mimetypes
 import os
 from datetime import date as date_cls
+from datetime import timedelta
 from decimal import Decimal
 
 from django.db import IntegrityError, transaction
@@ -1262,7 +1263,9 @@ class HoldImpactView(APIView):
             return Response(
                 {'days': ['Escribe un número entero de días entre 0 y 90.']}, status=status.HTTP_400_BAD_REQUEST,
             )
-        return Response({'count': releasable_count(int(raw))})
+        # Cuenta con la fecha de mañana, que es cuando corre la tarea: la que cumple hoy el plazo también cae.
+        manana = timezone.localdate() + timedelta(days=1)
+        return Response({'count': releasable_count(int(raw), today=manana)})
 
 
 class RotatePublicKeyView(APIView):

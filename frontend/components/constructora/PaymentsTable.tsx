@@ -149,7 +149,9 @@ export function PaymentsTable({ payments, currency, items, onVoid, onConfirmDepo
         // «Banco · por confirmar» para un depósito sin confirmar; un pago anulado lleva su insignia y el motivo.
         id: 'method',
         header: 'Método',
-        accessorFn: (p) => labelOf(METHOD_LABELS, p.method),
+        // Ordena por método y luego por destino y estado, que ya no tienen columna propia.
+        accessorFn: (p) =>
+          [labelOf(METHOD_LABELS, p.method), labelOf(DESTINATION_LABELS, p.destination), p.status, p.deposit_confirmed ? '1' : '0'].join(' · '),
         cell: ({ row: { original: p } }) => (
           <div>
             <span>{labelOf(METHOD_LABELS, p.method)}</span>

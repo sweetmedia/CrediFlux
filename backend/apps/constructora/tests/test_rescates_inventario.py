@@ -584,10 +584,11 @@ def test_impacto_con_cero_dias_es_cero(auth_client, usuario):
     assert r.status_code == 200 and r.json() == {'count': 0}
 
 
-def test_impacto_el_ultimo_dia_todavia_vale(auth_client, usuario):
+def test_impacto_cuenta_con_la_fecha_de_la_corrida_de_manana(auth_client, usuario):
+    # Separada hace 7 días: hoy todavía vale con 7 días de bloqueo, pero la corrida de mañana la cancela.
     _venta(usuario, 7)
-    assert auth_client.get(IMPACTO, {'days': 7}).json() == {'count': 0}
-    assert auth_client.get(IMPACTO, {'days': 6}).json() == {'count': 1}
+    assert auth_client.get(IMPACTO, {'days': 8}).json() == {'count': 0}
+    assert auth_client.get(IMPACTO, {'days': 7}).json() == {'count': 1}
 
 
 @pytest.mark.parametrize('valor', [None, '', 'abc', '-1', '91', '7.5', '1e1', ' 7', '+7', '٧'])
