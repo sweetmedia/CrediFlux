@@ -53,6 +53,12 @@ def rate_for(day, *, manual_only=False):
     return None
 
 
+def credit_visible(settings, rate_source, rate_edited) -> bool:
+    """¿Se muestra el crédito «Tasa: Divisa»? Sí si el tenant lo deja encendido o si la tasa usada vino
+    de la referencia sin tocar; sólo se oculta con el ajuste apagado y la tasa escrita a mano."""
+    return bool(settings.show_rate_credit) or (rate_source == SOURCE_BCRD and not rate_edited)
+
+
 def side_value(rate, currency, rate_side='auto'):
     """El lado de `rate` que se precarga y usa para un pago en `currency`.
 

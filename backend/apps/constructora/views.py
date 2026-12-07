@@ -18,7 +18,7 @@ from django.shortcuts import get_object_or_404
 from djmoney.money import Money
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.renderers import BaseRenderer, JSONRenderer
@@ -31,7 +31,7 @@ from apps.core.permissions import ModuleEnabled
 from apps.users.authz import MENSAJE_DENEGADO, ViewPermissionRequired, has_perm
 from apps.users.totp_authorization import authorize_with_totp
 
-from . import printouts
+from . import exports, printouts
 from .commissions import (
     CommissionError,
     cancel_commission,
@@ -71,7 +71,7 @@ from .notifications import (
 from .payments import VENTA_ENTREGADA, PaymentError, clear_voucher, register_payment, set_voucher, void_payment
 from .payments import confirm_deposit as confirm_payment_deposit
 from .plan import PlanLine
-from .rates import PAIR, rate_for
+from .rates import PAIR, credit_visible, rate_for
 from .replan import ReplanError, ReplanWarnings, Tramo, apply_replan, preview_replan
 from .sales import (
     ARREARS_STATUSES,
@@ -527,6 +527,32 @@ class PlanPreviewView(APIView):
         })
 
 
+def _csv_response(headers, rows, name):
+    """`text/csv` con BOM y nombre `<name>-AAAA-MM-DD.csv`; sin pasar por la negociación de DRF."""
+    response = HttpResponse(exports.to_csv(headers, rows), content_type='text/csv; charset=utf-8')
+    response['Content-Disposition'] = f'attachment; filename="{name}-{timezone.localdate().isoformat()}.csv"'
+    return response
+
+
+class TooManyRows(APIException):
+    status_code = status.HTTP_400_BAD_REQUEST
+
+    def __init__(self):
+        super().__init__({
+            'detail': f'Hay más de {exports.MAX_ROWS:,} filas: filtra para exportar.',
+            'code': 'demasiadas_filas',
+        })
+
+
+def _export_rows(viewset):
+    """Filas de la lista (mismos filtros, búsqueda y orden), sin paginar y con tope: `[:MAX_ROWS + 1]`
+    detecta el exceso con una sola consulta antes de armar nada."""
+    rows = list(viewset.filter_queryset(viewset.get_queryset())[:exports.MAX_ROWS + 1])
+    if len(rows) > exports.MAX_ROWS:
+        raise TooManyRows()
+    return rows
+
+
 class SaleViewSet(
     mixins.ListModelMixin,
     mixins.RetrieveModelMixin,
@@ -538,6 +564,7 @@ class SaleViewSet(
     permission_classes = PERMISSION_CLASSES
     permission_codes = {
         'list': SALES_VIEW,
+        'export': SALES_VIEW,
         'retrieve': SALES_VIEW,
         'create': SALES_CREATE,
         'cancel': SALES_CANCEL,
@@ -563,7 +590,7 @@ class SaleViewSet(
         qs = Sale.objects.select_related(
             'customer', 'co_buyer', 'seller__constructora_seller_profile', 'unit__building__project',
         )
-        if self.action == 'list':
+        if self.action in ('list', 'export'):
             qs = self._filter_hold(qs)
             # Con agregados Django ignora Meta.ordering: el orden va explícito.
             qs = qs.order_by('-reservation_date', '-number')
@@ -585,6 +612,11 @@ class SaleViewSet(
         else:
             qs = qs.select_related('commission').prefetch_related('items', _payments_prefetch())
         return qs
+
+    @action(detail=False, methods=['get'], url_path='export', pagination_class=None)
+    def export(self, request):
+        """Las ventas de la lista (mismos filtros) en CSV."""
+        return _csv_response(exports.SALE_HEADERS, exports.sale_rows(_export_rows(self)), 'ventas')
 
     def _filter_hold(self, qs):
         """`?hold=expired|active`: de las ventas `separada`, las vencidas o las vigentes (R7)."""
@@ -1054,7 +1086,8 @@ class ExchangeRateTodayView(APIView):
     permission_codes = {'GET': SALES_VIEW}
 
     def get(self, request):
-        rate_side = get_settings().rate_side
+        rules = get_settings()
+        rate_side = rules.rate_side
         rate = rate_for(timezone.localdate(), manual_only=rate_side == 'manual')
         if rate is None:
             return Response({'rate': None})
@@ -1065,7 +1098,7 @@ class ExchangeRateTodayView(APIView):
             'source': rate.source,
             'is_fallback': rate.is_fallback,
         }
-        if rate.source == 'bcrd':
+        if rate.source == 'bcrd' and credit_visible(rules, rate.source, False):
             data['credit'] = {'label': 'Tasa: Divisa', 'url': 'https://divisa.do'}
         if rate_side in ('buy', 'sell'):
             # El lado que el tenant fijó: el formulario precarga éste, sea cual sea la moneda del pago.
@@ -1196,6 +1229,7 @@ class LeadViewSet(
     permission_classes = PERMISSION_CLASSES
     permission_codes = {
         'list': LEADS_VIEW,
+        'export': LEADS_VIEW,
         'retrieve': LEADS_VIEW,
         'create': LEADS_MANAGE,
         'partial_update': LEADS_MANAGE,
@@ -1205,6 +1239,11 @@ class LeadViewSet(
     serializer_class = LeadSerializer
     filterset_fields = ['status', 'project', 'assigned_to']
     search_fields = ['name', 'phone', 'email']
+
+    @action(detail=False, methods=['get'], url_path='export', pagination_class=None)
+    def export(self, request):
+        """Los prospectos de la lista (mismos filtros y búsqueda) en CSV."""
+        return _csv_response(exports.LEAD_HEADERS, exports.lead_rows(_export_rows(self)), 'prospectos')
 
     def perform_create(self, serializer):
         with transaction.atomic():
@@ -1291,6 +1330,7 @@ class CommissionViewSet(
     permission_classes = PERMISSION_CLASSES
     permission_codes = {
         'list': COMMISSIONS_VIEW,
+        'export': COMMISSIONS_VIEW,
         'retrieve': COMMISSIONS_VIEW,
         'summary': COMMISSIONS_VIEW,
         'partial_update': COMMISSIONS_MANAGE,
@@ -1307,9 +1347,14 @@ class CommissionViewSet(
         qs = Commission.objects.select_related(
             'sale__customer', 'sale__unit__building__project', 'seller__constructora_seller_profile',
         ).order_by('-sale__reservation_date', '-sale__number')
-        if self.action == 'list':
+        if self.action in ('list', 'export'):
             qs = _filtrar_comisiones(self.request, qs)
         return qs
+
+    @action(detail=False, methods=['get'], url_path='export', pagination_class=None)
+    def export(self, request):
+        """Las comisiones de la lista (mismos filtros) en CSV."""
+        return _csv_response(exports.COMMISSION_HEADERS, exports.commission_rows(_export_rows(self)), 'comisiones')
 
     def _respond(self, commission):
         return Response(CommissionSerializer(self.get_queryset().get(pk=commission.pk)).data)

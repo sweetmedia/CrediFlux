@@ -329,6 +329,21 @@ def _rate_line(payment, sale_currency: str):
     return f'Tasa aplicada: {fmt_rate(payment.rate)}'
 
 
+CREDIT_LINE = 'Tasa: Divisa (divisa.do)'
+
+
+def _credit_line(payment, sale_currency: str):
+    """El crédito de la tasa, sólo si hubo conversión y `rates.credit_visible` lo permite."""
+    if _rate_line(payment, sale_currency) is None or payment.rate_source == SalePayment.RateSource.NONE:
+        return None
+    from .rates import credit_visible
+    from .settings_api import get_settings
+
+    if credit_visible(get_settings(), payment.rate_source, payment.rate_edited):
+        return CREDIT_LINE
+    return None
+
+
 def _destination(payment) -> str:
     if payment.destination == SalePayment.Destination.CAJA:
         return 'Caja'
@@ -357,6 +372,7 @@ def receipt_data(payment) -> dict:
         'destination': _destination(payment),
         'reference': payment.reference,
         'rate_line': _rate_line(payment, sale.currency),
+        'credit_line': _credit_line(payment, sale.currency),
         'applied': payment.converted_amount.amount,
         'allocations': [
             {'label': labels.get(a.item_id, ''), 'amount': a.amount.amount} for a in _allocations(payment)
@@ -892,6 +908,8 @@ def render_receipt(payment, *, user, tenant=None) -> bytes:
         details.append(('Referencia', P(_e(data['reference']))))
     if data['rate_line']:
         details.append(('Conversión', P(_e(data['rate_line']))))
+    if data.get('credit_line'):
+        details.append(('Fuente de la tasa', P(_e(data['credit_line']))))
     details.append(('Aplicado a la venta', P(f"<b>{fmt_money(data['applied'], cur)}</b>")))
     if data['pending_after'] is not None:
         details.append(('Falta del inicial', P(fmt_money(data['pending_after'], cur))))

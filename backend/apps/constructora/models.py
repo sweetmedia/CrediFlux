@@ -504,6 +504,8 @@ class ConstructoraSettings(UUIDModel, AuditModel):
     )
     # Pagar una comisión (sola o en lote) pide el código TOTP de un dueño o administrador (U2).
     commission_pay_requires_totp = models.BooleanField(default=False)
+    # Mostrar el crédito «Tasa: Divisa». Apagado, sólo se oculta cuando la tasa se escribió a mano (U3).
+    show_rate_credit = models.BooleanField(default=True)
 
     class Meta:
         db_table = 'constructora_settings'
