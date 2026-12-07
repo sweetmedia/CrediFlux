@@ -135,6 +135,23 @@ describe('descarga de PDF con el JWT', () => {
     expect(ventana.location.href).toBe('blob:pdf-1');
   });
 
+  it.each(['text/html', 'image/svg+xml', 'application/xhtml+xml', 'text/html; charset=utf-8'])(
+    'openFile no abre un %s (correría en el origen de la app) y cierra la pestaña',
+    async (tipo) => {
+      getResponse.mockResolvedValue(respuesta('<script>alert(1)</script>', tipo));
+      await expect(openFile('/api/constructora/payments/p1/voucher/')).rejects.toThrow('No se pudo abrir el archivo.');
+      expect(createObjectURL).not.toHaveBeenCalled();
+      expect(ventana.close).toHaveBeenCalled();
+    },
+  );
+
+  it('openFile reenvuelve el blob con el tipo validado', async () => {
+    getResponse.mockResolvedValue(respuesta('%PDF', 'application/pdf; charset=binary'));
+    await openFile('/api/constructora/payments/p1/voucher/');
+    const blob = (createObjectURL.mock.calls[0] as unknown as [Blob])[0];
+    expect(blob.type).toBe('application/pdf');
+  });
+
   it('openFile con un error JSON rechaza con el detail y cierra la pestaña', async () => {
     getResponse.mockResolvedValue(respuesta(JSON.stringify({ detail: 'El pago no tiene comprobante.' }), 'application/json'));
     await expect(openFile('/api/constructora/payments/p1/voucher/')).rejects.toThrow('El pago no tiene comprobante.');

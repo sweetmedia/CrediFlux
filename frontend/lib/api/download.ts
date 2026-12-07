@@ -73,6 +73,8 @@ export async function openPdf(path: string): Promise<void> {
   }
 }
 
+const OPENABLE_TYPES = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'];
+
 /**
  * Abre en una pestaña nueva un archivo que pide el JWT y que no tiene por qué ser PDF (el comprobante
  * de un pago es PDF o imagen). Una respuesta JSON es un error: rechaza con su `detail`.
@@ -91,7 +93,11 @@ export async function openFile(path: string): Promise<void> {
     }
     const type = (header(response.headers, 'content-type') || response.data.type).toLowerCase();
     if (type.startsWith('application/json')) throw new Error((await detailOf(response.data)) ?? 'No se pudo abrir el archivo.');
-    const url = URL.createObjectURL(response.data);
+    // Sólo tipos que el navegador muestra sin ejecutar nada: un HTML o SVG abierto como blob correría
+    // en el origen de la app. El blob se reenvuelve con el tipo ya validado.
+    const allowed = OPENABLE_TYPES.find((item) => type === item || type.startsWith(`${item};`));
+    if (!allowed) throw new Error('No se pudo abrir el archivo.');
+    const url = URL.createObjectURL(new Blob([response.data], { type: allowed }));
     tab.location.href = url;
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
   } catch (err) {

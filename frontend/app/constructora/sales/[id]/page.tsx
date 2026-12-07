@@ -20,7 +20,7 @@ import { useConstructoraMutation, usePlanRevisions, useRules, useSale } from '@/
 import { constructoraAPI } from '@/lib/api/constructora';
 import { formatDayMonth, formatMonthYear, formatShortDate, localIsoDate } from '@/lib/constructora/dates';
 import { constructoraError, isNotFound } from '@/lib/constructora/errors';
-import { fromCents, toCents } from '@/lib/constructora/money';
+import { formatMoneyIn, fromCents, toCents } from '@/lib/constructora/money';
 import { daysOverdue, itemLabel, nextDue } from '@/lib/constructora/plan';
 import { useModulesState } from '@/lib/modules';
 import { useParams } from '@/lib/navigation';
@@ -40,7 +40,7 @@ function kpisOf(sale: SaleDetail, today: string): KpiItem[] {
   const delivery = sale.items.find((i) => i.kind === 'entrega');
   const open = sale.items.filter((i) => i.kind !== 'entrega' && toCents(i.amount) > toCents(i.paid_amount));
   return [
-    { label: 'Precio de venta', value: sale.agreed_price, currency, hint: `inicial ${Number(sale.initial_pct)} % = ${fromCents(initial)}` },
+    { label: 'Precio de venta', value: sale.agreed_price, currency, hint: `inicial ${Number(sale.initial_pct)} % = ${formatMoneyIn(fromCents(initial), currency)}` },
     { label: 'Pagado', value: sale.paid_total, currency, hint: `${paidPct} % del inicial` },
     { label: 'Falta del inicial', value: sale.pending_total, currency, hint: open.length ? `${open.length} ${open.length === 1 ? 'vencimiento' : 'vencimientos'}` : 'saldado' },
     {
