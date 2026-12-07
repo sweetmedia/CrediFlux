@@ -143,6 +143,30 @@ class Command(BaseCommand):
             )
         )
 
+        # Recordatorio de vencimiento al comprador (constructora): 09:00 hora de Santo Domingo.
+        reminder_schedule, _ = CrontabSchedule.objects.get_or_create(
+            minute='0',
+            hour='9',
+            day_of_week='*',
+            day_of_month='*',
+            month_of_year='*',
+            timezone='America/Santo_Domingo'
+        )
+        reminder_task, created = PeriodicTask.objects.update_or_create(
+            name='Send constructora due-date reminders',
+            defaults={
+                'task': 'constructora.send_due_reminders',
+                'crontab': reminder_schedule,
+                'enabled': True,
+                'description': 'Recuerda al comprador la cuota que vence en N días (diaria, 09:00)',
+            }
+        )
+        self.stdout.write(
+            self.style.SUCCESS(
+                f'✓ {"Created" if created else "Updated"} periodic task: {reminder_task.name} (09:00)'
+            )
+        )
+
         # Show summary
         self.stdout.write('\n' + '='*60)
         self.stdout.write('Periodic Tasks Summary:')

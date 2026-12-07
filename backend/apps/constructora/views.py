@@ -800,7 +800,10 @@ class SaleViewSet(
         records = (
             SaleNotification.objects.filter(sale=sale).select_related('payment').order_by('-created_at')
         )
-        return Response(SaleNotificationSerializer(records, many=True).data)
+        context = {}
+        if any(r.item_id for r in records):
+            context['item_labels'] = printouts.plan_labels(sale)
+        return Response(SaleNotificationSerializer(records, many=True, context=context).data)
 
     @action(detail=True, methods=['post'], url_path='send-balance')
     def send_balance(self, request, pk=None):

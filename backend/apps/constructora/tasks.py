@@ -155,3 +155,33 @@ def release_expired_holds():
         total['released'] += result['released']
         total['pending_review'] += result['pending_review']
     return total
+
+
+@shared_task(name='constructora.send_due_reminders')
+def send_due_reminders(today=None):
+    """Recordatorio de vencimiento a los compradores de cada tenant con el módulo `constructora` y el
+    recordatorio encendido (diaria, 09:00). `today` (ISO) sólo para pruebas.
+
+    Un tenant que falla no detiene a los demás; en el log va sólo el esquema y el tipo del error, nada
+    de compradores. Devuelve el total `{"sent": n, "skipped": n, "failed": n}` de todos los tenants.
+    """
+    from datetime import date
+
+    from apps.tenants.models import Tenant
+
+    from . import notifications
+
+    day = date.fromisoformat(today) if today else None
+    total = {'sent': 0, 'skipped': 0, 'failed': 0}
+    with schema_context('public'):
+        tenants = [tenant for tenant in Tenant.objects.all() if tenant.has_module('constructora')]
+    for tenant in tenants:
+        try:
+            with tenant_context(tenant):
+                result = notifications.send_due_reminders(today=day)
+        except Exception as exc:  # noqa: BLE001 — un tenant malo no detiene a los demás
+            logger.warning('Recordatorios: falló el tenant %s (%s).', tenant.schema_name, type(exc).__name__)
+            continue
+        for key in total:
+            total[key] += result[key]
+    return total

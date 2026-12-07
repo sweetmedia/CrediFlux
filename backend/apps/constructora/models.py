@@ -497,6 +497,11 @@ class ConstructoraSettings(UUIDModel, AuditModel):
     replan_requires_reason = models.BooleanField(default=True)
     # Días que dura una separación sin pago; pasados, la tarea diaria la libera (0 = no vence).
     hold_days = models.PositiveSmallIntegerField(default=0, validators=[MaxValueValidator(90)])
+    # Recordatorio al comprador `reminder_days` días antes de cada vencimiento (apagado por defecto).
+    reminder_enabled = models.BooleanField(default=False)
+    reminder_days = models.PositiveSmallIntegerField(
+        default=3, validators=[MinValueValidator(1), MaxValueValidator(15)],
+    )
 
     class Meta:
         db_table = 'constructora_settings'
@@ -622,6 +627,7 @@ class SaleNotification(UUIDModel, AuditModel):
     class Kind(models.TextChoices):
         PAGO = 'pago', 'Pago recibido'
         BALANCE = 'balance', 'Balance de cuotas'
+        RECORDATORIO = 'recordatorio', 'Recordatorio de vencimiento'
 
     class Channel(models.TextChoices):
         EMAIL = 'email', 'Correo'
@@ -636,7 +642,9 @@ class SaleNotification(UUIDModel, AuditModel):
     payment = models.ForeignKey(
         SalePayment, on_delete=models.PROTECT, null=True, blank=True, related_name='notifications',
     )
-    kind = models.CharField(max_length=10, choices=Kind.choices)
+    # Cuota que se recuerda (sólo en los `recordatorio`).
+    item = models.ForeignKey(PlanItem, on_delete=models.SET_NULL, null=True, blank=True, related_name='notifications')
+    kind = models.CharField(max_length=15, choices=Kind.choices)
     channel = models.CharField(max_length=10, choices=Channel.choices)
     status = models.CharField(max_length=10, choices=Status.choices)
     to = models.CharField(max_length=255, blank=True)

@@ -6,12 +6,16 @@
 - Canal por proyecto (`Project.notify_channel`, Q16); se apaga por proyecto (`Project.notify_buyer`) o
   por venta (`Sale.notify_buyer`): apagado no envía ni registra.
 - A mano (`send_balance`): ignora los interruptores del aviso automático.
+- Recordatorio (`send_due_reminders`, tarea diaria): `reminder_days` días antes del vencimiento de cada
+  cuota cobrable pendiente, por los canales del proyecto y con los mismos interruptores del aviso
+  automático; no repite por (cuota, canal) si ya salió.
 
 Cada canal intentado queda en `SaleNotification` (`enviado`, `omitido` con el motivo o `fallido` con
 el error). Nada de esto lanza: un aviso nunca tumba ni revierte el pago. El log nombra sólo ids
 (la venta y el pago llevan datos personales del comprador).
 """
 import logging
+from datetime import timedelta
 
 from django.conf import settings
 from django.core.cache import cache
@@ -20,8 +24,16 @@ from django.db import connection, transaction
 from django.utils import timezone
 
 from .leads import _clean_for_whatsapp
-from .models import Project, Sale, SaleNotification, SalePayment
-from .printouts import balance_data, business_name, fmt_long_date, fmt_money, render_balance, sale_queryset
+from .models import ConstructoraSettings, PlanItem, Project, Sale, SaleNotification, SalePayment
+from .printouts import (
+    balance_data,
+    business_name,
+    fmt_long_date,
+    fmt_money,
+    plan_labels,
+    render_balance,
+    sale_queryset,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -139,6 +151,21 @@ def _balance_email(sale, summary, tenant) -> tuple[str, str]:
     return f'Balance de cuotas — {unit}', '\n'.join(lines + _closing(tenant))
 
 
+def _reminder_email(sale, item, label, pending, tenant) -> tuple[str, str]:
+    unit = unit_short(sale.unit)
+    lines = [
+        f'{sale.customer.get_full_name()}:',
+        '',
+        f'{_business(tenant)} le recuerda que su {label} de la unidad {unit} vence el '
+        f'{fmt_long_date(item.due_date)}.',
+        '',
+        f'Monto pendiente: {fmt_money(pending, sale.currency)}',
+        '',
+        'Si ya realizó el pago, puede ignorar este mensaje. Adjuntamos su balance de cuotas.',
+    ]
+    return f'Recordatorio de pago — {unit}', '\n'.join(lines + _closing(tenant))
+
+
 def _scrub(text, tenant) -> str:
     """Texto de un error sin credenciales (token de WhatsApp, clave del correo), recortado."""
     text = str(text or '')
@@ -206,15 +233,15 @@ def _send_whatsapp(sale, tenant, key, values, user):
     return SaleNotification.Status.ENVIADO, to, ''
 
 
-def _record(sale, payment, kind, channel, result, user):
+def _record(sale, payment, kind, channel, result, user, item=None):
     status, to, detail = result
     return SaleNotification.objects.create(
-        sale=sale, payment=payment, kind=kind, channel=channel, status=status, to=to[:255], detail=detail,
-        created_by=user, updated_by=user,
+        sale=sale, payment=payment, item=item, kind=kind, channel=channel, status=status, to=to[:255],
+        detail=detail, created_by=user, updated_by=user,
     )
 
 
-def _dispatch(sale, channels, *, kind, payment, user, tenant, email, whatsapp):
+def _dispatch(sale, channels, *, kind, payment, user, tenant, email, whatsapp, item=None):
     """Intenta cada canal; uno caído no detiene el otro. Devuelve los registros creados."""
     records = []
     for channel in channels:
@@ -225,7 +252,7 @@ def _dispatch(sale, channels, *, kind, payment, user, tenant, email, whatsapp):
                 result = _send_whatsapp(sale, tenant, *whatsapp(), user)
         except Exception as exc:  # noqa: BLE001 — armar el texto o el PDF tampoco tumba nada
             result = (SaleNotification.Status.FALLIDO, '', _error(exc, tenant))
-        records.append(_record(sale, payment, kind, channel, result, user))
+        records.append(_record(sale, payment, kind, channel, result, user, item))
         if result[0] == SaleNotification.Status.FALLIDO:
             logger.warning('Venta %s: falló el aviso por %s (%s).', sale.pk, channel, kind)
     return records
@@ -271,6 +298,117 @@ def notify_payment(payment) -> list[SaleNotification]:
     except Exception as exc:  # noqa: BLE001 — el aviso nunca hace fallar a quien lo llama
         logger.warning('Pago %s: no se pudo avisar al comprador (%s).', payment_id, type(exc).__name__)
         return []
+
+
+# ---------------------------------------------------------------------------
+# Recordatorio antes del vencimiento
+# ---------------------------------------------------------------------------
+
+REMINDER_DEFAULT_DAYS = 3
+# Ventas a las que se les recuerda.
+REMINDER_STATUSES = (Sale.Status.SEPARADA, Sale.Status.ACTIVA)
+
+
+def reminder_config() -> tuple[bool, int]:
+    """`(encendido, días)` del tenant, sin crear la fila de configuración (apagado si no existe)."""
+    row = ConstructoraSettings.objects.filter(singleton=1).values('reminder_enabled', 'reminder_days').first()
+    if row is None:
+        return False, REMINDER_DEFAULT_DAYS
+    return bool(row['reminder_enabled']), row['reminder_days']
+
+
+def _collectable(item) -> bool:
+    return item.kind != PlanItem.Kind.ENTREGA and item.pending.amount > 0
+
+
+def next_reminder(sale, *, today=None):
+    """`{item, item_label, date}` del próximo recordatorio de la venta, o `None`.
+
+    Es la primera cuota cobrable pendiente (por fecha) cuya fecha de aviso (`due_date − reminder_days`)
+    es hoy o posterior. `None` si el recordatorio está apagado (tenant, proyecto o venta), la venta no
+    está `separada`/`activa` o no queda nada. Usa los ítems ya cargados de la venta.
+    """
+    enabled, days = reminder_config()
+    if not enabled or sale.status not in REMINDER_STATUSES or not channels_for(sale):
+        return None
+    today = today or timezone.localdate()
+    items = sorted((i for i in sale.items.all() if _collectable(i)), key=lambda i: (i.due_date, i.order))
+    for item in items:
+        remind_on = item.due_date - timedelta(days=days)
+        if remind_on >= today:
+            return {'item': item.pk, 'item_label': plan_labels(sale).get(item.pk), 'date': remind_on}
+    return None
+
+
+def _send_reminders_for(sale, items, today, tenant, counts):
+    channels = channels_for(sale)
+    if not channels:
+        return
+    labels = plan_labels(sale)
+    for item in items:
+        sent = set(
+            SaleNotification.objects.filter(
+                sale=sale, item=item, kind=SaleNotification.Kind.RECORDATORIO,
+                status=SaleNotification.Status.ENVIADO,
+            ).values_list('channel', flat=True)
+        )
+        pending_channels = [c for c in channels if c not in sent]
+        counts['skipped'] += len(channels) - len(pending_channels)
+        if not pending_channels:
+            continue
+        label = labels[item.pk]
+        amount = fmt_money(item.pending.amount, sale.currency)
+        values = [
+            _first_name(sale.customer), _business(tenant), label, unit_short(sale.unit),
+            fmt_long_date(item.due_date), amount,
+        ]
+        records = _dispatch(
+            sale, pending_channels, kind=SaleNotification.Kind.RECORDATORIO, payment=None, item=item, user=None,
+            tenant=tenant,
+            email=lambda item=item, label=label: (
+                *_reminder_email(sale, item, label, item.pending.amount, tenant),
+                lambda: render_balance(sale, today=today, user=None, tenant=tenant),
+            ),
+            whatsapp=lambda values=values: ('venta_recordatorio', values),
+        )
+        for record in records:
+            if record.status == SaleNotification.Status.ENVIADO:
+                counts['sent'] += 1
+            elif record.status == SaleNotification.Status.FALLIDO:
+                counts['failed'] += 1
+            else:
+                counts['skipped'] += 1
+
+
+def send_due_reminders(today=None) -> dict:
+    """Recuerda al comprador las cuotas que vencen dentro de `reminder_days` días. Devuelve
+    `{sent, skipped, failed}` (`skipped`: ya enviado antes u omitido, p. ej. sin correo).
+
+    No hace nada con el recordatorio apagado. Una venta que falla no detiene a las demás; el log
+    nombra sólo ids y el tipo del error (nunca datos del comprador).
+    """
+    counts = {'sent': 0, 'skipped': 0, 'failed': 0}
+    enabled, days = reminder_config()
+    if not enabled:
+        return counts
+    today = today or timezone.localdate()
+    target = today + timedelta(days=days)
+    tenant = _tenant()
+    sale_ids = list(
+        Sale.objects.filter(status__in=REMINDER_STATUSES, items__due_date=target).order_by().values_list('pk', flat=True)
+        .distinct()
+    )
+    for sale_id in sale_ids:
+        try:
+            sale = sale_queryset().get(pk=sale_id)
+            items = sorted(
+                (i for i in sale.items.all() if i.due_date == target and _collectable(i)), key=lambda i: i.order,
+            )
+            if items:
+                _send_reminders_for(sale, items, today, tenant, counts)
+        except Exception as exc:  # noqa: BLE001 — una venta mala no detiene a las demás
+            logger.warning('Venta %s: no se pudo enviar el recordatorio (%s).', sale_id, type(exc).__name__)
+    return counts
 
 
 def balance_channels(sale, channels) -> list[str]:

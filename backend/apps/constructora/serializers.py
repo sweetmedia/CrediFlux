@@ -677,10 +677,17 @@ class SaleDetailSerializer(SaleSerializer):
     items = PlanItemSerializer(many=True, read_only=True)
     payments = SalePaymentSerializer(many=True, read_only=True)
     commission = serializers.SerializerMethodField()
+    next_reminder = serializers.SerializerMethodField()
 
     class Meta(SaleSerializer.Meta):
-        fields = SaleSerializer.Meta.fields + ['notify_buyer', 'items', 'payments', 'commission']
+        fields = SaleSerializer.Meta.fields + ['notify_buyer', 'items', 'payments', 'commission', 'next_reminder']
         read_only_fields = fields
+
+    def get_next_reminder(self, obj):
+        """Cuándo sale el próximo recordatorio al comprador (`None` si no aplica). Sólo en el detalle."""
+        from .notifications import next_reminder
+
+        return next_reminder(obj)
 
     def get_commission(self, obj):
         # Quien ve la venta no ve por eso la comisión: hace falta `commissions.view`.
@@ -698,14 +705,19 @@ class SaleNotificationSerializer(serializers.ModelSerializer):
     """Aviso al comprador (lista de `sales/{id}/notifications/` y respuesta de `send-balance/`)."""
 
     payment_number = serializers.CharField(source='payment.number', read_only=True, default=None)
+    item_label = serializers.SerializerMethodField()
 
     class Meta:
         model = SaleNotification
         fields = [
-            'id', 'sale', 'payment', 'payment_number', 'kind', 'channel', 'status', 'to', 'detail',
-            'created_by', 'created_at',
+            'id', 'sale', 'payment', 'payment_number', 'item', 'item_label', 'kind', 'channel', 'status',
+            'to', 'detail', 'created_by', 'created_at',
         ]
         read_only_fields = fields
+
+    def get_item_label(self, obj):
+        """Etiqueta de la cuota del recordatorio; el contexto trae `item_labels` de la venta."""
+        return (self.context.get('item_labels') or {}).get(obj.item_id) if obj.item_id else None
 
 
 class SendBalanceSerializer(serializers.Serializer):
@@ -911,6 +923,7 @@ class ConstructoraSettingsSerializer(serializers.ModelSerializer):
             'public_key', 'public_key_rotated_at', 'allowed_origins', 'inquiry_emails', 'inquiry_phones',
             'accepted_currencies', 'allocate_oldest_first', 'rate_side',
             'promise_clauses', 'cancel_requires_totp', 'replan_requires_reason', 'hold_days',
+            'reminder_enabled', 'reminder_days',
         ]
         read_only_fields = ['public_key', 'public_key_rotated_at']
 

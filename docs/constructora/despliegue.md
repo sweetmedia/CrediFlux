@@ -35,6 +35,13 @@ cuenta (`pending_review`) y las libera una persona. Vale sólo si el tenant fij�
 (`hold_days`, 1–90) en la configuración; con 0, el valor por defecto, no vence nada. Tras desplegar,
 correr `setup_periodic_tasks` y comprobar que Celery Beat tiene la tarea.
 
+Registra además `constructora.send_due_reminders` (todos los días a las 09:00, hora de Santo Domingo):
+recorre los tenants con el módulo y avisa al comprador de la cuota que vence dentro de
+`reminder_days` días (1–15, 3 por defecto), por los canales del proyecto. Sólo actúa en los tenants que
+encendieron **Recordatorio de vencimiento** (`reminder_enabled`, apagado por defecto) y respeta el
+interruptor de avisos del proyecto y de la venta. No repite: un (cuota, canal) ya `enviado` se salta, y
+no hay reintento de días pasados. Tras desplegar, correr `setup_periodic_tasks` y comprobar la tarea.
+
 ## 3. `DIVISA_API_KEY` en el entorno
 
 La clave de divisa.do va **sólo** en las variables de entorno del backend y del worker de Celery.
@@ -44,14 +51,16 @@ en ningún ticket; quien despliega la toma del gestor de secretos.
 ## 4. Plantillas de WhatsApp del módulo
 
 Con el módulo activo y las credenciales de WhatsApp del tenant completas, sincronizar las plantillas
-(`prospecto_nuevo`, `venta_pago_recibido`, `venta_balance`):
+(`prospecto_nuevo`, `venta_pago_recibido`, `venta_balance`, `venta_recordatorio`):
 
 ```bash
 python manage.py sync_whatsapp_templates --tenant <schema>
 ```
 
 Meta tiene que aprobarlas antes de que salgan los avisos; mientras estén pendientes, los envíos por
-WhatsApp quedan omitidos (no fallan) y el correo sigue saliendo.
+WhatsApp quedan omitidos (no fallan) y el correo sigue saliendo. `venta_recordatorio` es una plantilla
+nueva (6 variables: nombre, negocio, concepto, unidad, fecha, monto): hay que sincronizarla y esperar su
+aprobación de Meta en cada tenant que use WhatsApp antes de encender el recordatorio.
 
 ## 5. El tope por clave lo puede agotar un tercero
 

@@ -437,7 +437,7 @@ def test_plantilla_de_constructora_no_se_sincroniza_sin_el_modulo(monkeypatch, w
 
     monkeypatch.setattr(meta_whatsapp, 'create_template', crear)
     assert CATALOG['prospecto_nuevo'].module == 'constructora'
-    de_constructora = {'prospecto_nuevo', 'venta_pago_recibido', 'venta_balance'}
+    de_constructora = {'prospecto_nuevo', 'venta_pago_recibido', 'venta_balance', 'venta_recordatorio'}
     assert all(spec.module is None for key, spec in CATALOG.items() if key not in de_constructora)
 
     wa_tenant.modules = ['loans']

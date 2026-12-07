@@ -160,6 +160,11 @@ def _labels(items) -> dict:
     return labels
 
 
+def plan_labels(sale) -> dict:
+    """`{id del ítem: etiqueta}` de todo el plan de la venta («Cuota 7 / 40», «Firma», …)."""
+    return _labels(ordered_items(sale))
+
+
 def _live_payments(sale) -> list:
     """Pagos no anulados, por fecha y número."""
     return sorted(

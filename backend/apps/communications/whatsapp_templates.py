@@ -126,6 +126,16 @@ CATALOG = {
                      'US$ 25,414.30'),
             module='constructora',
         ),
+        TemplateSpec(
+            key='venta_recordatorio',
+            body=(
+                'Hola {{1}}, {{2}} le recuerda que su {{3}} de la unidad {{4}} vence el {{5}}. '
+                'Monto pendiente: {{6}}. Si ya realizó el pago, puede ignorar este mensaje.'
+            ),
+            example=('Laura', 'Constructora Ejemplo', 'Cuota 7 / 40', 'Gabriel III · Ed. 3 · 302',
+                     '30 de abril de 2026', 'US$ 511.84'),
+            module='constructora',
+        ),
     )
 }
 
