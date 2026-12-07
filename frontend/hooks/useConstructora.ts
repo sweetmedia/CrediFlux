@@ -5,7 +5,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient, type UseQueryOptions } from '@tanstack/react-query';
 import { bankAccountsAPI, cashboxAPI } from '@/lib/api/cashbox';
 import { constructoraAPI } from '@/lib/api/constructora';
-import type { CommissionsParams, InventoryParams, LeadsListParams, SalesListParams } from '@/types/constructora';
+import type { CommissionsParams, InventoryParams, LeadsListParams, ReplanBody, SalesListParams } from '@/types/constructora';
 
 export const CONSTRUCTORA_KEY = ['constructora'] as const;
 
@@ -95,6 +95,12 @@ export const usePlanRevisions = (saleId: string | undefined, o?: Opts) =>
   useRead(['plan-revisions', saleId], () => constructoraAPI.planRevisions(saleId as string), {
     enabled: !!saleId && o?.enabled !== false,
   });
+
+/** Vista previa del reacomodo (el servidor reparte y avisa). Se pide sólo con un cuerpo listo; un 400 no se reintenta. */
+export const useReplanPreview = (saleId: string | undefined, body: ReplanBody | null, o?: Opts) =>
+  useRead(['replan-preview', saleId, body], () => constructoraAPI.replanPreview(saleId as string, body as ReplanBody), {
+    enabled: !!saleId && !!body && o?.enabled !== false,
+  }, { retry: false, staleTime: 0 });
 
 export const useSaleNotifications = (saleId: string | undefined, o?: Opts) =>
   useRead(['notifications', saleId], () => constructoraAPI.notifications(saleId as string), {

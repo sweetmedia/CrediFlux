@@ -20,6 +20,12 @@ export const CODE_MESSAGES: Record<string, string> = {
   separacion_pendiente:
     'La separación todavía no está saldada: el plan nuevo debe incluir una sola separación por lo que falta.',
   sin_motivo: 'Indica el motivo.',
+  modo_invalido: 'El reacomodo debe traer tramos o cuota por cuota, no los dos.',
+  linea_invalida:
+    'Hay una línea que no vale: cada una debe ser un pago extra o una cuota (separación o firma sólo si siguen pendientes), mayor que cero y exacta al centavo.',
+  suma_distinta: 'El plan nuevo no suma lo que falta del inicial. Ajusta los montos hasta que la diferencia sea 0.00.',
+  items_con_historia:
+    'Hay pagos pendientes con pagos anulados que no se pueden eliminar: el plan nuevo debe tener más líneas.',
   zelle_destino: 'Un pago por Zelle entra siempre a una cuenta de banco.',
   comprobante_invalido: 'El comprobante debe ser un PDF o una imagen (png, jpg, jpeg, webp) de hasta 10 MB.',
   moneda_no_aceptada: 'Esta constructora no recibe pagos en esa moneda. Cambia la moneda del pago.',
