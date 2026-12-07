@@ -1,302 +1,507 @@
-import { useState, useEffect } from 'react';
-import { useRouter } from '@/lib/navigation';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import type { ColumnDef } from '@tanstack/react-table';
+import { Banknote, ChevronLeft, ChevronRight, MessageCircle, Phone, Search } from 'lucide-react';
 import Link from '@/lib/navigation/link';
+import { PageHeader } from '@/components/cf/PageHeader';
+import { KpiStrip, type KpiItem } from '@/components/cf/KpiStrip';
+import { StatusTabs } from '@/components/cf/StatusTabs';
+import { DataTable, type DataTableSort } from '@/components/ui/data-table';
+import { ErrorState } from '@/components/ui/error-state';
+import { PermissionGate } from '@/components/auth/PermissionGate';
+import { useIsMobile } from '@/components/layout/useIsMobile';
 import { useAuth } from '@/lib/contexts/AuthContext';
-import { useConfig } from '@/lib/contexts/ConfigContext';
-import { loansAPI } from '@/lib/api/loans';
-import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import {
-  Loader2,
-  AlertCircle,
-  Phone,
-  Mail,
-  DollarSign,
-  Calendar,
-  CreditCard,
-  TrendingUp,
-} from 'lucide-react';
+import { useCan } from '@/lib/permissions';
+import { apiFieldErrors } from '@/lib/api/errors';
+import { loansAPI, type OverdueParams, type OverdueRow, type OverdueTramo } from '@/lib/api/loans';
+import { elegirDashboard, puedeAlternar } from '@/app/dashboard/elegir';
+import { amount, diasHasta, fechaCelda, telRD, waNumber } from '@/app/customers/format';
+import AsignarCobrador from './AsignarCobrador';
+import MoraMovil, { type TabMora } from './MoraMovil';
+
+const PAGE_SIZE = 25;
+
+type Tab = 'todos' | OverdueTramo | 'promesa';
+
+/** Columna de la tabla → campo de orden del API (todo el tablero, no la página). */
+const ORDEN: Record<string, string> = {
+  prestamo: 'numero',
+  cliente: 'cliente',
+  vencido: 'vencido',
+  mora: 'mora',
+  dias: 'dias',
+  ultima_gestion: 'ultima_gestion',
+};
+/** Columnas numéricas: la primera vez se ordenan de mayor a menor. */
+const MAYOR_PRIMERO = new Set(['vencido', 'mora', 'dias']);
+
+const ORDEN_INICIAL: DataTableSort = { id: 'dias', desc: true };
+
+function orderingDe(sort: DataTableSort | undefined): string | undefined {
+  const campo = sort ? ORDEN[sort.id] : undefined;
+  return campo && sort ? (sort.desc ? `-${campo}` : campo) : undefined;
+}
+
+/** Suma en centavos para no arrastrar error de coma flotante. */
+function sumaVencido(filas: OverdueRow[]): string {
+  const centavos = filas.reduce((s, f) => s + Math.round(parseFloat(f.vencido) * 100), 0);
+  return amount(centavos / 100, 2);
+}
+
+function Casilla({ marcada, onChange, label, indeterminada = false }: { marcada: boolean; onChange: () => void; label: string; indeterminada?: boolean }) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = indeterminada;
+  }, [indeterminada]);
+  return <input ref={ref} type="checkbox" className="cf-checkbox" aria-label={label} checked={marcada} onChange={onChange} />;
+}
 
 export default function OverdueLoansPage() {
-  const router = useRouter();
-  const { isAuthenticated, isLoading: authLoading } = useAuth();
-  const { config, isLoading: configLoading } = useConfig();
-  const [loans, setLoans] = useState<any[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string>('');
-  const [totalOverdueAmount, setTotalOverdueAmount] = useState(0);
+  const movil = useIsMobile();
+  const { user } = useAuth();
+  const can = useCan();
+  const puedeAsignar = can('collections.supervise');
+  const veMesa = !!user && (elegirDashboard(user, can) === 'cobranza' || puedeAlternar(user, can));
 
+  const [tab, setTab] = useState<Tab>('todos');
+  const [sinGestion, setSinGestion] = useState(false);
+  const [collector, setCollector] = useState('');
+  const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [sort, setSort] = useState<DataTableSort | undefined>(ORDEN_INICIAL);
+  const [seleccion, setSeleccion] = useState<Set<string>>(new Set());
+  const [asignando, setAsignando] = useState(false);
+  const [acumuladas, setAcumuladas] = useState<OverdueRow[]>([]);
+
+  // La búsqueda viaja al servidor tras una pausa corta al escribir.
   useEffect(() => {
-    if (!authLoading && !isAuthenticated) {
-      router.push('/login');
-    }
-  }, [authLoading, isAuthenticated, router]);
+    const t = setTimeout(() => {
+      setQuery(search.trim());
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [search]);
 
+  const params: OverdueParams = {
+    tramo: tab !== 'todos' && tab !== 'promesa' ? tab : '',
+    con_promesa: tab === 'promesa',
+    sin_gestion: sinGestion,
+    collector: collector || undefined,
+    search: query || undefined,
+    ordering: orderingDe(sort),
+    page,
+  };
+  const board = useQuery({
+    queryKey: ['overdue-board', params],
+    queryFn: () => loansAPI.getOverdueBoard(params),
+    placeholderData: keepPreviousData,
+  });
+  const cobradores = useQuery({ queryKey: ['collectors'], queryFn: () => loansAPI.getCollectors() });
+
+  const data = board.data;
+  const filas = useMemo(() => data?.results ?? [], [data]);
+  const count = data?.count ?? 0;
+  const cargando = board.isFetching;
+  const error = board.isError ? apiFieldErrors(board.error, {}).summary ?? 'No se pudo cargar la mora.' : null;
+  const filtrado = !!query || tab !== 'todos' || sinGestion || !!collector;
+
+  // En móvil «Ver más» acumula páginas; cualquier cambio de filtro/orden vuelve a la página 1 y reemplaza.
   useEffect(() => {
-    if (isAuthenticated) {
-      loadOverdueLoans();
-    }
-  }, [isAuthenticated]);
+    if (!data || board.isPlaceholderData) return;
+    setAcumuladas((prev) => (page > 1 ? [...prev, ...data.results.filter((n) => !prev.some((r) => r.id === n.id))] : data.results));
+  }, [data, board.isPlaceholderData, page]);
 
-  const loadOverdueLoans = async () => {
-    try {
-      setIsLoading(true);
-      setError('');
-
-      const response = await loansAPI.getLoans({});
-      const allLoans = response.results || [];
-
-      const overdueLoans = allLoans.filter((loan: any) =>
-        ['active', 'defaulted'].includes(loan.status) &&
-        (loan.is_overdue || (loan.days_overdue && loan.days_overdue > 0))
-      );
-
-      overdueLoans.sort((a: any, b: any) => (b.days_overdue || 0) - (a.days_overdue || 0));
-
-      setLoans(overdueLoans);
-
-      const total = overdueLoans.reduce(
-        (sum: number, loan: any) => sum + (loan.outstanding_balance || 0),
-        0
-      );
-      setTotalOverdueAmount(total);
-    } catch (err: any) {
-      console.error('Error loading overdue loans:', err);
-      setError('Error al cargar los préstamos morosos');
-    } finally {
-      setIsLoading(false);
-    }
+  /** Todo cambio de filtro, búsqueda u orden vuelve a la página 1 y suelta la selección. */
+  const reiniciar = () => {
+    setPage(1);
+    setSeleccion(new Set());
+  };
+  const elegirTab = (id: string) => {
+    setTab(id as Tab);
+    reiniciar();
+  };
+  const ordenar = (next: DataTableSort) => {
+    setSort(next.id !== sort?.id && MAYOR_PRIMERO.has(next.id) ? { id: next.id, desc: true } : next);
+    reiniciar();
+  };
+  const irA = (n: number) => {
+    setPage(n);
+    setSeleccion(new Set());
   };
 
-  const formatCurrency = (amount: number) => {
-    return `${config.currency_symbol}${amount.toLocaleString('en-US', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2
-    })}`;
-  };
+  const conteos = data?.conteos;
+  const tabs: TabMora[] = [
+    { id: 'todos', label: 'Todos', count: conteos?.todos },
+    { id: '1-30', label: '1–30 días', count: conteos?.['1-30'] },
+    { id: '31-60', label: '31–60 días', count: conteos?.['31-60'] },
+    { id: '61-90', label: '61–90 días', count: conteos?.['61-90'] },
+    { id: '90+', label: 'Más de 90 días', count: conteos?.['90+'] },
+    { id: 'promesa', label: 'Con promesa', count: conteos?.con_promesa },
+  ];
 
-  const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString('es-ES', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
+  const seleccionadas = filas.filter((f) => seleccion.has(f.id));
+  const todasMarcadas = filas.length > 0 && seleccionadas.length === filas.length;
+  const alternar = (id: string) =>
+    setSeleccion((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
     });
-  };
+  const alternarTodas = () => setSeleccion(todasMarcadas ? new Set() : new Set(filas.map((f) => f.id)));
 
-  const getSeverityBadge = (days: number) => {
-    if (days >= 90) {
-      return <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold bg-red-100 text-red-700">Crítico - {days}d</span>;
+  const columnas = useMemo<ColumnDef<OverdueRow, any>[]>(() => {
+    const cols: ColumnDef<OverdueRow, any>[] = [];
+    if (puedeAsignar) {
+      cols.push({
+        id: 'sel',
+        meta: { sortable: false },
+        header: () => (
+          <Casilla
+            label="Seleccionar todo"
+            marcada={todasMarcadas}
+            indeterminada={!todasMarcadas && seleccionadas.length > 0}
+            onChange={alternarTodas}
+          />
+        ),
+        cell: ({ row }) => (
+          <Casilla label={`Seleccionar ${row.original.cliente}`} marcada={seleccion.has(row.original.id)} onChange={() => alternar(row.original.id)} />
+        ),
+      });
     }
-    if (days >= 30) {
-      return <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold bg-orange-100 text-orange-700">Grave - {days}d</span>;
-    }
-    return <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold bg-yellow-100 text-yellow-700">Moderado - {days}d</span>;
-  };
+    cols.push(
+      {
+        id: 'prestamo',
+        header: 'Préstamo',
+        accessorKey: 'numero',
+        cell: ({ row }) => (
+          <Link href={`/loans/${row.original.id}`} className="cf-mono font-medium hover:underline">
+            {row.original.numero}
+          </Link>
+        ),
+      },
+      {
+        id: 'cliente',
+        header: 'Cliente',
+        accessorKey: 'cliente',
+        cell: ({ row }) => (
+          <>
+            <span className="font-medium">{row.original.cliente}</span>
+            {row.original.telefono ? <span className="cf-table__sub cf-mono">{telRD(row.original.telefono)}</span> : null}
+          </>
+        ),
+      },
+      {
+        id: 'cobrador',
+        header: 'Cobrador',
+        accessorKey: 'collector_name',
+        meta: { sortable: false },
+        cell: ({ row }) =>
+          row.original.collector_name ? (
+            <span>{row.original.collector_name}</span>
+          ) : (
+            <span className="cf-pill cf-pill--mora">Sin asignar</span>
+          ),
+      },
+      {
+        id: 'vencido',
+        header: 'Vencido RD$',
+        accessorKey: 'vencido',
+        meta: { type: 'num' },
+        cell: ({ row }) => (
+          <>
+            <span className="cf-amount">{amount(row.original.vencido, 2)}</span>
+            <span className="cf-table__sub">{row.original.cuotas_vencidas === 1 ? '1 cuota' : `${row.original.cuotas_vencidas} cuotas`}</span>
+          </>
+        ),
+      },
+      {
+        id: 'mora',
+        header: 'Mora RD$',
+        accessorKey: 'mora',
+        meta: { type: 'num' },
+        cell: ({ getValue }) => <span className="cf-amount">{amount(getValue() as string, 2)}</span>,
+      },
+      {
+        id: 'dias',
+        header: 'Días',
+        accessorKey: 'dias',
+        meta: { type: 'num' },
+        cell: ({ row }) => (
+          <span className={`cf-pill ${row.original.dias >= 90 ? 'cf-pill--heavy-mora' : 'cf-pill--mora'}`}>{row.original.dias}</span>
+        ),
+      },
+      {
+        id: 'ultima_gestion',
+        header: 'Última gestión',
+        accessorFn: (r) => r.ultima_gestion?.fecha ?? '',
+        meta: { type: 'date' },
+        cell: ({ row }) => {
+          const g = row.original.ultima_gestion;
+          if (!g) return <span className="cf-table__sub">—</span>;
+          return (
+            <>
+              <span>{g.tipo_label}</span>
+              <span className="cf-table__sub cf-mono">{fechaCelda(g.fecha)}</span>
+            </>
+          );
+        },
+      },
+      {
+        id: 'promesa',
+        header: 'Promesa',
+        accessorFn: (r) => r.promesa?.fecha ?? '',
+        meta: { sortable: false, type: 'date' },
+        cell: ({ row }) => {
+          const p = row.original.promesa;
+          if (!p) return <span className="cf-table__sub">—</span>;
+          const monto = parseFloat(p.monto) > 0 ? <span className="cf-table__sub cf-mono">RD$ {amount(p.monto, 2)}</span> : null;
+          return diasHasta(p.fecha) === 0 ? (
+            <>
+              <span className="cf-pill cf-pill--today">Hoy</span>
+              {monto}
+            </>
+          ) : (
+            <>
+              <span className="cf-mono whitespace-nowrap">{fechaCelda(p.fecha)}</span>
+              {monto}
+            </>
+          );
+        },
+      },
+      {
+        id: 'acciones',
+        header: 'Acciones',
+        meta: { sortable: false, type: 'num' },
+        cell: ({ row }) => {
+          const f = row.original;
+          return (
+            <span className="cf-overdue-actions">
+              {f.telefono ? (
+                <>
+                  <a
+                    href={`https://wa.me/${waNumber(f.telefono)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="cf-btn cf-btn--ghost cf-btn--icon"
+                    aria-label={`WhatsApp a ${f.cliente}`}
+                    title="WhatsApp"
+                  >
+                    <MessageCircle aria-hidden="true" />
+                  </a>
+                  <a href={`tel:${f.telefono.replace(/[^\d+]/g, '')}`} className="cf-btn cf-btn--ghost cf-btn--icon" aria-label={`Llamar a ${f.cliente}`} title="Llamar">
+                    <Phone aria-hidden="true" />
+                  </a>
+                </>
+              ) : null}
+              <Link href={`/payments/new?loan=${f.id}`} className="cf-btn cf-btn--ghost cf-btn--icon" aria-label={`Registrar pago de ${f.cliente}`} title="Registrar pago">
+                <Banknote aria-hidden="true" />
+              </Link>
+            </span>
+          );
+        },
+      },
+    );
+    return cols;
+    // alternar/alternarTodas sólo tocan `seleccion` por su setter; las dependencias reales son estas.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [puedeAsignar, seleccion, todasMarcadas, seleccionadas.length, filas]);
 
-  if (authLoading || configLoading) {
+  if (movil) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-      </div>
+      <MoraMovil
+        filas={acumuladas}
+        total={count}
+        resumen={data?.resumen}
+        tabs={tabs}
+        tab={tab}
+        setTab={elegirTab}
+        busqueda={search}
+        setBusqueda={setSearch}
+        orden={sort}
+        setOrden={ordenar}
+        cargarMas={acumuladas.length < count ? () => irA(page + 1) : undefined}
+        cargando={cargando}
+        error={error}
+        reintentar={() => void board.refetch()}
+      />
     );
   }
 
-  const avgDaysOverdue = loans.length > 0
-    ? Math.round(loans.reduce((sum, loan) => sum + loan.days_overdue, 0) / loans.length)
-    : 0;
+  const r = data?.resumen;
+  const kpis: KpiItem[] = [
+    {
+      label: 'Saldo en riesgo',
+      currency: 'RD$',
+      value: r ? amount(r.saldo_en_riesgo, 2) : '—',
+      tone: 'overdue',
+      hint: r && r.pct_cartera !== null ? `${r.pct_cartera.toFixed(1)} % de la cartera` : undefined,
+    },
+    {
+      label: 'Cuotas vencidas',
+      currency: 'RD$',
+      value: r ? amount(r.vencido, 2) : '—',
+      hint: r ? `${r.cuotas_vencidas} cuotas` : undefined,
+    },
+    { label: 'Mora acumulada', currency: 'RD$', value: r ? amount(r.mora, 2) : '—', hint: 'recargos por atraso' },
+    { label: 'Días promedio', value: r ? r.dias_promedio.toLocaleString('es-DO') : '—', hint: 'de atraso por préstamo' },
+    {
+      label: 'Promesas activas',
+      currency: 'RD$',
+      value: r ? amount(r.promesas.monto, 2) : '—',
+      hint: r ? `${r.promesas.prestamos} préstamos · ${r.promesas.hoy} vence hoy` : undefined,
+    },
+  ];
+
+  const pages = Math.max(1, Math.ceil(count / PAGE_SIZE));
+  const desde = count === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
+  const hasta = count === 0 ? 0 : desde + filas.length - 1;
 
   return (
-    <div className="p-8">
-      {/* Header */}
-      <div className="mb-8">
-        <div className="flex items-center justify-between mb-2">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900">Préstamos Morosos</h1>
-            <p className="text-sm text-slate-600 mt-1">
-              Préstamos con pagos atrasados que requieren atención
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* KPI Cards */}
-      <div className="grid grid-cols-3 gap-6 mb-8">
-        <Card className="border-slate-200 shadow-sm">
-          <CardContent className="p-6">
-            <div className="flex items-start justify-between mb-4">
-              <div className="h-12 w-12 rounded-xl bg-red-100 flex items-center justify-center">
-                <AlertCircle className="h-6 w-6 text-red-600" />
-              </div>
-            </div>
-            <p className="text-sm text-slate-600 mb-1">Préstamos Morosos</p>
-            <p className="text-2xl font-bold text-slate-900">{loans.length}</p>
-          </CardContent>
-        </Card>
-
-        <Card className="border-slate-200 shadow-sm">
-          <CardContent className="p-6">
-            <div className="flex items-start justify-between mb-4">
-              <div className="h-12 w-12 rounded-xl bg-orange-100 flex items-center justify-center">
-                <DollarSign className="h-6 w-6 text-orange-600" />
-              </div>
-            </div>
-            <p className="text-sm text-slate-600 mb-1">Monto Total en Mora</p>
-            <p className="text-2xl font-bold text-slate-900">{formatCurrency(totalOverdueAmount)}</p>
-          </CardContent>
-        </Card>
-
-        <Card className="border-slate-200 shadow-sm">
-          <CardContent className="p-6">
-            <div className="flex items-start justify-between mb-4">
-              <div className="h-12 w-12 rounded-xl bg-yellow-100 flex items-center justify-center">
-                <Calendar className="h-6 w-6 text-yellow-600" />
-              </div>
-            </div>
-            <p className="text-sm text-slate-600 mb-1">Promedio de Días en Mora</p>
-            <p className="text-2xl font-bold text-slate-900">{avgDaysOverdue} días</p>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Error */}
-      {error && (
-        <Alert variant="destructive" className="mb-6">
-          <AlertDescription>{error}</AlertDescription>
-        </Alert>
-      )}
-
-      {/* Content */}
-      {isLoading ? (
-        <div className="flex flex-col items-center justify-center py-12">
-          <Loader2 className="h-12 w-12 animate-spin text-blue-600 mb-4" />
-          <p className="text-slate-600">Cargando préstamos morosos...</p>
-        </div>
-      ) : loans.length === 0 ? (
-        <Card className="border-slate-200">
-          <CardContent className="text-center py-12">
-            <div className="flex flex-col items-center gap-4">
-              <div className="rounded-full bg-green-100 p-6">
-                <AlertCircle className="h-12 w-12 text-green-600" />
-              </div>
-              <h3 className="text-xl font-semibold text-slate-900">
-                ¡No hay préstamos morosos!
-              </h3>
-              <p className="text-slate-600">
-                Todos los préstamos activos están al día con sus pagos.
-              </p>
-              <Link href="/dashboard">
-                <Button className="bg-blue-600 hover:bg-blue-700">Volver al Dashboard</Button>
+    <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8">
+      <div className="mx-auto max-w-[1400px] min-w-0">
+        <PageHeader
+          eyebrow="Cartera"
+          title="Préstamos en mora"
+          subtitle={conteos ? `${conteos.todos} préstamos, ${conteos.con_promesa} con promesa de pago activa.` : undefined}
+          actions={
+            veMesa ? (
+              <Link href={user && elegirDashboard(user, can) === 'cobranza' ? '/dashboard' : '/dashboard?vista=cobranza'} className="cf-btn cf-btn--secondary">
+                Mesa de cobranza
               </Link>
+            ) : undefined
+          }
+        />
+
+        <div className="py-6 cf-rule-b">
+          <KpiStrip items={kpis} />
+        </div>
+
+        <div className="mt-6 min-w-0 max-w-full overflow-x-auto">
+          <StatusTabs label="Antigüedad de la mora" tabs={tabs} value={tab} onChange={elegirTab} />
+        </div>
+
+        <div className="cf-overdue-bar">
+          <label className="cf-customers-search">
+            <Search aria-hidden="true" />
+            <span className="sr-only">Buscar préstamos en mora</span>
+            <input
+              type="search"
+              className="cf-input"
+              placeholder="Cliente, préstamo o teléfono"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </label>
+          <button
+            type="button"
+            className="cf-filter"
+            aria-pressed={sinGestion}
+            onClick={() => {
+              setSinGestion(!sinGestion);
+              reiniciar();
+            }}
+          >
+            Sin gestión 7 días
+            {conteos ? <span className="cf-filter__count">{conteos.sin_gestion}</span> : null}
+          </button>
+          <button
+            type="button"
+            className="cf-filter"
+            aria-pressed={collector === 'none'}
+            onClick={() => {
+              setCollector(collector === 'none' ? '' : 'none');
+              reiniciar();
+            }}
+          >
+            Sin cobrador
+            {conteos ? <span className="cf-filter__count">{conteos.sin_cobrador}</span> : null}
+          </button>
+          <select
+            className="cf-select cf-overdue-bar__select"
+            aria-label="Cobrador"
+            value={collector}
+            onChange={(e) => {
+              setCollector(e.target.value);
+              reiniciar();
+            }}
+          >
+            <option value="">Cobrador: todos</option>
+            <option value="none">Sin asignar</option>
+            {(cobradores.data ?? []).map((c) => (
+              <option key={c.id} value={String(c.id)}>
+                {c.nombre}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <PermissionGate code="collections.supervise">
+          {seleccionadas.length > 0 ? (
+            <div className="cf-overdue-bulk">
+              <span className="cf-overdue-bulk__n">{`${seleccionadas.length} seleccionados · RD$ ${sumaVencido(seleccionadas)}`}</span>
+              <button type="button" className="cf-btn cf-btn--sm" onClick={() => setAsignando(true)}>
+                Asignar cobrador
+              </button>
             </div>
-          </CardContent>
-        </Card>
-      ) : (
-        <Card className="border-slate-200 shadow-sm">
-          <CardHeader>
-            <CardTitle className="text-lg font-bold text-slate-900">
-              Lista de Préstamos en Mora
-            </CardTitle>
-            <CardDescription>
-              Ordenados por días de atraso (mayor a menor)
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="p-0">
-            <table className="w-full">
-              <thead>
-                <tr className="border-b border-slate-200">
-                  <th className="text-left py-3 px-4 text-xs font-semibold text-slate-600 uppercase tracking-wider">Cliente</th>
-                  <th className="text-left py-3 px-4 text-xs font-semibold text-slate-600 uppercase tracking-wider">Préstamo</th>
-                  <th className="text-left py-3 px-4 text-xs font-semibold text-slate-600 uppercase tracking-wider">Balance</th>
-                  <th className="text-left py-3 px-4 text-xs font-semibold text-slate-600 uppercase tracking-wider">Pagado</th>
-                  <th className="text-left py-3 px-4 text-xs font-semibold text-slate-600 uppercase tracking-wider">Mora</th>
-                  <th className="text-left py-3 px-4 text-xs font-semibold text-slate-600 uppercase tracking-wider">Contacto</th>
-                  <th className="text-left py-3 px-4 text-xs font-semibold text-slate-600 uppercase tracking-wider">Acciones</th>
-                </tr>
-              </thead>
-              <tbody>
-                {loans.map((loan) => (
-                  <tr key={loan.id} className="border-b border-slate-100 hover:bg-slate-50 transition-colors cursor-pointer" onClick={() => router.push(`/loans/${loan.id}`)}>
-                    <td className="py-3 px-4">
-                      <div>
-                        <p className="font-medium text-slate-900">{loan.customer_name}</p>
-                        <p className="text-xs text-slate-500">{formatDate(loan.disbursement_date)}</p>
-                      </div>
-                    </td>
-                    <td className="py-3 px-4">
-                      <div>
-                        <p className="font-medium text-slate-900">{loan.loan_number}</p>
-                        <p className="text-xs text-slate-500 capitalize">{loan.loan_type}</p>
-                      </div>
-                    </td>
-                    <td className="py-3 px-4">
-                      <p className="font-bold text-red-600">{formatCurrency(loan.outstanding_balance)}</p>
-                    </td>
-                    <td className="py-3 px-4">
-                      <p className="font-medium text-green-600">{formatCurrency(loan.total_paid || 0)}</p>
-                    </td>
-                    <td className="py-3 px-4">
-                      {getSeverityBadge(loan.days_overdue)}
-                    </td>
-                    <td className="py-3 px-4">
-                      <div className="flex gap-2">
-                        {loan.customer_phone && (
-                          <a
-                            href={`tel:${loan.customer_phone}`}
-                            onClick={(e) => e.stopPropagation()}
-                            className="text-blue-600 hover:text-blue-800"
-                          >
-                            <Phone className="h-4 w-4" />
-                          </a>
-                        )}
-                        {loan.customer_email && (
-                          <a
-                            href={`mailto:${loan.customer_email}`}
-                            onClick={(e) => e.stopPropagation()}
-                            className="text-purple-600 hover:text-purple-800"
-                          >
-                            <Mail className="h-4 w-4" />
-                          </a>
-                        )}
-                      </div>
-                    </td>
-                    <td className="py-3 px-4">
-                      <div className="flex gap-2">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            router.push(`/loans/${loan.id}`);
-                          }}
-                        >
-                          Ver
-                        </Button>
-                        <Link href={`/payments/new?loan=${loan.id}`}>
-                          <Button
-                            size="sm"
-                            className="bg-blue-600 hover:bg-blue-700"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <CreditCard className="mr-1 h-3 w-3" />
-                            Pagar
-                          </Button>
-                        </Link>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </CardContent>
-        </Card>
-      )}
-    </div>
+          ) : null}
+        </PermissionGate>
+
+        {error ? (
+          <ErrorState variant="page" title="No se pudo cargar la mora" message={error} onRetry={async () => {
+              await board.refetch();
+            }} />
+        ) : (
+          <div className="cf-table-scroll" aria-busy={cargando}>
+            <DataTable
+              columns={columnas}
+              data={filas}
+              sort={sort}
+              onSortChange={ordenar}
+              empty={
+                board.isLoading ? (
+                  <p className="py-10 text-center text-[13px] text-sage-600">Cargando préstamos…</p>
+                ) : (
+                  <div className="cf-empty">
+                    <p className="cf-empty__title">{filtrado ? 'Ningún préstamo coincide con el filtro.' : 'No hay préstamos en mora.'}</p>
+                  </div>
+                )
+              }
+            />
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 py-5 cf-rule-t">
+          <span className="font-mono text-[11px] text-sage-600 tabular-nums">
+            {count ? `Mostrando ${desde}–${hasta} de ${count.toLocaleString('es-DO')} préstamos` : 'Sin resultados'}
+          </span>
+          {pages > 1 ? (
+            <div className="flex items-center gap-2">
+              <button type="button" className="cf-btn cf-btn--secondary cf-btn--sm" disabled={page <= 1 || cargando} onClick={() => irA(page - 1)}>
+                <ChevronLeft aria-hidden="true" />
+                Anterior
+              </button>
+              <span className="font-mono text-[11px] text-sage-600 tabular-nums">
+                {page} / {pages}
+              </span>
+              <button type="button" className="cf-btn cf-btn--secondary cf-btn--sm" disabled={page >= pages || cargando} onClick={() => irA(page + 1)}>
+                Siguiente
+                <ChevronRight aria-hidden="true" />
+              </button>
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      {puedeAsignar ? (
+        <AsignarCobrador
+          open={asignando}
+          onOpenChange={setAsignando}
+          loanIds={seleccionadas.map((f) => f.id)}
+          onDone={() => setSeleccion(new Set())}
+        />
+      ) : null}
+    </main>
   );
 }
