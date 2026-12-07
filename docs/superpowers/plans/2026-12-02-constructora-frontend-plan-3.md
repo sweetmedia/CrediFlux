@@ -2,14 +2,14 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Estado:** en ejecución parcial desde el 2026-12-03. Juan aprobó el diseño (U5). Se ejecutan primero las tareas que no dependen de lo que falta por responder: 1, 2, 3, 4 y 9. Las tareas 5–8 y 10–13 esperan U1, U4 y U6.
+**Estado:** en ejecución. Tareas 1, 2, 3, 4 y 9 hechas (head `dacc606`). El 2026-12-07 Juan cerró lo que faltaba: **U1 = A** (efectivo sólo en RD$), **U4 = lo recomendado**, **U6 = rescatar todo**. Los rescates tienen su plan: `2026-12-07-constructora-rescates-plan-3b.md` (seis tareas de backend, primero) y su sección «Encaje en el frontend» **manda sobre este documento** en las tareas 5–8 y 10–13 donde aquí diga que algo de U6 no entra.
 
 **Respuestas de Juan (2026-12-03):**
 - **U5: aprobado.** El grupo 12 (canvas v96) es la base.
 - **U2: opcional por empresa.** El TOTP al pagar comisiones es un ajuste del tenant (apagado por defecto); con él encendido el pago exige `authorizer_id` + `code` y la interfaz abre `TotpAuthorizationDialog`. Cambio de backend en la Task 10.
 - **U3: opcional por empresa.** El crédito «Tasa: Divisa» en el recibo y en el reporte es un ajuste del tenant. Pendiente: los términos de Divisa piden atribución visible; propuesto que sólo se pueda ocultar cuando la tasa se escribió a mano (Juan revisa los términos).
-- **U1: sin cerrar.** Juan quiere que el efectivo quede en la moneda en que se cobró; falta que confirme caja con saldo en US$ (cambio mediano en Caja).
-- **U4, U6: sin responder.** U7–U12 van como se recomendaron salvo que Juan diga otra cosa.
+- **U1: A (7-dic).** Efectivo fijo en RD$; dólares en billetes entran como depósito a una cuenta en US$. Caja con saldo en US$ queda como trabajo aparte.
+- **U4: lo recomendado (7-dic).** **U6: rescatar todo (7-dic)** → Plan 3b. U7–U12 van como se recomendaron.
 
 **Goal:** Que el equipo de una constructora maneje desde la app sus proyectos y unidades, venda con plan de pagos, cobre (en RD$ o US$), reacomode planes, atienda prospectos, pague comisiones, configure la API pública y descargue o envíe los impresos; todo visible sólo en tenants con el módulo `constructora` y según permisos.
 
