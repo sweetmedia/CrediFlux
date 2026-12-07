@@ -2,6 +2,8 @@ import { useEffect } from 'react';
 import { useRouter } from '@/lib/navigation';
 import Link from '@/lib/navigation/link';
 import { useAuth } from '@/lib/contexts/AuthContext';
+import { useModules } from '@/lib/modules';
+import { useCan } from '@/lib/permissions';
 import {
   Loader2,
   Building2,
@@ -15,6 +17,7 @@ import {
   Workflow,
   ArrowUpRight,
   Receipt,
+  HardHat,
 } from 'lucide-react';
 
 interface SettingsCard {
@@ -29,6 +32,8 @@ interface SettingsCard {
 export default function SettingsPage() {
   const router = useRouter();
   const { user, tenant, isAuthenticated, isLoading: authLoading } = useAuth();
+  const modules = useModules();
+  const can = useCan();
 
   useEffect(() => {
     if (!authLoading && !isAuthenticated) {
@@ -67,6 +72,16 @@ export default function SettingsPage() {
       icon: <Receipt className="h-5 w-5 text-[#163300]" />,
       href: '/settings/ecf',
     },
+    // Sólo con el módulo activo en la cuenta y el permiso de configurarlo.
+    ...(modules.includes('constructora') && can('constructora.settings')
+      ? [{
+          title: 'Constructora',
+          description: 'Tasa de cambio, reglas de las ventas, promesa, comisiones, página web y cuentas de banco.',
+          eyebrow: 'Módulo',
+          icon: <HardHat className="h-5 w-5 text-forest-900" />,
+          href: '/settings/constructora',
+        }]
+      : []),
     {
       title: 'Perfil del usuario',
       description: 'Actualiza tu foto, cargo, bio y datos de tu cuenta.',

@@ -381,13 +381,36 @@ export interface CommissionSummaryRow {
   pagada: CommissionSummaryBucket;
 }
 
+/** De dónde sale la tasa de un pago: automática, siempre venta, siempre compra, o sólo la que pone la oficina. */
+export type RateSide = 'auto' | 'sell' | 'buy' | 'manual';
+
+/** `settings/` (con `constructora.settings`): todo lo de `ConstructoraRules` más la clave, los orígenes y los avisos. */
 export interface ConstructoraSettings {
   public_key: string;
   public_key_rotated_at: string | null;
   allowed_origins: string[];
   inquiry_emails: string[];
   inquiry_phones: string[];
+  accepted_currencies: Currency[];
+  allocate_oldest_first: boolean;
+  rate_side: RateSide;
+  show_rate_credit: boolean;
+  promise_clauses: string;
+  cancel_requires_totp: boolean;
+  replan_requires_reason: boolean;
+  commission_pay_requires_totp: boolean;
+  hold_days: number;
+  reminder_enabled: boolean;
+  reminder_days: number;
 }
+
+/** Lo que `PATCH settings/` acepta (la clave y su fecha son de sólo lectura). */
+export type ConstructoraSettingsPatch = Partial<Omit<ConstructoraSettings, 'public_key' | 'public_key_rotated_at'>>;
+
+/** Lo que `PATCH projects/{id}/` cambia desde Configuración (exige `constructora.settings`). */
+export type ProjectRulesPatch = Partial<
+  Pick<Project, 'publish_price' | 'notify_buyer' | 'notify_channel' | 'commission_enabled' | 'commission_type' | 'commission_value' | 'commission_earned_on'>
+>;
 
 /**
  * Reglas de comportamiento del tenant que ven los roles con `constructora.sales.view`
@@ -396,7 +419,7 @@ export interface ConstructoraSettings {
 export interface ConstructoraRules {
   accepted_currencies: Currency[];
   allocate_oldest_first: boolean;
-  rate_side: 'auto' | 'sell' | 'buy' | 'manual';
+  rate_side: RateSide;
   show_rate_credit: boolean;
   cancel_requires_totp: boolean;
   replan_requires_reason: boolean;

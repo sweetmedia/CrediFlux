@@ -181,6 +181,19 @@ describe('constructoraAPI', () => {
       skipForbiddenRedirect: true,
     });
   });
+
+  it('configuración: PATCH de settings, PUT del vendedor y PATCH JSON del proyecto no saltan a /access-denied', async () => {
+    const put = vi.spyOn(apiClient, 'put').mockResolvedValue({});
+    await constructoraAPI.patchSettings({ hold_days: 5 });
+    expect(patch).toHaveBeenLastCalledWith(`${BASE}/settings/`, { hold_days: 5 }, SKIP);
+    await constructoraAPI.putSeller(7, { kind: 'externo', notes: 'Corredor' });
+    expect(put).toHaveBeenLastCalledWith(`${BASE}/sellers/7/`, { kind: 'externo', notes: 'Corredor' }, SKIP);
+    await constructoraAPI.patchProject('p1', { commission_enabled: true });
+    expect(patch).toHaveBeenLastCalledWith(`${BASE}/projects/p1/`, { commission_enabled: true }, SKIP);
+    await constructoraAPI.rotateKey();
+    expect(post).toHaveBeenLastCalledWith(`${BASE}/settings/rotate-key/`, {}, SKIP);
+    put.mockRestore();
+  });
 });
 
 describe('apiClient: skipForbiddenRedirect', () => {

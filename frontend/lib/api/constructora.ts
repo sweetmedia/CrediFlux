@@ -12,11 +12,11 @@ import type { PaginatedResponse } from '@/types';
 import { paymentFormData } from '@/lib/constructora/payment';
 import type {
   Building, BulkUnitsBody, BulkUnitsResult, CancelSaleResult, Commission, CommissionSummaryRow,
-  CommissionsParams, ConstructoraRules, ConstructoraSettings, InventoryParams, Lead, LeadsListParams, ManualRate,
+  CommissionsParams, ConstructoraRules, ConstructoraSettings, ConstructoraSettingsPatch, InventoryParams, Lead, LeadsListParams, ManualRate,
   NotificationChannel, PayCommissionBody, PayCommissionsBatchBody, PayCommissionsBatchResult, PlanPreview, PlanPreviewBody,
-  PlanRevision, Project, ProjectPhoto, ProjectSummary, RateBody, RegisterPaymentBody, ReplanBody, ReplanPreview,
+  PlanRevision, Project, ProjectPhoto, ProjectRulesPatch, ProjectSummary, RateBody, RegisterPaymentBody, ReplanBody, ReplanPreview,
   ReplanResult, Sale, SaleCreateBody, SaleDetail, SaleDraft, SaleDraftBody, SaleNotification, SalePayment, SalesListParams, Seller,
-  TodayRate, TotpAuthorization, Unit, UnitType, VoidPaymentBody,
+  SellerKind, TodayRate, TotpAuthorization, Unit, UnitType, VoidPaymentBody,
 } from '@/types/constructora';
 
 const BASE = '/api/constructora';
@@ -63,6 +63,8 @@ export const constructoraAPI = {
     id === null
       ? apiClient.post<Project>(`${BASE}/projects/`, body, multipart)
       : apiClient.patch<Project>(`${BASE}/projects/${id}/`, body, multipart),
+  /** Reglas del proyecto (publicar precio, avisos, comisión) en JSON: sólo los campos que cambian; exige `constructora.settings`. */
+  patchProject: (id: string, body: ProjectRulesPatch) => apiClient.patch<Project>(`${BASE}/projects/${id}/`, body, WRITE),
   deleteProject: (id: string) => apiClient.delete<void>(`${BASE}/projects/${id}/`, WRITE),
   /** Foto nueva al final de la galería (multipart: `image` + `caption`). */
   uploadProjectPhoto: (projectId: string, file: File, caption = '') => {
@@ -124,6 +126,8 @@ export const constructoraAPI = {
 
   // Vendedores y borradores del asistente (sin paginar)
   listSellers: () => apiClient.get<Seller[]>(`${BASE}/sellers/`, WRITE),
+  /** Crea o cambia la ficha del vendedor (`id` es el del usuario); exige `constructora.settings`. */
+  putSeller: (id: number, body: { kind: SellerKind; notes: string }) => apiClient.put<Seller>(`${BASE}/sellers/${id}/`, body, WRITE),
   listSaleDrafts: () => apiClient.get<SaleDraft[]>(`${BASE}/sale-drafts/`),
   getSaleDraft: (id: string) => apiClient.get<SaleDraft>(`${BASE}/sale-drafts/${id}/`),
   createSaleDraft: (body: SaleDraftBody) => apiClient.post<SaleDraft>(`${BASE}/sale-drafts/`, body, WRITE),
@@ -179,7 +183,7 @@ export const constructoraAPI = {
   /** Reglas de comportamiento (sin secretos) para quien ve ventas; lo usan detalle, pago y reacomodo. */
   getRules: () => apiClient.get<ConstructoraRules>(`${BASE}/settings/rules/`, WRITE),
   getSettings: () => apiClient.get<ConstructoraSettings>(`${BASE}/settings/`),
-  patchSettings: (body: Partial<Pick<ConstructoraSettings, 'allowed_origins' | 'inquiry_emails' | 'inquiry_phones'>>) =>
+  patchSettings: (body: ConstructoraSettingsPatch) =>
     apiClient.patch<ConstructoraSettings>(`${BASE}/settings/`, body, WRITE),
   rotateKey: () => apiClient.post<{ public_key: string }>(`${BASE}/settings/rotate-key/`, {}, WRITE),
 
