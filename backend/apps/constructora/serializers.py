@@ -25,6 +25,7 @@ from .models import (
     PlanItem,
     PlanRevision,
     Project,
+    ProjectPhoto,
     Sale,
     SaleDraft,
     SaleNotification,
@@ -32,6 +33,7 @@ from .models import (
     Unit,
     UnitType,
 )
+from .holds import configured_hold_days, hold_expires_on, is_hold_expired
 from .drafts import DraftError, validate_data as validate_draft_data
 from .plan import PlanError, PlanLine, _add_months, build_plan, validate_delivery, validate_plan
 from .sales import CO_BUYER_SAME, MIN_DATE, MIN_DATE_MESSAGE, arrears_from_plan, initial_for
@@ -71,8 +73,34 @@ PROJECT_SETTINGS_FIELDS = (
 )
 
 
+class ProjectPhotoSerializer(serializers.ModelSerializer):
+    """Foto de la galería: `{id, url, caption, order}` con la URL firmada (absoluta si hay `request`)."""
+
+    url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ProjectPhoto
+        fields = ['id', 'url', 'caption', 'order']
+        read_only_fields = ['id', 'url', 'order']
+
+    def get_url(self, obj):
+        url = signed_media_url(obj.image.name, connection.schema_name)
+        request = self.context.get('request')
+        return request.build_absolute_uri(url) if request is not None else url
+
+
+class ProjectPhotoUploadSerializer(serializers.Serializer):
+    image = serializers.ImageField(error_messages={'invalid_image': 'El archivo no es una imagen válida.'})
+    caption = serializers.CharField(max_length=120, allow_blank=True, required=False)
+
+    def validate_image(self, value):
+        validate_upload(value, kind='foto')
+        return value
+
+
 class ProjectSerializer(SignedFilesModelSerializer):
     code = serializers.CharField(max_length=10)
+    photos = serializers.SerializerMethodField()
     # Con `default`, un multipart sin el campo no lo vuelve False (semántica de checkbox HTML de DRF).
     publish_price = serializers.BooleanField(default=True)
     commission_enabled = serializers.BooleanField(default=False)
@@ -85,9 +113,13 @@ class ProjectSerializer(SignedFilesModelSerializer):
             'default_initial_pct', 'default_reservation', 'default_signing', 'default_installments',
             'base_price', 'price_per_floor', 'min_installment',
             *PROJECT_SETTINGS_FIELDS,
-            'created_at', 'updated_at',
+            'photos', 'created_at', 'updated_at',
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def get_photos(self, obj):
+        # La galería va precargada en las vistas (`prefetch_related('photos')`): sin consulta por fila.
+        return ProjectPhotoSerializer(obj.photos.all(), many=True, context=self.context).data
 
     def validate(self, attrs):
         if self.instance is not None:
@@ -229,7 +261,30 @@ class BulkUnitsSerializer(serializers.Serializer):
     floors = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False, allow_empty=False)
 
 
-class UnitSerializer(SignedFilesModelSerializer):
+class HoldFieldsMixin:
+    """`hold_expires_on` y `hold_expired` de la separación, con `hold_days` leído una vez por serializador."""
+
+    def _hold_days(self):
+        if not hasattr(self, '_hold_days_cache'):
+            self._hold_days_cache = configured_hold_days()
+        return self._hold_days_cache
+
+    def _hold_sale(self, obj):
+        raise NotImplementedError
+
+    def get_hold_expires_on(self, obj):
+        sale = self._hold_sale(obj)
+        expires = hold_expires_on(sale, self._hold_days()) if sale is not None else None
+        return expires.isoformat() if expires else None
+
+    def get_hold_expired(self, obj):
+        sale = self._hold_sale(obj)
+        return sale is not None and is_hold_expired(sale, self._hold_days())
+
+
+class UnitSerializer(HoldFieldsMixin, SignedFilesModelSerializer):
+    hold_expires_on = serializers.SerializerMethodField()
+    hold_expired = serializers.SerializerMethodField()
     list_price = MoneyAmountField(max_digits=14, decimal_places=2, required=False)
     currency = serializers.CharField(source='building.project.currency', read_only=True)
     project = serializers.UUIDField(source='building.project_id', read_only=True)
@@ -242,7 +297,7 @@ class UnitSerializer(SignedFilesModelSerializer):
         fields = [
             'id', 'project', 'building', 'building_name', 'floor', 'number', 'unit_type',
             'unit_type_name', 'area_m2', 'list_price', 'currency', 'photo', 'floor_plan',
-            'effective_floor_plan', 'status', 'created_at', 'updated_at',
+            'effective_floor_plan', 'status', 'hold_expires_on', 'hold_expired', 'created_at', 'updated_at',
         ]
         # El estado lo mueven las ventas, nunca la API de inventario.
         read_only_fields = ['id', 'status', 'created_at', 'updated_at']
@@ -261,6 +316,14 @@ class UnitSerializer(SignedFilesModelSerializer):
     def validate_floor_plan(self, value):
         validate_upload(value, kind='plano')
         return value
+
+    def _hold_sale(self, obj):
+        # Las vistas precargan la separación viva en `open_holds`; sin eso, una consulta sólo si está bloqueada.
+        if hasattr(obj, 'open_holds'):
+            return obj.open_holds[0] if obj.open_holds else None
+        if obj.status != Unit.Status.BLOQUEADA:
+            return None
+        return Sale.objects.filter(unit_id=obj.pk, status=Sale.Status.SEPARADA).first()
 
     def get_effective_floor_plan(self, obj):
         plano = obj.effective_floor_plan
@@ -446,7 +509,9 @@ class PlanItemSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class SaleSerializer(serializers.ModelSerializer):
+class SaleSerializer(HoldFieldsMixin, serializers.ModelSerializer):
+    hold_expires_on = serializers.SerializerMethodField()
+    hold_expired = serializers.SerializerMethodField()
     agreed_price = MoneyAmountField(max_digits=14, decimal_places=2)
     initial_amount = MoneyAmountField(max_digits=14, decimal_places=2)
     delivery_balance = MoneyAmountField(max_digits=14, decimal_places=2)
@@ -470,9 +535,13 @@ class SaleSerializer(serializers.ModelSerializer):
             'project', 'project_code', 'seller', 'seller_name', 'reservation_date', 'agreed_price',
             'initial_pct', 'initial_amount', 'delivery_balance', 'currency', 'status',
             'paid_total', 'pending_total', 'overdue_amount', 'overdue_count', 'next_due_date',
+            'hold_expires_on', 'hold_expired',
             'cancel_reason', 'cancelled_at', 'cancelled_by', 'created_at', 'updated_at',
         ]
         read_only_fields = fields
+
+    def _hold_sale(self, obj):
+        return obj
 
     def get_co_buyer_detail(self, obj):
         co_buyer = obj.co_buyer
@@ -841,7 +910,7 @@ class ConstructoraSettingsSerializer(serializers.ModelSerializer):
         fields = [
             'public_key', 'public_key_rotated_at', 'allowed_origins', 'inquiry_emails', 'inquiry_phones',
             'accepted_currencies', 'allocate_oldest_first', 'rate_side',
-            'promise_clauses', 'cancel_requires_totp', 'replan_requires_reason',
+            'promise_clauses', 'cancel_requires_totp', 'replan_requires_reason', 'hold_days',
         ]
         read_only_fields = ['public_key', 'public_key_rotated_at']
 

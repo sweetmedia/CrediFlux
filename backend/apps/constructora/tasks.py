@@ -127,3 +127,31 @@ def notify_buyer_payment(payment_id, tenant_schema):
     except Exception as exc:  # noqa: BLE001 — la tarea nunca lanza; sin datos del comprador en el log
         logger.warning('Pago %s: no se pudo avisar al comprador (%s).', payment_id, type(exc).__name__)
         return []
+
+
+@shared_task(name='constructora.release_expired_holds')
+def release_expired_holds():
+    """Libera las separaciones vencidas de cada tenant con el módulo `constructora` (diaria, 06:00).
+
+    Un tenant que falla no detiene a los demás; en el log va sólo el esquema y el tipo del error,
+    nada de compradores. Devuelve el total `{"released": n, "pending_review": n}` de todos los tenants.
+    """
+    from apps.tenants.models import Tenant
+
+    from . import holds
+
+    total = {'released': 0, 'pending_review': 0}
+    with schema_context('public'):
+        tenants = [
+            tenant for tenant in Tenant.objects.all() if tenant.has_module('constructora')
+        ]
+    for tenant in tenants:
+        try:
+            with tenant_context(tenant):
+                result = holds.release_expired()
+        except Exception as exc:  # noqa: BLE001 — un tenant malo no detiene a los demás
+            logger.warning('Separaciones vencidas: falló el tenant %s (%s).', tenant.schema_name, type(exc).__name__)
+            continue
+        total['released'] += result['released']
+        total['pending_review'] += result['pending_review']
+    return total

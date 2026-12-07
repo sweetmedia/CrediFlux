@@ -426,7 +426,8 @@ def cancel_sale(sale, *, reason: str, user, authorizer=None) -> Decimal:
     """Cancela la venta con motivo y libera la unidad. Los pagos no se anulan (P8): devuelve lo
     cobrado del inicial para registrar la devolución aparte. La comisión `pendiente` se cancela;
     `ganada` y `pagada` quedan como están. `authorizer` (dueño o administrador que dio su código)
-    queda en la auditoría."""
+    queda en la auditoría. `user=None` es el sistema (liberación automática de separaciones
+    vencidas, `holds.release_expired`): la auditoría lleva `automatic=True` y no se pide autorización."""
     reason = (reason or '').strip()
     if not reason:
         raise SaleError('Indique el motivo de la cancelación.')
@@ -448,6 +449,7 @@ def cancel_sale(sale, *, reason: str, user, authorizer=None) -> Decimal:
         _audit(
             locked, user, 'update', old_status, unit_status=unit_status,
             reason=reason, collected=str(_money(collected)),
+            **({'automatic': True} if user is None else {}),
             **({'authorized_by': {'id': authorizer.pk, 'name': authorizer.get_full_name()}} if authorizer else {}),
         )
         from .commissions import cancel_for_sale

@@ -27,6 +27,14 @@ Crea o actualiza en Celery Beat, entre otras, la tarea de la tasa de cambio
 (`apps.constructora.tasks.fetch_reference_rate`, 08:15, 12:15 y 17:15). Sin ella las ventas en otra
 moneda se quedan sin tasa de referencia y piden la tasa manual del día.
 
+También registra `constructora.release_expired_holds` (todos los días a las 06:00, hora de Santo
+Domingo): recorre los tenants con el módulo `constructora` y cancela las separaciones vencidas **sin
+ningún pago** (motivo «Separación vencida: N días sin pago», auditoría sin usuario y con
+`automatic: true`). Las vencidas que sí tienen un pago, confirmado o no, no se tocan: la tarea las
+cuenta (`pending_review`) y las libera una persona. Vale sólo si el tenant fijó **Días de separación**
+(`hold_days`, 1–90) en la configuración; con 0, el valor por defecto, no vence nada. Tras desplegar,
+correr `setup_periodic_tasks` y comprobar que Celery Beat tiene la tarea.
+
 ## 3. `DIVISA_API_KEY` en el entorno
 
 La clave de divisa.do va **sólo** en las variables de entorno del backend y del worker de Celery.

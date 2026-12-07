@@ -31,7 +31,8 @@ ORIGEN = 'https://martinsa.com.do'
 OTRO_HOST = 'other.test.localhost'
 DETALLE_401 = {'detail': 'Clave pública inválida.'}
 CAMPOS_PROYECTO = {
-    'code', 'name', 'location', 'currency', 'delivery_date', 'photo_url', 'units_total', 'units_available',
+    'code', 'name', 'location', 'currency', 'delivery_date', 'photo_url', 'photos', 'units_total',
+    'units_available',
 }
 CAMPOS_UNIDAD = {
     'id', 'building', 'floor', 'number', 'type', 'area_m2', 'bedrooms', 'bathrooms', 'status', 'price',
@@ -168,7 +169,7 @@ def test_campos_exactos_del_proyecto(api_client, key, gab3):
     assert set(proyecto) == CAMPOS_PROYECTO
     assert proyecto == {
         'code': 'GAB3', 'name': 'Residencial Gabriel III', 'location': 'Santo Domingo Este',
-        'currency': 'USD', 'delivery_date': '2029-12-01', 'photo_url': None,
+        'currency': 'USD', 'delivery_date': '2029-12-01', 'photo_url': None, 'photos': [],
         'units_total': 3, 'units_available': 1,
     }
     assert _unidades(api_client, key).json()['project'] == proyecto

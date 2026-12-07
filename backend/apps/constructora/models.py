@@ -2,9 +2,11 @@
 from decimal import Decimal
 
 from django.conf import settings
-from django.core.validators import MinValueValidator
-from django.db import models
+from django.core.validators import MaxValueValidator, MinValueValidator
+from django.db import models, transaction
 from django.db.models import Q
+from django.db.models.signals import post_delete
+from django.dispatch import receiver
 from djmoney.models.fields import MoneyField
 from djmoney.money import Money
 
@@ -83,6 +85,34 @@ class Project(UUIDModel, AuditModel):
         if self.base_price is None:
             return None
         return self.base_price + (self.price_per_floor or Decimal('0')) * (floor - 1)
+
+
+class ProjectPhoto(UUIDModel, AuditModel):
+    """Foto de la galería del proyecto (máx. 12, ver `views.MAX_PROJECT_PHOTOS`), con orden y pie.
+
+    `Project.photo` sigue siendo la portada: es un archivo aparte (se copia al subir la primera foto
+    si no había portada), así que borrar una foto no la toca.
+    """
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name='photos')
+    image = models.ImageField(upload_to=tenant_upload_to('constructora/projects'), max_length=255)
+    caption = models.CharField(max_length=120, blank=True, default='')
+    order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        db_table = 'constructora_project_photos'
+        ordering = ['order', 'created_at']
+
+    def __str__(self):
+        return f'Foto {self.order} de {self.project_id}'
+
+
+@receiver(post_delete, sender=ProjectPhoto)
+def _delete_photo_file(sender, instance, **kwargs):
+    """Borra el archivo al confirmar la transacción (si se deshace, la foto y su archivo siguen)."""
+    name = instance.image.name if instance.image else ''
+    if name:
+        transaction.on_commit(lambda: instance.image.storage.delete(name))
 
 
 class Building(UUIDModel, AuditModel):
@@ -465,6 +495,8 @@ class ConstructoraSettings(UUIDModel, AuditModel):
     cancel_requires_totp = models.BooleanField(default=False)
     # Reacomodar el plan exige motivo; en False se guarda «Sin motivo».
     replan_requires_reason = models.BooleanField(default=True)
+    # Días que dura una separación sin pago; pasados, la tarea diaria la libera (0 = no vence).
+    hold_days = models.PositiveSmallIntegerField(default=0, validators=[MaxValueValidator(90)])
 
     class Meta:
         db_table = 'constructora_settings'

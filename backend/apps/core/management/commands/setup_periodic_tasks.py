@@ -119,6 +119,30 @@ class Command(BaseCommand):
             )
         )
 
+        # Separaciones vencidas de la constructora: 06:00 hora de Santo Domingo, todos los días.
+        holds_schedule, _ = CrontabSchedule.objects.get_or_create(
+            minute='0',
+            hour='6',
+            day_of_week='*',
+            day_of_month='*',
+            month_of_year='*',
+            timezone='America/Santo_Domingo'
+        )
+        holds_task, created = PeriodicTask.objects.update_or_create(
+            name='Release expired constructora holds',
+            defaults={
+                'task': 'constructora.release_expired_holds',
+                'crontab': holds_schedule,
+                'enabled': True,
+                'description': 'Cancela las separaciones vencidas sin pago de la constructora (diaria, 06:00)',
+            }
+        )
+        self.stdout.write(
+            self.style.SUCCESS(
+                f'✓ {"Created" if created else "Updated"} periodic task: {holds_task.name} (06:00)'
+            )
+        )
+
         # Show summary
         self.stdout.write('\n' + '='*60)
         self.stdout.write('Periodic Tasks Summary:')

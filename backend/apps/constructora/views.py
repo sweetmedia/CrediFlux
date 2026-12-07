@@ -8,7 +8,8 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import Count, DecimalField, F, Min, Prefetch, Q, Sum, Value
+from django.core.files.base import ContentFile
+from django.db.models import Count, DecimalField, F, Max, Min, Prefetch, Q, Sum, Value
 from django.utils.dateparse import parse_date
 from django.db.models.functions import Coalesce
 from django.http import FileResponse, HttpResponse
@@ -39,6 +40,7 @@ from .models import (
     PaymentAllocation,
     PlanItem,
     Project,
+    ProjectPhoto,
     Sale,
     SaleNotification,
     SalePayment,
@@ -46,6 +48,7 @@ from .models import (
     UnitType,
 )
 from .drafts import DraftError, create_draft, drafts_for
+from .holds import configured_hold_days, expired_sales
 from .inventory import BulkUnitsError, bulk_create_units
 from .notifications import (
     BALANCE_CLOSED,
@@ -89,7 +92,9 @@ from .serializers import (
     PlanParamsSerializer,
     PlanPreviewLineSerializer,
     PlanRevisionSerializer,
+    ProjectPhotoUploadSerializer,
     ProjectSerializer,
+    ProjectPhotoSerializer,
     PromiseSignedSerializer,
     ReplanSerializer,
     SaleCancelSerializer,
@@ -163,10 +168,30 @@ def _overdue_q(item, sale):
     }) & ~Q(**{f'{item}kind': PlanItem.Kind.ENTREGA})
 
 
+MAX_PROJECT_PHOTOS = 12
+PHOTO_ID_URL = r'photos/(?P<photo_id>[0-9a-fA-F-]{36})'
+TOO_MANY_PHOTOS = f'Un proyecto admite como máximo {MAX_PROJECT_PHOTOS} fotos en la galería.'
+
+
+def _open_holds():
+    """Separación viva de cada unidad (0 o 1 venta), en una sola consulta: ver `UnitSerializer._hold_sale`."""
+    return Prefetch('sales', queryset=Sale.objects.filter(status=Sale.Status.SEPARADA), to_attr='open_holds')
+
+
 class ProjectViewSet(InventoryViewSet):
     queryset = Project.objects.all()
     serializer_class = ProjectSerializer
-    permission_codes = {**CRUD_CODES, 'units': VIEW, 'summary': VIEW}
+    permission_codes = {
+        **CRUD_CODES, 'units': VIEW, 'summary': VIEW,
+        'photos': {'GET': VIEW, 'POST': MANAGE}, 'photo_detail': MANAGE, 'photos_reorder': MANAGE,
+    }
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        # La galería va en la respuesta de la lista y el detalle; el mapa de unidades y el resto no la usan.
+        if self.action in ('list', 'retrieve', 'create', 'update', 'partial_update'):
+            qs = qs.prefetch_related('photos')
+        return qs
 
     def _check_settings_fields(self, request):
         """Publicación, avisos y comisión sólo los cambia quien tiene `constructora.settings`.
@@ -217,9 +242,95 @@ class ProjectViewSet(InventoryViewSet):
         project = self.get_object()
         unidades = (
             Unit.objects.filter(building__project=project)
-            .select_related('building__project', 'unit_type')
+            .select_related('building__project', 'unit_type').prefetch_related(_open_holds())
         )
         return Response(UnitSerializer(unidades, many=True, context={'request': request}).data)
+
+    # --- Galería de fotos ------------------------------------------------------------------
+
+    def _photo_context(self):
+        return self.get_serializer_context()
+
+    @action(detail=True, methods=['get', 'post'], pagination_class=None)
+    def photos(self, request, pk=None):
+        """GET: la galería en orden. POST (multipart `image` + `caption`): agrega una foto al final.
+
+        Máximo 12 por proyecto (400 `demasiadas_fotos`). Si el proyecto no tiene portada, la primera
+        foto se copia como `Project.photo`; con portada, no se toca.
+        """
+        project = self.get_object()
+        if request.method == 'GET':
+            return Response(ProjectPhotoSerializer(project.photos.all(), many=True, context=self._photo_context()).data)
+        serializer = ProjectPhotoUploadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        with transaction.atomic():
+            locked = Project.objects.select_for_update().get(pk=project.pk)
+            current = locked.photos.aggregate(n=Count('pk'), last=Max('order'))
+            if current['n'] >= MAX_PROJECT_PHOTOS:
+                return Response({'detail': TOO_MANY_PHOTOS, 'code': 'demasiadas_fotos'}, status=status.HTTP_400_BAD_REQUEST)
+            upload = data['image']
+            cover = None
+            if not locked.photo:
+                cover = ContentFile(upload.read(), name=upload.name)
+                upload.seek(0)
+            photo = ProjectPhoto.objects.create(
+                project=locked, image=upload, caption=data.get('caption', ''),
+                order=0 if current['last'] is None else current['last'] + 1,
+                created_by=request.user, updated_by=request.user,
+            )
+            if cover is not None:
+                # Copia propia: borrar la foto de la galería no deja la portada sin archivo.
+                locked.photo.save(upload.name, cover, save=False)
+                locked.updated_by = request.user
+                locked.save(update_fields=['photo', 'updated_by', 'updated_at'])
+        return Response(
+            ProjectPhotoSerializer(photo, context=self._photo_context()).data, status=status.HTTP_201_CREATED,
+        )
+
+    @action(detail=True, methods=['post'], url_path='photos/reorder', pagination_class=None)
+    def photos_reorder(self, request, pk=None):
+        """`{ids: [...]}`: nuevo orden de la galería; debe traer exactamente las fotos del proyecto."""
+        project = self.get_object()
+        if not _body_is_object(request):
+            return _not_an_object()
+        ids = request.data.get('ids')
+        if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+            raise ValidationError({'detail': 'Indique `ids`: la lista de fotos en el nuevo orden.', 'code': 'orden_invalido'})
+        with transaction.atomic():
+            Project.objects.select_for_update().get(pk=project.pk)
+            photos = {str(p.pk): p for p in project.photos.select_for_update()}
+            if len(ids) != len(set(ids)) or set(ids) != set(photos):
+                raise ValidationError({
+                    'detail': 'La lista debe traer exactamente las fotos del proyecto, sin repetir.',
+                    'code': 'orden_invalido',
+                })
+            for position, photo_id in enumerate(ids):
+                photo = photos[photo_id]
+                if photo.order != position:
+                    photo.order = position
+                    photo.updated_by = request.user
+                    photo.save(update_fields=['order', 'updated_by', 'updated_at'])
+        ordered = ProjectPhoto.objects.filter(project=project)
+        return Response(ProjectPhotoSerializer(ordered, many=True, context=self._photo_context()).data)
+
+    @action(detail=True, methods=['patch', 'delete'], url_path=PHOTO_ID_URL, pagination_class=None)
+    def photo_detail(self, request, pk=None, photo_id=None):
+        """PATCH: cambia el pie de la foto. DELETE: la quita (su archivo se borra al confirmar).
+
+        Borrar la foto que sirvió de portada no cambia `Project.photo`: la portada es un archivo aparte.
+        """
+        project = self.get_object()
+        photo = get_object_or_404(ProjectPhoto, pk=photo_id, project=project)
+        if request.method == 'DELETE':
+            photo.delete()
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        if not _body_is_object(request):
+            return _not_an_object()
+        serializer = ProjectPhotoSerializer(photo, data=request.data, partial=True, context=self._photo_context())
+        serializer.is_valid(raise_exception=True)
+        serializer.save(updated_by=request.user)
+        return Response(serializer.data)
 
     @action(detail=False, methods=['get'], pagination_class=None)
     def summary(self, request):
@@ -333,7 +444,7 @@ class UnitTypeViewSet(InventoryViewSet):
 
 
 class UnitViewSet(InventoryViewSet):
-    queryset = Unit.objects.select_related('building__project', 'unit_type')
+    queryset = Unit.objects.select_related('building__project', 'unit_type').prefetch_related(_open_holds())
     serializer_class = UnitSerializer
     filterset_fields = ['building', 'building__project', 'unit_type', 'status', 'floor']
 
@@ -436,6 +547,7 @@ class SaleViewSet(
     def get_queryset(self):
         qs = Sale.objects.select_related('customer', 'co_buyer', 'seller', 'unit__building__project')
         if self.action == 'list':
+            qs = self._filter_hold(qs)
             # Con agregados Django ignora Meta.ordering: el orden va explícito.
             qs = qs.order_by('-reservation_date', '-number')
             cobrable = ~Q(items__kind=PlanItem.Kind.ENTREGA)
@@ -456,6 +568,18 @@ class SaleViewSet(
         else:
             qs = qs.select_related('commission').prefetch_related('items', _payments_prefetch())
         return qs
+
+    def _filter_hold(self, qs):
+        """`?hold=expired|active`: de las ventas `separada`, las vencidas o las vigentes (R7)."""
+        value = self.request.query_params.get('hold')
+        if not value:
+            return qs
+        if value not in ('expired', 'active'):
+            raise ValidationError({'hold': 'Use `expired` o `active`.'})
+        vencidas = expired_sales(configured_hold_days())
+        if value == 'expired':
+            return qs.filter(pk__in=vencidas.values('pk'))
+        return qs.filter(status=Sale.Status.SEPARADA).exclude(pk__in=vencidas.values('pk'))
 
     def get_serializer_class(self):
         if self.action == 'list':

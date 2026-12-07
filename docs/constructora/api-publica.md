@@ -54,13 +54,20 @@ Las respuestas son JSON y llevan `Cache-Control: no-store`.
     "currency": "USD",
     "delivery_date": "2029-12-01",
     "photo_url": "https://…/media/s/…/",
+    "photos": ["https://…/media/s/…/", "https://…/media/s/…/"],
     "units_total": 48,
     "units_available": 17
   }
 ]
 ```
 
-Sólo salen los proyectos en estado «en venta». `photo_url` puede ser `null`.
+Sólo salen los proyectos en estado «en venta». `photo_url` (la portada) puede ser `null`.
+
+`photos` es la galería del proyecto: una lista de enlaces absolutos, en el orden que la constructora
+fijó (vacía si no hay fotos). Son enlaces firmados, igual que `photo_url`: **caducan**, así que no
+se guardan; se vuelven a pedir cuando la página se carga. Sólo están las fotos de los proyectos que
+esta API ya lista. `photos` también viene en el objeto `project` de `projects/<code>/units/`. La
+portada (`photo_url`) es un archivo propio: puede no estar entre las `photos`.
 
 ### `GET projects/<code>/units/` — unidades de un proyecto
 

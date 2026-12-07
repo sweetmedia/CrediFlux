@@ -226,11 +226,16 @@ class PublicProjectSerializer(serializers.Serializer):
     currency = serializers.CharField()
     delivery_date = serializers.DateField()
     photo_url = serializers.SerializerMethodField()
+    photos = serializers.SerializerMethodField()
     units_total = serializers.IntegerField()
     units_available = serializers.IntegerField()
 
     def get_photo_url(self, project):
         return _file_url(project.photo, self.context)
+
+    def get_photos(self, project):
+        # Galería en orden; `_projects_on_sale` la precarga (sin consulta por proyecto).
+        return [_file_url(photo.image, self.context) for photo in project.photos.all()]
 
 
 class PublicUnitSerializer(serializers.Serializer):
@@ -273,7 +278,7 @@ class PublicUnitSerializer(serializers.Serializer):
 
 
 def _projects_on_sale():
-    return Project.objects.filter(status=Project.Status.EN_VENTA).annotate(
+    return Project.objects.filter(status=Project.Status.EN_VENTA).prefetch_related('photos').annotate(
         units_total=Count('buildings__units'),
         units_available=Count('buildings__units', filter=Q(buildings__units__status=Unit.Status.DISPONIBLE)),
     )
