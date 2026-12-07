@@ -251,7 +251,7 @@ export default function UserDetailPage() {
     { label: 'Último acceso', value: haceTiempo(u.last_login_at), hint: u.last_login_at ? fechaCelda(u.last_login_at) : undefined },
     { label: 'Verificación 2FA', value: u.is_2fa_enabled ? 'Activa' : 'Sin 2FA' },
   ];
-  if (esCobrador) {
+  if (esCobrador && can('loans.view')) {
     kpis.push({
       label: 'Préstamos asignados',
       value: asignados.data ? asignados.data.count : '—',
@@ -375,7 +375,7 @@ export default function UserDetailPage() {
                     Guardar rol
                   </button>
                 ) : null}
-                {rolActual && can('settings.edit') ? (
+                {rolActual && can('team.assign_roles') ? (
                   <Link
                     href={`/settings/roles?rol=${encodeURIComponent(rolActual.key)}`}
                     className="text-[13px] text-forest-900 underline decoration-forest-900/25 underline-offset-4 whitespace-nowrap"

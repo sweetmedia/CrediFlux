@@ -199,6 +199,26 @@ describe('/users/[id]', () => {
     expect(within(clientes).getByText('1 / 2')).toBeInTheDocument();
   });
 
+  it('el enlace Editar el rol sólo sale con team.assign_roles (aunque tenga settings.edit)', async () => {
+    sesion.negar = new Set(['team.assign_roles']);
+    const user = userEvent.setup();
+    montar();
+    await screen.findByRole('heading', { name: 'Pedro Núñez' });
+    await user.click(screen.getByRole('tab', { name: 'Rol y permisos' }));
+    await screen.findByRole('row', { name: /Cobranza/ });
+    expect(screen.queryByRole('link', { name: /Editar el rol/ })).not.toBeInTheDocument();
+  });
+
+  it('sin loans.view no hay KPI de préstamos asignados', async () => {
+    sesion.negar = new Set(['loans.view']);
+    getTeamMember.mockResolvedValue({ ...PEDRO, role: 'collector', role_name: 'Cobrador' });
+    montar();
+    await screen.findByRole('heading', { name: 'Pedro Núñez' });
+    await screen.findByText('3 de 5 permisos');
+    expect(screen.queryByText('Préstamos asignados')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Ver en mora/ })).not.toBeInTheDocument();
+  });
+
   it('sin team.assign_roles el rol no se puede cambiar', async () => {
     sesion.negar = new Set(['team.assign_roles']);
     const user = userEvent.setup();
