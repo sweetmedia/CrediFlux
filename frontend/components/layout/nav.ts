@@ -82,6 +82,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     id: 'admin', label: 'Administración', collapsible: false, items: [
       { href: '/users', label: 'Equipo', icon: UserCog, permission: 'team.view' },
+      { href: '/settings/roles', label: 'Roles y permisos', icon: Shield, permission: 'team.view' },
       { href: '/audit', label: 'Auditoría', icon: ClipboardCheck, permission: 'settings.audit' },
       { href: '/settings', label: 'Configuración', icon: Settings, permission: 'settings.view' },
     ],
