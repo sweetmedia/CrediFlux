@@ -58,7 +58,7 @@ def test_reset_restaura_fabrica(api_client, user_factory, tenant_schema):
     assert Role.objects.get(tenant=tenant_schema, key='viewer').permissions == sorted(
         DEFAULT_ROLE_PERMISSIONS['viewer']
     )
-    log = AuditLog.objects.filter(action='role_change', model_name='Role', object_id='viewer').latest('pk')
+    log = AuditLog.objects.filter(action='role_change', model_name='Role', object_id='viewer').latest('timestamp')
     assert log.user_id == dueno.pk and 'ai.access' in log.changes['added'] and log.changes['reset'] is True
 
 
