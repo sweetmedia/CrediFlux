@@ -4,7 +4,7 @@ GET  /api/loans/collectors/         (collections.view)       → [{id, nombre, p
 POST /api/loans/assign-collector/   (collections.supervise)   {loan_ids: [uuid], collector_id: int|null}
                                                               → {actualizados: int}
 """
-from django.db.models import Count
+from django.db.models import Count, Q
 from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
@@ -15,6 +15,7 @@ from apps.core.permissions import TenantMatches
 from apps.users.authz import ViewPermissionRequired
 
 from .services import collectors
+from .services.portfolio import EN_CARTERA
 
 
 class AssignCollectorSerializer(serializers.Serializer):
@@ -27,8 +28,9 @@ class CollectorsView(APIView):
     permission_codes = {'GET': 'collections.view'}
 
     def get(self, request):
+        # Sólo los préstamos en cartera (activos o en mora), la misma regla que la cartera y la mora.
         usuarios = collectors.cobradores_elegibles(request.tenant).annotate(
-            _asignados=Count('collected_loans')
+            _asignados=Count('collected_loans', filter=Q(collected_loans__status__in=EN_CARTERA))
         )
         filas = [
             {'id': u.pk, 'nombre': u.get_full_name() or u.email, 'prestamos_asignados': u._asignados}

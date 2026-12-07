@@ -65,6 +65,8 @@ def _fila(loan) -> dict:
         'telefono': _telefono(loan.customer),
         'collector': loan.collector_id,
         'collector_name': (collector.get_full_name() or collector.email) if collector else None,
+        # null sin cobrador; false si el asignado ya no puede cobrar (desactivado o sin permiso).
+        'collector_elegible': loan._cobrador_ok,
         'vencido': _dinero(overdue_board._q(loan._vencido)),
         'cuotas_vencidas': int(loan._cuotas or 0),
         'mora': _dinero(loan._mora),
@@ -90,7 +92,7 @@ class OverdueBoardView(APIView):
             'ordering': params.get('ordering'),
         }
         try:
-            qs = overdue_board.filas(hoy, filtros)
+            qs = overdue_board.filas(hoy, filtros, request.tenant)
         except DjangoValidationError as exc:
             raise ValidationError(exc.message_dict)
         paginador = TableroPagination()
@@ -106,5 +108,5 @@ class OverdueBoardView(APIView):
         }
         return paginador.get_paginated_response(
             [_fila(loan) for loan in pagina],
-            extra={'resumen': resumen, 'conteos': overdue_board.conteos(hoy)},
+            extra={'resumen': resumen, 'conteos': overdue_board.conteos(hoy, request.tenant)},
         )

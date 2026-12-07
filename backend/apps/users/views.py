@@ -516,7 +516,9 @@ class TeamMemberListView(APIView):
             (tenant.pk, key): name
             for key, name in Role.objects.filter(tenant=tenant).values_list('key', 'name')
         }
-        data = TeamMemberListSerializer(page, many=True, context={'role_names': nombres}).data
+        data = TeamMemberListSerializer(
+            page, many=True, context={'role_names': nombres, 'request': request}
+        ).data
         response = paginator.get_paginated_response(data)
         response.data['activos'] = base.filter(is_active=True).count()
         response.data['max_users'] = tenant.max_users
@@ -585,7 +587,7 @@ class TeamMemberCreateView(APIView):
             if serializer.is_valid():
                 user = serializer.save()
                 return Response(
-                    TeamMemberListSerializer(user).data,
+                    TeamMemberListSerializer(user, context={'request': request}).data,
                     status=status.HTTP_201_CREATED
                 )
 
@@ -655,6 +657,7 @@ class TeamMemberSetPasswordView(APIView):
         from apps.audit.middleware import get_client_ip, get_user_agent
         from apps.audit.models import AuditLog
 
+        from . import lockout
         from .tokens import revoke_user_credentials
 
         if request.user.tenant_id is None:
@@ -678,6 +681,8 @@ class TeamMemberSetPasswordView(APIView):
             target.set_password(serializer.validated_data['password'])
             target.save()
             revoke_user_credentials(target)
+            # Quien estaba bloqueado por intentos fallidos entra con la clave nueva de una vez.
+            lockout.reset(target.email)
             AuditLog.log(
                 tenant=request.user.tenant, user=request.user, action='update', model_name='User',
                 object_id=target.pk, object_repr=str(target),
@@ -713,7 +718,7 @@ class TeamMemberDetailView(APIView):
             if serializer.is_valid():
                 serializer.save()
                 return Response(
-                    TeamMemberListSerializer(user).data,
+                    TeamMemberListSerializer(user, context={'request': request}).data,
                     status=status.HTTP_200_OK
                 )
 
@@ -752,7 +757,7 @@ class TeamMemberDetailView(APIView):
         if error_response:
             return error_response
 
-        serializer = TeamMemberListSerializer(user)
+        serializer = TeamMemberListSerializer(user, context={'request': request})
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     @swagger_auto_schema(
@@ -840,7 +845,7 @@ class TeamMemberDetailView(APIView):
         user.save()
 
         return Response(
-            {'message': 'User has been deactivated.'},
+            {'message': 'Usuario desactivado.'},
             status=status.HTTP_200_OK
         )
 

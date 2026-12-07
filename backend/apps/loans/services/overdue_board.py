@@ -12,6 +12,10 @@ consultas, sin recorrer préstamos en Python salvo la página que se muestra).
 - `promesa`: la gestión más reciente con promesa de hoy en adelante y sin marcar (`promise_kept`
   nulo); una promesa vencida o ya marcada no cuenta.
 - «Sin gestión»: 7 días o más sin gestión, la misma ventana de `collections_desk.sin_gestion`.
+- `_cobrador_ok`: el cobrador asignado sigue siendo elegible (`collectors.cobradores_elegibles`:
+  activo y con `collections.mobile`). Un préstamo cuyo cobrador fue desactivado, perdió el permiso
+  o se quedó sin rol cuenta como «sin cobrador» (filtro `collector=none` y `conteos.sin_cobrador`),
+  aunque `Loan.collector` siga apuntándole: así se cubre cualquier camino que lo deje huérfano.
 """
 from __future__ import annotations
 
@@ -20,7 +24,8 @@ from datetime import date, timedelta
 
 from django.core.exceptions import ValidationError
 from django.db.models import (
-    Avg, Case, Count, DateField, F, Func, IntegerField, OuterRef, Q, Subquery, Sum, Value, When,
+    Avg, BooleanField, Case, Count, DateField, Exists, F, Func, IntegerField, OuterRef, Q, Subquery,
+    Sum, Value, When,
 )
 
 from .arrears import arrears_since_expr, loans_in_arrears, pending_late_fees_expr
@@ -52,8 +57,12 @@ def _por_prestamo(hoy: date, agregado):
     )
 
 
-def _base(hoy: date):
-    """Préstamos en mora con todas las cifras anotadas."""
+def _sin_cobrador_q() -> Q:
+    return Q(collector__isnull=True) | Q(_cobrador_ok=False)
+
+
+def _base(hoy: date, tenant=None):
+    """Préstamos en mora con todas las cifras anotadas. Con `tenant`, también `_cobrador_ok`."""
     ultima = _contactos().filter(loan=OuterRef('pk')).order_by('-contact_date', '-created_at')
     promesa = _contactos().filter(
         loan=OuterRef('pk'), promise_date__gte=hoy, promise_kept__isnull=True,
@@ -62,7 +71,7 @@ def _base(hoy: date):
         Value(hoy, output_field=DateField()), F('_desde'),
         template='(%(expressions)s)', arg_joiner=' - ', output_field=IntegerField(),
     )
-    return (
+    qs = (
         loans_in_arrears(hoy)
         .select_related('customer', 'collector')
         .annotate(
@@ -78,6 +87,15 @@ def _base(hoy: date):
         )
         .annotate(_dias=Case(When(_desde__isnull=False, then=dias), default=Value(0), output_field=IntegerField()))
     )
+    if tenant is not None:
+        from .collectors import cobradores_elegibles
+
+        qs = qs.annotate(_cobrador_ok=Case(
+            When(collector__isnull=True, then=Value(None)),
+            When(Exists(cobradores_elegibles(tenant).filter(pk=OuterRef('collector_id'))), then=Value(True)),
+            default=Value(False), output_field=BooleanField(null=True),
+        ))
+    return qs
 
 
 def _sin_gestion_q(hoy: date) -> Q:
@@ -116,10 +134,11 @@ def _buscar(qs, texto: str):
     return qs
 
 
-def filas(hoy: date, filtros: dict):
+def filas(hoy: date, filtros: dict, tenant):
     """Préstamos en mora filtrados y ordenados. `filtros`: tramo, con_promesa, sin_gestion,
-    collector (id o 'none'), search, ordering (con `-`; por defecto `-dias`)."""
-    qs = _base(hoy)
+    collector (id o 'none': sin cobrador o con uno que ya no es elegible), search, ordering
+    (con `-`; por defecto `-dias`)."""
+    qs = _base(hoy, tenant)
     tramo = filtros.get('tramo')
     if tramo:
         if tramo not in TRAMOS:
@@ -132,7 +151,7 @@ def filas(hoy: date, filtros: dict):
     collector = filtros.get('collector')
     if collector not in (None, ''):
         if collector == 'none':
-            qs = qs.filter(collector__isnull=True)
+            qs = qs.filter(_sin_cobrador_q())
         elif str(collector).isdigit():
             qs = qs.filter(collector_id=int(collector))
         else:
@@ -177,7 +196,7 @@ def resumen(hoy: date) -> dict:
     }
 
 
-def conteos(hoy: date) -> dict:
+def conteos(hoy: date, tenant) -> dict:
     """Cuántos préstamos hay en cada pestaña del tablero (toda la mora)."""
     agregados = {'todos': Count('pk')}
     for tramo, condicion in _tramos(hoy).items():
@@ -185,6 +204,6 @@ def conteos(hoy: date) -> dict:
     agregados.update(
         con_promesa=Count('pk', filter=Q(_promesa_fecha__isnull=False)),
         sin_gestion=Count('pk', filter=_sin_gestion_q(hoy)),
-        sin_cobrador=Count('pk', filter=Q(collector__isnull=True)),
+        sin_cobrador=Count('pk', filter=_sin_cobrador_q()),
     )
-    return _base(hoy).aggregate(**agregados)
+    return _base(hoy, tenant).aggregate(**agregados)

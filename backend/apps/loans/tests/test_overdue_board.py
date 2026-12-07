@@ -88,7 +88,7 @@ def test_fila_trae_vencido_cuotas_mora_dias_y_cobrador(tablero, auth_client):
         'id': str(t['A'].id), 'numero': t['A'].loan_number,
         'cliente': t['A'].customer.get_full_name(), 'customer_id': str(t['A'].customer_id),
         'telefono': '+18095551234',
-        'collector': t['carlos'].pk, 'collector_name': 'Carlos Mejía',
+        'collector': t['carlos'].pk, 'collector_name': 'Carlos Mejía', 'collector_elegible': True,
         'vencido': '1340.00', 'cuotas_vencidas': 1, 'mora': '100.00', 'dias': 10,
         'ultima_gestion': {'fecha': (t['hoy'] - timedelta(days=3)).isoformat(), 'tipo': 'phone_call',
                            'tipo_label': 'Llamada Telefónica', 'resultado_label': 'Promesa de Pago'},
@@ -100,6 +100,7 @@ def test_fila_trae_vencido_cuotas_mora_dias_y_cobrador(tablero, auth_client):
     assert (por_id[str(t['C'].id)]['vencido'], por_id[str(t['C'].id)]['cuotas_vencidas']) == ('3720.00', 3)
     assert (por_id[str(t['D'].id)]['vencido'], por_id[str(t['D'].id)]['cuotas_vencidas']) == ('4960.00', 4)
     assert por_id[str(t['B'].id)]['collector'] is None and por_id[str(t['B'].id)]['collector_name'] is None
+    assert por_id[str(t['B'].id)]['collector_elegible'] is None
     assert data['count'] == 4
     assert _numeros(data) == [t[k].loan_number for k in 'DCBA']  # -dias por defecto
 
@@ -155,6 +156,31 @@ def test_filtros_tramo_con_promesa_sin_gestion_y_sin_cobrador(tablero, auth_clie
 
     assert auth_client.get(URL, {'tramo': '5-9'}).status_code == 400
     assert auth_client.get(URL, {'collector': 'abc'}).status_code == 400
+
+
+@pytest.mark.parametrize('como', ['desactivado', 'sin_permiso', 'rol_borrado'])
+def test_cobrador_que_ya_no_es_elegible_cuenta_como_sin_cobrador(tablero, auth_client, tenant_schema, como):
+    from apps.users.models import Role
+
+    t = tablero
+    carlos = t['carlos']
+    if como == 'desactivado':
+        carlos.is_active = False
+        carlos.save(update_fields=['is_active'])
+    elif como == 'sin_permiso':
+        Role.objects.create(tenant=tenant_schema, key='ex-cobrador', name='Ex', permissions=['collections.view'])
+        carlos.role = 'ex-cobrador'
+        carlos.save(update_fields=['role'])
+    else:
+        carlos.role = 'rol-que-ya-no-existe'
+        carlos.save(update_fields=['role'])
+
+    data = _get(auth_client)
+    fila = next(f for f in data['results'] if f['id'] == str(t['A'].id))
+    assert fila['collector'] == carlos.pk and fila['collector_elegible'] is False
+    assert data['conteos']['sin_cobrador'] == 4
+    assert {f['id'] for f in _get(auth_client, collector='none')['results']} == {
+        str(t[k].id) for k in 'ABCD'}
 
 
 def test_busca_por_telefono_y_numero(tablero, auth_client):

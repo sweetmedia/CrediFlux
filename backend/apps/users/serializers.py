@@ -9,6 +9,7 @@ from django.contrib.auth.tokens import default_token_generator
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_encode, urlsafe_base64_decode
 from django.core.cache import cache
+from django.db import IntegrityError, transaction
 from django.core.mail import send_mail
 from django.conf import settings
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -23,7 +24,7 @@ from . import lockout
 from .authentication import token_revoked
 from .authz import (
     codigo_que_falta, denegar, exigir_gestion, has_perm, invalidate_permissions, puede_dar_admin,
-    user_permissions,
+    puede_gestionar, user_permissions,
 )
 from .models_roles import Role
 from .tokens import (
@@ -593,6 +594,18 @@ class PasswordChangeSerializer(serializers.Serializer):
 # ============================================================================
 
 ROL_INEXISTENTE = 'El rol no existe en esta financiera.'
+CORREO_DUPLICADO = 'Ya existe un usuario con este correo.'
+
+
+def _usuario_libre(base):
+    """`base` (el correo) como nombre de usuario; si ya está tomado, `base-2`, `base-3`…"""
+    max_len = User._meta.get_field('username').max_length
+    candidato, n = base[:max_len], 1
+    while User.objects.filter(username=candidato).exists():
+        n += 1
+        sufijo = f'-{n}'
+        candidato = f'{base[:max_len - len(sufijo)]}{sufijo}'
+    return candidato
 ROL_DEL_DUENO = 'No se puede cambiar el rol del dueño de la financiera.'
 SOLO_DUENO_DA_ADMIN = 'Sólo el dueño de la financiera puede asignar el rol de administrador.'
 
@@ -636,17 +649,21 @@ class TeamMemberCreateSerializer(serializers.ModelSerializer):
             'password', 'role', 'job_title', 'department'
         ]
         # La unicidad la validan validate_email/validate_username, con mensaje en español.
-        extra_kwargs = {'email': {'validators': []}, 'username': {'validators': []}}
+        # Sin «Usuario», el alta usa el correo (ver create).
+        extra_kwargs = {
+            'email': {'validators': []},
+            'username': {'validators': [], 'required': False, 'allow_blank': True},
+        }
 
     def validate_email(self, value):
-        """Validate email is unique"""
-        if User.objects.filter(email=value).exists():
-            raise serializers.ValidationError("Ya existe un usuario con este correo.")
+        """Validate email is unique (sin distinguir mayúsculas)"""
+        if User.objects.filter(email__iexact=value).exists():
+            raise serializers.ValidationError(CORREO_DUPLICADO)
         return value
 
     def validate_username(self, value):
         """Validate username is unique"""
-        if User.objects.filter(username=value).exists():
+        if value and User.objects.filter(username=value).exists():
             raise serializers.ValidationError("Ya existe un usuario con este nombre de usuario.")
         return value
 
@@ -689,11 +706,15 @@ class TeamMemberCreateSerializer(serializers.ModelSerializer):
         validated_data['is_staff'] = True  # Allow access to admin panel
         validated_data['email_verified'] = False  # Require email verification
 
-        # Create user
-        user = User.objects.create_user(
-            password=password,
-            **validated_data
-        )
+        if not validated_data.get('username'):
+            validated_data['username'] = _usuario_libre(validated_data['email'])
+
+        # Create user. Una carrera con otra alta del mismo correo choca con la unicidad de la BD.
+        try:
+            with transaction.atomic():
+                user = User.objects.create_user(password=password, **validated_data)
+        except IntegrityError:
+            raise serializers.ValidationError({'email': [CORREO_DUPLICADO]})
 
         return user
 
@@ -758,15 +779,26 @@ class TeamMemberListSerializer(serializers.ModelSerializer):
     """Serializer for listing team members"""
     full_name = serializers.CharField(source='get_full_name', read_only=True)
     role_name = serializers.SerializerMethodField()
+    can_manage = serializers.SerializerMethodField()
 
     class Meta:
         model = User
         fields = [
             'id', 'email', 'username', 'first_name', 'last_name', 'full_name',
             'phone', 'role', 'role_name', 'job_title', 'department', 'is_tenant_owner',
-            'is_active', 'email_verified', 'is_2fa_enabled', 'last_login_at', 'created_at'
+            'is_active', 'email_verified', 'is_2fa_enabled', 'last_login_at', 'created_at',
+            'can_manage',
         ]
         read_only_fields = fields
+
+    def get_can_manage(self, obj):
+        """¿Puede quien consulta gestionar (editar, desactivar, resetear clave) a este usuario?
+        Misma regla que el backend aplica al escribir (`authz.puede_gestionar`); sin request, False."""
+        request = self.context.get('request')
+        actor = getattr(request, 'user', None)
+        if actor is None or not actor.is_authenticated:
+            return False
+        return puede_gestionar(actor, obj) is None
 
     def get_role_name(self, obj):
         """Nombre del rol en la financiera; el dueño siempre sale como «Dueño»."""

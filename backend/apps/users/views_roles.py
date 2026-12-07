@@ -213,6 +213,8 @@ class RoleViewSet(viewsets.ModelViewSet):
                 return _rechazo(ADMIN_INTOCABLE)
             if role.is_system:
                 return _rechazo(SISTEMA_NO_SE_BORRA)
+            if actor.role == role.key and not puede_dar_admin(actor):
+                raise PermissionDenied({'detail': ROL_PROPIO})
             exigir_r14(actor, role.permissions)
             role = Role.objects.select_for_update().get(pk=role.pk)
             usuarios = User.objects.select_for_update().filter(tenant_id=role.tenant_id, role=role.key)

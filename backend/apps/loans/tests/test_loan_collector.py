@@ -153,8 +153,11 @@ def test_collectors_lista_elegibles_con_conteo(supervisor, cobrador, user_factor
     otro = user_factory(role="collector", first_name="Ana", last_name="Zapata")
     user_factory(role="cashier")  # sin collections.mobile
     user_factory(role="collector", is_active=False)  # desactivado
-    loan_factory(collector=cobrador)
-    loan_factory(collector=cobrador)
+    # Sólo cuentan los préstamos en cartera (activos o en mora), no los saldados ni los por desembolsar.
+    loan_factory(collector=cobrador, status="active")
+    loan_factory(collector=cobrador, status="defaulted")
+    loan_factory(collector=cobrador, status="paid")
+    loan_factory(collector=cobrador, status="approved")
 
     resp = _client(supervisor).get(COLLECTORS)
 
