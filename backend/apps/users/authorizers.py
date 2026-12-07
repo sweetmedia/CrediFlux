@@ -13,12 +13,17 @@ def authorizers_queryset(request):
     tenant = getattr(request, 'tenant', None)
     if tenant is None or getattr(tenant, 'schema_name', 'public') == 'public':
         return User.objects.none()
-    return (
+    qs = (
         User.objects.filter(tenant_id=tenant.pk, is_active=True, is_2fa_enabled=True)
         .filter(Q(is_tenant_owner=True) | Q(role='admin'))
         .exclude(totp_secret__isnull=True)
         .exclude(totp_secret='')
     )
+    # Nadie autoriza su propia solicitud, salvo el dueño.
+    solicitante = getattr(request, 'user', None)
+    if solicitante is not None and getattr(solicitante, 'pk', None) and not solicitante.is_tenant_owner:
+        qs = qs.exclude(pk=solicitante.pk)
+    return qs
 
 
 def authorizer_or_none(request, authorizer_id):

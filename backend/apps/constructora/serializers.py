@@ -968,7 +968,8 @@ class ConstructoraSettingsSerializer(serializers.ModelSerializer):
             'public_key', 'public_key_rotated_at', 'allowed_origins', 'inquiry_emails', 'inquiry_phones',
             'accepted_currencies', 'allocate_oldest_first', 'rate_side',
             'promise_clauses', 'cancel_requires_totp', 'replan_requires_reason', 'hold_days',
-            'reminder_enabled', 'reminder_days', 'commission_pay_requires_totp', 'show_rate_credit',
+            'reminder_enabled', 'reminder_days', 'commission_pay_requires_totp',
+            'show_rate_credit',  # compatibilidad: ya no decide nada, manda `rates.credit_visible`
         ]
         read_only_fields = ['public_key', 'public_key_rotated_at']
 

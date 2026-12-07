@@ -334,15 +334,12 @@ CREDIT_LINE = 'Tasa: Divisa (divisa.do)'
 
 
 def _credit_line(payment, sale_currency: str):
-    """El crédito de la tasa, sólo si hubo conversión y `rates.credit_visible` lo permite."""
+    """El crédito de la tasa, sólo si hubo conversión y la tasa vino de Divisa (`rates.credit_visible`)."""
     if _rate_line(payment, sale_currency) is None or payment.rate_source == SalePayment.RateSource.NONE:
         return None
     from .rates import credit_visible
-    from .settings_api import get_settings
 
-    if credit_visible(get_settings(), payment.rate_source, payment.rate_edited):
-        return CREDIT_LINE
-    return None
+    return CREDIT_LINE if credit_visible(payment.rate_source, payment.rate_edited) else None
 
 
 def _destination(payment) -> str:

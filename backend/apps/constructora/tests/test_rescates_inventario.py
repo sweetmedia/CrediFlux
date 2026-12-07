@@ -502,6 +502,33 @@ def test_un_tenant_sin_el_modulo_se_salta(usuario, tenant, tenant_modules):
     assert venta.status == Sale.Status.SEPARADA
 
 
+@pytest.mark.parametrize('campos', [{'is_active': False}, {'provisioning_pending': True}])
+def test_un_tenant_inactivo_o_pendiente_no_se_toca(usuario, tenant, campos):
+    from apps.tenants.models import Tenant
+
+    _ajustes(hold_days=7)
+    venta = _venta(usuario, 8)
+    Tenant.objects.filter(pk=tenant.pk).update(**campos)  # la transacción del test lo deshace
+    assert release_expired_holds.run() == {'released': 0, 'pending_review': 0}
+    venta.refresh_from_db()
+    assert venta.status == Sale.Status.SEPARADA
+
+
+def test_la_tarea_corre_en_la_zona_del_tenant(usuario, tenant, monkeypatch):
+    from django.utils import timezone
+
+    zonas = []
+    monkeypatch.setattr(
+        holds, 'release_expired',
+        lambda today=None: zonas.append(str(timezone.get_current_timezone())) or {'released': 0, 'pending_review': 0},
+    )
+    from apps.tenants.models import Tenant
+
+    Tenant.objects.filter(pk=tenant.pk).update(timezone='Asia/Tokyo')  # la transacción del test lo deshace
+    release_expired_holds.run()
+    assert zonas == ['Asia/Tokyo']
+
+
 def test_un_tenant_que_falla_no_detiene_a_los_demas(usuario, tenant, other_tenant, monkeypatch, caplog):
     connection.set_tenant(tenant)  # `other_tenant` deja el schema en `public`
     _ajustes(hold_days=7)
@@ -525,6 +552,62 @@ def test_un_tenant_que_falla_no_detiene_a_los_demas(usuario, tenant, other_tenan
     venta.refresh_from_db()
     assert venta.status == Sale.Status.CANCELADA
     assert 'RuntimeError' in caplog.text and 'boom' not in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# Impacto de cambiar los días de bloqueo (settings/hold-impact/)
+# ---------------------------------------------------------------------------
+
+IMPACTO = f'{BASE}/settings/hold-impact/'
+
+
+def test_impacto_cuenta_las_separaciones_vencidas_sin_pago_con_ese_valor(auth_client, usuario):
+    _venta(usuario, 3)                    # vigente con 7 días
+    _venta(usuario, 8)                    # vencida con 7, sin pago
+    _venta(usuario, 20)                   # vencida con 7 y con 15, sin pago
+    con_pago = _venta(usuario, 30)        # vencida, pero con dinero recibido: la libera una persona
+    _pago(con_pago, destino='banco', confirmado=False)
+    activa = _venta(usuario, 40)
+    Sale.objects.filter(pk=activa.pk).update(status=Sale.Status.ACTIVA)
+
+    assert auth_client.get(IMPACTO, {'days': 7}).json() == {'count': 2}
+    assert auth_client.get(IMPACTO, {'days': 15}).json() == {'count': 1}
+    assert auth_client.get(IMPACTO, {'days': 90}).json() == {'count': 0}
+    # No depende del valor guardado ni cambia nada.
+    assert not ConstructoraSettings.objects.exists()
+    assert Sale.objects.filter(status=Sale.Status.SEPARADA).count() == 4
+
+
+def test_impacto_con_cero_dias_es_cero(auth_client, usuario):
+    _venta(usuario, 80)
+    r = auth_client.get(IMPACTO, {'days': 0})
+    assert r.status_code == 200 and r.json() == {'count': 0}
+
+
+def test_impacto_el_ultimo_dia_todavia_vale(auth_client, usuario):
+    _venta(usuario, 7)
+    assert auth_client.get(IMPACTO, {'days': 7}).json() == {'count': 0}
+    assert auth_client.get(IMPACTO, {'days': 6}).json() == {'count': 1}
+
+
+@pytest.mark.parametrize('valor', [None, '', 'abc', '-1', '91', '7.5', '1e1', ' 7', '+7', '٧'])
+def test_impacto_con_dias_no_validos_da_400(auth_client, usuario, valor):
+    r = auth_client.get(IMPACTO, {} if valor is None else {'days': valor})
+    assert r.status_code == 400
+    assert r.json() == {'days': ['Escribe un número entero de días entre 0 y 90.']}
+
+
+def test_impacto_exige_el_permiso_de_configuracion_y_el_modulo(usuario, user_factory, tenant, tenant_modules):
+    gerente = APIClient(HTTP_HOST='tenant.test.localhost')
+    gerente.force_authenticate(user=user_factory(role='manager'))
+    r = gerente.get(IMPACTO, {'days': 7})
+    assert r.status_code == 403 and r.json()['required_permission'] == 'constructora.settings'
+
+    dueno = APIClient(HTTP_HOST='tenant.test.localhost')
+    dueno.force_authenticate(user=usuario)
+    assert dueno.get(IMPACTO, {'days': 7}).status_code == 200
+    tenant_modules([])
+    assert dueno.get(IMPACTO, {'days': 7}).status_code == 404
 
 
 # ---------------------------------------------------------------------------

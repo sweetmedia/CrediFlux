@@ -11,6 +11,7 @@ from django.utils import timezone
 from django_tenants.utils import schema_context, tenant_context
 
 from apps.core.models import ReferenceRate
+from apps.tenants.timezones import use_tenant_timezone
 
 from .rates import FALLBACK_DAYS, PAIR, SOURCE_BCRD, fetch_divisa
 
@@ -129,25 +130,31 @@ def notify_buyer_payment(payment_id, tenant_schema):
         return []
 
 
+def _module_tenants():
+    """Tenants activos, con schema propio (ni el público ni los pendientes) y el módulo `constructora`."""
+    from apps.tenants.models import Tenant
+
+    with schema_context('public'):
+        return [
+            tenant for tenant in Tenant.objects.provisioned().filter(is_active=True)
+            if tenant.has_module('constructora')
+        ]
+
+
 @shared_task(name='constructora.release_expired_holds')
 def release_expired_holds():
-    """Libera las separaciones vencidas de cada tenant con el módulo `constructora` (diaria, 06:00).
+    """Libera las separaciones vencidas de cada tenant activo con el módulo `constructora` (diaria,
+    06:00), con «hoy» en la zona de cada tenant.
 
     Un tenant que falla no detiene a los demás; en el log va sólo el esquema y el tipo del error,
     nada de compradores. Devuelve el total `{"released": n, "pending_review": n}` de todos los tenants.
     """
-    from apps.tenants.models import Tenant
-
     from . import holds
 
     total = {'released': 0, 'pending_review': 0}
-    with schema_context('public'):
-        tenants = [
-            tenant for tenant in Tenant.objects.all() if tenant.has_module('constructora')
-        ]
-    for tenant in tenants:
+    for tenant in _module_tenants():
         try:
-            with tenant_context(tenant):
+            with tenant_context(tenant), use_tenant_timezone(tenant):
                 result = holds.release_expired()
         except Exception as exc:  # noqa: BLE001 — un tenant malo no detiene a los demás
             logger.warning('Separaciones vencidas: falló el tenant %s (%s).', tenant.schema_name, type(exc).__name__)
@@ -159,25 +166,22 @@ def release_expired_holds():
 
 @shared_task(name='constructora.send_due_reminders')
 def send_due_reminders(today=None):
-    """Recordatorio de vencimiento a los compradores de cada tenant con el módulo `constructora` y el
-    recordatorio encendido (diaria, 09:00). `today` (ISO) sólo para pruebas.
+    """Recordatorio de vencimiento a los compradores de cada tenant activo con el módulo `constructora` y
+    el recordatorio encendido (diaria, 09:00), con «hoy» en la zona de cada tenant. `today` (ISO) sólo
+    para pruebas.
 
     Un tenant que falla no detiene a los demás; en el log va sólo el esquema y el tipo del error, nada
     de compradores. Devuelve el total `{"sent": n, "skipped": n, "failed": n}` de todos los tenants.
     """
     from datetime import date
 
-    from apps.tenants.models import Tenant
-
     from . import notifications
 
     day = date.fromisoformat(today) if today else None
     total = {'sent': 0, 'skipped': 0, 'failed': 0}
-    with schema_context('public'):
-        tenants = [tenant for tenant in Tenant.objects.all() if tenant.has_module('constructora')]
-    for tenant in tenants:
+    for tenant in _module_tenants():
         try:
-            with tenant_context(tenant):
+            with tenant_context(tenant), use_tenant_timezone(tenant):
                 result = notifications.send_due_reminders(today=day)
         except Exception as exc:  # noqa: BLE001 — un tenant malo no detiene a los demás
             logger.warning('Recordatorios: falló el tenant %s (%s).', tenant.schema_name, type(exc).__name__)

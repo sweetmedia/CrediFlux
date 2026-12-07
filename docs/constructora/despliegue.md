@@ -32,7 +32,9 @@ Domingo): recorre los tenants con el módulo `constructora` y cancela las separa
 ningún pago** (motivo «Separación vencida: N días sin pago», auditoría sin usuario y con
 `automatic: true`). Las vencidas que sí tienen un pago, confirmado o no, no se tocan: la tarea las
 cuenta (`pending_review`) y las libera una persona. Vale sólo si el tenant fijó **Días de separación**
-(`hold_days`, 1–90) en la configuración; con 0, el valor por defecto, no vence nada. Tras desplegar,
+(`hold_days`, 1–90) en la configuración; con 0, el valor por defecto, no vence nada. Al encender o
+bajar los días de bloqueo, las separaciones viejas sin pago se cancelan en la corrida de las 6:00 a. m.
+(la pantalla de configuración avisa cuántas son antes de guardar). Tras desplegar,
 correr `setup_periodic_tasks` y comprobar que Celery Beat tiene la tarea.
 
 Registra además `constructora.send_due_reminders` (todos los días a las 09:00, hora de Santo Domingo):
@@ -85,9 +87,11 @@ daño, no lo evitan.
 - **Build**: el frontend se construye con `VITE_API_URL` y `VITE_APP_URL` (se incrustan al compilar; ver
   `frontend/Dockerfile`). No hay variable propia del módulo.
 - **Página pública** `/disponibilidad?key=<clave pública>&project=<código>`: no pide sesión. La clave se genera
-  en Configuración → Constructora (si el tenant no tiene una, «Rotar clave»), y el origen desde el que se abre
-  la página tiene que estar en los **Páginas que pueden usar la clave** de esa misma pantalla; si no, el navegador bloquea la
-  petición. Sin clave o con una clave inválida muestra «Enlace no válido».
+  en Configuración → Constructora (si el tenant no tiene una, «Rotar clave»). Abierta desde el dominio propio
+  del tenant en CrediFlux no hay que configurar nada más: ese origen siempre puede usar la clave. **Páginas que
+  pueden usar la clave** sólo hace falta para otras webs (la del cliente) que llamen a la API pública; desde un
+  origen que no esté ahí, el navegador bloquea la petición. Sin clave o con una clave inválida muestra «Enlace
+  no válido».
 - **Rutas del módulo**: `/constructora/{projects,sales,leads,commissions}` y `/settings/constructora`; cada una
   pide su permiso (el cajero sólo ve proyectos, ventas y registra pagos).
 - **Prueba de punta a punta**: `frontend/tests/e2e/constructora.spec.ts` registra un pago de verdad. Correrla sólo

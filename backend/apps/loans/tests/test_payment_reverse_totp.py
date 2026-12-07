@@ -129,14 +129,32 @@ def test_reverso_en_efectivo_saca_la_caja(api_client, admin_user, gerente, autor
     assert salida.amount == Money(Decimal('500.00'), 'DOP')
 
 
-def test_el_autorizador_puede_ser_quien_revierte(api_client, autorizador, pago, reloj):
+def test_un_admin_no_autoriza_su_propio_reverso_ni_cuenta_fallo(api_client, autorizador, pago, reloj):
     api_client.force_authenticate(user=autorizador)
 
-    sin_codigo = _revertir(api_client, pago, authorizer_id=autorizador.id)
-    assert sin_codigo.status_code == 400
-    assert 'code' in sin_codigo.json()
-
     resp = _revertir(api_client, pago, authorizer_id=autorizador.id, code=_codigo(autorizador, reloj))
+
+    assert resp.status_code == 400
+    assert resp.json() == {
+        'authorizer_id': ['Elige un autorizador válido: el dueño o un administrador con 2FA activa.'],
+    }
+    assert cache.get(f'revert_auth_fail:{autorizador.pk}') is None
+    pago.refresh_from_db()
+    assert pago.status == 'completed'
+    # el código no se consumió: el mismo código sigue valiendo para otro solicitante
+    api_client.force_authenticate(user=pago.created_by)
+    resp = _revertir(api_client, pago, authorizer_id=autorizador.id, code=_codigo(autorizador, reloj))
+    assert resp.status_code == 200, resp.content
+
+
+def test_el_dueno_puede_autorizar_su_propio_reverso(api_client, admin_user, pago, reloj):
+    admin_user.is_2fa_enabled = True
+    admin_user.totp_secret = pyotp.random_base32()
+    admin_user.save()
+    api_client.force_authenticate(user=admin_user)
+
+    resp = _revertir(api_client, pago, authorizer_id=admin_user.id, code=_codigo(admin_user, reloj))
+
     assert resp.status_code == 200, resp.content
 
 

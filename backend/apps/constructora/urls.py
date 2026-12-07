@@ -16,6 +16,7 @@ from .views import (
     PaymentReceiptPdfView,
     PlanPreviewView,
     ProjectViewSet,
+    HoldImpactView,
     PromisePreviewView,
     RotatePublicKeyView,
     SaleBalancePdfView,
@@ -62,6 +63,7 @@ urlpatterns = [
     path('settings/', ConstructoraSettingsView.as_view(), name='settings'),
     path('settings/rules/', ConstructoraRulesView.as_view(), name='settings-rules'),
     path('settings/promise-preview/', PromisePreviewView.as_view(), name='settings-promise-preview'),
+    path('settings/hold-impact/', HoldImpactView.as_view(), name='settings-hold-impact'),
     path('settings/rotate-key/', RotatePublicKeyView.as_view(), name='settings-rotate-key'),
     # Impresos: rutas literales antes del router (su `sales/<pk>/…` no las alcanza).
     path('sales/<uuid:pk>/balance.pdf', SaleBalancePdfView.as_view(), name='sale-balance-pdf'),

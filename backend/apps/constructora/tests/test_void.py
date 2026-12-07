@@ -235,8 +235,8 @@ def test_tres_codigos_incorrectos_dan_400_y_el_cuarto_intento_429(gerente_client
     assert not AuditLog.objects.filter(action='payment_void').exists()
 
 
-def test_admin_autoriza_su_propia_anulacion(auth_client, admin_user, venta_rd, turno, reloj):
-    """R21: el admin que anula puede ser su propio autorizador, pero el código se pide igual."""
+def test_dueno_autoriza_su_propia_anulacion(auth_client, admin_user, venta_rd, turno, reloj):
+    """R21: el dueño que anula puede ser su propio autorizador (sólo él), pero el código se pide igual."""
     pago = _pagar(auth_client, venta_rd)
     r = _anular(auth_client, pago, reason='Me equivoqué de cliente', authorizer_id=admin_user.pk)
     assert r.status_code == 400 and 'code' in r.json()

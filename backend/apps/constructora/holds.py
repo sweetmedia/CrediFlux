@@ -44,6 +44,13 @@ def expired_sales(hold_days, today=None):
     return Sale.objects.filter(status=Sale.Status.SEPARADA, reservation_date__lt=cutoff)
 
 
+def releasable_count(hold_days, today=None) -> int:
+    """Cuántas separaciones cancelaría la tarea diaria con `hold_days`: vencidas y sin ningún pago
+    `completado`. Sólo cuenta; sirve para avisar antes de encender o bajar los días de bloqueo."""
+    paid = SalePayment.objects.filter(status=SalePayment.Status.COMPLETADO).values('sale_id')
+    return expired_sales(hold_days, today).exclude(pk__in=paid).count()
+
+
 def _completed_payments(sale) -> bool:
     return SalePayment.objects.filter(sale_id=sale.pk, status=SalePayment.Status.COMPLETADO).exists()
 

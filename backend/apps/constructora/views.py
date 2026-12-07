@@ -62,7 +62,7 @@ from .models import (
     UnitType,
 )
 from .drafts import DraftError, create_draft, drafts_for
-from .holds import configured_hold_days, expired_sales
+from .holds import configured_hold_days, expired_sales, releasable_count
 from .inventory import BulkUnitsError, bulk_create_units
 from .notifications import (
     BALANCE_CLOSED,
@@ -1120,7 +1120,7 @@ class ExchangeRateTodayView(APIView):
             'source': rate.source,
             'is_fallback': rate.is_fallback,
         }
-        if rate.source == 'bcrd' and credit_visible(rules, rate.source, False):
+        if credit_visible(rate.source, False):
             data['credit'] = {'label': 'Tasa: Divisa', 'url': 'https://divisa.do'}
         if rate_side in ('buy', 'sell'):
             # El lado que el tenant fijó: el formulario precarga éste, sea cual sea la moneda del pago.
@@ -1247,6 +1247,22 @@ class ConstructoraRulesView(APIView):
             raise PermissionDenied(MENSAJE_DENEGADO)
         row = ConstructoraSettings.objects.filter(singleton=1).first() or ConstructoraSettings()
         return Response({field: getattr(row, field) for field in RULE_FIELDS})
+
+
+class HoldImpactView(APIView):
+    """GET `?days=N` (0–90): cuántas separaciones quedarían vencidas y sin ningún pago completado si los
+    días de bloqueo fueran N, es decir, las que la corrida diaria cancelaría sola. No guarda nada."""
+
+    permission_classes = PERMISSION_CLASSES
+    permission_codes = {'GET': SETTINGS}
+
+    def get(self, request):
+        raw = request.query_params.get('days') or ''
+        if not (raw.isascii() and raw.isdigit() and len(raw) <= 2 and int(raw) <= 90):
+            return Response(
+                {'days': ['Escribe un número entero de días entre 0 y 90.']}, status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response({'count': releasable_count(int(raw))})
 
 
 class RotatePublicKeyView(APIView):

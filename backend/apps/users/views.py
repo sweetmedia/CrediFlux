@@ -541,12 +541,20 @@ class TeamMemberCreateView(APIView):
 class AuthorizerListView(APIView):
     """
     Autorizadores de reversos de pago (Task 14): dueño y administradores activos de la
-    financiera con 2FA. Sólo de la financiera del request.
+    financiera con 2FA. Sólo de la financiera del request, y nunca el propio solicitante salvo
+    que sea el dueño.
 
-    **Permissions:** payments.void
+    **Permissions:** cualquiera de `payments.void`, `constructora.payments.void`,
+    `constructora.sales.cancel` o `constructora.commissions.manage`: las cuatro acciones que
+    piden el código de un autorizador.
     """
     permission_classes = [IsAuthenticated, ViewPermissionRequired]
-    permission_codes = {'GET': 'payments.void'}
+    # Sólo sesión aquí; el código (uno de `CODES`) se revisa en `get`.
+    permission_codes = {'GET': None}
+    CODES = (
+        'payments.void', 'constructora.payments.void', 'constructora.sales.cancel',
+        'constructora.commissions.manage',
+    )
 
     @swagger_auto_schema(
         operation_id='list_payment_authorizers',
@@ -555,7 +563,10 @@ class AuthorizerListView(APIView):
     )
     def get(self, request):
         from .authorizers import authorizers_queryset, role_label
+        from .authz import denegar, has_perm
 
+        if not any(has_perm(request.user, code) for code in self.CODES):
+            denegar(self.CODES[0])
         users = authorizers_queryset(request).order_by('first_name', 'last_name', 'pk')
         return Response([
             {'id': u.id, 'full_name': u.get_full_name(), 'role_label': role_label(u)}

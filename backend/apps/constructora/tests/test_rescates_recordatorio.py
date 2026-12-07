@@ -214,6 +214,29 @@ def test_la_tarea_salta_el_tenant_con_el_recordatorio_apagado(venta, mailoutbox)
     assert len(mailoutbox) == 0
 
 
+@pytest.mark.parametrize('campos', [{'is_active': False}, {'provisioning_pending': True}])
+def test_la_tarea_no_toca_un_tenant_inactivo_o_pendiente(venta, tenant, mailoutbox, campos):
+    _ajustes(reminder_enabled=True)
+    _canal(venta, 'email')
+    Tenant.objects.filter(pk=tenant.pk).update(**campos)  # la transacción del test lo deshace
+    assert send_due_reminders_task.run(today=_hoy_para(_cuota(venta, 7)).isoformat()) == {
+        'sent': 0, 'skipped': 0, 'failed': 0}
+    assert len(mailoutbox) == 0
+
+
+def test_la_tarea_corre_en_la_zona_del_tenant(venta, tenant, monkeypatch):
+    from django.utils import timezone
+
+    zonas = []
+    monkeypatch.setattr(
+        notifications, 'send_due_reminders',
+        lambda today=None: zonas.append(str(timezone.get_current_timezone())) or {'sent': 0, 'skipped': 0, 'failed': 0},
+    )
+    Tenant.objects.filter(pk=tenant.pk).update(timezone='Asia/Tokyo')  # la transacción del test lo deshace
+    send_due_reminders_task.run()
+    assert zonas == ['Asia/Tokyo']
+
+
 def test_la_tarea_sigue_si_un_tenant_falla(venta, mailoutbox, monkeypatch):
     _ajustes(reminder_enabled=True)
 

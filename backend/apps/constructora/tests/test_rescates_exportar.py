@@ -289,29 +289,30 @@ def test_recibo_con_tasa_de_referencia_lleva_el_credito_por_defecto(admin):
     assert receipt_data(pago)['credit_line']
 
 
-def test_recibo_con_tasa_manual_por_defecto_lleva_el_credito(admin):
+@pytest.mark.parametrize('encendido', [True, False])
+def test_recibo_con_tasa_puesta_a_mano_nunca_lleva_el_credito(admin, encendido):
+    """Una tasa escrita a mano no se atribuye a Divisa, diga lo que diga el ajuste viejo."""
     pago = _pago_dop(_nueva_venta(admin), admin, tasa='63.0000')
+    _ajustes(show_rate_credit=encendido)
     assert pago.rate_edited is True
-    assert 'Tasa: Divisa' in _texto_recibo(pago, admin)
+    assert 'Tasa: Divisa' not in _texto_recibo(pago, admin)
+    assert receipt_data(pago)['credit_line'] is None
 
 
-def test_credito_apagado_con_tasa_de_referencia_sigue_saliendo(admin, auth_client):
+@pytest.mark.parametrize('encendido', [True, False])
+def test_recibo_y_today_con_tasa_de_divisa_siempre_llevan_el_credito(admin, auth_client, encendido):
     pago = _pago_dop(_nueva_venta(admin), admin)
-    _ajustes(show_rate_credit=False)
+    _ajustes(show_rate_credit=encendido)
     assert 'Tasa: Divisa' in _texto_recibo(pago, admin)
     hoy = auth_client.get(f'{BASE}/exchange-rates/today/').json()['rate']
     assert hoy['credit'] == {'label': 'Tasa: Divisa', 'url': 'https://divisa.do'}
 
 
-def test_credito_apagado_con_tasa_manual_no_sale_ni_en_pdf_ni_en_today(admin, auth_client):
-    pago = _pago_dop(_nueva_venta(admin), admin, tasa='63.0000')
-    _ajustes(show_rate_credit=False)
-    assert 'Tasa: Divisa' not in _texto_recibo(pago, admin)
-    assert receipt_data(pago)['credit_line'] is None
-    # Hoy sólo hay la tasa manual del día (con la de referencia de hoy borrada).
-    ReferenceRate.objects.all().delete()
+@pytest.mark.parametrize('encendido', [True, False])
+def test_today_con_la_tasa_manual_del_dia_no_lleva_el_credito(admin, auth_client, encendido):
     from apps.constructora.models import ExchangeRate
 
+    _ajustes(show_rate_credit=encendido)
     ExchangeRate.objects.create(date=_hoy(), pair='USD/DOP', buy=D('62'), sell=D('63'))
     hoy = auth_client.get(f'{BASE}/exchange-rates/today/').json()['rate']
     assert hoy['source'] == 'manual' and 'credit' not in hoy
@@ -326,13 +327,13 @@ def test_pago_sin_conversion_nunca_muestra_credito(admin):
 
 
 def test_credit_visible_regla():
+    """Sólo la tasa que vino de Divisa sin tocar; `show_rate_credit` ya no decide nada."""
     from apps.constructora.rates import credit_visible
 
-    on, off = ConstructoraSettings(show_rate_credit=True), ConstructoraSettings(show_rate_credit=False)
-    assert credit_visible(on, 'manual', True) and credit_visible(on, 'bcrd', False)
-    assert credit_visible(off, 'bcrd', False)
-    assert not credit_visible(off, 'bcrd', True) and not credit_visible(off, 'manual', True)
-    assert not credit_visible(off, 'none', False)
+    assert credit_visible('bcrd', False)
+    assert not credit_visible('bcrd', True)
+    assert not credit_visible('manual', True) and not credit_visible('manual', False)
+    assert not credit_visible('none', False)
 
 
 def test_ajuste_show_rate_credit_se_guarda_y_se_audita(admin, auth_client):

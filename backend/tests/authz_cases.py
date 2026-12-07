@@ -288,6 +288,8 @@ CASES = [
     ('cstr_ajustes_editar', 'PATCH', '/api/constructora/settings/', {'inquiry_emails': ['no-es-un-correo']}),
     ('cstr_ajustes_rotar_clave', 'POST', '/api/constructora/settings/rotate-key/', {}),
     ('cstr_ajustes_ejemplo_promesa', 'POST', '/api/constructora/settings/promise-preview/', {}),
+    # Sin `?days=` el permiso deja pasar y la vista responde 400 (la ruta va sin query: `resolve` no la admite).
+    ('cstr_ajustes_impacto_bloqueo', 'GET', '/api/constructora/settings/hold-impact/', {}),
     # Prospectos: lectura = leads.view; alta y edición = leads.manage
     ('cstr_prospecto_leer', 'GET', '/api/constructora/leads/', {}),
     ('cstr_prospecto_detalle', 'GET', f'/api/constructora/leads/{UUID_INEXISTENTE}/', {}),
@@ -549,6 +551,7 @@ EXPECTED = {
     'cstr_ajustes_editar': _matrix(CSTR_AJUSTES, {400}),
     'cstr_ajustes_rotar_clave': _matrix(CSTR_AJUSTES, {200}),  # genera una clave: está bien
     'cstr_ajustes_ejemplo_promesa': _matrix(CSTR_AJUSTES, {200}),  # PDF de ejemplo: no guarda nada
+    'cstr_ajustes_impacto_bloqueo': _matrix(CSTR_AJUSTES, {400}),  # sólo cuenta; sin `days` → 400
     'cstr_prospecto_leer': _matrix(CSTR_GERENTE, {200}),
     'cstr_prospecto_exportar': _matrix(CSTR_GERENTE, {200}),
     'cstr_prospecto_detalle': _matrix(CSTR_GERENTE, {404}),
@@ -811,6 +814,7 @@ CODE = {
     'cstr_ajustes_editar': 'constructora.settings',
     'cstr_ajustes_rotar_clave': 'constructora.settings',
     'cstr_ajustes_ejemplo_promesa': 'constructora.settings',
+    'cstr_ajustes_impacto_bloqueo': 'constructora.settings',
     'cstr_prospecto_leer': 'constructora.leads.view',
     'cstr_prospecto_exportar': 'constructora.leads.view',
     'cstr_prospecto_detalle': 'constructora.leads.view',
