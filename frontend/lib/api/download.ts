@@ -73,15 +73,40 @@ export async function openPdf(path: string): Promise<void> {
   }
 }
 
-/** Descarga el PDF; el nombre sale de `Content-Disposition` y, si falta, es `fallbackName`. */
-export async function downloadPdf(path: string, fallbackName: string): Promise<void> {
-  const { blob, filename } = await fetchPdf(path);
+function saveBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
-  link.download = filename ?? fallbackName;
+  link.download = filename;
   document.body.appendChild(link);
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+/** Descarga el PDF; el nombre sale de `Content-Disposition` y, si falta, es `fallbackName`. */
+export async function downloadPdf(path: string, fallbackName: string): Promise<void> {
+  const { blob, filename } = await fetchPdf(path);
+  saveBlob(blob, filename ?? fallbackName);
+}
+
+/**
+ * Descarga un archivo (p. ej. el CSV de «Exportar») con el JWT y los `params` de la lista. Un error
+ * llega como JSON (`{detail}`, p. ej. `demasiadas_filas`): rechaza con `Error(detail)` para un aviso.
+ */
+export async function downloadFile(
+  path: string,
+  params: Record<string, string | number | boolean | undefined>,
+  fallbackName: string,
+): Promise<void> {
+  let response;
+  try {
+    response = await apiClient.getResponse<Blob>(path, { params, responseType: 'blob', skipForbiddenRedirect: true });
+  } catch (err) {
+    const detail = await detailOf((err as { response?: { data?: unknown } })?.response?.data);
+    if (detail) throw new Error(detail);
+    throw err;
+  }
+  const name = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(header(response.headers, 'content-disposition'))?.[1];
+  saveBlob(response.data, name ? decodeURIComponent(name) : fallbackName);
 }

@@ -5,7 +5,7 @@
  * (vence 2026-03-30) no, así que «hoy» 2026-04-10 lleva una cuota atrasada de 511.84.
  * Orden como `build_plan`: separación, firma, adicionales y luego las cuotas.
  */
-import type { PlanItem, PlanItemKind, SaleDetail } from '@/types/constructora';
+import type { PlanItem, PlanItemKind, PlanPreview, SaleDetail } from '@/types/constructora';
 
 export const CANON_TODAY = '2026-04-10';
 export const CANON_RATE = '62.85';
@@ -62,6 +62,12 @@ export function canonSale(over: Partial<SaleDetail> = {}): SaleDetail {
     project_code: 'ALB',
     seller: 3,
     seller_name: 'Luis Vendedor',
+    seller_kind: 'oficina',
+    co_buyer: null,
+    co_buyer_detail: null,
+    promise_signed_on: null,
+    hold_expires_on: null,
+    hold_expired: false,
     reservation_date: '2025-09-15',
     agreed_price: '133894.00',
     initial_pct: '25.00',
@@ -84,5 +90,18 @@ export function canonSale(over: Partial<SaleDetail> = {}): SaleDetail {
     payments: [],
     commission: null,
     ...over,
+  };
+}
+
+/** `plan-preview/` de la venta canónica (la entrega va al final, como en el servidor). */
+export function canonPreview(): PlanPreview {
+  return {
+    unit: 'u201',
+    currency: 'USD',
+    agreed_price: '133894.00',
+    initial_pct: '25.00',
+    initial_amount: '33473.50',
+    delivery_balance: '100420.50',
+    lines: canonItems().map(({ kind, order, due_date, amount }) => ({ kind, order, due_date, amount })),
   };
 }

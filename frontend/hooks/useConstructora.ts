@@ -46,6 +46,19 @@ export const useSales = (params?: SalesListParams, o?: Opts) =>
 export const useSale = (id: string | undefined, o?: Opts) =>
   useRead(['sale', id], () => constructoraAPI.getSale(id as string), { enabled: !!id && o?.enabled !== false });
 
+export const useUnit = (id: string | undefined | null, o?: Opts) =>
+  useRead(['unit', id], () => constructoraAPI.getUnit(id as string), { enabled: !!id && o?.enabled !== false });
+
+export const useSellers = (o?: Opts) => useRead(['sellers'], () => constructoraAPI.listSellers(), o);
+
+export const useSaleDrafts = (o?: Opts) => useRead(['sale-drafts'], () => constructoraAPI.listSaleDrafts(), o);
+
+export const useSaleDraft = (id: string | undefined | null, o?: Opts) =>
+  useRead(['sale-draft', id], () => constructoraAPI.getSaleDraft(id as string), { enabled: !!id && o?.enabled !== false });
+
+export const useLead = (id: string | undefined | null, o?: Opts) =>
+  useRead(['lead', id], () => constructoraAPI.getLead(id as string), { enabled: !!id && o?.enabled !== false });
+
 export const useTodayRate = (o?: Opts) => useRead(['today-rate'], () => constructoraAPI.todayRate(), o);
 
 export const useRates = (o?: Opts) => useRead(['rates'], () => constructoraAPI.listRates(), o);

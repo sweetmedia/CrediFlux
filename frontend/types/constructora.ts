@@ -11,6 +11,7 @@ export type NotifyChannel = 'email' | 'whatsapp' | 'ambos';
 export type CommissionType = 'porcentaje' | 'fijo';
 export type CommissionEarnedOn = 'al_firmar' | 'al_saldar_inicial' | 'manual';
 export type UnitStatus = 'disponible' | 'bloqueada' | 'vendida';
+export type SellerKind = 'externo' | 'oficina';
 export type SaleStatus = 'borrador' | 'separada' | 'activa' | 'inicial_saldado' | 'entregada' | 'cancelada';
 export type PlanItemKind = 'separacion' | 'firma' | 'adicional' | 'cuota' | 'entrega';
 export type PlanItemStatus = 'pendiente' | 'parcial' | 'pagado';
@@ -178,6 +179,42 @@ export interface SaleCommissionSummary {
   paid_at: string | null;
 }
 
+export interface CoBuyerDetail {
+  id: string;
+  name: string;
+  id_type: string;
+  id_number: string;
+  phone: string;
+  email: string;
+}
+
+/** Fila de `sellers/`: un usuario del equipo que puede figurar como vendedor. */
+export interface Seller {
+  id: number;
+  name: string;
+  kind: SellerKind;
+  active_sales: number;
+  has_profile: boolean;
+  is_active: boolean;
+  notes: string;
+}
+
+/** Borrador del asistente «Nueva venta»; `data` es JSON opaco para el servidor (objeto de hasta 20 KB). */
+export interface SaleDraft {
+  id: string;
+  label: string;
+  data: Record<string, unknown>;
+  lead: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SaleDraftBody {
+  label: string;
+  data: Record<string, unknown>;
+  lead?: string | null;
+}
+
 /** Fila de `sales/` (listado). */
 export interface Sale {
   id: string;
@@ -191,6 +228,14 @@ export interface Sale {
   project_code: string;
   seller: number;
   seller_name: string;
+  seller_kind: SellerKind;
+  /** Segundo comprador (opcional). */
+  co_buyer: string | null;
+  co_buyer_detail: CoBuyerDetail | null;
+  promise_signed_on: string | null;
+  /** Sólo en `separada` y con `hold_days` > 0; null si el bloqueo no vence. */
+  hold_expires_on: string | null;
+  hold_expired: boolean;
   reservation_date: string;
   agreed_price: string;
   initial_pct: string;
@@ -381,6 +426,9 @@ export interface SaleCreateBody extends PlanPreviewBody {
   customer: string;
   seller?: number;
   lead?: string | null;
+  co_buyer?: string | null;
+  /** Borrador que esta venta reemplaza: el servidor lo borra al crearla. */
+  draft?: string | null;
 }
 
 export interface ReplanBody {
@@ -449,6 +497,9 @@ export interface SalesListParams {
   unit__building__project?: string;
   customer?: string;
   seller?: number;
+  seller_kind?: SellerKind;
+  /** `expired`: separadas con el bloqueo vencido; `active`: las vigentes. */
+  hold?: 'expired' | 'active';
   search?: string;
   ordering?: string;
   page?: number;

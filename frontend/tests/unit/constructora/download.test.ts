@@ -2,7 +2,7 @@ import type { AxiosResponse } from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { apiClient } from '@/lib/api/client';
-import { downloadPdf, openPdf } from '@/lib/api/download';
+import { downloadFile, downloadPdf, openPdf } from '@/lib/api/download';
 
 const PATH = '/api/constructora/sales/s1/balance.pdf';
 
@@ -95,5 +95,33 @@ describe('descarga de PDF con el JWT', () => {
   it('downloadPdf con un error JSON rechaza con el detail', async () => {
     getResponse.mockResolvedValue(respuesta(JSON.stringify({ detail: 'Sin permiso.' }), 'application/json'));
     await expect(downloadPdf(PATH, 'x.pdf')).rejects.toThrow('Sin permiso.');
+  });
+
+  it('downloadFile pide el archivo con los params y el JWT, y usa el nombre del servidor', async () => {
+    const clicks: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      clicks.push(this.download);
+    });
+    getResponse.mockResolvedValue(respuesta('a,b', 'text/csv', { 'content-disposition': 'attachment; filename="ventas-2026-04-10.csv"' }));
+    await downloadFile('/api/constructora/sales/export/', { status: 'activa' }, 'ventas.csv');
+    expect(getResponse).toHaveBeenCalledWith(
+      '/api/constructora/sales/export/',
+      expect.objectContaining({ params: { status: 'activa' }, responseType: 'blob', skipForbiddenRedirect: true }),
+    );
+    expect(clicks).toEqual(['ventas-2026-04-10.csv']);
+    click.mockRestore();
+  });
+
+  it('downloadFile con un 400 (demasiadas_filas) rechaza con el detail', async () => {
+    getResponse.mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 400'), {
+        isAxiosError: true,
+        response: {
+          status: 400,
+          data: new Blob([JSON.stringify({ detail: 'Hay más de 5,000 filas: filtra para exportar.', code: 'demasiadas_filas' })], { type: 'application/json' }),
+        },
+      }),
+    );
+    await expect(downloadFile('/api/constructora/sales/export/', {}, 'ventas.csv')).rejects.toThrow('Hay más de 5,000 filas: filtra para exportar.');
   });
 });

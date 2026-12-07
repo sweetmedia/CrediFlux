@@ -18,6 +18,12 @@ export function formatShortDate(iso: string | null | undefined): string {
   return p ? `${p[2]} ${MONTHS[p[1] - 1]} ${p[0]}` : '';
 }
 
+/** «12 abr» (sin año); vacío si no hay fecha. */
+export function formatDayMonth(iso: string | null | undefined): string {
+  const p = iso ? parts(iso) : null;
+  return p ? `${p[2]} ${MONTHS[p[1] - 1]}` : '';
+}
+
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** «hace 2 horas», «hace 3 días», contado desde `now` (ms); una fecha futura o ilegible es «hace un momento». */

@@ -14,7 +14,7 @@ import type {
   CommissionsParams, ConstructoraSettings, InventoryParams, Lead, LeadsListParams, ManualRate,
   NotificationChannel, PayCommissionBody, PlanPreview, PlanPreviewBody,
   PlanRevision, Project, ProjectSummary, RateBody, RegisterPaymentBody, ReplanBody, ReplanPreview,
-  ReplanResult, Sale, SaleCreateBody, SaleDetail, SaleNotification, SalePayment, SalesListParams,
+  ReplanResult, Sale, SaleCreateBody, SaleDetail, SaleDraft, SaleDraftBody, SaleNotification, SalePayment, SalesListParams, Seller,
   TodayRate, Unit, UnitType, VoidPaymentBody,
 } from '@/types/constructora';
 
@@ -93,6 +93,17 @@ export const constructoraAPI = {
   cancelSale: (saleId: string, reason: string) =>
     apiClient.post<CancelSaleResult>(`${BASE}/sales/${saleId}/cancel/`, { reason }, WRITE),
   deliverSale: (saleId: string) => apiClient.post<SaleDetail>(`${BASE}/sales/${saleId}/deliver/`, {}, WRITE),
+  /** Ruta del CSV de la lista (mismos filtros): se baja con `downloadFile`. */
+  salesExportUrl: () => `${BASE}/sales/export/`,
+
+  // Vendedores y borradores del asistente (sin paginar)
+  listSellers: () => apiClient.get<Seller[]>(`${BASE}/sellers/`),
+  listSaleDrafts: () => apiClient.get<SaleDraft[]>(`${BASE}/sale-drafts/`),
+  getSaleDraft: (id: string) => apiClient.get<SaleDraft>(`${BASE}/sale-drafts/${id}/`),
+  createSaleDraft: (body: SaleDraftBody) => apiClient.post<SaleDraft>(`${BASE}/sale-drafts/`, body, WRITE),
+  updateSaleDraft: (id: string, body: SaleDraftBody) =>
+    apiClient.patch<SaleDraft>(`${BASE}/sale-drafts/${id}/`, body, WRITE),
+  deleteSaleDraft: (id: string) => apiClient.delete<void>(`${BASE}/sale-drafts/${id}/`, WRITE),
 
   // Pagos
   listPayments: (saleId: string) => apiClient.get<SalePayment[]>(`${BASE}/sales/${saleId}/payments/`),
@@ -132,6 +143,7 @@ export const constructoraAPI = {
 
   // Prospectos
   listLeads: (params?: LeadsListParams) => list<Lead>('leads', params),
+  getLead: (id: string) => apiClient.get<Lead>(`${BASE}/leads/${id}/`),
   createLead: (body: Partial<Lead>) => apiClient.post<Lead>(`${BASE}/leads/`, body, WRITE),
   updateLead: (id: string, body: Partial<Lead>) => apiClient.patch<Lead>(`${BASE}/leads/${id}/`, body, WRITE),
 
@@ -150,5 +162,6 @@ export const constructoraAPI = {
   // Impresos PDF (rutas para `openPdf` / `downloadPdf`)
   balancePdfUrl: (saleId: string) => `${BASE}/sales/${saleId}/balance.pdf`,
   statementPdfUrl: (saleId: string) => `${BASE}/sales/${saleId}/statement.pdf`,
+  promisePdfUrl: (saleId: string) => `${BASE}/sales/${saleId}/promise.pdf`,
   receiptPdfUrl: (paymentId: string) => `${BASE}/payments/${paymentId}/receipt.pdf`,
 };
