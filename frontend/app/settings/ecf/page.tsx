@@ -164,7 +164,8 @@ export default function ECFSettingsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [puedeVer]);
 
-  const llave = apiKey.trim();
+  // La key sólo se ve (y sólo cuenta y se manda) con NexConnect elegido.
+  const llave = proveedor === 'nexconnect' ? apiKey.trim() : '';
   const sucio =
     !!config && ((proveedor !== null && proveedor !== config.ecf_provider) || ambiente !== config.dgii_environment || !!llave);
 

@@ -176,4 +176,28 @@ describe('Facturación electrónica', () => {
     expect(screen.getByRole('link', { name: 'Secuencias' })).toHaveAttribute('href', '/billing/sequences');
     expect(screen.queryByText('API key de NexConnect')).not.toBeInTheDocument();
   });
+  it('una key escrita y luego oculta al dejar NexConnect no cuenta como cambio', async () => {
+    const user = userEvent.setup();
+    api.getProviderConfig.mockResolvedValue({ ...CONFIG, ecf_provider: 'direct', has_api_key: false, api_key_hint: null, is_test_key: null });
+    montar();
+    await screen.findByRole('link', { name: 'Certificados' });
+    await user.click(radio('NexConnect'));
+    await user.type(screen.getByPlaceholderText(/nxc_/), 'nxc_live_zzzzabcd');
+    expect(screen.getByRole('button', { name: 'Guardar' })).toBeEnabled();
+    await user.click(radio('DGII directo'));
+    expect(screen.getByRole('button', { name: 'Guardar' })).toBeDisabled();
+  });
+
+  it('una key escrita y luego oculta al dejar NexConnect no se manda', async () => {
+    const user = userEvent.setup();
+    api.updateProviderConfig.mockResolvedValue({ ...CONFIG, ecf_provider: 'direct' });
+    montar();
+    await screen.findByText('nxc_live_••••4f2a');
+    await user.click(screen.getByRole('button', { name: 'Reemplazar' }));
+    await user.type(screen.getByPlaceholderText(/nxc_/), 'nxc_live_zzzzabcd');
+    await user.click(radio('DGII directo'));
+    await user.click(screen.getByRole('button', { name: 'Guardar' }));
+    await user.click(await screen.findByRole('button', { name: 'Cambiar proveedor' }));
+    await waitFor(() => expect(api.updateProviderConfig).toHaveBeenCalledWith({ ecf_provider: 'direct' }));
+  });
 });
