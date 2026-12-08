@@ -158,7 +158,7 @@ export default function LoanSettingsPage() {
   const cambiarMoneda = async (nueva: string) => {
     if (!p.borrador || nueva === p.borrador.default_currency) return;
     const ok = await confirmar({
-      title: `Los montos de ${simboloMoneda(p.borrador.default_currency)} se guardan aparte y los préstamos que ya existen no cambian. ¿Cambiar la moneda por defecto a ${simboloMoneda(nueva)}?`,
+      title: `Los montos de ${simboloMoneda(p.borrador.default_currency)} se guardan aparte y los préstamos que ya existen no cambian. ¿Cambiar la moneda por defecto a ${simboloMoneda(nueva)}? Para seguir prestando en ${simboloMoneda(p.borrador.default_currency)}, márcala en «Permitir préstamos en otras monedas».`,
       confirmLabel: 'Cambiar la moneda',
       cancelLabel: 'Cancelar',
     });

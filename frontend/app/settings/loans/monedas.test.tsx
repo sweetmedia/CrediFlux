@@ -122,7 +122,7 @@ describe('políticas multimoneda', () => {
     const u = userEvent.setup();
     const moneda = await screen.findByRole('combobox', { name: 'Moneda por defecto' });
     await u.selectOptions(moneda, 'USD');
-    const pregunta = 'Los montos de RD$ se guardan aparte y los préstamos que ya existen no cambian. ¿Cambiar la moneda por defecto a US$?';
+    const pregunta = 'Los montos de RD$ se guardan aparte y los préstamos que ya existen no cambian. ¿Cambiar la moneda por defecto a US$? Para seguir prestando en RD$, márcala en «Permitir préstamos en otras monedas».';
     const dialogo = await screen.findByRole('alertdialog', { name: pregunta });
     await u.click(within(dialogo).getByRole('button', { name: 'Cancelar' }));
     expect(moneda).toHaveDisplayValue('Peso dominicano (RD$)');
