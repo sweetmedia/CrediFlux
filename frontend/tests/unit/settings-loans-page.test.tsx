@@ -1,5 +1,6 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -20,24 +21,210 @@ vi.mock('@/lib/contexts/AuthContext', () => ({
     tenant: {},
     isAuthenticated: true,
     isLoading: false,
-    refreshTenant: vi.fn(),
+    refreshTenant: vi.fn().mockResolvedValue(undefined),
   }),
+}));
+const permisos = vi.hoisted(() => ({ editar: true }));
+vi.mock('@/lib/permissions', () => ({
+  useCan: () => (code: string) => (code === 'settings.edit' ? permisos.editar : true),
 }));
 
 import LoanSettingsPage from '@/app/settings/loans/page';
 
 function montar() {
-  const router = createMemoryRouter([{ path: '/settings/loans', element: <LoanSettingsPage /> }], {
-    initialEntries: ['/settings/loans'],
-  });
-  render(<RouterProvider router={router} />);
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const router = createMemoryRouter(
+    [
+      { path: '/settings/loans', element: <LoanSettingsPage /> },
+      { path: '/settings', element: <p>Índice</p> },
+    ],
+    { initialEntries: ['/settings/loans'] },
+  );
+  render(
+    <QueryClientProvider client={qc}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
 }
 
+const barra = () => screen.queryByRole('region', { name: /cambios sin guardar/i });
+
+beforeEach(() => {
+  getSettings.mockReset();
+  updateSettings.mockReset();
+  updateSettings.mockResolvedValue({});
+  permisos.editar = true;
+});
+
 describe('política de préstamos (/settings/loans)', () => {
-  beforeEach(() => {
-    getSettings.mockReset();
-    updateSettings.mockReset();
-    updateSettings.mockResolvedValue({});
+  it('siete secciones numeradas, con 01–03 en el diseño nuevo', async () => {
+    getSettings.mockResolvedValue({ default_interest_rate: '5.00' });
+    montar();
+    for (const [n, titulo] of [
+      ['01', 'Valores por defecto'],
+      ['02', 'Límites'],
+      ['03', 'Mora'],
+      ['04', 'Requisitos'],
+      ['05', 'Aprobación y desembolso'],
+      ['06', 'Pagos'],
+      ['07', 'Recordatorios'],
+    ]) {
+      const sec = await screen.findByRole('region', { name: titulo });
+      expect(sec).toHaveClass('cf-sec');
+      expect(within(sec).getByText(n)).toHaveClass('cf-sec__eyebrow');
+    }
+    expect(screen.getByRole('navigation', { name: 'Secciones' })).toBeInTheDocument();
+    expect(screen.getByText('Se cobra primero, antes que el interés y el capital de cada cuota.')).toBeInTheDocument();
+    for (const t of ['Valores por defecto', 'Límites', 'Mora']) {
+      expect(screen.getByRole('region', { name: t }).innerHTML).not.toMatch(/slate-|#[0-9a-f]{6}/i);
+    }
+  });
+
+  it('el tipo por defecto ofrece «Estudiantil» y no «Educativo»', async () => {
+    getSettings.mockResolvedValue({ default_loan_type: 'student' });
+    montar();
+    const tipo = await screen.findByRole('combobox', { name: 'Tipo de préstamo' });
+    expect(tipo).toHaveDisplayValue('Estudiantil');
+    expect(within(tipo).queryByText('Educativo')).toBeNull();
+  });
+
+  it('las opciones de mora usan las palabras del prototipo', async () => {
+    getSettings.mockResolvedValue({ late_fee_type: 'fixed', late_fee_frequency: 'one_time' });
+    montar();
+    const tipo = await screen.findByRole('combobox', { name: 'Tipo de cargo' });
+    expect(tipo).toHaveDisplayValue('Monto fijo por cuota vencida');
+    expect(within(tipo).getByText('Porcentaje de la cuota vencida')).toBeInTheDocument();
+    expect(within(tipo).getByText('Sin mora')).toBeInTheDocument();
+    const aplica = screen.getByRole('combobox', { name: 'Se aplica' });
+    expect(aplica).toHaveDisplayValue('Una vez por cuota vencida');
+    expect(within(aplica).getByText('Cada mes de atraso')).toBeInTheDocument();
+    expect(within(aplica).getByText('Cada día de atraso')).toBeInTheDocument();
+  });
+
+  it('sin cambios no hay barra de guardado', async () => {
+    getSettings.mockResolvedValue({ default_interest_rate: '5.00', max_interest_rate: '8.00' });
+    montar();
+    await screen.findByRole('textbox', { name: 'Tasa máxima' });
+    expect(barra()).toBeNull();
+  });
+
+  it('la barra dice «2 cambios sin guardar · tasa máxima y días de gracia»', async () => {
+    getSettings.mockResolvedValue({ max_interest_rate: '5.00', grace_period_days: 5, late_fee_type: 'fixed' });
+    montar();
+    const u = userEvent.setup();
+    const max = await screen.findByRole('textbox', { name: 'Tasa máxima' });
+    await u.clear(max);
+    await u.type(max, '4.5');
+    const gracia = screen.getByRole('textbox', { name: 'Días de gracia' });
+    await u.clear(gracia);
+    await u.type(gracia, '3');
+    const b = barra();
+    expect(b).not.toBeNull();
+    expect(b).toHaveClass('cf-save-bar');
+    expect(within(b!).getByText('2 cambios sin guardar · tasa máxima y días de gracia')).toBeInTheDocument();
+    expect(within(b!).getByRole('button', { name: 'Descartar' })).toBeInTheDocument();
+
+    await u.click(within(b!).getByRole('button', { name: 'Guardar cambios' }));
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledWith({ max_interest_rate: 4.5, grace_period_days: 3 }));
+  });
+
+  it('muestra «Antes: 5» bajo días de gracia', async () => {
+    getSettings.mockResolvedValue({ grace_period_days: 5, late_fee_type: 'fixed' });
+    montar();
+    const u = userEvent.setup();
+    const gracia = await screen.findByRole('textbox', { name: 'Días de gracia' });
+    expect(gracia).toHaveAccessibleDescription('La mora empieza el día siguiente.');
+    await u.clear(gracia);
+    await u.type(gracia, '3');
+    expect(gracia).toHaveAccessibleDescription('Antes: 5 · la mora empieza el día siguiente.');
+  });
+
+  it('Descartar vuelve a lo guardado y quita la barra', async () => {
+    getSettings.mockResolvedValue({ grace_period_days: 5 });
+    montar();
+    const u = userEvent.setup();
+    const gracia = await screen.findByRole('textbox', { name: 'Días de gracia' });
+    await u.clear(gracia);
+    await u.type(gracia, '3');
+    await u.click(screen.getByRole('button', { name: 'Descartar' }));
+    expect(gracia).toHaveValue('5');
+    expect(barra()).toBeNull();
+  });
+
+  it('un 400 deja el borrador y marca el campo', async () => {
+    getSettings.mockResolvedValue({ min_interest_rate: '2.00', max_interest_rate: '5.00' });
+    updateSettings.mockRejectedValue({
+      response: { status: 400, data: { max_interest_rate: ['La tasa máxima no puede ser menor que la mínima.'] } },
+    });
+    montar();
+    const u = userEvent.setup();
+    const max = await screen.findByRole('textbox', { name: 'Tasa máxima' });
+    await u.clear(max);
+    await u.type(max, '1');
+    await u.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+    expect(await screen.findByText('La tasa máxima no puede ser menor que la mínima.')).toBeInTheDocument();
+    expect(max).toHaveValue('1');
+    expect(max).toHaveAttribute('aria-invalid', 'true');
+    expect(barra()).not.toBeNull();
+  });
+
+  it('sin settings.edit no hay barra y los campos están deshabilitados', async () => {
+    permisos.editar = false;
+    getSettings.mockResolvedValue({ default_interest_rate: '5.00', max_interest_rate: '8.00', grace_period_days: 5 });
+    montar();
+    expect(await screen.findByRole('textbox', { name: 'Tasa máxima' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: 'Días de gracia' })).toBeDisabled();
+    expect(screen.getByRole('combobox', { name: 'Tipo de préstamo' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Subir Interés' })).toBeDisabled();
+    expect(barra()).toBeNull();
+    expect(screen.queryByRole('button', { name: /guardar cambios/i })).toBeNull();
+  });
+
+  it('no rellena con valores de EE. UU.: min_loan_amount null se ve vacío', async () => {
+    getSettings.mockResolvedValue({
+      min_loan_amount: null,
+      max_loan_term_months: null,
+      max_active_loans_per_customer: null,
+      enhanced_verification_amount: null,
+    });
+    montar();
+    expect(await screen.findByRole('textbox', { name: 'Monto mínimo' })).toHaveValue('');
+    expect(screen.getByRole('textbox', { name: 'Plazo máximo' })).toHaveValue('');
+    expect(screen.getByRole('textbox', { name: 'Préstamos activos por cliente' })).toHaveValue('');
+    expect(barra()).toBeNull();
+  });
+
+  it('los montos llevan el símbolo de la moneda por defecto', async () => {
+    getSettings.mockResolvedValue({ default_currency: 'USD', late_fee_type: 'fixed', min_loan_amount: '100.00' });
+    montar();
+    const limites = await screen.findByRole('region', { name: 'Límites' });
+    expect(within(limites).getAllByText('US$').length).toBeGreaterThan(0);
+    const mora = screen.getByRole('region', { name: 'Mora' });
+    expect(within(mora).getByText('US$')).toBeInTheDocument();
+    expect(limites.textContent + mora.textContent).not.toContain('RD$');
+  });
+
+  it('mora en porcentaje muestra «%» y sin mora oculta monto, gracia y frecuencia', async () => {
+    getSettings.mockResolvedValue({ late_fee_type: 'percentage', late_fee_percentage: '5.00' });
+    montar();
+    const u = userEvent.setup();
+    expect(await screen.findByRole('textbox', { name: 'Monto' })).toHaveValue('5.00');
+    await u.selectOptions(screen.getByRole('combobox', { name: 'Tipo de cargo' }), 'none');
+    expect(screen.queryByRole('textbox', { name: 'Monto' })).toBeNull();
+    expect(screen.queryByRole('textbox', { name: 'Días de gracia' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Se aplica' })).toBeNull();
+  });
+
+  it('al salir con cambios pregunta antes', async () => {
+    getSettings.mockResolvedValue({ grace_period_days: 5 });
+    montar();
+    const u = userEvent.setup();
+    const gracia = await screen.findByRole('textbox', { name: 'Días de gracia' });
+    await u.clear(gracia);
+    await u.type(gracia, '3');
+    await u.click(screen.getByRole('link', { name: /configuración/i }));
+    expect(await screen.findByRole('alertdialog', { name: 'Tienes cambios sin guardar. ¿Salir sin guardar?' })).toBeInTheDocument();
+    expect(screen.queryByText('Índice')).toBeNull();
   });
 
   it('vaciar un tope lo envía como null (sin tope)', async () => {
@@ -51,10 +238,10 @@ describe('política de préstamos (/settings/loans)', () => {
     montar();
     const usuario = userEvent.setup();
 
-    const max = await screen.findByLabelText(/tasa máxima/i);
+    const max = await screen.findByRole('textbox', { name: 'Tasa máxima' });
     await usuario.clear(max);
-    await usuario.clear(screen.getByLabelText(/tasa mínima/i));
-    await usuario.clear(screen.getByLabelText(/monto máximo/i));
+    await usuario.clear(screen.getByRole('textbox', { name: 'Tasa mínima' }));
+    await usuario.clear(screen.getByRole('textbox', { name: 'Monto máximo' }));
     await usuario.click(screen.getByRole('button', { name: /guardar cambios/i }));
 
     await waitFor(() => expect(updateSettings).toHaveBeenCalled());
@@ -62,7 +249,7 @@ describe('política de préstamos (/settings/loans)', () => {
     expect(body.max_interest_rate).toBeNull();
     expect(body.min_interest_rate).toBeNull();
     expect(body.max_loan_amount).toBeNull();
-    expect(body.default_interest_rate).toBe(5);
+    expect(body).not.toHaveProperty('default_interest_rate');
   });
 
   it('un tope con valor se envía como número y null llega como campo vacío', async () => {
@@ -70,14 +257,15 @@ describe('política de préstamos (/settings/loans)', () => {
     montar();
     const usuario = userEvent.setup();
 
-    expect(await screen.findByLabelText(/tasa mínima/i)).toHaveValue(null);
+    expect(await screen.findByRole('textbox', { name: 'Tasa mínima' })).toHaveValue('');
+    expect(screen.getByRole('textbox', { name: 'Monto máximo' })).toHaveValue('');
+    const max = screen.getByRole('textbox', { name: 'Tasa máxima' });
+    await usuario.clear(max);
+    await usuario.type(max, '7.5');
     await usuario.click(screen.getByRole('button', { name: /guardar cambios/i }));
 
     await waitFor(() => expect(updateSettings).toHaveBeenCalled());
-    const body = updateSettings.mock.calls[0][0];
-    expect(body.max_interest_rate).toBe(8);
-    expect(body.min_interest_rate).toBeNull();
-    expect(body.max_loan_amount).toBeNull();
+    expect(updateSettings.mock.calls[0][0]).toEqual({ max_interest_rate: 7.5 });
   });
 
   describe('cómo se aplican los pagos', () => {
@@ -92,7 +280,6 @@ describe('política de préstamos (/settings/loans)', () => {
       getSettings.mockResolvedValue({ ...base, ...extra });
       montar();
       const usuario = userEvent.setup();
-      await usuario.click(await screen.findByRole('tab', { name: /^pagos$/i }));
       await screen.findByText(/cómo se aplican los pagos/i);
       return usuario;
     }
@@ -178,36 +365,30 @@ describe('política de préstamos (/settings/loans)', () => {
       expect(body.payment_excess_mode).toBe('adelantar_cuotas');
     });
 
-    it('sin valores guardados parte de la política por defecto', async () => {
+    it('sin valores guardados parte de la política por defecto, sin contarlo como cambio', async () => {
       getSettings.mockResolvedValue({ default_interest_rate: 5 });
       montar();
-      const usuario = userEvent.setup();
-      await usuario.click(await screen.findByRole('tab', { name: /^pagos$/i }));
       await screen.findByText(/cómo se aplican los pagos/i);
       expect(orden()).toEqual(['Mora', 'Interés', 'Capital']);
-      await usuario.click(screen.getByRole('button', { name: /guardar cambios/i }));
-      await waitFor(() => expect(updateSettings).toHaveBeenCalled());
-      const body = updateSettings.mock.calls[0][0];
-      expect(body.payment_concept_order).toBe('late_fee,interest,principal');
-      expect(body.payment_allocation_mode).toBe('por_cuota');
-      expect(body.payment_excess_mode).toBe('abono_ultimas');
-      expect(body.early_payoff_min_installments).toBe(6);
+      expect(screen.getByRole('radio', { name: /cuota por cuota/i })).toBeChecked();
+      expect(screen.getByRole('radio', { name: /abono a capital: reduce las últimas cuotas/i })).toBeChecked();
+      expect(barra()).toBeNull();
     });
   });
-  describe('saldo anticipado (pestaña Avanzado)', () => {
+
+  describe('saldo anticipado', () => {
     const campo = () => screen.getByRole('spinbutton', { name: /cuotas mínimas al saldar antes del plazo/i });
 
-    async function abrirAvanzado(extra: Record<string, unknown> = {}) {
+    async function abrirSaldo(extra: Record<string, unknown> = {}) {
       getSettings.mockResolvedValue({ default_interest_rate: 5, ...extra });
       montar();
       const usuario = userEvent.setup();
-      await usuario.click(await screen.findByRole('tab', { name: /^avanzado$/i }));
       await screen.findByRole('region', { name: /saldo anticipado/i });
       return usuario;
     }
 
     it('muestra el valor guardado con su ayuda, en el bloque «Saldo anticipado» con clases cf-*', async () => {
-      await abrirAvanzado({ early_payoff_min_installments: 4 });
+      await abrirSaldo({ early_payoff_min_installments: 4 });
       expect(campo()).toHaveValue(4);
       expect(campo()).toHaveClass('cf-input');
       expect(campo()).toHaveAccessibleDescription(
@@ -219,9 +400,11 @@ describe('política de préstamos (/settings/loans)', () => {
     });
 
     it('ya no ofrece «Pago anticipado» ni la penalidad, y no los envía', async () => {
-      const usuario = await abrirAvanzado({ allow_early_repayment: true, early_repayment_penalty: 2 });
+      const usuario = await abrirSaldo({ allow_early_repayment: true, early_repayment_penalty: 2, early_payoff_min_installments: 6 });
       expect(screen.queryByText(/permitir pago anticipado/i)).not.toBeInTheDocument();
       expect(screen.queryByText(/penalidad por pago anticipado/i)).not.toBeInTheDocument();
+      await usuario.clear(campo());
+      await usuario.type(campo(), '4');
       await usuario.click(screen.getByRole('button', { name: /guardar cambios/i }));
       await waitFor(() => expect(updateSettings).toHaveBeenCalled());
       const body = updateSettings.mock.calls[0][0];
@@ -229,17 +412,8 @@ describe('política de préstamos (/settings/loans)', () => {
       expect(body).not.toHaveProperty('early_repayment_penalty');
     });
 
-    it('la pestaña Pagos ya no tiene el campo', async () => {
-      getSettings.mockResolvedValue({ default_interest_rate: 5 });
-      montar();
-      const usuario = userEvent.setup();
-      await usuario.click(await screen.findByRole('tab', { name: /^pagos$/i }));
-      await screen.findByText(/cómo se aplican los pagos/i);
-      expect(screen.queryByRole('spinbutton', { name: /cuotas mínimas/i })).not.toBeInTheDocument();
-    });
-
     it('guardar manda el número, también 0', async () => {
-      const usuario = await abrirAvanzado({ early_payoff_min_installments: 6 });
+      const usuario = await abrirSaldo({ early_payoff_min_installments: 6 });
       await usuario.clear(campo());
       await usuario.type(campo(), '0');
       await usuario.click(screen.getByRole('button', { name: /guardar cambios/i }));
@@ -248,7 +422,7 @@ describe('política de préstamos (/settings/loans)', () => {
     });
 
     it('fuera de 0–60 no guarda y lo dice en el campo', async () => {
-      const usuario = await abrirAvanzado({ early_payoff_min_installments: 6 });
+      const usuario = await abrirSaldo({ early_payoff_min_installments: 6 });
       await usuario.clear(campo());
       await usuario.type(campo(), '61');
       await usuario.click(screen.getByRole('button', { name: /guardar cambios/i }));

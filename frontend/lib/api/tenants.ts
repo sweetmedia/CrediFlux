@@ -33,7 +33,7 @@ export interface Tenant {
   min_loan_term_months?: number;
   max_loan_term_months?: number;
   default_payment_frequency?: 'daily' | 'weekly' | 'biweekly' | 'monthly';
-  default_loan_type?: 'personal' | 'business' | 'mortgage' | 'auto' | 'education';
+  default_loan_type?: 'personal' | 'business' | 'mortgage' | 'auto' | 'student';
   require_collateral_default?: boolean;
   collateral_required_above?: number;
   collateral_required_above_currency?: string;
