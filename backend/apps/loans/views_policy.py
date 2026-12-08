@@ -12,6 +12,10 @@ from apps.users.authz import ViewPermissionRequired
 from .policy import get_policy_tenant
 from .services.policy_impact import prestamos_fuera_de_topes
 
+# Cotas para que un valor enorme no desborde el numeric de Postgres (nunca 500).
+MAX_NUMERO = Decimal('1e15')
+MAX_PLAZO = 1201  # meses; hasta 1200
+
 # (parámetro, clave del servicio, etiqueta del mensaje, entero)
 TOPES = (
     ('min_interest_rate', 'tasa_min', 'La tasa mínima', False),
@@ -37,7 +41,7 @@ def _numero(texto, entero):
         valor = Decimal(texto)
     except InvalidOperation as exc:
         raise ValueError(texto) from exc
-    if not valor.is_finite() or valor < 0:
+    if not valor.is_finite() or valor < 0 or valor >= (MAX_PLAZO if entero else MAX_NUMERO):
         raise ValueError(texto)
     if entero:
         if valor != valor.to_integral_value():

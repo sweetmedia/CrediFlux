@@ -77,6 +77,11 @@ def test_servicio_none_es_sin_tope(loan_factory):
     ({'min_interest_rate': '5', 'max_interest_rate': '3'}, 'min_interest_rate'),
     ({'currency': 'XYZ'}, 'currency'),
     ({'max_loan_term_months': '1.5'}, 'max_loan_term_months'),
+    ({'max_loan_amount': '1e999999'}, 'max_loan_amount'),
+    ({'min_loan_amount': '1000000000000000'}, 'min_loan_amount'),
+    ({'max_interest_rate': '1e999999'}, 'max_interest_rate'),
+    ({'max_loan_term_months': '99999999999999999999'}, 'max_loan_term_months'),
+    ({'min_loan_term_months': '1e999999'}, 'min_loan_term_months'),
 ])
 def test_parametros_invalidos_400(auth_client, params, campo):
     resp = auth_client.get(URL, params)
