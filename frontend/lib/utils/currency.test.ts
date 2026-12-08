@@ -22,3 +22,18 @@ describe("formatMoney", () => {
     expect(formatCurrency(1, "US$")).toBe(formatMoney(1, "US$"));
   });
 });
+
+describe("simboloMoneda", () => {
+  it("traduce las monedas conocidas", async () => {
+    const { simboloMoneda } = await import("./currency");
+    expect(simboloMoneda("DOP")).toBe("RD$");
+    expect(simboloMoneda("USD")).toBe("US$");
+    expect(simboloMoneda("EUR")).toBe("€");
+    expect(simboloMoneda("GBP")).toBe("£");
+  });
+
+  it("devuelve el propio código si no la conoce", async () => {
+    const { simboloMoneda } = await import("./currency");
+    expect(simboloMoneda("CHF")).toBe("CHF");
+  });
+});

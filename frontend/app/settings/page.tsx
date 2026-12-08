@@ -1,207 +1,205 @@
-import { useEffect } from 'react';
-import { useRouter } from '@/lib/navigation';
+import { useQuery } from '@tanstack/react-query';
 import Link from '@/lib/navigation/link';
-import { useAuth } from '@/lib/contexts/AuthContext';
-import {
-  Loader2,
-  Building2,
-  Bell,
-  Palette,
-  ChevronRight,
-  Sparkles,
-  ShieldCheck,
-  SlidersHorizontal,
-  UserCircle2,
-  Workflow,
-  ArrowUpRight,
-  Receipt,
-} from 'lucide-react';
+import { PageHeader } from '@/components/cf/PageHeader';
+import { AlertList, type AlertItem } from '@/components/cf/AlertList';
+import { ErrorState } from '@/components/ui/error-state';
+import { getApiErrorMessage } from '@/lib/api/client';
+import { tenantsAPI, type SettingsSummary } from '@/lib/api/tenants';
+import { formatMoney, simboloMoneda } from '@/lib/utils/currency';
 
-interface SettingsCard {
-  title: string;
-  description: string;
-  eyebrow: string;
-  icon: React.ReactNode;
+interface Estado {
+  texto: string;
+  /** Punto de estado: `ok` conectado, `warn` requiere revisar. */
+  punto?: 'ok' | 'warn';
+}
+
+interface Tarjeta {
+  titulo: string;
+  desc: string;
   href: string;
-  badge?: string;
+  estado?: Estado;
+}
+
+const PROVEEDOR: Record<string, string> = { nexconnect: 'NexConnect', direct: 'DGII directo', none: 'Sin facturación' };
+const AMBIENTE: Record<string, string> = { ecf: 'producción', certecf: 'certificación', testecf: 'pruebas' };
+
+const plural = (n: number, uno: string, varios: string) => `${n} ${n === 1 ? uno : varios}`;
+
+function estadoPolitica(p: SettingsSummary['politica']): string {
+  const tasa =
+    p.tasa_min != null && p.tasa_max != null
+      ? `${p.tasa_min}–${p.tasa_max}%`
+      : p.tasa_min != null
+        ? `Tasa desde ${p.tasa_min}%`
+        : p.tasa_max != null
+          ? `Tasa hasta ${p.tasa_max}%`
+          : 'Tasa sin tope';
+  let mora = 'sin mora';
+  const dias = plural(p.gracia, 'día', 'días');
+  if (p.mora_tipo === 'fixed' && p.mora_valor != null) {
+    mora = `mora ${formatMoney(p.mora_valor, `${simboloMoneda(p.moneda)} `)} tras ${dias}`;
+  } else if (p.mora_tipo === 'percentage' && p.mora_valor != null) {
+    mora = `mora ${Number(p.mora_valor)}% tras ${dias}`;
+  }
+  return `${tasa} · ${mora}`;
+}
+
+function estadoEcf(e: NonNullable<SettingsSummary['ecf']>): Estado {
+  const proveedor = PROVEEDOR[e.proveedor] ?? e.proveedor;
+  if (e.proveedor === 'none') return { texto: proveedor };
+  const base = `${proveedor} · ${AMBIENTE[e.ambiente] ?? e.ambiente}`;
+  if (e.proveedor === 'nexconnect') {
+    return e.has_api_key ? { texto: `${base} · conectado`, punto: 'ok' } : { texto: `${base} · sin API key`, punto: 'warn' };
+  }
+  return { texto: base };
+}
+
+function estadoCanales(c: SettingsSummary['canales']): Estado {
+  const activos = [c.whatsapp && 'WhatsApp', c.correo && 'correo'].filter(Boolean) as string[];
+  return activos.length ? { texto: activos.join(' · '), punto: 'ok' } : { texto: 'Sin canales configurados' };
+}
+
+function secciones(s: SettingsSummary): { titulo: string; tarjetas: Tarjeta[] }[] {
+  const operacion: Tarjeta[] = [
+    {
+      titulo: 'Políticas de préstamos',
+      desc: 'Tasas, montos, plazos, mora, requisitos, aprobación, pagos y recordatorios.',
+      href: '/settings/loans',
+      estado: { texto: estadoPolitica(s.politica) },
+    },
+  ];
+  if (s.ecf) {
+    operacion.push({
+      titulo: 'Facturación electrónica',
+      desc: 'Proveedor e-CF, ambiente DGII y API key.',
+      href: '/settings/ecf',
+      estado: estadoEcf(s.ecf),
+    });
+  }
+  operacion.push({ titulo: 'Tu perfil', desc: 'Tu foto, cargo y los datos de tu cuenta.', href: '/settings/profile' });
+
+  const equipo: Tarjeta[] = [];
+  if (s.roles) {
+    equipo.push({
+      titulo: 'Roles y permisos',
+      desc: 'Roles del sistema, roles propios y sus permisos.',
+      href: '/settings/roles',
+      estado: { texto: `${plural(s.roles.total, 'rol', 'roles')} · ${plural(s.roles.propios, 'propio', 'propios')}` },
+    });
+  }
+  if (s.equipo) {
+    equipo.push({
+      titulo: 'Equipo',
+      desc: 'Usuarios y roles asignados.',
+      href: '/users',
+      estado: {
+        texto: `${plural(s.equipo.activos, 'activo', 'activos')}${s.equipo.max_users ? ` de ${s.equipo.max_users}` : ''}`,
+      },
+    });
+  }
+  const seg = s.seguridad;
+  equipo.push({
+    titulo: 'Seguridad',
+    desc: 'Tu contraseña y la verificación en dos pasos.',
+    href: '/settings/security',
+    estado: seg
+      ? { texto: `2FA: ${seg.con_2fa} de ${seg.activos} usuarios`, punto: seg.con_2fa < seg.activos ? 'warn' : 'ok' }
+      : undefined,
+  });
+
+  const financiera: Tarjeta[] = [
+    {
+      titulo: 'Organización',
+      desc: 'Razón social, RNC, dirección, logo y datos de contacto.',
+      href: '/settings/organization',
+      estado: { texto: s.organizacion.tax_id ? `RNC ${s.organizacion.tax_id}` : 'Sin RNC' },
+    },
+    {
+      titulo: 'Apariencia',
+      desc: 'Color de la financiera, tema por defecto y logo en recibos.',
+      href: '/settings/appearance',
+      estado: { texto: s.apariencia.has_logo ? 'Con logo' : 'Sin logo' },
+    },
+    {
+      titulo: 'Canales y alertas',
+      desc: 'WhatsApp y correo para clientes y equipo.',
+      href: '/settings/channels',
+      estado: estadoCanales(s.canales),
+    },
+  ];
+
+  return [
+    { titulo: 'Operación', tarjetas: operacion },
+    { titulo: 'Equipo y seguridad', tarjetas: equipo },
+    { titulo: 'Financiera y comunicación', tarjetas: financiera },
+  ];
 }
 
 export default function SettingsPage() {
-  const router = useRouter();
-  const { user, tenant, isAuthenticated, isLoading: authLoading } = useAuth();
+  const resumen = useQuery({ queryKey: ['settings-summary'], queryFn: () => tenantsAPI.getSummary() });
+  const s = resumen.data;
 
-  useEffect(() => {
-    if (!authLoading && !isAuthenticated) {
-      router.push('/login');
-    }
-  }, [authLoading, isAuthenticated, router]);
-
-  if (authLoading) {
+  if (!s) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F8FAF7]">
-        <Loader2 className="h-8 w-8 animate-spin text-[#163300]" />
-      </div>
+      <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8">
+        <div className="mx-auto max-w-[1400px]">
+          <PageHeader eyebrow="Administración" title="Configuración" />
+          {resumen.isError ? (
+            <ErrorState
+              message={getApiErrorMessage(resumen.error, 'No se pudo cargar la configuración.')}
+              onRetry={() => void resumen.refetch()}
+            />
+          ) : (
+            <p className="cf-mono" role="status">Cargando…</p>
+          )}
+        </div>
+      </main>
     );
   }
 
-  const settingsSections: SettingsCard[] = [
-    {
-      title: 'Organización y perfil',
-      description: 'Negocio, branding, perfil, seguridad, notificaciones y correo en un mismo lugar.',
-      eyebrow: 'Core setup',
-      icon: <Building2 className="h-5 w-5 text-[#163300]" />,
-      href: '/settings/general',
-    },
-    {
-      title: 'Políticas de préstamos',
-      description: 'Tasas, montos, plazos, mora, documentos, pagos y reglas operativas.',
-      eyebrow: 'Lending engine',
-      icon: <Workflow className="h-5 w-5 text-[#163300]" />,
-      href: '/settings/loans',
-      badge: 'Prioridad',
-    },
-    {
-      title: 'Facturación electrónica',
-      description: 'Proveedor e-CF (NexConnect o DGII directo), ambiente DGII y API key.',
-      eyebrow: 'e-CF',
-      icon: <Receipt className="h-5 w-5 text-[#163300]" />,
-      href: '/settings/ecf',
-    },
-    {
-      title: 'Perfil del usuario',
-      description: 'Actualiza tu foto, cargo, bio y datos de tu cuenta.',
-      eyebrow: 'Cuenta',
-      icon: <UserCircle2 className="h-5 w-5 text-[#163300]" />,
-      href: '/settings/general#profile',
-    },
-    {
-      title: 'Seguridad',
-      description: 'Contraseña, 2FA, códigos de respaldo y acceso seguro.',
-      eyebrow: 'Protección',
-      icon: <ShieldCheck className="h-5 w-5 text-[#163300]" />,
-      href: '/settings/general#security',
-    },
-    {
-      title: 'Canales y alertas',
-      description: 'WhatsApp, email y preferencias de recordatorios para el equipo.',
-      eyebrow: 'Comunicaciones',
-      icon: <Bell className="h-5 w-5 text-[#163300]" />,
-      href: '/settings/general#notifications',
-    },
-    {
-      title: 'Apariencia',
-      description: 'Logo, color principal y consistencia visual del tenant.',
-      eyebrow: 'Branding',
-      icon: <Palette className="h-5 w-5 text-[#163300]" />,
-      href: '/settings/general#appearance',
-    },
-  ];
-
-  const quickNotes = [
-    'Primero termina auth, branding y lending defaults.',
-    'Después afina notificaciones y automatizaciones.',
-    'Todo debe verse limpio, compacto y listo para demo.',
-  ];
+  const alertas: AlertItem[] = s.alertas.map((a) => ({
+    severity: a.severidad,
+    title: a.titulo,
+    href: a.href,
+    text: a.detalle,
+  }));
 
   return (
-    <div className="min-h-screen bg-[#F8FAF7] p-6 lg:p-8">
-      <div className="mx-auto max-w-7xl space-y-6">
-        <section className="overflow-hidden rounded-3xl border border-[#163300]/10 bg-white">
-          <div className="grid gap-0 lg:grid-cols-[1.4fr,0.9fr]">
-            <div className="border-b border-slate-200/70 p-6 lg:border-b-0 lg:border-r lg:p-8">
-              <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-[#163300]/10 bg-[#163300]/5 px-3 py-1 text-xs font-medium text-[#163300]">
-                <Sparkles className="h-3.5 w-3.5" />
-                Centro de configuración
-              </div>
+    <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8">
+      <div className="mx-auto max-w-[1400px]">
+        <PageHeader
+          eyebrow={`Administración — ${s.organizacion.business_name}`}
+          title="Configuración"
+          subtitle="Cómo opera tu financiera: políticas de préstamo, facturación, equipo, seguridad y apariencia. Cada cambio queda en la bitácora."
+        />
 
-              <h1 className="text-3xl font-semibold tracking-tight text-slate-950 lg:text-4xl">
-                Configura CrediFlux para operar y vender sin fricción.
-              </h1>
-              <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-600 lg:text-base">
-                Desde aquí ajustas la identidad del negocio, seguridad, comunicaciones y las reglas
-                que definen cómo se originan y gestionan los préstamos.
-              </p>
+        {alertas.length > 0 ? (
+          <section className="set-attn">
+            <div className="set-eyebrow">Requiere atención · {alertas.length}</div>
+            <AlertList items={alertas} />
+          </section>
+        ) : null}
 
-              <div className="mt-6 flex flex-wrap gap-3">
-                <Link
-                  href="/settings/general"
-                  className="inline-flex items-center gap-2 rounded-xl bg-[#163300] px-4 py-2.5 text-sm font-medium text-white transition hover:bg-[#0f2400]"
-                >
-                  Abrir configuración general
-                  <ArrowUpRight className="h-4 w-4" />
+        {secciones(s).map((sec) => (
+          <section key={sec.titulo} className="set-group">
+            <div className="set-eyebrow">{sec.titulo}</div>
+            <div className="set-grid">
+              {sec.tarjetas.map((t) => (
+                <Link key={t.href} href={t.href} className="cf-card set-card">
+                  <span className="set-card__title">{t.titulo}</span>
+                  <span className="set-card__desc">{t.desc}</span>
+                  {t.estado ? (
+                    <span className="set-card__state">
+                      {t.estado.punto ? <span className={`set-dot set-dot--${t.estado.punto}`} aria-hidden="true" /> : null}
+                      <span className="cf-mono">{t.estado.texto}</span>
+                    </span>
+                  ) : null}
                 </Link>
-                <Link
-                  href="/settings/loans"
-                  className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-700 transition hover:border-[#163300]/25 hover:text-[#163300]"
-                >
-                  Revisar políticas de préstamos
-                  <ChevronRight className="h-4 w-4" />
-                </Link>
-              </div>
+              ))}
             </div>
-
-            <div className="grid gap-3 p-6 lg:p-8">
-              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
-                <p className="text-xs font-medium uppercase tracking-[0.18em] text-slate-500">Tenant</p>
-                <p className="mt-2 text-lg font-semibold text-slate-950">{tenant?.business_name || tenant?.name || 'CrediFlux'}</p>
-                <p className="mt-1 text-sm text-slate-600">Moneda base: {(tenant as any)?.currency_symbol || 'RD$'} · Color: {(tenant as any)?.primary_color || '#163300'}</p>
-              </div>
-              <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
-                <p className="text-xs font-medium uppercase tracking-[0.18em] text-slate-500">Sesión activa</p>
-                <p className="mt-2 text-lg font-semibold text-slate-950">{user?.email || 'Usuario autenticado'}</p>
-                <p className="mt-1 text-sm text-slate-600">Rol: {user?.role || 'owner'} · ajustes sensibles protegidos</p>
-              </div>
-              <div className="rounded-2xl border border-[#FFE026]/60 bg-[#FFF9D6] p-4">
-                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                  <SlidersHorizontal className="h-4 w-4 text-[#B58100]" />
-                  Checklist rápido
-                </div>
-                <ul className="mt-3 space-y-2 text-sm text-slate-700">
-                  {quickNotes.map((item) => (
-                    <li key={item} className="flex items-start gap-2">
-                      <span className="mt-1 h-1.5 w-1.5 rounded-full bg-[#163300]" />
-                      <span>{item}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          {settingsSections.map((section) => (
-            <Link
-              key={section.title}
-              href={section.href}
-              className="group rounded-2xl border border-slate-200 bg-white p-5 transition hover:-translate-y-0.5 hover:border-[#163300]/20 hover:shadow-[0_12px_30px_rgba(15,23,42,0.06)]"
-            >
-              <div className="flex items-start justify-between gap-4">
-                <div className="flex items-start gap-3">
-                  <div className="rounded-2xl border border-[#163300]/10 bg-[#163300]/5 p-2.5">
-                    {section.icon}
-                  </div>
-                  <div>
-                    <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-slate-500">
-                      {section.eyebrow}
-                    </p>
-                    <div className="mt-1 flex items-center gap-2">
-                      <h2 className="text-base font-semibold text-slate-950">{section.title}</h2>
-                      {section.badge && (
-                        <span className="rounded-full bg-[#FFE026] px-2 py-0.5 text-[11px] font-semibold text-slate-900">
-                          {section.badge}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-                <ChevronRight className="h-5 w-5 text-slate-400 transition group-hover:text-[#163300]" />
-              </div>
-              <p className="mt-4 text-sm leading-6 text-slate-600">{section.description}</p>
-            </Link>
-          ))}
-        </section>
+          </section>
+        ))}
       </div>
-    </div>
+    </main>
   );
 }

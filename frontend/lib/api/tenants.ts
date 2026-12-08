@@ -235,7 +235,41 @@ export interface TenantUpdateResponse {
   tenant: Tenant;
 }
 
+export interface SettingsSummaryAlert {
+  tipo: string;
+  severidad: 'urgente' | 'hoy' | 'revisar' | 'seguimiento';
+  titulo: string;
+  detalle: string;
+  href: string;
+}
+
+export interface SettingsSummary {
+  alertas: SettingsSummaryAlert[];
+  politica: {
+    tasa_min: string | null;
+    tasa_max: string | null;
+    mora_tipo: 'none' | 'percentage' | 'fixed';
+    mora_valor: string | null;
+    gracia: number;
+    moneda: string;
+  };
+  organizacion: { business_name: string; tax_id: string | null };
+  apariencia: { primary_color: string | null; has_logo: boolean };
+  canales: { whatsapp: boolean; correo: boolean };
+  /** `null` sin `billing.view`. */
+  ecf: { proveedor: string; ambiente: string; has_api_key: boolean } | null;
+  /** `null` sin `team.view` (roles, equipo y seguridad). */
+  roles: { total: number; propios: number } | null;
+  equipo: { activos: number; max_users: number | null } | null;
+  seguridad: { activos: number; con_2fa: number; require_2fa: boolean } | null;
+}
+
 export const tenantsAPI = {
+  /** Resumen vivo del índice de configuración (alertas y estado de cada tarjeta). */
+  getSummary: async (): Promise<SettingsSummary> => {
+    return apiClient.get<SettingsSummary>('/api/tenants/settings/summary/');
+  },
+
   /**
    * Get current tenant settings
    */
