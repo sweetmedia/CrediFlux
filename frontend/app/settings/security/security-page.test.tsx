@@ -23,10 +23,11 @@ const sesion = vi.hoisted(() => ({
   user: null as Record<string, unknown> | null,
   tenant: null as Record<string, unknown> | null,
   refreshUser: vi.fn(),
+  logout: vi.fn(),
   negar: new Set<string>(),
 }));
 vi.mock('@/lib/contexts/AuthContext', () => ({
-  useAuth: () => ({ user: sesion.user, tenant: sesion.tenant, isAuthenticated: true, isLoading: false, refreshUser: sesion.refreshUser }),
+  useAuth: () => ({ user: sesion.user, tenant: sesion.tenant, isAuthenticated: true, isLoading: false, refreshUser: sesion.refreshUser, logout: sesion.logout }),
 }));
 vi.mock('@/lib/permissions', () => ({ useCan: () => (code: string) => !sesion.negar.has(code) }));
 
@@ -76,6 +77,7 @@ describe('Seguridad · contraseña', () => {
     await user.click(screen.getByRole('button', { name: 'Cambiar contraseña' }));
     expect(screen.getByText('Las contraseñas no coinciden.')).toBeInTheDocument();
     expect(api.changePassword).not.toHaveBeenCalled();
+    expect(sesion.logout).not.toHaveBeenCalled();
   });
 
   it('sólo números no se manda', async () => {
@@ -89,7 +91,14 @@ describe('Seguridad · contraseña', () => {
     expect(api.changePassword).not.toHaveBeenCalled();
   });
 
-  it('con todo bien la cambia y limpia el formulario', async () => {
+  it('avisa que cambiarla cierra todas las sesiones', async () => {
+    montar();
+    const sec = await screen.findByRole('region', { name: 'Contraseña' });
+    expect(within(sec).getByText(/Al cambiarla se cierran todas tus sesiones, también esta\./)).toBeInTheDocument();
+    expect(within(sec).queryByText(/siguen abiertas/)).not.toBeInTheDocument();
+  });
+
+  it('con todo bien la cambia, lo dice y cierra la sesión para volver a entrar', async () => {
     const user = userEvent.setup();
     montar();
     await user.type(await screen.findByLabelText('Contraseña actual'), 'vieja-clave-1');
@@ -101,8 +110,8 @@ describe('Seguridad · contraseña', () => {
       new_password: 'nueva-clave-22',
       confirm_password: 'nueva-clave-22',
     });
-    expect(toast.success).toHaveBeenCalledWith('Contraseña cambiada.');
-    expect(screen.getByLabelText('Contraseña actual')).toHaveValue('');
+    expect(toast.success).toHaveBeenCalledWith('Contraseña cambiada. Vuelve a entrar con la nueva contraseña.');
+    expect(sesion.logout).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -35,6 +35,7 @@ function leerErroresClave(err: unknown): ErroresClave {
 }
 
 function Contrasena() {
+  const { logout } = useAuth();
   const [valores, setValores] = useState(VACIO);
   const [errores, setErrores] = useState<ErroresClave>({});
   const [guardando, setGuardando] = useState(false);
@@ -57,14 +58,15 @@ function Contrasena() {
     setGuardando(true);
     try {
       await authAPI.changePassword({ ...valores });
-      setValores(VACIO);
-      setErrores({});
-      toast.success('Contraseña cambiada.');
     } catch (err) {
       setErrores(leerErroresClave(err));
-    } finally {
       setGuardando(false);
+      return;
     }
+    // El backend revoca todos los tokens al cambiarla (pwd_ts + lista negra de refresh):
+    // esta sesión también queda cerrada, así que se sale y se vuelve a entrar.
+    toast.success('Contraseña cambiada. Vuelve a entrar con la nueva contraseña.');
+    await logout();
   };
 
   const clave = (campo: CampoClave, etiqueta: string, autoComplete: string, extra?: { describedBy?: string }) => (
@@ -86,7 +88,7 @@ function Contrasena() {
       <div className="cf-sec__head">
         <div className="cf-sec__eyebrow">01</div>
         <h2 id="sg-clave-t" className="cf-sec__title">Contraseña</h2>
-        <p className="cf-sec__desc">Cámbiala si crees que alguien más la sabe. Las sesiones abiertas siguen abiertas.</p>
+        <p className="cf-sec__desc">Cámbiala si crees que alguien más la sabe. Al cambiarla se cierran todas tus sesiones, también esta.</p>
       </div>
       <form onSubmit={(e) => void enviar(e)} noValidate>
         <fieldset disabled={guardando} className="m-0 grid min-w-0 grid-cols-1 gap-x-6 gap-y-5 border-0 p-0 sm:grid-cols-2">
