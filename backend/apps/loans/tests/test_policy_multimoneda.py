@@ -238,3 +238,34 @@ def test_prestamo_dop_vivo_tras_pasar_la_moneda_por_defecto_a_usd(auth_client, f
     with pytest.raises(ValidationError) as exc:
         validate_approval(grande)
     assert 'guarantor' in exc.value.detail
+
+
+def _sin_moneda(customer):
+    """El cuerpo del préstamo nuevo del front: montos sin `*_currency`."""
+    return {
+        'customer': str(customer.id), 'loan_type': 'personal',
+        'principal_amount': '1000.00', 'interest_rate': '3.00', 'interest_type': 'french',
+        'term_months': 12, 'payment_frequency': 'monthly', 'payment_amount': '100.00',
+    }
+
+
+@pytest.mark.parametrize('moneda', ['USD', 'DOP'])
+def test_prestamo_sin_moneda_va_en_la_moneda_por_defecto(auth_client, financiera, customer_factory, moneda):
+    """Sin `principal_amount_currency` el préstamo va en la moneda por defecto de la financiera
+    (no en el DOP del modelo): con USD por defecto y DOP no admitida no da «no presta en RD$»."""
+    from apps.loans.models import Loan
+    from apps.loans.services.contracts import seed_system_templates
+
+    seed_system_templates()
+    financiera.default_currency = moneda
+    financiera.allow_multiple_currencies = False
+    financiera.supported_currencies = []
+    financiera.currency_limits = {}
+    financiera.min_loan_amount = Money(D('0'), moneda)
+    financiera.save()
+
+    resp = auth_client.post('/api/loans/', _sin_moneda(customer_factory()), format='json')
+    assert resp.status_code == 201, resp.content
+    loan = Loan.objects.get(pk=resp.json()['id'])
+    assert loan.principal_amount == Money(D('1000.00'), moneda)
+    assert loan.payment_amount.currency.code == moneda

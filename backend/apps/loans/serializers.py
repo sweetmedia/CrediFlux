@@ -20,7 +20,7 @@ from .services.guarantors import guarantor_of
 from apps.users.authz import has_perm
 from .policy import (
     LOAN_LIFECYCLE_FIELDS, LOAN_LOCKED_FIELDS, LOAN_TERM_FIELDS, OPEN_CONTRACT_MESSAGE,
-    loan_has_open_contract, loan_terms_locked, validate_origination,
+    get_policy_tenant, loan_has_open_contract, loan_terms_locked, validate_origination,
 )
 
 # `id_number` del cliente: sin caracteres que una hoja de cálculo interprete (=, +, @...).
@@ -1019,7 +1019,20 @@ class LoanCreateSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
         if hasattr(data, 'get') and data.get('contract_template') == '':
             data = data.copy()
             data.pop('contract_template')
+        # Un monto sin `*_currency` va en la moneda por defecto de la financiera, no en el
+        # DOP del modelo (si no, una financiera en US$ sin RD$ admitido no podría prestar).
+        if hasattr(data, 'get'):
+            faltan = [c for c in self.MONEY_FIELDS if c in data and not data.get(f'{c}_currency')]
+            if faltan:
+                tenant = get_policy_tenant(self.context.get('request'))
+                moneda = getattr(tenant, 'default_currency', None)
+                if moneda:
+                    data = data.copy()
+                    for campo in faltan:
+                        data[f'{campo}_currency'] = moneda
         return super().to_internal_value(data)
+
+    MONEY_FIELDS = ('principal_amount', 'payment_amount')
 
     def create(self, validated_data):
         # La plantilla y las cláusulas no son campos del préstamo: la vista crea el contrato.
