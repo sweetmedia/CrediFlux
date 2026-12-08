@@ -24,7 +24,8 @@ from apps.users import lockout
 from apps.users.authz import user_permissions
 from apps.users.tokens import issue_tokens
 from .currency import (
-    CAMPOS_MONTO_POR_MONEDA, SIMBOLOS_MONEDA, a_decimal, a_texto, monedas_admitidas, simbolo_moneda,
+    CAMPOS_MONTO_POR_MONEDA, SIMBOLOS_MONEDA, a_decimal, a_texto, cabe_en_columna, monedas_admitidas,
+    simbolo_moneda,
 )
 from .models import Tenant, Domain
 
@@ -715,6 +716,9 @@ class TenantUpdateSerializer(serializers.ModelSerializer):
         merged = {**stored, **(payload or {})}
 
         errors = []
+        if new in (payload or {}):
+            # Los montos de la moneda por defecto van en sus columnas, no en `currency_limits`.
+            errors.append(f'Los montos en {simbolo_moneda(new)} (la moneda por defecto) no van aquí.')
         limits = {}
         for code, entry in merged.items():
             if code not in SIMBOLOS_MONEDA:
@@ -729,8 +733,12 @@ class TenantUpdateSerializer(serializers.ModelSerializer):
                 try:
                     values[campo] = a_decimal(entry.get(campo))
                 except ValueError:
-                    errors.append(f'En {symbol}, «{entry.get(campo)}» no es un monto.')
                     values[campo] = None
+                    errors.append(f'En {symbol}, «{entry.get(campo)}» no es un monto válido.')
+                    continue
+                if values[campo] is not None and not cabe_en_columna(values[campo], Tenant._meta.get_field(campo)):
+                    values[campo] = None
+                    errors.append(f'En {symbol}, «{entry.get(campo)}» no es un monto válido.')
             if any(v is not None and v < 0 for v in values.values()):
                 errors.append(f'En {symbol}, el monto no puede ser negativo.')
             low, high = values['min_loan_amount'], values['max_loan_amount']

@@ -44,6 +44,20 @@ def a_decimal(valor):
         raise ValueError(valor) from exc
 
 
+def cabe_en_columna(valor, field):
+    """¿`valor` (Decimal) es finito y cabe en la columna `field` (max_digits, decimal_places)?
+
+    Más decimales de los de la columna, o más cifras enteras, no se guardan (Postgres daría
+    un DataError al pasar el monto a la columna).
+    """
+    if not valor.is_finite():
+        return False
+    enteras = max(valor.adjusted() + 1, 0)
+    if enteras > field.max_digits - field.decimal_places:
+        return False
+    return valor == valor.quantize(Decimal(1).scaleb(-field.decimal_places))
+
+
 def a_texto(valor):
     """Decimal | None → '500.00' | None (la forma guardada en `currency_limits`)."""
     return None if valor is None else str(valor.quantize(CENT))

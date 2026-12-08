@@ -168,3 +168,73 @@ def test_quitar_moneda_conserva_sus_montos(auth_client, financiera):
     t = Tenant.objects.get(pk=financiera.pk)
     assert monedas_admitidas(t) == ['DOP']
     assert t.currency_limits['USD']['min_loan_amount'] == '500.00'
+
+
+@pytest.mark.parametrize('campo,valor', [
+    ('min_loan_amount', 'NaN'),
+    ('min_loan_amount', 'Infinity'),
+    ('max_loan_amount', '-Infinity'),
+    ('max_loan_amount', '1e999999'),
+    ('max_loan_amount', '12345678901234567890'),  # 20 cifras: no cabe en la columna (14, 2)
+    ('min_loan_amount', '10.125'),  # 3 decimales
+    ('late_fee_fixed_amount', '123456789.00'),  # 9 cifras enteras: la mora es (10, 2)
+])
+def test_patch_rechaza_montos_que_no_caben(auth_client, financiera, campo, valor):
+    """Un monto no finito, con más de 2 decimales o más cifras de las que caben → 400, nunca 500."""
+    resp = auth_client.patch(URL, {
+        'allow_multiple_currencies': True, 'supported_currencies': ['USD'],
+        'currency_limits': {'USD': {campo: valor}},
+    }, format='json')
+    assert resp.status_code == 400, resp.content
+    assert f'En US$, «{valor}» no es un monto válido.' in resp.json()['currency_limits']
+    assert 'USD' not in (Tenant.objects.get(pk=financiera.pk).currency_limits or {})
+
+
+def test_patch_acepta_el_mayor_monto_que_cabe(auth_client, financiera):
+    resp = auth_client.patch(URL, {
+        'allow_multiple_currencies': True, 'supported_currencies': ['USD'],
+        'currency_limits': {'USD': {'max_loan_amount': '999999999999.99', 'late_fee_fixed_amount': '99999999.99',
+                                    'min_loan_amount': '10.50'}},
+    }, format='json')
+    assert resp.status_code == 200, resp.content
+    usd = Tenant.objects.get(pk=financiera.pk).currency_limits['USD']
+    assert usd['max_loan_amount'] == '999999999999.99'
+    assert usd['min_loan_amount'] == '10.50'
+
+
+def test_cambiar_moneda_con_monto_enorme_400_no_500(auth_client, financiera):
+    """El monto de la moneda nueva pasa a la columna al cambiar la moneda por defecto: si no cabe, 400."""
+    resp = auth_client.patch(URL, {
+        'default_currency': 'USD', 'supported_currencies': [],
+        'currency_limits': {'EUR': {'max_loan_amount': '12345678901234567890'}},
+    }, format='json')
+    assert resp.status_code == 400, resp.content
+    assert Tenant.objects.get(pk=financiera.pk).default_currency == 'DOP'
+
+
+def test_currency_limits_no_trae_la_moneda_por_defecto(auth_client, financiera):
+    resp = auth_client.patch(URL, {'currency_limits': {'DOP': {'min_loan_amount': '10'}}}, format='json')
+    assert resp.status_code == 400, resp.content
+    assert 'RD$' in str(resp.json()['currency_limits'])
+
+    resp = auth_client.patch(URL, {
+        'default_currency': 'USD', 'currency_limits': {'USD': {'min_loan_amount': '10'}},
+    }, format='json')
+    assert resp.status_code == 400, resp.content
+    assert 'US$' in str(resp.json()['currency_limits'])
+    assert Tenant.objects.get(pk=financiera.pk).default_currency == 'DOP'
+
+
+@pytest.mark.parametrize('campo,valor', [
+    ('min_loan_amount', 'NaN'),
+    ('max_loan_amount', 'Infinity'),
+    ('max_loan_amount', '1e999999'),
+    ('max_loan_amount', '12345678901234567890'),
+    ('min_loan_amount', '10.125'),
+    ('late_fee_fixed_amount', '123456789.00'),
+])
+def test_patch_columnas_de_la_moneda_por_defecto_400(auth_client, financiera, campo, valor):
+    """Los montos de la moneda por defecto (columnas) tampoco dan 500 con un valor que no cabe."""
+    resp = auth_client.patch(URL, {campo: valor}, format='json')
+    assert resp.status_code == 400, resp.content
+    assert campo in resp.json()
