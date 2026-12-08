@@ -537,8 +537,11 @@ class TenantSerializer(serializers.ModelSerializer):
             # SMTP/IMAP Email Configuration
             'smtp_host', 'smtp_port', 'smtp_username', 'has_smtp_password', 'smtp_use_tls', 'smtp_use_ssl',
             'imap_host', 'imap_port', 'imap_username', 'has_imap_password', 'imap_use_ssl',
+
+            # 2FA obligatoria para dueño y administradores: sólo la cambia la plataforma.
+            'require_2fa',
         ]
-        read_only_fields = ['id', 'schema_name', 'created_on', 'updated_on']
+        read_only_fields = ['id', 'schema_name', 'created_on', 'updated_on', 'require_2fa']
 
     def get_has_ai_api_key(self, obj):
         return bool(obj.ai_api_key)
@@ -558,7 +561,7 @@ class TenantSerializer(serializers.ModelSerializer):
 
 class TenantBrandingSerializer(serializers.ModelSerializer):
     """Identidad y marca de la financiera: lo que el shell de la app muestra a cualquier miembro
-    (nombre, logo, color, moneda, zona horaria, plan). Sin settings.view no se ve nada más (L4)."""
+    (nombre, logo, color, moneda, zona horaria, plan, 2FA obligatoria). Sin settings.view no se ve nada más (L4)."""
     logo = SignedImageField(read_only=True, schema=PUBLIC_SCHEMA)
 
     class Meta:
@@ -566,6 +569,8 @@ class TenantBrandingSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'name', 'business_name', 'logo', 'primary_color',
             'default_currency', 'currency_symbol', 'timezone', 'is_active', 'subscription_plan',
+            # Seguridad (de cada usuario, sin settings.view) muestra si la 2FA es obligatoria.
+            'require_2fa',
         ]
         read_only_fields = fields
 

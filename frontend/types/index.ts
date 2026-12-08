@@ -414,6 +414,8 @@ export interface Tenant {
   /** URL firmada del logo (expira; ver Task 17). */
   logo?: string | null;
   primary_color?: string;
+  /** 2FA obligatoria para dueño y administradores (sólo lectura; la cambia la plataforma). */
+  require_2fa?: boolean;
 }
 
 // Auth Types

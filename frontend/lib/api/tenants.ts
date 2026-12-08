@@ -3,6 +3,8 @@ import { apiClient } from './client';
 export interface Tenant {
   id: number;
   name: string;
+  /** 2FA obligatoria para dueño y administradores (sólo lectura; la cambia la plataforma). */
+  require_2fa?: boolean;
   schema_name: string;
   business_name: string;
   tax_id?: string;

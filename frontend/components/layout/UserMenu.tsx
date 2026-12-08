@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { LogOut } from 'lucide-react';
+import { LogOut, ShieldCheck, UserRound } from 'lucide-react';
 import { useRouter } from '@/lib/navigation';
+import Link from '@/lib/navigation/link';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { ThemeSwitch } from '@/lib/design-system/ThemeSwitch';
 import { cn } from '@/lib/utils';
@@ -70,6 +71,25 @@ export function UserMenu({ withTheme = false, compact = false }: UserMenuProps) 
             <div className="truncate font-display text-[14px] font-medium text-forest-900">{user?.full_name}</div>
             <div className="mt-0.5 font-mono text-[10px] uppercase tracking-widest text-sage-600">{role}</div>
           </div>
+          {/* Perfil y Seguridad son de cada usuario: no piden settings.view (F4b, decisión 3). */}
+          <nav aria-label="Tu cuenta" className="border-t border-forest-900/10 py-2">
+            <Link
+              href="/settings/profile"
+              onClick={() => setOpen(false)}
+              className="flex items-center gap-2 rounded px-1 py-1.5 text-[13px] text-forest-900 hover:bg-forest-900/[0.04]"
+            >
+              <UserRound className="h-3.5 w-3.5 text-sage-600" aria-hidden="true" />
+              Mi perfil
+            </Link>
+            <Link
+              href="/settings/security"
+              onClick={() => setOpen(false)}
+              className="flex items-center gap-2 rounded px-1 py-1.5 text-[13px] text-forest-900 hover:bg-forest-900/[0.04]"
+            >
+              <ShieldCheck className="h-3.5 w-3.5 text-sage-600" aria-hidden="true" />
+              Seguridad
+            </Link>
+          </nav>
           {withTheme && (
             <div className="flex items-center justify-between border-t border-forest-900/10 px-1 py-3">
               <span className="text-[13px] text-forest-900">Tema</span>
