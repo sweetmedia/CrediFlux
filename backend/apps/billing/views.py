@@ -472,10 +472,21 @@ class ECFProviderViewSet(viewsets.ViewSet):
     @action(detail=False, methods=['get'], url_path='status')
     def provider_status(self, request):
         """Prueba la conexión con el proveedor e-CF del tenant."""
+        import time
         try:
             provider = get_ecf_provider(current_tenant())
+            started = time.monotonic()
             result = provider.test_connection()
-            return Response(result)
+            latency_ms = int((time.monotonic() - started) * 1000)
+            ultima = (Invoice.objects.exclude(encf_number__isnull=True).exclude(encf_number='')
+                      .order_by('-created_at').only('encf_number', 'created_at').first())
+            return Response({
+                **result,
+                'latency_ms': latency_ms,
+                'checked_at': timezone.now().isoformat(),
+                'ultimo_ecf': {'encf': ultima.encf_number, 'fecha': ultima.created_at.isoformat()}
+                if ultima else None,
+            })
         except ECFProviderError as e:
             return Response({
                 'status': 'not_configured',
