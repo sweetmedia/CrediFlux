@@ -12,6 +12,8 @@ from django.db.models import Q
 from django_tenants.utils import get_public_schema_name
 from rest_framework import serializers
 
+from apps.tenants.currency import MonedaNoAdmitida, formato_monto, montos_guardados, montos_politica
+
 from .amortization import PAYMENTS_PER_MONTH, normalize_method
 
 # Estados que cuentan como préstamo "vivo" para max_active_loans_per_customer.
@@ -135,6 +137,24 @@ def get_policy_tenant(request=None):
     return getattr(user, 'tenant', None) if user is not None else None
 
 
+def _moneda(value, tenant):
+    """Código de la moneda de un Money (sin moneda: la de por defecto de la financiera)."""
+    currency = getattr(value, 'currency', None)
+    return getattr(currency, 'code', None) or currency or tenant.default_currency
+
+
+def _montos_del_prestamo(tenant, moneda):
+    """Montos de la política en la moneda de un préstamo ya creado.
+
+    Uno vivo en una moneda que la financiera dejó de admitir sigue con los montos que se
+    guardaron para ella (quitar la moneda no los borra).
+    """
+    try:
+        return montos_politica(tenant, moneda)
+    except MonedaNoAdmitida:
+        return montos_guardados(tenant, moneda)
+
+
 def _required_by_threshold(flag, threshold, principal):
     """Obligatorio si la bandera está activa y el monto alcanza el umbral (sin umbral: siempre)."""
     if not flag:
@@ -150,16 +170,34 @@ def validate_origination(attrs, customer, request=None, instance=None):
         return
 
     errors = {}
-    principal = _amount(attrs.get('principal_amount'))
+    principal_money = attrs.get('principal_amount')
+    principal = _amount(principal_money)
     if principal is not None:
-        low, high = _amount(tenant.min_loan_amount), _amount(tenant.max_loan_amount)
-        if high is None:
-            if low is not None and principal < low:
-                errors['principal_amount'] = f'El monto debe ser al menos {low} según la política de la organización.'
-        elif (low is not None and principal < low) or principal > high:
-            errors['principal_amount'] = (
-                f'El monto debe estar entre {low} y {high} según la política de la organización.'
-            )
+        # Topes de monto en la moneda del préstamo; una moneda no admitida no se presta.
+        moneda = _moneda(principal_money, tenant)
+        try:
+            montos = montos_politica(tenant, moneda)
+        except MonedaNoAdmitida as exc:
+            errors['principal_amount'] = str(exc)
+        else:
+            low, high = montos['min_loan_amount'], montos['max_loan_amount']
+            if high is None:
+                if low is not None and principal < low:
+                    errors['principal_amount'] = (
+                        f'El monto debe ser al menos {formato_monto(low, moneda)} '
+                        'según la política de la organización.'
+                    )
+            elif low is None:
+                if principal > high:
+                    errors['principal_amount'] = (
+                        f'El monto no puede pasar de {formato_monto(high, moneda)} '
+                        'según la política de la organización.'
+                    )
+            elif principal < low or principal > high:
+                errors['principal_amount'] = (
+                    f'El monto debe estar entre {formato_monto(low, moneda)} y '
+                    f'{formato_monto(high, moneda)} según la política de la organización.'
+                )
 
     rate = attrs.get('interest_rate')
     if rate is not None:
@@ -207,6 +245,8 @@ def validate_approval(loan, request=None):
     errors = {}
     customer = loan.customer
     principal = _amount(loan.principal_amount)
+    # Umbrales de garante y garantía en la moneda del préstamo.
+    montos = _montos_del_prestamo(tenant, _moneda(loan.principal_amount, tenant))
 
     if tenant.require_id_document:
         has_id = bool(customer.id_document) or customer.documents.filter(
@@ -215,12 +255,12 @@ def validate_approval(loan, request=None):
         if not has_id:
             errors['id_document'] = 'El cliente debe tener un documento de identidad cargado.'
 
-    if _required_by_threshold(tenant.require_guarantor, tenant.guarantor_required_above, principal):
+    if _required_by_threshold(tenant.require_guarantor, montos['guarantor_required_above'], principal):
         if not loan.guarantors.filter(status='active').exists():
             errors['guarantor'] = 'La política de la organización exige un garante para este préstamo.'
 
     if _required_by_threshold(
-        tenant.require_collateral_default, tenant.collateral_required_above, principal
+        tenant.require_collateral_default, montos['collateral_required_above'], principal
     ):
         if not loan.collaterals.filter(status='active').exists():
             errors['collateral'] = 'La política de la organización exige una garantía (colateral) para este préstamo.'

@@ -772,6 +772,14 @@ class Tenant(TenantMixin):
         help_text='Lista de monedas soportadas (ej: ["USD", "DOP", "EUR"])'
     )
 
+    # Montos de la política en las otras monedas admitidas (apps/tenants/currency.py):
+    # {"USD": {"min_loan_amount": "500.00" | null, …}}. La moneda por defecto usa sus columnas.
+    currency_limits = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text='Montos de la política por moneda (sin la moneda por defecto)'
+    )
+
     # ============================================================
     # DOCUMENT REQUIREMENTS (Requisitos de Documentos)
     # ============================================================

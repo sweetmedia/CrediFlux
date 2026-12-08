@@ -1479,7 +1479,7 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
             ),
             'error': error,
             'despues': despues_del_reparto(cuotas, reparto, pagadas_antes),
-            'mora_regla': mora_regla_json(getattr(request, 'tenant', None)),
+            'mora_regla': mora_regla_json(getattr(request, 'tenant', None), loan.principal_amount.currency.code),
             'politica': politica_json(politica),
         })
 

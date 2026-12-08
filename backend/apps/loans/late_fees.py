@@ -45,14 +45,33 @@ def _constance():
     return Decimal(str(config.LATE_PAYMENT_FEE)), int(config.LATE_PAYMENT_GRACE_DAYS)
 
 
-def policy_for(tenant):
-    """Política de mora vigente para `tenant` (None → Constance)."""
+def _fixed_amount_for(tenant, currency):
+    """Mora fija en `currency` (la moneda del préstamo): `montos_politica` de esa moneda.
+
+    Sin moneda, o la de por defecto, es la columna de siempre. Una moneda que la financiera dejó
+    de admitir conserva sus montos (préstamos vivos). Un préstamo en otra moneda sin monto
+    guardado para ella (anterior a los montos por moneda) sigue con la columna, como hasta ahora.
+    """
+    from apps.tenants.currency import MonedaNoAdmitida, montos_guardados, montos_politica
+
+    if currency and currency != tenant.default_currency:
+        try:
+            amount = montos_politica(tenant, currency)['late_fee_fixed_amount']
+        except MonedaNoAdmitida:
+            amount = montos_guardados(tenant, currency)['late_fee_fixed_amount']
+        if amount is not None:
+            return amount
+    fixed = tenant.late_fee_fixed_amount
+    return Decimal(str(getattr(fixed, 'amount', fixed) or 0))
+
+
+def policy_for(tenant, currency=None):
+    """Política de mora vigente para `tenant` (None → Constance) en la moneda `currency`."""
     if tenant is None:
         amount, grace = _constance()
         return LateFeePolicy('fixed', Decimal('0'), amount, 'one_time', grace, 'constance')
 
-    fixed = tenant.late_fee_fixed_amount
-    fixed_amount = Decimal(str(getattr(fixed, 'amount', fixed) or 0))
+    fixed_amount = _fixed_amount_for(tenant, currency)
     source = 'tenant'
     if tenant.late_fee_type == 'fixed' and fixed_amount <= 0:
         fixed_amount, _ = _constance()

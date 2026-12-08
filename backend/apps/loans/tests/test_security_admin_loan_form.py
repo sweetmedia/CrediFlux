@@ -972,8 +972,19 @@ def test_single_delete_returns_404_when_loan_deleted_meanwhile(admin_client, loa
     assert loan.collaterals.filter(pk=collateral.pk).exists()
 
 
+@pytest.fixture
+def admite_usd(tenant_schema):
+    """La financiera también presta en US$ (F4b: una moneda no admitida se rechaza)."""
+    antes = (tenant_schema.allow_multiple_currencies, tenant_schema.supported_currencies)
+    tenant_schema.allow_multiple_currencies, tenant_schema.supported_currencies = True, ["USD"]
+    tenant_schema.save()
+    yield
+    tenant_schema.allow_multiple_currencies, tenant_schema.supported_currencies = antes
+    tenant_schema.save()
+
+
 def test_change_form_saves_money_and_fk_term_edits_on_a_pending_loan(
-    admin_client, superuser, loan_factory, customer_factory
+    admin_client, superuser, loan_factory, customer_factory, admite_usd
 ):
     from moneyed import Money
     from apps.loans.disbursement import calculate_payment_amount

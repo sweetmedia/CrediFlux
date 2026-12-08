@@ -109,15 +109,15 @@ def politica_json(politica: PoliticaReparto) -> dict:
     return {'orden': list(politica.orden), 'modo': politica.modo, 'sobrante': politica.sobrante}
 
 
-def mora_regla_json(tenant) -> dict:
+def mora_regla_json(tenant, moneda=None) -> dict:
     """Regla de mora de la financiera para el texto de la pantalla.
 
-    `monto` es el cargo fijo (None si la mora es un porcentaje o no hay mora); `porcentaje`
-    el de la mora por porcentaje (None si no aplica).
+    `monto` es el cargo fijo en `moneda` (la del préstamo; None si la mora es un porcentaje o
+    no hay mora); `porcentaje` el de la mora por porcentaje (None si no aplica).
     """
     from apps.loans.late_fees import policy_for
 
-    p = policy_for(tenant)
+    p = policy_for(tenant, moneda)
     return {
         'tipo': p.fee_type,
         'monto': dinero(p.fixed_amount) if p.fee_type == 'fixed' else None,

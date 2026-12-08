@@ -5,6 +5,7 @@ import logging
 import re
 import secrets
 from datetime import timedelta
+from decimal import Decimal
 
 from rest_framework import serializers
 from django.conf import settings
@@ -14,6 +15,7 @@ from django.db import connection, transaction
 from django.db.models import Q
 from django.utils import timezone
 from django_tenants.utils import schema_exists
+from moneyed import Money
 from apps.core.admin_mixins import is_platform_admin
 from apps.core.media import LEGACY_TOP_DIRS, PUBLIC_SCHEMA, SignedImageField, signed_media_url
 from apps.core.net import client_registration_key
@@ -21,6 +23,9 @@ from apps.loans.services.contracts import seed_templates_for_tenant
 from apps.users import lockout
 from apps.users.authz import user_permissions
 from apps.users.tokens import issue_tokens
+from .currency import (
+    CAMPOS_MONTO_POR_MONEDA, SIMBOLOS_MONEDA, a_decimal, a_texto, monedas_admitidas, simbolo_moneda,
+)
 from .models import Tenant, Domain
 
 User = get_user_model()
@@ -499,6 +504,7 @@ class TenantSerializer(serializers.ModelSerializer):
 
             # Currency Settings
             'default_currency', 'currency_symbol', 'allow_multiple_currencies', 'supported_currencies',
+            'currency_limits',
 
             # Document Requirements
             'require_id_document', 'require_proof_of_income', 'require_proof_of_address',
@@ -599,6 +605,7 @@ class TenantUpdateSerializer(serializers.ModelSerializer):
 
             # Currency Settings
             'default_currency', 'currency_symbol', 'allow_multiple_currencies', 'supported_currencies',
+            'currency_limits',
 
             # Document Requirements
             'require_id_document', 'require_proof_of_income', 'require_proof_of_address',
@@ -675,10 +682,132 @@ class TenantUpdateSerializer(serializers.ModelSerializer):
     NON_NEGATIVE_AMOUNTS = (
         'min_loan_amount', 'max_loan_amount', 'collateral_required_above',
         'guarantor_required_above', 'auto_approval_max_amount', 'enhanced_verification_amount',
+        'late_fee_fixed_amount',
     )
+    # Campos cuyo cambio obliga a revisar que cada moneda admitida tenga su mora fija.
+    LATE_FEE_CURRENCY_TRIGGERS = (
+        'default_currency', 'allow_multiple_currencies', 'supported_currencies', 'currency_limits',
+        'late_fee_type', 'late_fee_fixed_amount',
+    )
+
+    def _stored(self, field, default=None):
+        return getattr(self.instance, field, default) if self.instance is not None else default
+
+    def _currency_limits(self, attrs, old, new):
+        """Valida `currency_limits` y, si cambia la moneda por defecto, mueve los montos.
+
+        Cada moneda del cuerpo reemplaza su entrada (lo que no trae queda en `None`); las que no
+        vienen se conservan, también las de monedas ya no admitidas. Al pasar de `old` a `new`,
+        los montos de las columnas pasan a `currency_limits[old]` y los de `new` (si había) a las
+        columnas; los montos que el cuerpo trae para las columnas son de la moneda nueva.
+        Devuelve `(limites, columnas)`: los límites por moneda en Decimal y el valor de cada
+        columna que cambia (Decimal | None).
+        """
+        payload = attrs.get('currency_limits')
+        if payload is not None and not isinstance(payload, dict):
+            raise serializers.ValidationError({'currency_limits': 'Formato inválido.'})
+        stored = self._stored('currency_limits') or {}
+        merged = {**stored, **(payload or {})}
+
+        errors = []
+        limits = {}
+        for code, entry in merged.items():
+            if code not in SIMBOLOS_MONEDA:
+                errors.append(f'Moneda no reconocida: {code}.')
+                continue
+            symbol = simbolo_moneda(code)
+            if not isinstance(entry, dict) or set(entry) - set(CAMPOS_MONTO_POR_MONEDA):
+                errors.append(f'En {symbol}, hay campos que no son montos de la política.')
+                continue
+            values = {}
+            for campo in CAMPOS_MONTO_POR_MONEDA:
+                try:
+                    values[campo] = a_decimal(entry.get(campo))
+                except ValueError:
+                    errors.append(f'En {symbol}, «{entry.get(campo)}» no es un monto.')
+                    values[campo] = None
+            if any(v is not None and v < 0 for v in values.values()):
+                errors.append(f'En {symbol}, el monto no puede ser negativo.')
+            low, high = values['min_loan_amount'], values['max_loan_amount']
+            if low is not None and high is not None and low > high:
+                errors.append(f'En {symbol}, el monto mínimo no puede ser mayor que el máximo.')
+            limits[code] = values
+        if errors:
+            raise serializers.ValidationError({'currency_limits': errors})
+
+        nueva = limits.pop(new, None)
+        if new != old and old not in (payload or {}):
+            limits[old] = {campo: a_decimal(self._stored(campo)) for campo in CAMPOS_MONTO_POR_MONEDA}
+        columns = {}
+        for campo in CAMPOS_MONTO_POR_MONEDA:
+            if campo in attrs:
+                columns[campo] = a_decimal(attrs[campo])
+            elif nueva is not None:
+                columns[campo] = nueva[campo]
+            elif new != old:
+                columns[campo] = None
+        return limits, columns
+
+    def _validate_currencies(self, attrs):
+        """Monedas y montos por moneda (F4b 5a). Deja en `attrs` columnas y `currency_limits` finales."""
+        old = self._stored('default_currency', 'DOP')
+        new = attrs.get('default_currency', old)
+        attrs['currency_symbol'] = SIMBOLOS_MONEDA[new]
+
+        if 'supported_currencies' in attrs:
+            supported = attrs['supported_currencies'] or []
+            if not isinstance(supported, list):
+                raise serializers.ValidationError({'supported_currencies': 'Formato inválido.'})
+            unknown = [c for c in supported if c not in SIMBOLOS_MONEDA]
+            if unknown:
+                raise serializers.ValidationError({
+                    'supported_currencies': [f'Moneda no reconocida: {c}.' for c in unknown],
+                })
+
+        if 'currency_limits' in attrs or new != old:
+            limits, columns = self._currency_limits(attrs, old, new)
+        else:
+            limits = {
+                code: {campo: a_decimal(v) for campo, v in entry.items()}
+                for code, entry in (self._stored('currency_limits') or {}).items()
+            }
+            columns = {campo: a_decimal(attrs[campo]) for campo in CAMPOS_MONTO_POR_MONEDA if campo in attrs}
+
+        late_fee_type = attrs.get('late_fee_type', self._stored('late_fee_type'))
+        if late_fee_type == 'fixed' and any(f in attrs for f in self.LATE_FEE_CURRENCY_TRIGGERS):
+            probe = Tenant(
+                default_currency=new,
+                allow_multiple_currencies=attrs.get(
+                    'allow_multiple_currencies', self._stored('allow_multiple_currencies', False)),
+                supported_currencies=attrs.get('supported_currencies', self._stored('supported_currencies', [])),
+            )
+            for code in monedas_admitidas(probe):
+                if code == new:
+                    amount = columns.get('late_fee_fixed_amount', a_decimal(self._stored('late_fee_fixed_amount')))
+                    key = 'late_fee_fixed_amount'
+                else:
+                    amount = limits.get(code, {}).get('late_fee_fixed_amount')
+                    key = 'currency_limits'
+                if amount is None:
+                    raise serializers.ValidationError({key: f'Falta el monto de mora en {simbolo_moneda(code)}.'})
+
+        if 'currency_limits' in attrs or new != old:
+            attrs['currency_limits'] = {
+                code: {campo: a_texto(v) for campo, v in values.items()} for code, values in limits.items()
+            }
+        # Las columnas van siempre en la moneda por defecto (también las que quedan vacías).
+        for campo, value in columns.items():
+            if value is None and not Tenant._meta.get_field(campo).null:
+                value = Decimal('0')
+            attrs[campo] = None if value is None else Money(value, new)
+        for campo in columns:
+            attrs[f'{campo}_currency'] = new
+        return attrs
 
     def validate(self, attrs):
         """Coherencia de la política de originación (los valores ausentes salen de la instancia)."""
+        attrs = self._validate_currencies(attrs)
+
         def current(field):
             if field in attrs:
                 value = attrs[field]

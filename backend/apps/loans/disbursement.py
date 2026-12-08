@@ -94,6 +94,10 @@ def apply_disbursement(loan, contract):
     generate_payment_schedule(loan)
 
 
+# Acumulados de una cuota que nacen en cero (en la moneda del préstamo, no en el default DOP).
+SCHEDULE_ZERO_FIELDS = ('paid_amount', 'late_fee_amount', 'late_fee_paid', 'interest_waived', 'late_fee_waived')
+
+
 def generate_payment_schedule(loan):
     """
     Genera el cronograma con el mismo cálculo que la calculadora
@@ -126,6 +130,8 @@ def generate_payment_schedule(loan):
             total_amount=Money(row['payment'], currency),
             principal_amount=Money(row['principal'], currency),
             interest_amount=Money(row['interest'], currency),
+            # Los acumulados arrancan en cero en la moneda del préstamo (el default es DOP).
+            **{campo: Money(0, currency) for campo in SCHEDULE_ZERO_FIELDS},
         ))
 
     # Vencimiento = fecha de la última cuota (antes quedaba un período después)
