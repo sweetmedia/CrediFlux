@@ -1,32 +1,17 @@
-'use client';
-
 import { useEffect, useState } from 'react';
-import { useRouter } from '@/lib/navigation';
-import Link from '@/lib/navigation/link';
+import axios from 'axios';
+import { ArrowLeft, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
-import {
-  ArrowLeft,
-  CheckCircle2,
-  KeyRound,
-  Loader2,
-  PlugZap,
-  Save,
-  Trash2,
-  XCircle,
-} from 'lucide-react';
-
-import { useAuth } from '@/lib/contexts/AuthContext';
+import Link from '@/lib/navigation/link';
+import { useAvisoSalida } from '@/lib/navigation';
 import { billingAPI } from '@/lib/api/billing';
 import { getApiErrorMessage } from '@/lib/api/client';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { NativeSelect } from '@/components/ui/native-select';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Field } from '@/components/ui/field';
+import { useCan } from '@/lib/permissions';
+import { PageHeader } from '@/components/cf/PageHeader';
 import { ErrorState } from '@/components/ui/error-state';
+import { Field } from '@/components/ui/field';
 import { useConfirm } from '@/components/ui/confirm-dialog';
-import {
+import type {
   DGIIEnvironment,
   ECFProviderConfig,
   ECFProviderConfigUpdate,
@@ -34,346 +19,470 @@ import {
   ECFProviderStatus,
 } from '@/types/billing';
 
+type Ofrecido = 'nexconnect' | 'direct' | 'none';
+
+const PROVEEDORES: { valor: Ofrecido; nombre: string; texto: string; recomendado?: boolean }[] = [
+  {
+    valor: 'nexconnect',
+    nombre: 'NexConnect',
+    recomendado: true,
+    texto: 'NexConnect asigna el e-NCF, firma y envía a la DGII. No necesitas certificado ni secuencias propias.',
+  },
+  {
+    valor: 'direct',
+    nombre: 'DGII directo',
+    texto: 'Necesitas un certificado digital y secuencias e-NCF propias, en Facturación › Certificados y Secuencias.',
+  },
+  { valor: 'none', nombre: 'Sin facturación', texto: 'No se emiten e-CF desde CrediFlux.' },
+];
+
+const AMBIENTES: { valor: DGIIEnvironment; etiqueta: string; nombre: string }[] = [
+  { valor: 'testecf', etiqueta: 'Pruebas · testecf', nombre: 'Pruebas' },
+  { valor: 'certecf', etiqueta: 'Certificación · certecf', nombre: 'Certificación' },
+  { valor: 'ecf', etiqueta: 'Producción · ecf', nombre: 'Producción' },
+];
+
+/** Proveedores que ya no se ofrecen pero una financiera puede tener guardados. */
+const ANTIGUOS: Partial<Record<ECFProviderKey, string>> = { dgmax: 'DGMax.do', ef2: 'EF2' };
+
+const PREFIJO_KEY = /^nxc_(test|live)_/;
+
+const esOfrecido = (k: ECFProviderKey): k is Ofrecido => k === 'nexconnect' || k === 'direct' || k === 'none';
+
+/** Errores de campo de un 400 del backend: `{ api_key: ['…'] }`. */
+function erroresDeCampo(err: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!axios.isAxiosError(err) || err.response?.status !== 400) return out;
+  const data = err.response.data as Record<string, unknown> | null;
+  if (!data || typeof data !== 'object') return out;
+  for (const [k, v] of Object.entries(data)) {
+    const msg = Array.isArray(v) ? v.filter((x) => typeof x === 'string').join(' ') : typeof v === 'string' ? v : '';
+    if (msg) out[k] = msg;
+  }
+  return out;
+}
+
+function horaDe(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  const hora = d.toLocaleTimeString('es-DO', { hour: '2-digit', minute: '2-digit', hour12: false });
+  const hoy = new Date();
+  const mismoDia = d.toDateString() === hoy.toDateString();
+  return mismoDia ? `hoy ${hora}` : `${d.toLocaleDateString('es-DO', { day: '2-digit', month: '2-digit' })} ${hora}`;
+}
+
+function FilaDato({ etiqueta, valor, mono, ultima }: { etiqueta: string; valor: string; mono?: boolean; ultima?: boolean }) {
+  return (
+    <div className={`flex justify-between gap-4 py-2.5 text-[13px]${ultima ? '' : ' border-b border-forest-900/[0.06]'}`}>
+      <span className="text-sage-600">{etiqueta}</span>
+      <span className={`text-right text-forest-900${mono ? ' cf-mono' : ''}`}>{valor}</span>
+    </div>
+  );
+}
+
+function ResultadoPrueba({ r }: { r: ECFProviderStatus }) {
+  const conectado = r.status === 'online';
+  const titulo = conectado ? 'Conectado' : r.status === 'not_configured' ? 'No configurado' : 'Sin conexión';
+  const detalle =
+    r.status === 'not_configured'
+      ? r.error || 'Falta configurar el proveedor.'
+      : r.status === 'offline'
+        ? 'No se pudo contactar al proveedor. Intenta de nuevo en unos minutos.'
+        : r.status === 'error'
+          ? r.http_code === 401 || r.http_code === 403
+            ? 'El proveedor rechazó la API key. Revisa que sea correcta y esté activa.'
+            : r.error || 'El proveedor respondió con un error.'
+          : null;
+  const ambiente = AMBIENTES.find((a) => a.valor === r.environment)?.nombre ?? r.environment;
+  const filas: [string, string, boolean][] = [];
+  if (ambiente) filas.push(['Ambiente', ambiente, false]);
+  if (r.latency_ms != null) filas.push(['Respuesta', `${r.latency_ms} ms`, true]);
+  if (r.checked_at) filas.push(['Probado', horaDe(r.checked_at), true]);
+  if (conectado) filas.push(['Último e-CF', r.ultimo_ecf?.encf ?? 'Ninguno todavía', !!r.ultimo_ecf]);
+  return (
+    <div role="status" className="mt-1">
+      <div className="flex items-center gap-2 text-[14px] font-medium text-forest-900">
+        <span className={`set-dot set-dot--${conectado ? 'ok' : 'warn'}`} aria-hidden="true" />
+        {titulo}
+      </div>
+      {detalle ? <p className="mt-2 text-[12px] leading-relaxed text-sage-600">{detalle}</p> : null}
+      {filas.length > 0 ? (
+        <div className="mt-4 border-t border-forest-900/[0.06]">
+          {filas.map(([e, v, m], i) => (
+            <FilaDato key={e} etiqueta={e} valor={v} mono={m} ultima={i === filas.length - 1} />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export default function ECFSettingsPage() {
-  const router = useRouter();
-  const { isAuthenticated, isLoading: authLoading } = useAuth();
-  const [askConfirm, confirmDialog] = useConfirm();
+  const can = useCan();
+  const puedeVer = can('billing.view');
+  const puedeEditar = can('billing.config');
+  const [confirmar, dialogo] = useConfirm();
 
   const [config, setConfig] = useState<ECFProviderConfig | null>(null);
-  const [loadError, setLoadError] = useState('');
-  const [isLoading, setIsLoading] = useState(true);
+  const [errorCarga, setErrorCarga] = useState('');
+  const [cargando, setCargando] = useState(true);
 
-  const [provider, setProvider] = useState<ECFProviderKey>('nexconnect');
-  const [environment, setEnvironment] = useState<DGIIEnvironment>('testecf');
+  const [proveedor, setProveedor] = useState<Ofrecido | null>(null);
+  const [ambiente, setAmbiente] = useState<DGIIEnvironment>('testecf');
+  const [reemplazando, setReemplazando] = useState(false);
   const [apiKey, setApiKey] = useState('');
-  const [apiKeyError, setApiKeyError] = useState('');
-  const [saveError, setSaveError] = useState('');
-  const [saving, setSaving] = useState(false);
+  const [errores, setErrores] = useState<Record<string, string>>({});
+  const [errorGeneral, setErrorGeneral] = useState('');
+  const [guardando, setGuardando] = useState(false);
 
-  const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<ECFProviderStatus | null>(null);
+  const [probando, setProbando] = useState(false);
+  const [resultado, setResultado] = useState<ECFProviderStatus | null>(null);
 
-  useEffect(() => {
-    if (!authLoading && !isAuthenticated) router.push('/login');
-  }, [authLoading, isAuthenticated, router]);
-
-  useEffect(() => {
-    if (isAuthenticated) loadConfig();
-  }, [isAuthenticated]);
-
-  const applyConfig = (data: ECFProviderConfig) => {
-    setConfig(data);
-    setProvider(data.ecf_provider);
-    setEnvironment(data.dgii_environment);
+  const aplicar = (c: ECFProviderConfig) => {
+    setConfig(c);
+    setProveedor(esOfrecido(c.ecf_provider) ? c.ecf_provider : null);
+    setAmbiente(c.dgii_environment);
+    setApiKey('');
+    setReemplazando(false);
   };
 
-  const loadConfig = async () => {
+  const cargar = async () => {
     try {
-      setIsLoading(true);
-      setLoadError('');
-      applyConfig(await billingAPI.getProviderConfig());
+      setCargando(true);
+      setErrorCarga('');
+      aplicar(await billingAPI.getProviderConfig());
     } catch (err) {
-      setLoadError(getApiErrorMessage(err, 'No pudimos cargar la configuración de facturación electrónica'));
+      setErrorCarga(getApiErrorMessage(err, 'No pudimos cargar la configuración de facturación electrónica'));
     } finally {
-      setIsLoading(false);
+      setCargando(false);
     }
   };
 
-  const isNexConnect = provider === 'nexconnect';
-  const trimmedKey = apiKey.trim();
-  const isDirty =
-    !!config && (provider !== config.ecf_provider || environment !== config.dgii_environment || !!trimmedKey);
+  useEffect(() => {
+    if (puedeVer) void cargar();
+    else setCargando(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [puedeVer]);
 
-  const save = async (update: ECFProviderConfigUpdate, message: string) => {
+  const llave = apiKey.trim();
+  const sucio =
+    !!config && ((proveedor !== null && proveedor !== config.ecf_provider) || ambiente !== config.dgii_environment || !!llave);
+
+  useAvisoSalida(sucio && puedeEditar, () =>
+    confirmar({
+      title: 'Tienes cambios sin guardar. ¿Salir sin guardar?',
+      confirmLabel: 'Salir sin guardar',
+      cancelLabel: 'Seguir editando',
+      variant: 'destructive',
+    }),
+  );
+
+  const guardar = async (update: ECFProviderConfigUpdate, mensaje: string) => {
     try {
-      setSaving(true);
-      setSaveError('');
-      applyConfig(await billingAPI.updateProviderConfig(update));
-      setApiKey('');
-      setTestResult(null);
-      toast.success(message);
+      setGuardando(true);
+      setErrores({});
+      setErrorGeneral('');
+      aplicar(await billingAPI.updateProviderConfig(update));
+      setResultado(null);
+      toast.success(mensaje);
     } catch (err) {
-      setSaveError(getApiErrorMessage(err, 'No se pudo guardar la configuración'));
+      const porCampo = erroresDeCampo(err);
+      const propios = ['api_key', 'ecf_provider', 'dgii_environment'].filter((k) => porCampo[k]);
+      if (propios.length) setErrores(porCampo);
+      else setErrorGeneral(getApiErrorMessage(err, 'No se pudo guardar la configuración'));
     } finally {
-      setSaving(false);
+      setGuardando(false);
     }
   };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!config) return;
-    setApiKeyError('');
-    if (trimmedKey && !/^nxc_(test|live)_/.test(trimmedKey)) {
-      setApiKeyError('La API key de NexConnect empieza por nxc_test_ o nxc_live_.');
+  const onGuardar = async () => {
+    if (!config || proveedor === null) return;
+    setErrores({});
+    if (proveedor === 'nexconnect' && llave && !PREFIJO_KEY.test(llave)) {
+      setErrores({ api_key: 'La API key de NexConnect empieza por nxc_test_ o nxc_live_.' });
       return;
     }
-
     const update: ECFProviderConfigUpdate = {};
-    if (provider !== config.ecf_provider) update.ecf_provider = provider;
-    if (environment !== config.dgii_environment) update.dgii_environment = environment;
-    if (trimmedKey) update.api_key = trimmedKey;
+    if (proveedor !== config.ecf_provider) update.ecf_provider = proveedor;
+    if (ambiente !== config.dgii_environment) update.dgii_environment = ambiente;
+    if (llave) update.api_key = llave;
 
     if (update.ecf_provider) {
-      const label = config.ecf_provider_choices.find((c) => c.value === provider)?.label ?? provider;
-      const confirmed = await askConfirm({
+      const nombre = PROVEEDORES.find((p) => p.valor === proveedor)?.nombre ?? proveedor;
+      const ok = await confirmar({
         title: '¿Cambiar el proveedor de facturación electrónica?',
-        description: `Las facturas nuevas se emitirán con ${label}. Las que ya se emitieron siguen en el flujo con el que salieron.`,
+        description: `Los comprobantes nuevos se emitirán con ${nombre}. Los que ya se emitieron siguen en el flujo con el que salieron.`,
         confirmLabel: 'Cambiar proveedor',
       });
-      if (!confirmed) return;
+      if (!ok) return;
     }
-    await save(update, 'Configuración de facturación electrónica guardada');
+    await guardar(update, 'Configuración de facturación electrónica guardada');
   };
 
-  const handleClearKey = async () => {
-    const confirmed = await askConfirm({
+  const quitarKey = async () => {
+    const ok = await confirmar({
       title: '¿Quitar la API key de NexConnect?',
       description: 'Sin key, CrediFlux no podrá emitir ni consultar e-CF en NexConnect hasta que guardes una nueva.',
       confirmLabel: 'Quitar API key',
       variant: 'destructive',
     });
-    if (!confirmed) return;
-    await save({ clear_api_key: true }, 'API key eliminada');
+    if (!ok) return;
+    await guardar({ clear_api_key: true }, 'API key eliminada');
   };
 
-  const handleTest = async () => {
+  const probar = async () => {
     try {
-      setTesting(true);
-      setTestResult(await billingAPI.testProviderConnection());
+      setProbando(true);
+      setResultado(await billingAPI.testProviderConnection());
     } catch (err) {
-      setTestResult({ status: 'error', error: getApiErrorMessage(err, 'No se pudo probar la conexión') });
+      setResultado({ status: 'error', error: getApiErrorMessage(err, 'No se pudo probar la conexión') });
     } finally {
-      setTesting(false);
+      setProbando(false);
     }
   };
 
-  if (authLoading || isLoading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[#F8FAF7]">
-        <Loader2 className="h-8 w-8 animate-spin text-[#163300]" />
-      </div>
+  const volver = (
+    <Link href="/settings" className="mb-5 inline-flex items-center gap-1.5 text-[13px] text-sage-600 hover:text-forest-900">
+      <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+      Configuración
+    </Link>
+  );
+  const encabezado = (acciones?: React.ReactNode) => (
+    <PageHeader
+      eyebrow={<>Configuración &nbsp;—&nbsp; comprobantes fiscales electrónicos</>}
+      title="Facturación electrónica"
+      subtitle="Elige cómo se emiten tus comprobantes electrónicos ante la DGII."
+      actions={acciones}
+    />
+  );
+  const marco = (hijos: React.ReactNode, ocupado?: boolean) => (
+    <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8" aria-busy={ocupado || undefined}>
+      <div className="mx-auto max-w-[1400px]">{hijos}</div>
+      {dialogo}
+    </main>
+  );
+
+  if (!puedeVer) {
+    return marco(
+      <>
+        {volver}
+        {encabezado()}
+        <p className="text-[13px] text-sage-600">No tienes permiso para ver la facturación electrónica.</p>
+      </>,
+    );
+  }
+  if (cargando) return marco(<p className="py-16 text-center text-[13px] text-sage-600">Cargando…</p>, true);
+  if (!config) {
+    return marco(
+      <>
+        {volver}
+        {encabezado()}
+        <ErrorState message={errorCarga} onRetry={() => void cargar()} />
+      </>,
     );
   }
 
-  return (
-    <div className="min-h-screen bg-[#F8FAF7] p-6 lg:p-8">
-      {confirmDialog}
-      <div className="mx-auto max-w-3xl space-y-6">
-        <div className="space-y-4">
-          <Link
-            href="/settings"
-            className="inline-flex items-center text-sm text-slate-600 transition hover:text-slate-900"
-          >
-            <ArrowLeft className="mr-2 h-4 w-4" />
-            Volver a Configuración
-          </Link>
-          <div>
-            <h1 className="text-3xl font-semibold tracking-tight text-slate-950">Facturación electrónica (e-CF)</h1>
-            <p className="mt-2 text-sm leading-6 text-slate-600">
-              Elige cómo se emiten tus comprobantes electrónicos ante la DGII.
-            </p>
+  const antiguo = ANTIGUOS[config.ecf_provider];
+  const bloqueado = !puedeEditar || guardando;
+  const esNexConnect = proveedor === 'nexconnect';
+  const hayKey = config.has_api_key;
+  const mostrarInput = esNexConnect && (!hayKey || reemplazando);
+  const keyDePrueba = llave ? llave.startsWith('nxc_test_') : hayKey && !reemplazando ? config.is_test_key === true : false;
+  const avisoPrueba = esNexConnect && ambiente === 'ecf' && keyDePrueba;
+  const hayProbar = esOfrecido(config.ecf_provider) && config.ecf_provider !== 'none';
+
+  const acciones = puedeEditar ? (
+    <button type="button" className="cf-btn cf-btn--primary" disabled={!sucio || proveedor === null || guardando} onClick={() => void onGuardar()}>
+      {guardando ? <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" /> : null}
+      Guardar
+    </button>
+  ) : undefined;
+
+  return marco(
+    <>
+      {volver}
+      {encabezado(acciones)}
+
+      {errorGeneral ? (
+        <div role="alert" className="cf-alert-flame mb-6">
+          <div className="min-w-0 break-words">
+            <strong className="font-display font-semibold">No se guardaron los cambios.</strong> {errorGeneral}
           </div>
         </div>
-
-        {!config ? (
-          <ErrorState variant="page" message={loadError} onRetry={loadConfig} />
-        ) : (
-          <>
-            <form onSubmit={handleSave}>
-              <Card className="border-slate-200 shadow-sm">
-                <CardHeader className="border-b border-slate-200">
-                  <CardTitle className="text-base font-semibold text-slate-900">Proveedor</CardTitle>
-                  <CardDescription>
-                    Con NexConnect no necesitas certificado ni secuencias propias: NexConnect asigna el e-NCF,
-                    firma y envía a la DGII.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-5 pt-5">
-                  <Field label="Proveedor e-CF" required>
-                    <NativeSelect
-                      value={provider}
-                      onChange={(e) => setProvider(e.target.value as ECFProviderKey)}
-                    >
-                      {config.ecf_provider_choices.map((choice) => (
-                        <option key={choice.value} value={choice.value}>
-                          {choice.label}
-                        </option>
-                      ))}
-                    </NativeSelect>
-                  </Field>
-
-                  {provider === 'direct' && (
-                    <Alert>
-                      <AlertDescription className="text-sm">
-                        Con DGII directo necesitas un certificado digital y secuencias e-NCF propias, en{' '}
-                        <Link href="/billing" className="font-medium underline">Facturación</Link>.
-                      </AlertDescription>
-                    </Alert>
-                  )}
-
-                  {provider !== 'none' && (
-                    <Field
-                      label="Ambiente DGII"
-                      required
-                      hint={
-                        environment === 'ecf' && config.is_test_key
-                          ? 'La API key guardada es de pruebas: no puede emitir en Producción.'
-                          : undefined
-                      }
-                    >
-                      <NativeSelect
-                        value={environment}
-                        onChange={(e) => setEnvironment(e.target.value as DGIIEnvironment)}
-                      >
-                        {config.dgii_environment_choices.map((choice) => (
-                          <option key={choice.value} value={choice.value}>
-                            {choice.label}
-                          </option>
-                        ))}
-                      </NativeSelect>
-                    </Field>
-                  )}
-
-                  {isNexConnect && (
-                    <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/70 p-4">
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-2 text-sm font-medium text-slate-900">
-                          <KeyRound className="h-4 w-4 text-slate-500" aria-hidden />
-                          API key de NexConnect
-                        </div>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-                            config.has_api_key ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-800'
-                          }`}
-                        >
-                          {config.has_api_key
-                            ? config.is_test_key
-                              ? 'Guardada · pruebas'
-                              : 'Guardada'
-                            : 'Sin configurar'}
-                        </span>
-                      </div>
-                      <Field
-                        label={config.has_api_key ? 'Reemplazar API key' : 'API key'}
-                        error={apiKeyError}
-                        hint="Por seguridad nunca se vuelve a mostrar. Se guarda cifrada; deja el campo vacío para conservar la actual."
-                      >
-                        <Input
-                          type="password"
-                          autoComplete="off"
-                          spellCheck={false}
-                          placeholder="nxc_test_… o nxc_live_…"
-                          value={apiKey}
-                          onChange={(e) => {
-                            setApiKey(e.target.value);
-                            setApiKeyError('');
-                          }}
-                          className="font-mono"
-                        />
-                      </Field>
-                      {config.has_api_key && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          className="text-red-600 hover:text-red-700"
-                          onClick={handleClearKey}
-                          disabled={saving}
-                        >
-                          <Trash2 className="mr-2 h-4 w-4" />
-                          Quitar API key
-                        </Button>
-                      )}
-                      <p className="text-xs text-slate-500">
-                        Notificaciones automáticas de estado (webhook):{' '}
-                        {config.webhook_registered ? 'registradas' : 'sin registrar; los estados se consultan periódicamente'}.
-                      </p>
-                    </div>
-                  )}
-
-                  {saveError && <ErrorState message={saveError} />}
-
-                  <div className="flex justify-end">
-                    <Button type="submit" disabled={!isDirty || saving}>
-                      {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
-                      Guardar
-                    </Button>
-                  </div>
-                </CardContent>
-              </Card>
-            </form>
-
-            {config.ecf_provider !== 'none' && (
-              <Card className="border-slate-200 shadow-sm">
-                <CardHeader className="border-b border-slate-200">
-                  <CardTitle className="text-base font-semibold text-slate-900">Probar conexión</CardTitle>
-                  <CardDescription>Usa la configuración guardada.</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4 pt-5">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <Button variant="outline" onClick={handleTest} disabled={testing || isDirty}>
-                      {testing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <PlugZap className="mr-2 h-4 w-4" />}
-                      Probar conexión
-                    </Button>
-                    {isDirty && <p className="text-xs text-slate-500">Guarda los cambios antes de probar.</p>}
-                  </div>
-                  {testResult && <ConnectionResult result={testResult} />}
-                </CardContent>
-              </Card>
-            )}
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
-
-const ENVIRONMENT_LABELS: Record<string, string> = {
-  testecf: 'Pre-Certificación',
-  certecf: 'Certificación',
-  ecf: 'Producción',
-};
-
-function ConnectionResult({ result }: { result: ECFProviderStatus }) {
-  if (result.status === 'online') {
-    return (
-      <div role="status" className="flex items-start gap-3 rounded-lg border border-green-200 bg-green-50 px-4 py-3">
-        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-green-700" aria-hidden />
-        <div className="text-sm text-green-900">
-          <p className="font-medium">Conectado a {result.provider || 'el proveedor'}</p>
-          <p className="mt-0.5 text-green-800">
-            {[
-              result.organization && `Emisor: ${result.organization}`,
-              result.environment && `Ambiente: ${ENVIRONMENT_LABELS[result.environment] || result.environment}`,
-              result.test_key && 'clave de pruebas',
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          </p>
+      ) : null}
+      {errores.ecf_provider || errores.dgii_environment ? (
+        <div role="alert" className="cf-alert-flame mb-6">
+          <div className="min-w-0 break-words">{[errores.ecf_provider, errores.dgii_environment].filter(Boolean).join(' ')}</div>
         </div>
-      </div>
-    );
-  }
+      ) : null}
 
-  const message =
-    result.status === 'not_configured'
-      ? result.error || 'Falta configurar el proveedor.'
-      : result.status === 'offline'
-        ? 'No se pudo contactar al proveedor. Intenta de nuevo en unos minutos.'
-        : result.http_code === 401 || result.http_code === 403
-          ? 'El proveedor rechazó la API key. Revisa que sea correcta y esté activa.'
-          : result.error || 'El proveedor respondió con un error.';
+      <div className="grid grid-cols-12 gap-x-10 gap-y-8">
+        <div className="col-span-12 min-w-0 lg:col-span-8">
+          <section className="cf-sec" style={{ paddingTop: 0 }} aria-labelledby="ecf-prov-t">
+            <div className="cf-sec__head">
+              <div className="cf-sec__eyebrow">01</div>
+              <h2 id="ecf-prov-t" className="cf-sec__title">Proveedor</h2>
+            </div>
+            {antiguo ? (
+              <p role="status" className="mb-3 text-[13px] text-flame-700">
+                Proveedor actual: {antiguo} (ya no se ofrece). Elige uno de estos.
+              </p>
+            ) : null}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3" role="radiogroup" aria-label="Proveedor e-CF">
+              {PROVEEDORES.map((p) => (
+                <label key={p.valor} className={`cf-card prov flex cursor-pointer flex-col gap-2${proveedor === p.valor ? ' on' : ''}`}>
+                  <input
+                    type="radio"
+                    name="ecf_provider"
+                    className="sr-only"
+                    aria-label={p.nombre}
+                    checked={proveedor === p.valor}
+                    disabled={bloqueado}
+                    onChange={() => setProveedor(p.valor)}
+                  />
+                  <span className="flex items-center justify-between gap-2 font-display text-[15px] font-bold text-forest-900">
+                    {p.nombre}
+                    {p.recomendado ? <span className="cf-badge cf-badge--activo">Recomendado</span> : null}
+                  </span>
+                  <span className="text-[12px] leading-relaxed text-sage-600">{p.texto}</span>
+                  {p.valor === 'direct' && proveedor === 'direct' ? (
+                    <span className="flex gap-3 text-[12px]">
+                      <Link href="/billing/certificates" className="font-medium text-forest-900 underline">Certificados</Link>
+                      <Link href="/billing/sequences" className="font-medium text-forest-900 underline">Secuencias</Link>
+                    </span>
+                  ) : null}
+                </label>
+              ))}
+            </div>
+          </section>
 
-  return (
-    <div role="alert" className="flex items-start gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-3">
-      <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden />
-      <div className="text-sm text-red-900">
-        <p className="font-medium">
-          {result.status === 'not_configured' ? 'Sin configurar' : 'Sin conexión'}
-          {result.http_code ? ` (HTTP ${result.http_code})` : ''}
-        </p>
-        <p className="mt-0.5 text-red-800">{message}</p>
+          {proveedor && proveedor !== 'none' ? (
+            <section className="cf-sec" style={esNexConnect ? undefined : { borderBottom: 0 }} aria-labelledby="ecf-amb-t">
+              <div className="cf-sec__head">
+                <div className="cf-sec__eyebrow">02</div>
+                <h2 id="ecf-amb-t" className="cf-sec__title">Ambiente DGII</h2>
+              </div>
+              <div className="cf-tabs" role="radiogroup" aria-label="Ambiente DGII" style={{ border: 0, gap: 8, flexWrap: 'wrap' }}>
+                {AMBIENTES.map((a) => (
+                  <button
+                    key={a.valor}
+                    type="button"
+                    role="radio"
+                    aria-checked={ambiente === a.valor}
+                    disabled={bloqueado}
+                    className={`cf-btn ${ambiente === a.valor ? 'cf-btn--primary' : 'cf-btn--secondary'}`}
+                    onClick={() => setAmbiente(a.valor)}
+                  >
+                    {a.etiqueta}
+                  </button>
+                ))}
+              </div>
+              <p className="mt-4 text-[12px] text-sage-600">
+                En producción cada comprobante tiene validez fiscal. Una API key de prueba (<span className="cf-mono">nxc_test_</span>) no sirve aquí.
+              </p>
+              {avisoPrueba ? (
+                <p role="alert" className="mt-3 text-[13px] font-medium text-flame-700">
+                  La API key guardada es de pruebas (nxc_test_): no puede emitir en Producción. Reemplázala por una nxc_live_ antes de guardar.
+                </p>
+              ) : null}
+            </section>
+          ) : null}
+
+          {esNexConnect ? (
+            <section className="cf-sec" style={{ borderBottom: 0 }} aria-labelledby="ecf-key-t">
+              <div className="cf-sec__head">
+                <div className="cf-sec__eyebrow">03</div>
+                <h2 id="ecf-key-t" className="cf-sec__title">API key de NexConnect</h2>
+              </div>
+              {hayKey ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-forest-900/10 bg-white px-5 py-4">
+                  <span className="flex min-w-0 items-center gap-3">
+                    <span className="cf-badge cf-badge--activo">Guardada</span>
+                    <span className="cf-mono truncate text-[14px] text-forest-900">{config.api_key_hint ?? '••••••••'}</span>
+                  </span>
+                  <span className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      className="cf-btn cf-btn--secondary cf-btn--sm"
+                      disabled={bloqueado || reemplazando}
+                      onClick={() => setReemplazando(true)}
+                    >
+                      Reemplazar
+                    </button>
+                    <button
+                      type="button"
+                      className="cf-btn cf-btn--secondary cf-btn--sm"
+                      style={{ color: 'var(--flame-700)' }}
+                      disabled={bloqueado}
+                      onClick={() => void quitarKey()}
+                    >
+                      Quitar
+                    </button>
+                  </span>
+                </div>
+              ) : null}
+              {mostrarInput ? (
+                <div className={hayKey ? 'mt-4' : ''}>
+                  <Field label={hayKey ? 'Nueva API key' : 'API key'} error={errores.api_key}>
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="cf-input cf-mono"
+                      placeholder="nxc_test_… o nxc_live_…"
+                      value={apiKey}
+                      disabled={bloqueado}
+                      onChange={(e) => {
+                        setApiKey(e.target.value);
+                        setErrores({});
+                      }}
+                    />
+                  </Field>
+                  {hayKey ? (
+                    <button
+                      type="button"
+                      className="cf-btn cf-btn--ghost cf-btn--sm mt-2"
+                      onClick={() => {
+                        setReemplazando(false);
+                        setApiKey('');
+                        setErrores({});
+                      }}
+                    >
+                      Cancelar
+                    </button>
+                  ) : null}
+                </div>
+              ) : errores.api_key ? (
+                <p role="alert" className="mt-3 text-[13px] font-medium text-flame-700">{errores.api_key}</p>
+              ) : null}
+              <p className="mt-3 text-[12px] text-sage-600">
+                La key no se vuelve a mostrar completa. Empieza por <span className="cf-mono">nxc_test_</span> o <span className="cf-mono">nxc_live_</span>.
+                {' '}
+                Notificaciones automáticas de estado (webhook): {config.webhook_registered ? 'registradas' : 'sin registrar; los estados se consultan periódicamente'}.
+              </p>
+            </section>
+          ) : null}
+        </div>
+
+        <aside className="col-span-12 space-y-6 lg:col-span-4">
+          {hayProbar ? (
+            <div className="cf-card" style={{ padding: 22 }}>
+              <div className="mb-4 flex items-center justify-between gap-3">
+                <span className="font-mono text-[10px] uppercase tracking-widest text-sage-600">Probar conexión</span>
+                <button type="button" className="cf-btn cf-btn--secondary cf-btn--sm" disabled={probando || sucio} onClick={() => void probar()}>
+                  {probando ? <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" /> : null}
+                  Probar ahora
+                </button>
+              </div>
+              {sucio ? <p className="mb-2 text-[12px] text-sage-600">Guarda los cambios antes de probar.</p> : null}
+              {resultado ? <ResultadoPrueba r={resultado} /> : <p className="text-[12px] text-sage-600">Usa la configuración guardada.</p>}
+            </div>
+          ) : null}
+          <p className="px-1 text-[12px] leading-relaxed text-sage-600">
+            Cambiar de proveedor o de ambiente, y guardar o quitar la key, queda en la bitácora.
+          </p>
+        </aside>
       </div>
-    </div>
+    </>,
   );
 }
