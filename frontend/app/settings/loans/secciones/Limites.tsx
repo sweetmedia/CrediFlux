@@ -1,6 +1,6 @@
 import { simboloMoneda } from '@/lib/utils/currency';
 import type { CampoTexto, SeccionProps } from '../useBorradorPolitica';
-import { CampoNumero, Fila, Seccion, Unidad, ayudaDe } from './campos';
+import { CampoNumero, Fila, Seccion, Unidad, ayudaDe, montoAntes, tasaAntes } from './campos';
 
 const SIN_TOPE = 'sin tope';
 /** Los únicos topes que el backend acepta vacíos (`null`); los demás piden un número. */
@@ -11,14 +11,14 @@ type Par = { min: CampoTexto; max: CampoTexto };
 export function Limites({ borrador, set, antes, soloLectura, errores, moneda }: SeccionProps) {
   const simbolo = simboloMoneda(moneda);
 
-  /** «Antes: 2.00 a 5.00» si cambió alguno de los dos topes (el que no cambió va con su valor de hoy). */
+  /** «Antes: 2.0 a 5.0» si cambió alguno de los dos topes (el que no cambió va con su valor de hoy). */
   const antesPar = ({ min, max }: Par, fmt: (v: string) => string = (v) => v): string | null => {
     const aMin = antes(min);
     const aMax = antes(max);
     if (aMin == null && aMax == null) return null;
     const txt = (a: string | null, k: CampoTexto) => {
       const v = a ?? (borrador[k] || SIN_TOPE);
-      return v === SIN_TOPE ? v : fmt(v);
+      return Number.isNaN(Number(v)) ? v : fmt(v);
     };
     return `${txt(aMin, min)} a ${txt(aMax, max)}`;
   };
@@ -41,9 +41,10 @@ export function Limites({ borrador, set, antes, soloLectura, errores, moneda }: 
   const monto: Par = { min: 'min_loan_amount', max: 'max_loan_amount' };
   const plazo: Par = { min: 'min_loan_term_months', max: 'max_loan_term_months' };
   const tasa: Par = { min: 'min_interest_rate', max: 'max_interest_rate' };
-  const antesMonto = antesPar(monto, (v) => `${simbolo} ${v}`);
+  const antesMonto = antesPar(monto, (v) => montoAntes(v, simbolo));
   const antesPlazo = antesPar(plazo, (v) => `${v} meses`);
-  const antesTasa = antesPar(tasa, (v) => `${v}%`);
+  const antesTasaPar = antesPar(tasa, tasaAntes);
+  const antesTasa = antesTasaPar == null ? null : `${antesTasaPar}%`;
   const antesActivos = antes('max_active_loans_per_customer');
 
   return (

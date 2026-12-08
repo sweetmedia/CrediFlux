@@ -432,3 +432,139 @@ describe('política de préstamos (/settings/loans)', () => {
     });
   });
 });
+
+describe('secciones 04–07 (requisitos, aprobación, pagos, recordatorios)', () => {
+  it('desmarcar todos los métodos de pago avisa «Debe quedar al menos un método» y no deja guardar', async () => {
+    getSettings.mockResolvedValue({ default_interest_rate: 5, enable_cash_payments: true, enable_bank_transfer_payments: true, enable_check_payments: true });
+    montar();
+    const u = userEvent.setup();
+    const pagos = await screen.findByRole('region', { name: 'Pagos' });
+    expect(within(pagos).queryByText(/debe quedar al menos un método/i)).toBeNull();
+    for (const m of ['Efectivo', 'Transferencia', 'Cheque']) await u.click(within(pagos).getByRole('checkbox', { name: m }));
+    expect(within(pagos).getByText('Debe quedar al menos un método.')).toBeInTheDocument();
+    await u.click(screen.getByRole('button', { name: /guardar cambios/i }));
+    expect(updateSettings).not.toHaveBeenCalled();
+    await u.click(within(pagos).getByRole('checkbox', { name: 'Tarjeta' }));
+    expect(within(pagos).queryByText(/debe quedar al menos un método/i)).toBeNull();
+    await u.click(screen.getByRole('button', { name: /guardar cambios/i }));
+    await waitFor(() => expect(updateSettings).toHaveBeenCalled());
+  });
+
+  it('auto-aprobación muestra el texto vivo con monto y score', async () => {
+    getSettings.mockResolvedValue({ enable_auto_approval: true, auto_approval_max_amount: '25000.00', credit_score_for_auto_approval: 700 });
+    montar();
+    const u = userEvent.setup();
+    expect(await screen.findByText('Hasta RD$ 25,000 con score de 700 o más.')).toBeInTheDocument();
+    const monto = screen.getByRole('textbox', { name: 'Monto máximo de auto-aprobación' });
+    await u.clear(monto);
+    await u.type(monto, '30000');
+    const score = screen.getByRole('textbox', { name: 'Score para auto-aprobación' });
+    await u.clear(score);
+    await u.type(score, '650');
+    expect(screen.getByText('Hasta RD$ 30,000 con score de 650 o más.')).toBeInTheDocument();
+  });
+
+  it('el texto vivo y los montos de 04–05 usan el símbolo de la moneda', async () => {
+    getSettings.mockResolvedValue({ default_currency: 'USD', enable_auto_approval: true, auto_approval_max_amount: '500.00', credit_score_for_auto_approval: 700 });
+    montar();
+    expect(await screen.findByText('Hasta US$ 500 con score de 700 o más.')).toBeInTheDocument();
+    const req = screen.getByRole('region', { name: 'Requisitos' });
+    expect(within(req).getAllByText('US$').length).toBe(2);
+    expect(screen.getByRole('region', { name: 'Pagos' }).textContent).toContain('US$ 1,000');
+    expect(screen.getByRole('region', { name: 'Pagos' }).textContent).not.toContain('RD$');
+  });
+
+  it('un umbral vacío con su bandera activa dice «Vacío: siempre»', async () => {
+    getSettings.mockResolvedValue({ require_guarantor: true, guarantor_required_above: null });
+    montar();
+    const g = await screen.findByRole('textbox', { name: 'Garante obligatorio desde' });
+    expect(g).toHaveValue('');
+    expect(g).toHaveAccessibleDescription(/Vacío: siempre/);
+    expect(screen.getByRole('textbox', { name: 'Garantía obligatoria desde' })).toHaveAccessibleDescription(/Vacío: siempre/);
+  });
+
+  it('cambiar el reparto entra en la barra como «reparto de pagos» y cuenta etiquetas distintas', async () => {
+    getSettings.mockResolvedValue({ default_interest_rate: 5 });
+    montar();
+    const u = userEvent.setup();
+    await u.click(await screen.findByRole('button', { name: 'Subir Interés' }));
+    expect(within(barra()!).getByText('1 cambio sin guardar · reparto de pagos')).toBeInTheDocument();
+    await u.click(screen.getByRole('radio', { name: /por concepto/i }));
+    expect(within(barra()!).getByText('1 cambio sin guardar · reparto de pagos')).toBeInTheDocument();
+    await u.click(screen.getByRole('radio', { name: /adelantar las cuotas siguientes/i }));
+    expect(within(barra()!).getByText('2 cambios sin guardar · reparto de pagos y sobrante de un pago')).toBeInTheDocument();
+  });
+
+  it('secciones 04–07 en sólo lectura sin settings.edit', async () => {
+    permisos.editar = false;
+    getSettings.mockResolvedValue({ default_interest_rate: 5, require_guarantor: true, enable_auto_approval: true });
+    montar();
+    await screen.findByRole('region', { name: 'Recordatorios' });
+    for (const t of ['Requisitos', 'Aprobación y desembolso', 'Pagos', 'Recordatorios']) {
+      const sec = screen.getByRole('region', { name: t });
+      const controles = within(sec).queryAllByRole('checkbox').concat(within(sec).queryAllByRole('textbox'), within(sec).queryAllByRole('radio'));
+      expect(controles.length).toBeGreaterThan(0);
+      for (const c of controles) expect(c).toBeDisabled();
+    }
+    expect(screen.getByRole('spinbutton', { name: /cuotas mínimas al saldar/i })).toBeDisabled();
+    expect(barra()).toBeNull();
+  });
+
+  it('los recordatorios guardan canales y días', async () => {
+    getSettings.mockResolvedValue({ enable_sms_reminders: false, reminder_days_before: 3 });
+    montar();
+    const u = userEvent.setup();
+    await u.click(await screen.findByRole('checkbox', { name: 'SMS' }));
+    const dias = screen.getByRole('textbox', { name: 'Días antes del vencimiento' });
+    await u.clear(dias);
+    await u.type(dias, '5');
+    await u.click(screen.getByRole('button', { name: /guardar cambios/i }));
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledWith({ enable_sms_reminders: true, reminder_days_before: 5 }));
+  });
+
+  it('«Revertir un pago» es fijo', async () => {
+    getSettings.mockResolvedValue({});
+    montar();
+    const pagos = await screen.findByRole('region', { name: 'Pagos' });
+    expect(within(pagos).getByText('Revertir un pago')).toBeInTheDocument();
+    expect(within(pagos).getByText('Siempre con el código del dueño o de un administrador.')).toBeInTheDocument();
+    expect(within(pagos).getByText('Fijo')).toBeInTheDocument();
+  });
+
+  it('el entero se corta en el punto: pegar «12.5» queda «12»', async () => {
+    getSettings.mockResolvedValue({ default_loan_term_months: 24 });
+    montar();
+    const u = userEvent.setup();
+    const plazo = await screen.findByRole('textbox', { name: 'Plazo mínimo' });
+    await u.click(plazo);
+    await u.paste('12.5');
+    expect(plazo).toHaveValue('12');
+  });
+
+  it('«Antes:» en Límites lleva miles y símbolo en montos y una decimal en tasas', async () => {
+    getSettings.mockResolvedValue({ min_loan_amount: '100.00', max_loan_amount: '500000.00', min_interest_rate: '2.00', max_interest_rate: '5.00' });
+    montar();
+    const u = userEvent.setup();
+    const maxMonto = await screen.findByRole('textbox', { name: 'Monto máximo' });
+    await u.clear(maxMonto);
+    await u.type(maxMonto, '600000');
+    expect(maxMonto).toHaveAccessibleDescription('Antes: RD$ 100.00 a RD$ 500,000.00');
+    const maxTasa = screen.getByRole('textbox', { name: 'Tasa máxima' });
+    await u.clear(maxTasa);
+    await u.type(maxTasa, '4.5');
+    expect(maxTasa).toHaveAccessibleDescription('Antes: 2.0 a 5.0% · los oficiales no pueden salirse de este rango.');
+  });
+
+  it('cambiar el tipo de mora devuelve a lo guardado el monto que queda oculto', async () => {
+    getSettings.mockResolvedValue({ late_fee_type: 'fixed', late_fee_fixed_amount: '100.00', late_fee_percentage: '5.00' });
+    montar();
+    const u = userEvent.setup();
+    const monto = await screen.findByRole('textbox', { name: 'Monto' });
+    await u.clear(monto);
+    await u.type(monto, '200');
+    await u.selectOptions(screen.getByRole('combobox', { name: 'Tipo de cargo' }), 'percentage');
+    expect(within(barra()!).getByText('1 cambio sin guardar · tipo de cargo')).toBeInTheDocument();
+    await u.click(screen.getByRole('button', { name: /guardar cambios/i }));
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledWith({ late_fee_type: 'percentage' }));
+  });
+});

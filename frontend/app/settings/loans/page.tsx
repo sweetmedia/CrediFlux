@@ -12,7 +12,10 @@ import { useBorradorPolitica, type CampoPolitica, type CampoCambiado } from './u
 import { ValoresPorDefecto } from './secciones/ValoresPorDefecto';
 import { Limites } from './secciones/Limites';
 import { Mora } from './secciones/Mora';
-import { Viejo } from './secciones/Viejo';
+import { Requisitos } from './secciones/Requisitos';
+import { Aprobacion } from './secciones/Aprobacion';
+import { Pagos } from './secciones/Pagos';
+import { Recordatorios } from './secciones/Recordatorios';
 
 interface SeccionNav {
   id: string;
@@ -74,8 +77,8 @@ function unirY(partes: string[]): string {
 }
 
 function textoBarra(cambios: CampoCambiado[]): string {
-  const n = cambios.length;
   const etiquetas = [...new Set(cambios.map((c) => c.etiqueta))];
+  const n = etiquetas.length;
   return `${n} ${n === 1 ? 'cambio sin guardar' : 'cambios sin guardar'} · ${unirY(etiquetas)}`;
 }
 
@@ -228,10 +231,12 @@ export default function LoanSettingsPage() {
             <ValoresPorDefecto {...props} />
             <Limites {...props} />
             <Mora {...props} />
-            <Viejo {...props} />
+            <Requisitos {...props} />
+            <Aprobacion {...props} />
+            <Pagos {...props} />
+            <Recordatorios {...props} />
           </fieldset>
 
-          {/* Rail «Así queda un préstamo típico»: lo llena Task 8. */}
           <aside className="col-span-12 lg:col-span-3" data-testid="rail-politica" />
         </div>
       </div>

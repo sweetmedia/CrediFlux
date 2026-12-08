@@ -113,3 +113,27 @@ describe('useBorradorPolitica', () => {
     expect(updateSettings).not.toHaveBeenCalled();
   });
 });
+
+describe('validación y «antes» de los números obligatorios', () => {
+  it('vaciar un número que el backend no admite vacío da «Obligatorio.» y no guarda', async () => {
+    const { result } = await cargado({ default_loan_term_months: 24, min_loan_amount: '100.00', grace_period_days: 3, reminder_days_before: 3 });
+    act(() => {
+      for (const k of ['default_loan_term_months', 'min_loan_amount', 'grace_period_days', 'reminder_days_before', 'default_interest_rate'] as const) result.current.set(k, '');
+    });
+    await act(() => result.current.guardar());
+    expect(updateSettings).not.toHaveBeenCalled();
+    for (const k of ['default_loan_term_months', 'min_loan_amount', 'grace_period_days', 'reminder_days_before']) expect(result.current.errores[k]).toBe('Obligatorio.');
+  });
+
+  it('los topes que no admiten null muestran «vacío», no «sin tope», como valor anterior', async () => {
+    const { result } = await cargado({ min_loan_amount: null, max_loan_term_months: null, max_loan_amount: null });
+    act(() => {
+      result.current.set('min_loan_amount', '100');
+      result.current.set('max_loan_term_months', '60');
+      result.current.set('max_loan_amount', '9');
+    });
+    expect(result.current.antes('min_loan_amount')).toBe('vacío');
+    expect(result.current.antes('max_loan_term_months')).toBe('vacío');
+    expect(result.current.antes('max_loan_amount')).toBe('sin tope');
+  });
+});

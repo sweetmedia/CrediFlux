@@ -73,7 +73,7 @@ export interface CampoCambiado {
 }
 
 type Spec =
-  | { tipo: 'num'; etiqueta: string; vacio?: string }
+  | { tipo: 'num'; etiqueta: string; vacio?: string; obligatorio?: boolean }
   | { tipo: 'opcion'; etiqueta: string; defecto: string; opciones: Record<string, string> }
   | { tipo: 'bool'; etiqueta: string; defecto: boolean };
 
@@ -111,7 +111,15 @@ export function ordenDe(valor: string | null | undefined): Concepto[] {
   return valido ? partes : ORDEN_POR_DEFECTO;
 }
 
-const num = (etiqueta: string, vacio = 'vacío'): Spec => ({ tipo: 'num', etiqueta, vacio });
+/** `topeVacio`: admite vacío (`null` = sin tope). Si no, el backend lo rechaza y aquí se exige. */
+const num = (etiqueta: string, opts: { topeVacio?: boolean; obligatorio?: boolean } = {}): Spec => ({
+  tipo: 'num',
+  etiqueta,
+  vacio: opts.topeVacio ? 'sin tope' : 'vacío',
+  obligatorio: opts.obligatorio,
+});
+const req = { obligatorio: true };
+const tope = { topeVacio: true };
 const bool = (etiqueta: string, defecto: boolean): Spec => ({ tipo: 'bool', etiqueta, defecto });
 const opcion = (etiqueta: string, defecto: string, opciones: Record<string, string>): Spec => ({ tipo: 'opcion', etiqueta, defecto, opciones });
 
@@ -119,26 +127,26 @@ const opcion = (etiqueta: string, defecto: string, opciones: Record<string, stri
 const CAMPOS: Record<CampoPolitica, Spec> = {
   default_loan_type: opcion('tipo de préstamo', 'personal', TIPOS_PRESTAMO),
   default_payment_frequency: opcion('frecuencia de pago', 'monthly', FRECUENCIAS),
-  default_loan_term_months: num('plazo por defecto'),
-  default_interest_rate: num('tasa por defecto'),
-  min_loan_amount: num('monto mínimo', 'sin tope'),
-  max_loan_amount: num('monto máximo', 'sin tope'),
-  min_loan_term_months: num('plazo mínimo', 'sin tope'),
-  max_loan_term_months: num('plazo máximo', 'sin tope'),
-  min_interest_rate: num('tasa mínima', 'sin tope'),
-  max_interest_rate: num('tasa máxima', 'sin tope'),
-  max_active_loans_per_customer: num('préstamos activos por cliente', 'sin tope'),
+  default_loan_term_months: num('plazo por defecto', req),
+  default_interest_rate: num('tasa por defecto', req),
+  min_loan_amount: num('monto mínimo', req),
+  max_loan_amount: num('monto máximo', tope),
+  min_loan_term_months: num('plazo mínimo', req),
+  max_loan_term_months: num('plazo máximo', req),
+  min_interest_rate: num('tasa mínima', tope),
+  max_interest_rate: num('tasa máxima', tope),
+  max_active_loans_per_customer: num('préstamos activos por cliente', req),
   late_fee_type: opcion('tipo de cargo', 'percentage', TIPOS_MORA),
-  late_fee_fixed_amount: num('monto de mora'),
-  late_fee_percentage: num('porcentaje de mora'),
-  grace_period_days: num('días de gracia'),
+  late_fee_fixed_amount: num('monto de mora', req),
+  late_fee_percentage: num('porcentaje de mora', req),
+  grace_period_days: num('días de gracia', req),
   late_fee_frequency: opcion('cuándo se aplica la mora', 'monthly', FRECUENCIAS_MORA),
   require_guarantor: bool('garante obligatorio', false),
   guarantor_required_above: num('garante desde'),
   require_collateral_default: bool('garantía obligatoria', false),
   collateral_required_above: num('garantía desde'),
   require_credit_score: bool('score obligatorio', false),
-  minimum_credit_score: num('score mínimo'),
+  minimum_credit_score: num('score mínimo', req),
   require_proof_of_income: bool('comprobante de ingresos', true),
   require_proof_of_address: bool('comprobante de dirección', false),
   require_bank_statement: bool('estado de cuenta bancario', false),
@@ -161,13 +169,23 @@ const CAMPOS: Record<CampoPolitica, Spec> = {
   enable_whatsapp_reminders: bool('recordatorio por whatsapp', true),
   enable_sms_reminders: bool('recordatorio por sms', false),
   enable_email_reminders: bool('recordatorio por correo', true),
-  reminder_days_before: num('días antes del vencimiento'),
+  reminder_days_before: num('días antes del vencimiento', req),
 };
 
 const LLAVES = Object.keys(CAMPOS) as CampoPolitica[];
 
 export const ETIQUETAS = Object.fromEntries(LLAVES.map((k) => [k, CAMPOS[k].etiqueta])) as Record<CampoPolitica, string>;
 
+export const METODOS_PAGO = [
+  'enable_cash_payments',
+  'enable_bank_transfer_payments',
+  'enable_check_payments',
+  'enable_mobile_payments',
+  'enable_card_payments',
+] as const;
+const esMetodo = (k: CampoPolitica) => (METODOS_PAGO as readonly CampoPolitica[]).includes(k);
+export const METODOS_ERROR = 'metodos_pago';
+export const SIN_METODOS_ERROR = 'Debe quedar al menos un método.';
 export const MINIMO_SALDAR_ERROR = 'Entre 0 y 60 cuotas.';
 
 const vacio = (v: unknown) => v === null || v === undefined || (typeof v === 'string' && v.trim() === '');
@@ -206,7 +224,12 @@ function aApi(k: CampoPolitica, v: Politica[CampoPolitica]): unknown {
 function validar(p: Politica, campos: CampoPolitica[]): Record<string, string> {
   const errores: Record<string, string> = {};
   for (const k of campos) {
-    if (CAMPOS[k].tipo !== 'num' || vacio(p[k])) continue;
+    const spec = CAMPOS[k];
+    if (spec.tipo !== 'num') continue;
+    if (vacio(p[k])) {
+      if (spec.obligatorio) errores[k] = 'Obligatorio.';
+      continue;
+    }
     const n = Number(p[k]);
     if (Number.isNaN(n) || n < 0) errores[k] = 'Escribe un número válido.';
   }
@@ -215,6 +238,9 @@ function validar(p: Politica, campos: CampoPolitica[]): Record<string, string> {
     if (vacio(p.early_payoff_min_installments) || !Number.isInteger(n) || n < 0 || n > 60) {
       errores.early_payoff_min_installments = MINIMO_SALDAR_ERROR;
     }
+  }
+  if (campos.some(esMetodo) && !METODOS_PAGO.some((k) => p[k])) {
+    errores[METODOS_ERROR] = SIN_METODOS_ERROR;
   }
   return errores;
 }
@@ -250,14 +276,28 @@ export function useBorradorPolitica() {
   const set = useCallback(
     <K extends CampoPolitica>(k: K, v: Politica[K]) => {
       if (soloLectura) return;
-      setBorrador((b) => (b ? { ...b, [k]: v } : b));
+      // Al cambiar el tipo de mora, lo que deja de verse vuelve a lo guardado: no queda un cambio invisible.
+      const ocultos: CampoPolitica[] =
+        k === 'late_fee_type' && original
+          ? v === 'none'
+            ? ['late_fee_fixed_amount', 'late_fee_percentage', 'grace_period_days', 'late_fee_frequency']
+            : [v === 'fixed' ? 'late_fee_percentage' : 'late_fee_fixed_amount']
+          : [];
+      setBorrador((b) => {
+        if (!b) return b;
+        const siguiente = { ...b, [k]: v } as Politica;
+        for (const o of ocultos) (siguiente as unknown as Record<string, unknown>)[o] = original![o];
+        return siguiente;
+      });
       setErrores((e) => {
-        if (!(k in e)) return e;
-        const { [k]: _quitado, ...resto } = e;
+        const quitar = [k as string, ...ocultos, ...(esMetodo(k) ? [METODOS_ERROR] : [])].filter((x) => x in e);
+        if (!quitar.length) return e;
+        const resto = { ...e };
+        for (const x of quitar) delete resto[x];
         return resto;
       });
     },
-    [soloLectura],
+    [soloLectura, original],
   );
 
   const cambios = useMemo<CampoCambiado[]>(() => {

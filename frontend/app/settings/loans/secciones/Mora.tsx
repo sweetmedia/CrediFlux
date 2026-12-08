@@ -1,6 +1,6 @@
 import { simboloMoneda } from '@/lib/utils/currency';
 import { FRECUENCIAS_MORA, TIPOS_MORA, type SeccionProps } from '../useBorradorPolitica';
-import { CampoNumero, Fila, Seccion, Selector, Unidad, ayudaDe } from './campos';
+import { CampoNumero, Fila, Seccion, Selector, Unidad, ayudaDe, montoAntes, tasaAntes } from './campos';
 
 export function Mora({ borrador, set, antes, soloLectura, errores, moneda }: SeccionProps) {
   const tipo = borrador.late_fee_type;
@@ -30,7 +30,7 @@ export function Mora({ borrador, set, antes, soloLectura, errores, moneda }: Sec
             id="f-mora-monto"
             etiqueta="Monto"
             htmlFor={campoMonto}
-            ayuda={ayudaDe(antesMonto != null && fijo ? `${simbolo} ${antesMonto}` : antesMonto != null ? `${antesMonto}%` : null)}
+            ayuda={ayudaDe(antesMonto != null && fijo ? montoAntes(antesMonto, simbolo) : antesMonto != null ? `${tasaAntes(antesMonto)}%` : null)}
             cambiada={antesMonto != null}
             errores={[errores[campoMonto]]}
           >

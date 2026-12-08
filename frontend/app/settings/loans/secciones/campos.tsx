@@ -91,9 +91,31 @@ export function Fila({
   );
 }
 
-/** Deja sólo dígitos (enteros) o dígitos y un punto con N decimales. */
+/** Enteros: los dígitos hasta el primer carácter que no lo es («12.5» → «12»). Con decimales, dígitos y un punto. */
 function limpiar(texto: string, decimales: number): string {
-  return decimales === 0 ? texto.replace(/\D/g, '') : parseMoneyInput(texto, decimales);
+  if (decimales !== 0) return parseMoneyInput(texto, decimales);
+  return /^\d*/.exec(texto.replace(/[,\s]/g, ''))?.[0] ?? '';
+}
+
+/** «RD$ 500,000.00»: miles y dos decimales, para el «Antes:» de un monto. */
+export function montoAntes(valor: string, simbolo: string): string {
+  const n = Number(valor);
+  if (Number.isNaN(n)) return valor;
+  return `${simbolo} ${n.toLocaleString('es-DO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+/** Tasa como se escribe, con al menos una decimal («5.00» → «5.0», «2.25» → «2.25»). */
+export function tasaAntes(valor: string): string {
+  const n = Number(valor);
+  if (Number.isNaN(n)) return valor;
+  const t = String(n);
+  return t.includes('.') ? t : `${t}.0`;
+}
+
+/** Monto sin ceros de más para el texto corrido («25000.00» → «25,000»). */
+export function montoCorto(valor: string): string {
+  const n = Number(valor);
+  return Number.isNaN(n) ? valor : n.toLocaleString('es-DO', { maximumFractionDigits: 2 });
 }
 
 /**
@@ -177,4 +199,51 @@ export function Selector({
 /** Unidad o símbolo al lado de un campo («meses», «% mensual», «RD$»). */
 export function Unidad({ children }: { children: ReactNode }) {
   return <span className="cf-set-row__u">{children}</span>;
+}
+
+
+/** Interruptor del DS (`cf-toggle`); el nombre accesible es la etiqueta. */
+export function Interruptor({
+  id,
+  etiqueta,
+  valor,
+  onCambio,
+  disabled,
+  ...rest
+}: {
+  id: string;
+  etiqueta: string;
+  valor: boolean;
+  onCambio: (v: boolean) => void;
+  disabled?: boolean;
+  'aria-describedby'?: string;
+}) {
+  return (
+    <label className="cf-toggle">
+      <input id={id} type="checkbox" checked={valor} disabled={disabled} aria-label={etiqueta} onChange={(e) => onCambio(e.target.checked)} {...rest} />
+      <span className="cf-toggle__track" aria-hidden="true" />
+    </label>
+  );
+}
+
+/** Casilla del DS con su texto (`cf-check-label` + `cf-checkbox`). */
+export function Casilla({
+  id,
+  etiqueta,
+  valor,
+  onCambio,
+  disabled,
+}: {
+  id: string;
+  etiqueta: string;
+  valor: boolean;
+  onCambio: (v: boolean) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <label className="cf-check-label" htmlFor={id}>
+      <input id={id} type="checkbox" className="cf-checkbox" checked={valor} disabled={disabled} onChange={(e) => onCambio(e.target.checked)} />
+      {etiqueta}
+    </label>
+  );
 }
