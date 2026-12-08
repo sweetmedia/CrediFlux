@@ -16,6 +16,7 @@ import { Requisitos } from './secciones/Requisitos';
 import { Aprobacion } from './secciones/Aprobacion';
 import { Pagos } from './secciones/Pagos';
 import { Recordatorios } from './secciones/Recordatorios';
+import { RailTipico } from './RailTipico';
 
 interface SeccionNav {
   id: string;
@@ -237,7 +238,9 @@ export default function LoanSettingsPage() {
             <Recordatorios {...props} />
           </fieldset>
 
-          <aside className="col-span-12 lg:col-span-3" data-testid="rail-politica" />
+          <aside className="col-span-12 lg:col-span-3" data-testid="rail-politica">
+            {p.original ? <RailTipico borrador={p.borrador} original={p.original} moneda={p.moneda} /> : null}
+          </aside>
         </div>
       </div>
 

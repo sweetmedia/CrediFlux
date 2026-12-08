@@ -198,7 +198,30 @@ export interface SimulationBody {
   start_date: string;
 }
 
+/** Topes de la política tal como se escriben (vacío = sin tope); GET /api/loans/policy-impact/. */
+export interface PolicyImpactParams {
+  currency?: string;
+  min_interest_rate?: string;
+  max_interest_rate?: string;
+  min_loan_amount?: string;
+  max_loan_amount?: string;
+  min_loan_term_months?: string;
+  max_loan_term_months?: string;
+}
+
+/** Préstamos vivos fuera de los topes pedidos. */
+export interface PolicyImpact {
+  tasa: number;
+  monto: number;
+  plazo: number;
+}
+
 export const loansAPI = {
+  /** Cuántos préstamos vivos quedan fuera de los topes pedidos (por tasa, monto y plazo). */
+  async policyImpact(params: PolicyImpactParams): Promise<PolicyImpact> {
+    return apiClient.get<PolicyImpact>(`/api/loans/policy-impact/?${query(params)}`);
+  },
+
   // Loan Calculator
   async calculateLoan(data: SimulationBody): Promise<any> {
     return apiClient.post<any>('/api/loans/calculate/', data);
