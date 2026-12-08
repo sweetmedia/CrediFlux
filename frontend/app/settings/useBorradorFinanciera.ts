@@ -166,13 +166,24 @@ export function useBorradorFinanciera<B extends ValoresBorrador>(
     try {
       const res = await tenantsAPI.updateSettings(cuerpo as TenantUpdateData);
       setErrores({});
-      if (res?.tenant) qc.setQueryData(CLAVE_FINANCIERA, res.tenant);
-      else {
-        // Los secretos no vuelven en la respuesta: se marcan guardados.
-        const marcados = Object.fromEntries(cambiados.filter((k) => tipo(k) === 'secreto').map((k) => [`has_${k}`, true]));
-        qc.setQueryData<Tenant>(CLAVE_FINANCIERA, (prev) => ({ ...(prev as Tenant), ...cuerpo, ...marcados }));
-        void qc.invalidateQueries({ queryKey: CLAVE_FINANCIERA });
-      }
+      // Sin `tenant` en la respuesta: lo guardado sobre lo que había. Los secretos no van a
+      // la caché (sólo `has_*`): el texto plano no se queda en memoria.
+      const secretos = cambiados.filter((k) => tipo(k) === 'secreto');
+      const servidor: Tenant =
+        res?.tenant ??
+        ({
+          ...qc.getQueryData<Tenant>(CLAVE_FINANCIERA),
+          ...Object.fromEntries(Object.entries(cuerpo).filter(([k]) => !secretos.includes(k as keyof B & string))),
+          ...Object.fromEntries(secretos.map((k) => [`has_${k}`, true])),
+        } as Tenant);
+      // Lo guardado deja de ser un cambio: el borrador pasa a ser la copia del servidor
+      // (los secretos vuelven a vacío). Sin esto, el rebase conservaría el secreto escrito
+      // como si siguiera sin guardar.
+      const guardado = normalizar(specs, servidor);
+      setBase(guardado);
+      setBorrador(guardado);
+      qc.setQueryData(CLAVE_FINANCIERA, servidor);
+      if (!res?.tenant) void qc.invalidateQueries({ queryKey: CLAVE_FINANCIERA });
       void qc.invalidateQueries({ queryKey: ['settings-summary'] });
       void refreshTenant?.();
       toast.success(exito);

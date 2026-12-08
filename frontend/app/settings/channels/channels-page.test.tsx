@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router';
@@ -109,6 +109,26 @@ describe('Canales y alertas (/settings/channels)', () => {
     await user.type(token, 'EAAnuevo');
     await user.click(screen.getByRole('button', { name: 'Guardar cambios' }));
     expect(api.updateSettings).toHaveBeenCalledWith({ whatsapp_token: 'EAAnuevo' });
+    // Guardado: sin cambio fantasma, el token vuelve a «Guardado» y no queda en el borrador.
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Cambios sin guardar' })).not.toBeInTheDocument());
+    expect(within(wa).getByText('Guardado')).toBeInTheDocument();
+    expect(within(wa).queryByLabelText('Token de acceso nuevo')).not.toBeInTheDocument();
+    await user.click(within(wa).getByRole('button', { name: 'Reemplazar token de acceso' }));
+    expect(within(wa).getByLabelText('Token de acceso nuevo')).toHaveValue('');
+    expect(api.updateSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it('una contraseña SMTP nueva, sin token previo de respuesta, tampoco deja cambio fantasma', async () => {
+    const user = userEvent.setup();
+    api.updateSettings.mockResolvedValue({});
+    montar();
+    const correo = await screen.findByRole('region', { name: 'Correo' });
+    await user.click(within(correo).getByRole('button', { name: 'Reemplazar contraseña smtp' }));
+    await user.type(within(correo).getByLabelText('Contraseña SMTP nueva'), 'clave nueva ');
+    await user.click(screen.getByRole('button', { name: 'Guardar cambios' }));
+    expect(api.updateSettings).toHaveBeenCalledWith({ smtp_password: 'clave nueva ' });
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Cambios sin guardar' })).not.toBeInTheDocument());
+    expect(within(correo).getByText('Guardada')).toBeInTheDocument();
   });
 
   it('la contraseña SMTP guardada se ve como «Guardada» y la configuración rápida llena los servidores', async () => {
