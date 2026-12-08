@@ -74,10 +74,13 @@ def test_sin_mora():
 
 
 def test_moneda_del_prestamo_en_usd():
+    # F4b: el monto fijo de la moneda por defecto (RD$ 10) nunca se cobra en otra moneda; sin
+    # monto propio para US$ no hay cargo fijo, y el resultado sigue en la moneda del préstamo.
     tenant = _tenant(late_fee_type="fixed", late_fee_fixed_amount=Money(Decimal("10"), "DOP"),
                      late_fee_frequency="one_time")
     result = Command()._calculate_late_fee(Money(Decimal("100"), "USD"), 3, tenant)
-    assert result == Money(Decimal("10.00"), "USD")
+    assert result == Money(Decimal("0.00"), "USD")
+    assert result.currency.code == "USD"
 
 
 @pytest.mark.django_db

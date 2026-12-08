@@ -98,12 +98,12 @@ def test_garante_por_moneda(financiera, loan_factory):
     validate_approval(en_dop)
 
 
-def _prestamo_usd_vencido(loan_factory):
+def _prestamo_usd_vencido(loan_factory, moneda='USD'):
     from apps.loans.views import LoanViewSet
 
     primera = timezone.localdate() - relativedelta(months=2) - timedelta(days=5)
     loan = loan_factory(
-        principal_amount=Money(D('1200.00'), 'USD'), payment_amount=Money(D('1'), 'USD'),
+        principal_amount=Money(D('1200.00'), moneda), payment_amount=Money(D('1'), moneda),
         interest_rate=D('2.00'), interest_type='flat', term_months=6,
         disbursement_date=primera - relativedelta(months=1), first_payment_date=primera,
     )
@@ -159,3 +159,82 @@ def test_prestamos_vivos_en_moneda_quitada_no_cambian(auth_client, financiera, l
     assert pago.amount == Money(debe, 'USD')
     cuota.refresh_from_db()
     assert cuota.status == 'paid'
+
+
+def _mora_fija_rd_500(financiera, usd_mora):
+    financiera.late_fee_type = 'fixed'
+    financiera.late_fee_frequency = 'one_time'
+    financiera.grace_period_days = 0
+    financiera.late_fee_fixed_amount = Money(D('500'), 'DOP')
+    if usd_mora == 'sin entrada':
+        financiera.currency_limits = {}
+    else:
+        financiera.currency_limits['USD']['late_fee_fixed_amount'] = usd_mora
+    financiera.save()
+
+
+@pytest.mark.parametrize('usd_mora', [None, '0.00', 'sin entrada'])
+def test_mora_fija_sin_monto_en_su_moneda_no_cobra(financiera, loan_factory, usd_mora):
+    """Ni la columna (RD$ 500) ni Constance se cobran en US$: sin monto en US$ no hay cargo fijo."""
+    from constance.test import override_config
+
+    from apps.loans.management.commands.calculate_late_fees import Command
+
+    _mora_fija_rd_500(financiera, usd_mora)
+    loan = _prestamo_usd_vencido(loan_factory)
+    en_dop = _prestamo_usd_vencido(loan_factory, moneda='DOP')
+    with override_config(LATE_PAYMENT_FEE=750):
+        Command()._calculate_late_fees_for_tenant(financiera)
+    assert loan.payment_schedules.get(installment_number=1).late_fee_amount == Money(D('0.00'), 'USD')
+    # La moneda por defecto sigue igual que hoy.
+    assert en_dop.payment_schedules.get(installment_number=1).late_fee_amount == Money(D('500.00'), 'DOP')
+
+
+def test_mora_fija_cero_en_la_moneda_por_defecto_sigue_con_constance(financiera, loan_factory):
+    from constance.test import override_config
+
+    from apps.loans.management.commands.calculate_late_fees import Command
+
+    _mora_fija_rd_500(financiera, '10.00')
+    financiera.late_fee_fixed_amount = Money(D('0'), 'DOP')
+    financiera.save()
+    en_dop = _prestamo_usd_vencido(loan_factory, moneda='DOP')
+    with override_config(LATE_PAYMENT_FEE=750):
+        Command()._calculate_late_fees_for_tenant(financiera)
+    assert en_dop.payment_schedules.get(installment_number=1).late_fee_amount == Money(D('750.00'), 'DOP')
+
+
+def test_prestamo_dop_vivo_tras_pasar_la_moneda_por_defecto_a_usd(auth_client, financiera, loan_factory):
+    """DOP → USD sin admitir DOP: los préstamos en RD$ siguen con los montos guardados en RD$."""
+    from django.db import connection
+
+    from apps.loans.management.commands.calculate_late_fees import Command
+
+    _mora_fija_rd_500(financiera, '10.00')
+    financiera.require_guarantor = True
+    financiera.guarantor_required_above = Money(D('100000'), 'DOP')
+    financiera.currency_limits['USD']['guarantor_required_above'] = '2000.00'
+    financiera.save()
+    vencido = _prestamo_usd_vencido(loan_factory, moneda='DOP')
+    chico = loan_factory(status='pending', principal_amount=Money(D('2500'), 'DOP'))
+    grande = loan_factory(status='pending', principal_amount=Money(D('150000'), 'DOP'))
+
+    resp = auth_client.patch('/api/tenants/settings/', {
+        'default_currency': 'USD', 'supported_currencies': [],
+    }, format='json')
+    assert resp.status_code == 200, resp.content
+    financiera.refresh_from_db()
+    connection.set_tenant(financiera)  # la vista deja la conexión con un FakeTenant del schema
+    assert financiera.default_currency == 'USD'
+    assert financiera.late_fee_fixed_amount == Money(D('10.00'), 'USD')
+    assert financiera.guarantor_required_above == Money(D('2000.00'), 'USD')
+    assert financiera.currency_limits['DOP']['late_fee_fixed_amount'] == '500.00'
+
+    Command()._calculate_late_fees_for_tenant(financiera)
+    assert vencido.payment_schedules.get(installment_number=1).late_fee_amount == Money(D('500.00'), 'DOP')
+
+    # Umbral de garante en RD$ (100,000), no el de la columna en US$ (2,000).
+    validate_approval(chico)
+    with pytest.raises(ValidationError) as exc:
+        validate_approval(grande)
+    assert 'guarantor' in exc.value.detail

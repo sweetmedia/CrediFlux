@@ -45,22 +45,26 @@ def _constance():
     return Decimal(str(config.LATE_PAYMENT_FEE)), int(config.LATE_PAYMENT_GRACE_DAYS)
 
 
+def _is_other_currency(tenant, currency):
+    return bool(currency) and currency != tenant.default_currency
+
+
 def _fixed_amount_for(tenant, currency):
     """Mora fija en `currency` (la moneda del préstamo): `montos_politica` de esa moneda.
 
-    Sin moneda, o la de por defecto, es la columna de siempre. Una moneda que la financiera dejó
-    de admitir conserva sus montos (préstamos vivos). Un préstamo en otra moneda sin monto
-    guardado para ella (anterior a los montos por moneda) sigue con la columna, como hasta ahora.
+    Sin moneda, o la de por defecto, es la columna de siempre. Para otra moneda sale sólo de su
+    entrada en `currency_limits` (una moneda que la financiera dejó de admitir conserva sus
+    montos); sin entrada, o con monto nulo o 0, no hay cargo fijo: nunca se cobra el número de
+    la moneda por defecto (ni el de Constance) en otra moneda.
     """
     from apps.tenants.currency import MonedaNoAdmitida, montos_guardados, montos_politica
 
-    if currency and currency != tenant.default_currency:
+    if _is_other_currency(tenant, currency):
         try:
             amount = montos_politica(tenant, currency)['late_fee_fixed_amount']
         except MonedaNoAdmitida:
             amount = montos_guardados(tenant, currency)['late_fee_fixed_amount']
-        if amount is not None:
-            return amount
+        return amount or Decimal('0')
     fixed = tenant.late_fee_fixed_amount
     return Decimal(str(getattr(fixed, 'amount', fixed) or 0))
 
@@ -73,7 +77,8 @@ def policy_for(tenant, currency=None):
 
     fixed_amount = _fixed_amount_for(tenant, currency)
     source = 'tenant'
-    if tenant.late_fee_type == 'fixed' and fixed_amount <= 0:
+    # El respaldo de Constance (calibrado en la moneda por defecto) sólo vale en esa moneda.
+    if tenant.late_fee_type == 'fixed' and fixed_amount <= 0 and not _is_other_currency(tenant, currency):
         fixed_amount, _ = _constance()
         source = 'tenant+constance'
 
