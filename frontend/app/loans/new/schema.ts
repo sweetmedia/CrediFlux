@@ -4,7 +4,7 @@
  */
 import type { ContractTemplate } from '@/lib/api/contracts';
 import { cleanPayload } from '@/lib/forms/clean-payload';
-import { formatMoney } from '@/lib/utils/currency';
+import { formatMoney, simboloMoneda } from '@/lib/utils/currency';
 import { parseMoney } from '@/app/customers/new/schema';
 
 export const STEPS = ['Cliente', 'Préstamo', 'Términos', 'Garantías', 'Garantes', 'Revisión'];
@@ -337,6 +337,13 @@ export interface LoanPolicy {
   min_loan_term_months?: number | string | null;
   max_loan_term_months?: number | string | null;
   default_grace_period_days?: number | string | null;
+  /** Moneda por defecto de la financiera (DOP si no viene). */
+  default_currency?: string | null;
+}
+
+/** Símbolo de la moneda de los montos de la política (la por defecto de la financiera). */
+function simboloPolitica(policy: LoanPolicy | null): string {
+  return simboloMoneda(policy?.default_currency || 'DOP');
 }
 
 /** null/""/0 en un tope mínimo = sin mínimo; null en un máximo = «Sin tope». */
@@ -356,8 +363,9 @@ export function graciaPolitica(policy: LoanPolicy | null): number {
 export function montoPolitica(policy: LoanPolicy | null): string {
   const max = num(policy?.max_loan_amount);
   const min = num(policy?.min_loan_amount);
-  const tope = `Monto máximo: ${max === null ? 'Sin tope' : formatMoney(max, 'RD$ ', 0)}`;
-  return min !== null && min > 0 ? `${tope} · mínimo ${formatMoney(min, 'RD$ ', 0)}` : tope;
+  const s = `${simboloPolitica(policy)} `;
+  const tope = `Monto máximo: ${max === null ? 'Sin tope' : formatMoney(max, s, 0)}`;
+  return min !== null && min > 0 ? `${tope} · mínimo ${formatMoney(min, s, 0)}` : tope;
 }
 
 /** Texto de la política de tasa bajo «Tasa mensual». */
@@ -399,8 +407,8 @@ export function validateStep(step: number, d: LoanDraft, policy: LoanPolicy | nu
     const max = num(policy?.max_loan_amount);
     const min = num(policy?.min_loan_amount);
     if (monto === undefined || monto <= 0) e.principal_amount = 'Escribe un monto mayor que cero.';
-    else if (max !== null && monto > max) e.principal_amount = `El monto pasa el máximo de la política (RD$ ${max.toLocaleString('en-US')}).`;
-    else if (min !== null && min > 0 && monto < min) e.principal_amount = `El monto es menor al mínimo de la política (RD$ ${min.toLocaleString('en-US')}).`;
+    else if (max !== null && monto > max) e.principal_amount = `El monto pasa el máximo de la política (${simboloPolitica(policy)} ${max.toLocaleString('en-US')}).`;
+    else if (min !== null && min > 0 && monto < min) e.principal_amount = `El monto es menor al mínimo de la política (${simboloPolitica(policy)} ${min.toLocaleString('en-US')}).`;
   }
   if (step === 3) {
     const tasa = d.interest_rate.trim() === '' ? NaN : Number(d.interest_rate);

@@ -57,7 +57,7 @@ vi.mock('sonner', () => ({ toast }));
 window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
 
 import NewLoanPage from '@/app/loans/new/page';
-import { firstPaymentDate } from '@/app/loans/new/schema';
+import { firstPaymentDate, montoPolitica, validateStep, type LoanDraft } from '@/app/loans/new/schema';
 
 const CLIENTE = {
   id: 'c-1',
@@ -454,5 +454,25 @@ describe('nuevo préstamo en 6 pasos (/loans/new)', () => {
     await continuar(u);
     expect(screen.getByLabelText('Plazo')).toHaveAccessibleDescription(/720 cuotas; el máximo es 600/);
     expect(screen.getByRole('heading', { name: 'Términos' })).toBeInTheDocument();
+  });
+});
+
+describe('montos de la política con el símbolo de su moneda', () => {
+  const usd = { default_currency: 'USD', min_loan_amount: '500', max_loan_amount: '20000' };
+
+  it('montoPolitica usa el símbolo de la moneda por defecto', () => {
+    const texto = montoPolitica(usd);
+    expect(texto).toContain('US$');
+    expect(texto).not.toContain('RD$');
+    expect(montoPolitica({ min_loan_amount: '500', max_loan_amount: '20000' })).toContain('RD$');
+  });
+
+  it('los mensajes de monto fuera de la política usan el símbolo de la moneda por defecto', () => {
+    const borrador = (monto: string) => ({ loan_type: 'personal', principal_amount: monto }) as unknown as LoanDraft;
+    const alto = validateStep(2, borrador('30000'), usd).principal_amount;
+    const bajo = validateStep(2, borrador('100'), usd).principal_amount;
+    expect(alto).toContain('US$ 20,000');
+    expect(bajo).toContain('US$ 500');
+    expect(`${alto}${bajo}`).not.toContain('RD$');
   });
 });
