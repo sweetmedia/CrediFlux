@@ -51,6 +51,11 @@ export function usePathname(): string {
   return useLocation().pathname;
 }
 
+/** Fragmento de la URL actual con su «#» («#business»), o «» si no hay. */
+export function useHash(): string {
+  return useLocation().hash;
+}
+
 /** Parámetros de búsqueda de sólo lectura (como `ReadonlyURLSearchParams`). */
 export function useSearchParams(): URLSearchParams {
   const [params] = useRouterSearchParams();

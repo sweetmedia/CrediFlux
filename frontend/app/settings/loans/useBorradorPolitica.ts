@@ -5,6 +5,7 @@ import { apiFieldErrors } from '@/lib/api/errors';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { useCan } from '@/lib/permissions';
 import { simboloMoneda } from '@/lib/utils/currency';
+import { CLAVE_FINANCIERA } from '../useBorradorFinanciera';
 
 /**
  * Lo que editan las siete secciones de «Políticas de préstamos». Los números
@@ -344,7 +345,8 @@ function validar(p: Politica, campos: CampoPolitica[], otras: string[]): Record<
   return errores;
 }
 
-export const CLAVE_POLITICA = ['tenant-settings'] as const;
+/** La misma caché que Organización, Apariencia y Canales. */
+export const CLAVE_POLITICA = CLAVE_FINANCIERA;
 
 /** Llaves del API para el resumen de errores (los montos por moneda llegan en `currency_limits`). */
 const ETIQUETAS_API: Record<string, string> = { ...ETIQUETAS, currency_limits: 'montos por moneda' };

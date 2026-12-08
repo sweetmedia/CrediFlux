@@ -11,9 +11,8 @@ import { getApiErrorMessage, getApiUrl } from '@/lib/api/client';
 import { PageHeader } from '@/components/cf/PageHeader';
 import { Field } from '@/components/ui/field';
 import { useConfirm } from '@/components/ui/confirm-dialog';
-import { useIsMobile } from '@/components/layout/useIsMobile';
-import { MSticky } from '@/components/mobile';
 import type { ProfileUpdateData, User } from '@/types';
+import { BarraGuardado } from '../BarraGuardado';
 
 type CampoTexto = 'first_name' | 'last_name' | 'phone' | 'job_title' | 'department' | 'bio';
 type Campo = CampoTexto | 'receive_notifications';
@@ -44,17 +43,6 @@ function desdeUsuario(u: User): Borrador {
   };
 }
 
-/** «a», «a y b», «a, b y c». */
-function unirY(partes: string[]): string {
-  if (partes.length <= 1) return partes.join('');
-  return `${partes.slice(0, -1).join(', ')} y ${partes[partes.length - 1]}`;
-}
-
-function textoBarra(cambios: Campo[]): string {
-  const n = cambios.length;
-  return `${n} ${n === 1 ? 'cambio sin guardar' : 'cambios sin guardar'} · ${unirY(cambios.map((c) => ETIQUETAS[c]))}`;
-}
-
 function urlArchivo(ruta: string | null | undefined): string | null {
   if (!ruta) return null;
   return ruta.startsWith('http') ? ruta : `${getApiUrl()}${ruta}`;
@@ -75,7 +63,6 @@ function erroresDeCampo(err: unknown): Partial<Record<Campo, string>> {
 export default function ProfilePage() {
   const { user, refreshUser } = useAuth();
   const can = useCan();
-  const movil = useIsMobile();
   const [confirmar, dialogo] = useConfirm();
 
   const [base, setBase] = useState<Borrador | null>(null);
@@ -239,24 +226,6 @@ export default function ProfilePage() {
     </Field>
   );
 
-  const barra = hayCambios ? (
-    <div className={`cf-save-bar cf-edit-savebar${movil ? ' cf-save-bar--movil' : ''}`} role="region" aria-label="Cambios sin guardar">
-      <span className="cf-save-bar__status">
-        <span className="h-2 w-2 shrink-0 rounded-full bg-sun-500" aria-hidden="true" />
-        <span className="truncate">{textoBarra(cambios)}</span>
-      </span>
-      <span className="cf-save-bar__actions">
-        <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" disabled={guardando} onClick={descartar}>
-          Descartar
-        </button>
-        <button type="button" className="cf-btn cf-btn--sun cf-btn--sm" disabled={guardando} onClick={() => void guardar()}>
-          {guardando ? <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" /> : null}
-          Guardar cambios
-        </button>
-      </span>
-    </div>
-  ) : null;
-
   return (
     <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 pt-8 sm:px-8">
       <div className="mx-auto max-w-[960px] pb-8">
@@ -329,7 +298,9 @@ export default function ProfilePage() {
         </section>
       </div>
 
-      {barra ? movil ? <MSticky>{barra}</MSticky> : barra : null}
+      {hayCambios ? (
+        <BarraGuardado etiquetas={cambios.map((c) => ETIQUETAS[c])} guardando={guardando} onDescartar={descartar} onGuardar={() => void guardar()} />
+      ) : null}
       {dialogo}
     </main>
   );

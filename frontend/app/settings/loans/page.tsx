@@ -1,15 +1,15 @@
-import { useEffect, useState, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { simboloMoneda } from '@/lib/utils/currency';
-import { AlertTriangle, ArrowLeft, Loader2 } from 'lucide-react';
+import { AlertTriangle, ArrowLeft } from 'lucide-react';
 import Link from '@/lib/navigation/link';
-import { useAvisoSalida } from '@/lib/navigation';
+import { useAvisoSalida, useHash } from '@/lib/navigation';
 import { PageHeader } from '@/components/cf/PageHeader';
 import { ErrorState } from '@/components/ui/error-state';
 import { useConfirm } from '@/components/ui/confirm-dialog';
 import { useIsMobile } from '@/components/layout/useIsMobile';
-import { MSticky } from '@/components/mobile';
 import { getApiErrorMessage } from '@/lib/api/client';
-import { useBorradorPolitica, type CampoPolitica, type CampoCambiado } from './useBorradorPolitica';
+import { BarraGuardado } from '../BarraGuardado';
+import { useBorradorPolitica, type CampoPolitica } from './useBorradorPolitica';
 import { ValoresPorDefecto } from './secciones/ValoresPorDefecto';
 import { Limites } from './secciones/Limites';
 import { Mora } from './secciones/Mora';
@@ -87,16 +87,24 @@ const SECCIONES: SeccionNav[] = [
   { id: 'sl-rec', nombre: 'Recordatorios', campos: ['enable_whatsapp_reminders', 'enable_sms_reminders', 'enable_email_reminders', 'reminder_days_before'] },
 ];
 
-/** «a», «a y b», «a, b y c». */
-function unirY(partes: string[]): string {
-  if (partes.length <= 1) return partes.join('');
-  return `${partes.slice(0, -1).join(', ')} y ${partes[partes.length - 1]}`;
-}
+/** Anclas con nombre para los enlaces desde otras páginas (Organización, Canales). */
+const ANCLAS: Record<string, string> = {
+  'valores-por-defecto': 'sl-def',
+  recordatorios: 'sl-rec',
+};
 
-function textoBarra(cambios: CampoCambiado[]): string {
-  const etiquetas = [...new Set(cambios.map((c) => c.etiqueta))];
-  const n = etiquetas.length;
-  return `${n} ${n === 1 ? 'cambio sin guardar' : 'cambios sin guardar'} · ${unirY(etiquetas)}`;
+/** Con `#recordatorios` (o el id de una sección) en la URL, baja a esa sección cuando ya se ve. */
+function useIrAlAncla(listo: boolean, alLlegar: (id: string) => void) {
+  const hash = useHash().replace(/^#/, '');
+  const hecho = useRef('');
+  useEffect(() => {
+    if (!listo || !hash || hecho.current === hash) return;
+    const id = Object.hasOwn(ANCLAS, hash) ? ANCLAS[hash] : hash;
+    if (!IDS.includes(id)) return;
+    hecho.current = hash;
+    alLlegar(id);
+    document.getElementById(id)?.scrollIntoView?.({ block: 'start' });
+  }, [listo, hash, alLlegar]);
 }
 
 /** Sección visible para la navegación lateral (la primera que cruza el tercio superior). */
@@ -137,6 +145,7 @@ export default function LoanSettingsPage() {
   const hayCambios = p.cambios.length > 0 && !p.soloLectura;
   const listo = !!p.borrador;
   const [activa, setActiva] = useSeccionActiva(IDS, listo && !movil);
+  useIrAlAncla(listo, setActiva);
   const [segs, setSegs] = useState<Partial<Record<SeccionMonto, string>>>({});
 
   // «Falta el monto de mora en US$.»: el segmentado de 03 pasa a esa moneda.
@@ -215,24 +224,6 @@ export default function LoanSettingsPage() {
     return { ...p.vista(moneda)!, seg };
   };
 
-  const barra = hayCambios ? (
-    <div className={`cf-save-bar cf-edit-savebar${movil ? ' cf-save-bar--movil' : ''}`} role="region" aria-label="Cambios sin guardar">
-      <span className="cf-save-bar__status">
-        <span className="h-2 w-2 shrink-0 rounded-full bg-sun-500" aria-hidden="true" />
-        <span className="truncate">{textoBarra(p.cambios)}</span>
-      </span>
-      <span className="cf-save-bar__actions">
-        <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" disabled={p.guardando} onClick={p.descartar}>
-          Descartar
-        </button>
-        <button type="button" className="cf-btn cf-btn--sun cf-btn--sm" disabled={p.guardando} onClick={() => void p.guardar()}>
-          {p.guardando ? <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" /> : null}
-          Guardar cambios
-        </button>
-      </span>
-    </div>
-  ) : null;
-
   return (
     <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 pt-8 sm:px-8">
       <div className="mx-auto max-w-[1400px] pb-8">
@@ -290,7 +281,14 @@ export default function LoanSettingsPage() {
         </div>
       </div>
 
-      {barra ? movil ? <MSticky>{barra}</MSticky> : barra : null}
+      {hayCambios ? (
+        <BarraGuardado
+          etiquetas={p.cambios.map((c) => c.etiqueta)}
+          guardando={p.guardando}
+          onDescartar={p.descartar}
+          onGuardar={() => void p.guardar()}
+        />
+      ) : null}
       {dialogo}
     </main>
   );

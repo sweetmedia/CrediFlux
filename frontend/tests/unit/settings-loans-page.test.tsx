@@ -31,14 +31,14 @@ vi.mock('@/lib/permissions', () => ({
 
 import LoanSettingsPage from '@/app/settings/loans/page';
 
-function montar() {
+function montar(entrada = '/settings/loans') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const router = createMemoryRouter(
     [
       { path: '/settings/loans', element: <LoanSettingsPage /> },
       { path: '/settings', element: <p>Índice</p> },
     ],
-    { initialEntries: ['/settings/loans'] },
+    { initialEntries: [entrada] },
   );
   render(
     <QueryClientProvider client={qc}>
@@ -599,5 +599,27 @@ describe('«Antes:» en Requisitos', () => {
     montar();
     await screen.findByRole('region', { name: 'Pagos' });
     expect(screen.queryByText(/debe quedar al menos un método/i)).toBeNull();
+  });
+});
+
+describe('enlaces a una sección (desde Organización y Canales)', () => {
+  it.each([
+    ['#recordatorios', 'sl-rec'],
+    ['#valores-por-defecto', 'sl-def'],
+    ['#sl-mora', 'sl-mora'],
+  ])('%s lleva a su sección al cargar', async (hash, id) => {
+    const vistos: string[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      vistos.push(this.id);
+    };
+    try {
+      getSettings.mockResolvedValue({ default_interest_rate: '5.00' });
+      montar(`/settings/loans${hash}`);
+      await screen.findByRole('region', { name: 'Recordatorios' });
+      await waitFor(() => expect(vistos).toEqual([id]));
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
   });
 });

@@ -125,6 +125,12 @@ export interface Tenant {
   imap_username?: string;
   imap_password?: string;
   imap_use_ssl?: boolean;
+
+  // Secretos: el API no los devuelve, sólo si hay uno guardado.
+  has_whatsapp_token?: boolean;
+  has_whatsapp_verify_token?: boolean;
+  has_smtp_password?: boolean;
+  has_imap_password?: boolean;
 }
 
 export interface TenantUpdateData {
