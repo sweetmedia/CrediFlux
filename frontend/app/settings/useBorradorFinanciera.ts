@@ -97,15 +97,18 @@ export function useBorradorFinanciera<B extends ValoresBorrador>(
   const tipo = useCallback((k: keyof B & string): TipoCampo => specs[k].tipo ?? 'texto', [specs]);
   const original = useMemo(() => (consulta.data ? normalizar(specs, consulta.data) : null), [consulta.data, specs]);
 
-  // El borrador vuelve a lo cargado cada vez que llega una versión nueva (p. ej. tras guardar).
+  // Con una versión nueva del servidor (tras guardar, o al subir el logo) el borrador se
+  // rebasa sobre ella, pero lo que el usuario cambió y no guardó se queda: subir un logo
+  // no se lleva una razón social a medio editar.
   const [base, setBase] = useState<B | null>(original);
   const [borrador, setBorrador] = useState<B | null>(original);
   const [errores, setErrores] = useState<Errores<B>>({});
   const [resumenError, setResumenError] = useState<string | null>(null);
   const [guardando, setGuardando] = useState(false);
   if (base !== original) {
+    const sucios = base && borrador && original ? llaves.filter((k) => !igual(tipo(k), borrador[k], base[k])) : [];
     setBase(original);
-    setBorrador(original);
+    setBorrador(original && sucios.length ? { ...original, ...Object.fromEntries(sucios.map((k) => [k, borrador![k]])) } : original);
   }
 
   const set = useCallback(

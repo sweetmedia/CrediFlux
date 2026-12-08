@@ -151,3 +151,37 @@ describe('Organización (/settings/organization)', () => {
     expect(api.updateSettings).not.toHaveBeenCalled();
   });
 });
+
+describe('el logo no se lleva el borrador', () => {
+  it('editar la razón social y subir un logo deja la edición y la barra', async () => {
+    const user = userEvent.setup();
+    api.uploadLogo.mockResolvedValue({ message: 'ok', tenant: { ...FINANCIERA, logo: 'https://x.test/nuevo.png' } });
+    montar();
+    const razon = await screen.findByLabelText('Razón social');
+    await user.clear(razon);
+    await user.type(razon, 'Financiera Nueva SRL');
+    expect(barra()).toHaveTextContent('1 cambio sin guardar · razón social');
+
+    const archivo = new File(['png'], 'logo.png', { type: 'image/png' });
+    await user.upload(screen.getByLabelText('Logo', { selector: 'input' }), archivo);
+    expect(api.uploadLogo).toHaveBeenCalledWith(archivo);
+    expect(await screen.findByRole('img', { name: 'Logo de la financiera' })).toHaveAttribute('src', 'https://x.test/nuevo.png');
+
+    expect(screen.getByLabelText('Razón social')).toHaveValue('Financiera Nueva SRL');
+    expect(barra()).toHaveTextContent('1 cambio sin guardar · razón social');
+  });
+
+  it('quitar el logo tampoco borra lo editado', async () => {
+    const user = userEvent.setup();
+    api.removeLogo.mockResolvedValue({ message: 'ok', tenant: { ...FINANCIERA, logo: null } });
+    montar();
+    const ciudad = await screen.findByLabelText('Ciudad');
+    await user.clear(ciudad);
+    await user.type(ciudad, 'La Vega');
+    await user.click(screen.getByRole('button', { name: 'Quitar' }));
+    await user.click(await screen.findByRole('button', { name: 'Quitar logo' }));
+    expect(await screen.findByText('Sin logo')).toBeInTheDocument();
+    expect(screen.getByLabelText('Ciudad')).toHaveValue('La Vega');
+    expect(barra()).toHaveTextContent('1 cambio sin guardar · ciudad');
+  });
+});
