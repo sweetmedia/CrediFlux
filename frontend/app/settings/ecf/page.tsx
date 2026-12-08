@@ -316,7 +316,7 @@ export default function ECFSettingsPage() {
         </div>
       ) : null}
 
-      <div className="grid grid-cols-12 gap-x-10 gap-y-8">
+      <div className="grid grid-cols-12 gap-y-8 lg:gap-x-10">
         <div className="col-span-12 min-w-0 lg:col-span-8">
           <section className="cf-sec" style={{ paddingTop: 0 }} aria-labelledby="ecf-prov-t">
             <div className="cf-sec__head">

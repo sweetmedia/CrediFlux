@@ -239,7 +239,7 @@ export default function LoanSettingsPage() {
           </div>
         ) : null}
 
-        <div className="grid grid-cols-12 gap-x-10 gap-y-8">
+        <div className="grid grid-cols-12 gap-y-8 lg:gap-x-10">
           {movil ? null : (
             <nav className="col-span-12 hidden lg:col-span-2 lg:block" aria-label="Secciones">
               <ol className="sticky top-20 space-y-1 text-[13px]">
