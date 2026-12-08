@@ -1,8 +1,6 @@
 import { simboloMoneda } from '@/lib/utils/currency';
-import type { CampoPolitica, CampoTexto, SeccionProps } from '../useBorradorPolitica';
+import type { CampoBool, CampoTexto, SeccionProps } from '../useBorradorPolitica';
 import { Casilla, CampoNumero, Fila, Interruptor, Seccion, Unidad, ayudaDe, montoAntes } from './campos';
-
-type CampoBool = Exclude<CampoPolitica, CampoTexto>;
 
 const SIEMPRE = 'Vacío: siempre.';
 
@@ -13,7 +11,7 @@ const DOCUMENTOS: [CampoBool, string][] = [
   ['require_employment_letter', 'Carta de trabajo'],
 ];
 
-export function Requisitos({ borrador, set, antes, soloLectura, errores, moneda }: SeccionProps) {
+export function Requisitos({ borrador, set, antes, soloLectura, errores, moneda, seg }: SeccionProps) {
   const simbolo = simboloMoneda(moneda);
 
   /** Fila «bandera + umbral en dinero»: umbral vacío con la bandera activa = siempre. */
@@ -47,7 +45,7 @@ export function Requisitos({ borrador, set, antes, soloLectura, errores, moneda 
   const documentosCambiados = DOCUMENTOS.some(([k]) => antes(k) != null);
 
   return (
-    <Seccion id="sl-req" n="04" titulo="Requisitos" desc="Lo que hace falta para aprobar un préstamo.">
+    <Seccion id="sl-req" n="04" titulo="Requisitos" desc="Lo que hace falta para aprobar un préstamo." herramienta={seg}>
       {umbral('f-garante', 'Garante obligatorio desde', 'require_guarantor', 'Garante obligatorio', 'guarantor_required_above')}
       {umbral('f-garantia', 'Garantía obligatoria desde', 'require_collateral_default', 'Garantía obligatoria', 'collateral_required_above')}
       <Fila

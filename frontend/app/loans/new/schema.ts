@@ -300,17 +300,19 @@ const addDays = (base: Date, days: number) => new Date(base.getFullYear(), base.
 /**
  * Primer pago: mensual → el día de pago del mes siguiente al desembolso
  * (ajustado al último día si el mes es más corto); otras frecuencias → un período después.
+ * `graciaDias` (la «Gracia antes del primer pago» de la política) se suma al final.
  */
-export function firstPaymentDate(disbursement: string, f: Frequency, payday: string): string {
+export function firstPaymentDate(disbursement: string, f: Frequency, payday: string, graciaDias = 0): string {
   const base = parseISO(disbursement);
   if (!base) return '';
+  const gracia = Number.isInteger(graciaDias) && graciaDias > 0 ? graciaDias : 0;
   if (f === 'monthly') {
     const day = Number(payday);
     const d = Number.isInteger(day) && day >= 1 && day <= 31 ? day : base.getDate();
-    return todayISO(addMonths(base, 1, d));
+    return todayISO(addDays(addMonths(base, 1, d), gracia));
   }
   const step = { daily: 1, weekly: 7, biweekly: 14 }[f];
-  return todayISO(addDays(base, step));
+  return todayISO(addDays(base, step + gracia));
 }
 
 /** Vencimientos desde el primer pago (como apps.loans.amortization.schedule_due_dates). */
@@ -334,6 +336,7 @@ export interface LoanPolicy {
   max_loan_amount?: number | string | null;
   min_loan_term_months?: number | string | null;
   max_loan_term_months?: number | string | null;
+  default_grace_period_days?: number | string | null;
 }
 
 /** null/""/0 en un tope mínimo = sin mínimo; null en un máximo = «Sin tope». */
@@ -341,6 +344,12 @@ export function num(v: number | string | null | undefined): number | null {
   if (v === null || v === undefined || v === '') return null;
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
+}
+
+/** «Gracia antes del primer pago» de la política, en días (0–90; fuera de rango o vacío = 0). */
+export function graciaPolitica(policy: LoanPolicy | null): number {
+  const n = num(policy?.default_grace_period_days);
+  return n !== null && Number.isInteger(n) && n > 0 && n <= 90 ? n : 0;
 }
 
 /** Texto de la política de monto bajo «Monto». */
@@ -469,7 +478,7 @@ export function defaultTemplate(list: ContractTemplate[], type: LoanType | ''): 
 
 // ------------------------------------------------------------------ payload
 
-export function buildLoanPayload(d: LoanDraft, extra: { payment_amount: number; loan_officer?: number }) {
+export function buildLoanPayload(d: LoanDraft, extra: { payment_amount: number; loan_officer?: number; graciaDias?: number }) {
   return cleanPayload({
     customer: d.customer,
     loan_type: d.loan_type,
@@ -479,7 +488,7 @@ export function buildLoanPayload(d: LoanDraft, extra: { payment_amount: number; 
     term_months: Number(d.term_months),
     payment_frequency: d.payment_frequency,
     payment_amount: extra.payment_amount,
-    first_payment_date: firstPaymentDate(d.disbursement_date, d.payment_frequency, d.payday),
+    first_payment_date: firstPaymentDate(d.disbursement_date, d.payment_frequency, d.payday, extra.graciaDias),
     loan_officer: extra.loan_officer,
     purpose: d.purpose.trim(),
     notes: d.notes.trim(),

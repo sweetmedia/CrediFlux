@@ -1,13 +1,21 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { createContext, useContext, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { parseMoneyInput } from '@/components/ui/money-input';
 
-/** Sección numerada del DS («01», «02»…), con nombre accesible para la región. */
+/** Sin `settings.edit` o mientras se guarda, los campos de cada sección se bloquean. */
+export const BloqueoPolitica = createContext(false);
+
+/**
+ * Sección numerada del DS («01», «02»…), con nombre accesible para la región.
+ * `herramienta` (el segmentado de moneda) va en la cabecera, fuera del bloqueo:
+ * en sólo lectura también se pueden ver los montos de cada moneda.
+ */
 export function Seccion({
   id,
   n,
   titulo,
   desc,
   ultima,
+  herramienta,
   children,
 }: {
   id: string;
@@ -15,8 +23,10 @@ export function Seccion({
   titulo: string;
   desc?: string;
   ultima?: boolean;
+  herramienta?: ReactNode;
   children: ReactNode;
 }) {
+  const bloqueado = useContext(BloqueoPolitica);
   return (
     <section id={id} className="cf-sec scroll-mt-20" style={ultima ? { borderBottom: 0 } : undefined} aria-labelledby={`${id}-t`}>
       <div className="cf-sec__head">
@@ -25,8 +35,11 @@ export function Seccion({
           {titulo}
         </h2>
         {desc ? <p className="cf-sec__desc">{desc}</p> : null}
+        {herramienta}
       </div>
-      {children}
+      <fieldset disabled={bloqueado} className="m-0 min-w-0 border-0 p-0">
+        {children}
+      </fieldset>
     </section>
   );
 }

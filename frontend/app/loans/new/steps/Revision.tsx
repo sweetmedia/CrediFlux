@@ -11,6 +11,7 @@ import {
   METHODS,
   describeCollateral,
   firstPaymentDate,
+  graciaPolitica,
 } from '../schema';
 import type { CalcResult } from '../useCalculations';
 import type { CustomerProfile } from './Cliente';
@@ -42,12 +43,12 @@ function Editar({ onClick }: { onClick: () => void }) {
   );
 }
 
-export function Revision({ draft, set, errors, disabled, profile, calc, templates, fromContract, sinPlantillaServidor, onEdit }: Props) {
+export function Revision({ draft, set, errors, policy, disabled, profile, calc, templates, fromContract, sinPlantillaServidor, onEdit }: Props) {
   const tipo = LOAN_TYPES.find((t) => t.value === draft.loan_type)?.label ?? '—';
   const metodo = METHODS.find((m) => m.value === draft.interest_type);
   const frecuencia = FREQUENCIES.find((f) => f.value === draft.payment_frequency)?.label.toLowerCase() ?? '';
   const monto = parseMoney(draft.principal_amount) ?? 0;
-  const primer = firstPaymentDate(draft.disbursement_date, draft.payment_frequency, draft.payday);
+  const primer = firstPaymentDate(draft.disbursement_date, draft.payment_frequency, draft.payday, graciaPolitica(policy));
   const totalTasado = draft.collaterals.reduce((s, c) => s + (parseMoney(c.estimated_value) ?? 0), 0);
   const sinPlantilla = sinPlantillaServidor || (templates.status === 'ok' && templates.applicable.length === 0);
   const contratoError = errors.contract_template;

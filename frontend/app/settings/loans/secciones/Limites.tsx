@@ -8,7 +8,7 @@ const ADMITE_VACIO = new Set<CampoTexto>(['max_loan_amount', 'min_interest_rate'
 
 type Par = { min: CampoTexto; max: CampoTexto };
 
-export function Limites({ borrador, set, antes, soloLectura, errores, moneda }: SeccionProps) {
+export function Limites({ borrador, set, antes, soloLectura, errores, moneda, seg }: SeccionProps) {
   const simbolo = simboloMoneda(moneda);
 
   /** «Antes: 2.0 a 5.0» si cambió alguno de los dos topes (el que no cambió va con su valor de hoy). */
@@ -48,7 +48,7 @@ export function Limites({ borrador, set, antes, soloLectura, errores, moneda }: 
   const antesActivos = antes('max_active_loans_per_customer');
 
   return (
-    <Seccion id="sl-lim" n="02" titulo="Límites" desc="Monto máximo y tasas: vacío = sin tope.">
+    <Seccion id="sl-lim" n="02" titulo="Límites" desc="Monto máximo y tasas: vacío = sin tope." herramienta={seg}>
       <Fila
         id="f-monto"
         etiqueta="Monto"

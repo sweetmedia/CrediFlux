@@ -2,7 +2,7 @@ import { simboloMoneda } from '@/lib/utils/currency';
 import type { SeccionProps } from '../useBorradorPolitica';
 import { CampoNumero, Fila, Interruptor, Seccion, Unidad, ayudaDe, montoAntes, montoCorto } from './campos';
 
-export function Aprobacion({ borrador, set, antes, soloLectura, errores, moneda }: SeccionProps) {
+export function Aprobacion({ borrador, set, antes, soloLectura, errores, moneda, seg }: SeccionProps) {
   const simbolo = simboloMoneda(moneda);
   const auto = borrador.enable_auto_approval;
   const monto = borrador.auto_approval_max_amount.trim();
@@ -14,7 +14,7 @@ export function Aprobacion({ borrador, set, antes, soloLectura, errores, moneda 
   const antesVerif = antes('enhanced_verification_amount');
 
   return (
-    <Seccion id="sl-apr" n="05" titulo="Aprobación y desembolso" desc="Qué se aprueba solo y qué pasa antes de entregar el dinero.">
+    <Seccion id="sl-apr" n="05" titulo="Aprobación y desembolso" desc="Qué se aprueba solo y qué pasa antes de entregar el dinero." herramienta={seg}>
       <Fila
         id="f-auto"
         etiqueta="Aprobación automática"

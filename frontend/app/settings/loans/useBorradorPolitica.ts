@@ -1,9 +1,10 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { tenantsAPI, type Tenant, type TenantUpdateData } from '@/lib/api/tenants';
 import { apiFieldErrors } from '@/lib/api/errors';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { useCan } from '@/lib/permissions';
+import { simboloMoneda } from '@/lib/utils/currency';
 
 /**
  * Lo que editan las siete secciones de «Políticas de préstamos». Los números
@@ -15,6 +16,12 @@ export interface Politica {
   default_payment_frequency: string;
   default_loan_term_months: string;
   default_interest_rate: string;
+  default_currency: string;
+  allow_multiple_currencies: boolean;
+  supported_currencies: string[];
+  default_grace_period_days: string;
+  /** Montos de las monedas que no son la de por defecto (las de por defecto van en sus campos). */
+  currency_limits: Record<string, MontosMoneda>;
   // 02 Límites
   min_loan_amount: string;
   max_loan_amount: string;
@@ -64,18 +71,46 @@ export interface Politica {
   reminder_days_before: string;
 }
 
-export type CampoPolitica = keyof Politica;
-/** Campos de texto (números y opciones); los demás son interruptores. */
+/** Montos de la política que se definen por moneda (como `CAMPOS_MONTO_POR_MONEDA` del backend). */
+export const CAMPOS_MONTO = [
+  'min_loan_amount',
+  'max_loan_amount',
+  'guarantor_required_above',
+  'collateral_required_above',
+  'auto_approval_max_amount',
+  'enhanced_verification_amount',
+  'late_fee_fixed_amount',
+] as const;
+export type CampoMonto = (typeof CAMPOS_MONTO)[number];
+export type MontosMoneda = Record<CampoMonto, string>;
+const esMonto = (k: string): k is CampoMonto => (CAMPOS_MONTO as readonly string[]).includes(k);
+
+/** Campos de la barra y del «Antes:» (`currency_limits` se compara moneda por moneda). */
+export type CampoPolitica = Exclude<keyof Politica, 'currency_limits'>;
+/** Campos de texto (números y opciones). */
 export type CampoTexto = { [K in CampoPolitica]: Politica[K] extends string ? K : never }[CampoPolitica];
+/** Interruptores y casillas. */
+export type CampoBool = { [K in CampoPolitica]: Politica[K] extends boolean ? K : never }[CampoPolitica];
 export interface CampoCambiado {
   campo: CampoPolitica;
   etiqueta: string;
+  /** Sólo en los montos de una moneda que no es la de por defecto. */
+  moneda?: string;
 }
 
 type Spec =
   | { tipo: 'num'; etiqueta: string; vacio?: string; obligatorio?: boolean }
   | { tipo: 'opcion'; etiqueta: string; defecto: string; opciones: Record<string, string> }
-  | { tipo: 'bool'; etiqueta: string; defecto: boolean };
+  | { tipo: 'bool'; etiqueta: string; defecto: boolean }
+  | { tipo: 'lista'; etiqueta: string };
+
+/** Monedas que puede usar una financiera, en el orden en que se ofrecen. */
+export const MONEDAS: Record<string, string> = {
+  DOP: 'Peso dominicano (RD$)',
+  USD: 'Dólar estadounidense (US$)',
+  EUR: 'Euro (€)',
+  GBP: 'Libra esterlina (£)',
+};
 
 export const TIPOS_PRESTAMO: Record<string, string> = {
   personal: 'Personal',
@@ -129,6 +164,10 @@ const CAMPOS: Record<CampoPolitica, Spec> = {
   default_payment_frequency: opcion('frecuencia de pago', 'monthly', FRECUENCIAS),
   default_loan_term_months: num('plazo por defecto', req),
   default_interest_rate: num('tasa por defecto', req),
+  default_currency: opcion('moneda por defecto', 'DOP', MONEDAS),
+  allow_multiple_currencies: bool('préstamos en otras monedas', false),
+  supported_currencies: { tipo: 'lista', etiqueta: 'otras monedas' },
+  default_grace_period_days: num('gracia antes del primer pago', req),
   min_loan_amount: num('monto mínimo', req),
   max_loan_amount: num('monto máximo', tope),
   min_loan_term_months: num('plazo mínimo', req),
@@ -187,11 +226,40 @@ const esMetodo = (k: CampoPolitica) => (METODOS_PAGO as readonly CampoPolitica[]
 export const METODOS_ERROR = 'metodos_pago';
 export const SIN_METODOS_ERROR = 'Debe quedar al menos un método.';
 export const MINIMO_SALDAR_ERROR = 'Entre 0 y 60 cuotas.';
+export const GRACIA_PRIMER_PAGO_ERROR = 'Entre 0 y 90 días.';
+
+/** Llave de error de un monto de otra moneda: `max_loan_amount@USD`. */
+export const llaveMonto = (campo: CampoMonto, moneda: string) => `${campo}@${moneda}`;
+
+const MONTOS_VACIOS = Object.fromEntries(CAMPOS_MONTO.map((k) => [k, ''])) as MontosMoneda;
+
+/** Monedas admitidas: la de por defecto primero y, si se permiten otras, las marcadas. */
+export function monedasAdmitidas(p: Pick<Politica, 'default_currency' | 'allow_multiple_currencies' | 'supported_currencies'>): string[] {
+  const otras = p.allow_multiple_currencies ? Object.keys(MONEDAS).filter((c) => c !== p.default_currency && p.supported_currencies.includes(c)) : [];
+  return [p.default_currency, ...otras];
+}
+
+/** Montos por moneda: la de por defecto (sus campos) y las demás (`currency_limits`). */
+function montosPorMoneda(p: Politica): Record<string, MontosMoneda> {
+  const propios = Object.fromEntries(CAMPOS_MONTO.map((k) => [k, p[k]])) as MontosMoneda;
+  return { ...p.currency_limits, [p.default_currency]: propios };
+}
+
+/** Código de la moneda cuyo símbolo trae un mensaje del backend («… en US$.»). */
+function monedaDeMensaje(mensaje: string): string | null {
+  const m = /Falta el monto de mora en (.+?)\.?$/.exec(mensaje.trim());
+  if (!m) return null;
+  return Object.keys(MONEDAS).find((c) => simboloMoneda(c) === m[1]) ?? null;
+}
 
 const vacio = (v: unknown) => v === null || v === undefined || (typeof v === 'string' && v.trim() === '');
 
 /** Igualdad de borrador: números como decimales («2.5» = «2.50») y vacío = `null`. */
 export function iguales(a: unknown, b: unknown): boolean {
+  if (Array.isArray(a) || Array.isArray(b)) {
+    const ordenar = (v: unknown) => (Array.isArray(v) ? [...v].map(String).sort().join(',') : '');
+    return ordenar(a) === ordenar(b);
+  }
   if (vacio(a) || vacio(b)) return vacio(a) && vacio(b);
   if (typeof a === 'boolean' || typeof b === 'boolean') return a === b;
   const na = Number(a);
@@ -202,14 +270,22 @@ export function iguales(a: unknown, b: unknown): boolean {
 
 function normalizar(t: Partial<Tenant>): Politica {
   const datos = t as Record<string, unknown>;
-  const p = {} as Record<CampoPolitica, string | boolean>;
+  const p = {} as Record<keyof Politica, unknown>;
   for (const k of LLAVES) {
     const spec = CAMPOS[k];
     const v = datos[k];
     if (spec.tipo === 'bool') p[k] = typeof v === 'boolean' ? v : spec.defecto;
     else if (spec.tipo === 'opcion') p[k] = typeof v === 'string' && v ? v : spec.defecto;
+    else if (spec.tipo === 'lista') p[k] = Array.isArray(v) ? v.filter((c): c is string => typeof c === 'string') : [];
     else p[k] = vacio(v) ? '' : String(v);
   }
+  if (!Object.hasOwn(MONEDAS, String(p.default_currency))) p.default_currency = 'DOP';
+  const limites = (datos.currency_limits && typeof datos.currency_limits === 'object' ? datos.currency_limits : {}) as Record<string, Record<string, unknown> | null>;
+  p.currency_limits = Object.fromEntries(
+    Object.entries(limites)
+      .filter(([c, e]) => c !== p.default_currency && e && typeof e === 'object')
+      .map(([c, e]) => [c, Object.fromEntries(CAMPOS_MONTO.map((k) => [k, vacio(e![k]) ? '' : String(e![k])])) as MontosMoneda]),
+  );
   p.payment_concept_order = ordenDe(p.payment_concept_order as string).join(',');
   if (p.payment_allocation_mode !== 'por_concepto') p.payment_allocation_mode = 'por_cuota';
   if (p.payment_excess_mode !== 'adelantar_cuotas') p.payment_excess_mode = 'abono_ultimas';
@@ -221,17 +297,40 @@ function aApi(k: CampoPolitica, v: Politica[CampoPolitica]): unknown {
   return vacio(v) ? null : Number(v);
 }
 
-function validar(p: Politica, campos: CampoPolitica[]): Record<string, string> {
+/** Entrada completa de `currency_limits` para el PATCH: texto con 2 decimales o `null`. */
+function entradaApi(e: MontosMoneda | undefined): Record<CampoMonto, string | null> {
+  return Object.fromEntries(
+    CAMPOS_MONTO.map((k) => {
+      const v = e?.[k] ?? '';
+      return [k, vacio(v) || Number.isNaN(Number(v)) ? null : Number(v).toFixed(2)];
+    }),
+  ) as Record<CampoMonto, string | null>;
+}
+
+function validar(p: Politica, campos: CampoPolitica[], otras: string[]): Record<string, string> {
   const errores: Record<string, string> = {};
   for (const k of campos) {
     const spec = CAMPOS[k];
     if (spec.tipo !== 'num') continue;
     if (vacio(p[k])) {
-      if (spec.obligatorio) errores[k] = 'Obligatorio.';
+      // El monto de mora fija sólo se pide si la mora es fija (si no, ni se ve).
+      if (spec.obligatorio && !(k === 'late_fee_fixed_amount' && p.late_fee_type !== 'fixed')) errores[k] = 'Obligatorio.';
       continue;
     }
     const n = Number(p[k]);
     if (Number.isNaN(n) || n < 0) errores[k] = 'Escribe un número válido.';
+  }
+  for (const moneda of otras) {
+    for (const k of CAMPOS_MONTO) {
+      const v = p.currency_limits[moneda]?.[k] ?? '';
+      if (vacio(v)) continue;
+      const n = Number(v);
+      if (Number.isNaN(n) || n < 0) errores[llaveMonto(k, moneda)] = 'Escribe un número válido.';
+    }
+  }
+  if (campos.includes('default_grace_period_days') && !errores.default_grace_period_days) {
+    const n = Number(p.default_grace_period_days);
+    if (!Number.isInteger(n) || n < 0 || n > 90) errores.default_grace_period_days = GRACIA_PRIMER_PAGO_ERROR;
   }
   if (campos.includes('early_payoff_min_installments')) {
     const n = Number(p.early_payoff_min_installments);
@@ -246,6 +345,18 @@ function validar(p: Politica, campos: CampoPolitica[]): Record<string, string> {
 }
 
 export const CLAVE_POLITICA = ['tenant-settings'] as const;
+
+/** Llaves del API para el resumen de errores (los montos por moneda llegan en `currency_limits`). */
+const ETIQUETAS_API: Record<string, string> = { ...ETIQUETAS, currency_limits: 'montos por moneda' };
+
+/** Moneda que no es la de por defecto y cuyos montos cambiaron respecto de lo guardado. */
+function monedasCambiadas(borrador: Politica, original: Politica): string[] {
+  const b = montosPorMoneda(borrador);
+  const o = montosPorMoneda(original);
+  return Object.keys(MONEDAS).filter(
+    (c) => c !== borrador.default_currency && CAMPOS_MONTO.some((k) => !iguales(b[c]?.[k], o[c]?.[k])),
+  );
+}
 
 export function useBorradorPolitica() {
   const can = useCan();
@@ -268,10 +379,22 @@ export function useBorradorPolitica() {
   const [resumenError, setResumenError] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [guardando, setGuardando] = useState(false);
+  /** Moneda del monto de mora que el backend pidió (para poner ahí el segmentado de 03). */
+  const [monedaMoraError, setMonedaMoraError] = useState<{ moneda: string } | null>(null);
   if (base !== original) {
     setBase(original);
     setBorrador(original);
   }
+
+  const quitarErrores = useCallback((llaves: string[]) => {
+    setErrores((e) => {
+      const quitar = llaves.filter((x) => x in e);
+      if (!quitar.length) return e;
+      const resto = { ...e };
+      for (const x of quitar) delete resto[x];
+      return resto;
+    });
+  }, []);
 
   const set = useCallback(
     <K extends CampoPolitica>(k: K, v: Politica[K]) => {
@@ -286,32 +409,94 @@ export function useBorradorPolitica() {
       setBorrador((b) => {
         if (!b) return b;
         const siguiente = { ...b, [k]: v } as Politica;
-        for (const o of ocultos) (siguiente as unknown as Record<string, unknown>)[o] = original![o];
+        // Sólo si la moneda por defecto es la guardada: si no, lo guardado es de otra moneda.
+        for (const o of ocultos) {
+          if (esMonto(o) && b.default_currency !== original!.default_currency) continue;
+          (siguiente as unknown as Record<string, unknown>)[o] = original![o];
+        }
         return siguiente;
       });
-      setErrores((e) => {
-        const quitar = [k as string, ...ocultos, ...(esMetodo(k) ? [METODOS_ERROR] : [])].filter((x) => x in e);
-        if (!quitar.length) return e;
-        const resto = { ...e };
-        for (const x of quitar) delete resto[x];
-        return resto;
-      });
+      quitarErrores([k as string, ...ocultos, ...(esMetodo(k) ? [METODOS_ERROR] : [])]);
     },
-    [soloLectura, original],
+    [soloLectura, original, quitarErrores],
+  );
+
+  /** Escribe un monto de `moneda`: en su campo si es la de por defecto, si no en `currency_limits`. */
+  const setMonto = useCallback(
+    (k: CampoMonto, moneda: string, v: string) => {
+      if (soloLectura) return;
+      setBorrador((b) => {
+        if (!b) return b;
+        if (moneda === b.default_currency) return { ...b, [k]: v };
+        const entrada = { ...MONTOS_VACIOS, ...b.currency_limits[moneda], [k]: v };
+        return { ...b, currency_limits: { ...b.currency_limits, [moneda]: entrada } };
+      });
+      quitarErrores([k, llaveMonto(k, moneda)]);
+    },
+    [soloLectura, quitarErrores],
+  );
+
+  /**
+   * Cambia la moneda por defecto en el borrador: los montos de la vieja pasan a
+   * `currency_limits` y los de la nueva (si había) a sus campos, como hace el backend al guardar.
+   */
+  const setMonedaDefecto = useCallback(
+    (nueva: string) => {
+      if (soloLectura) return;
+      setBorrador((b) => {
+        if (!b || nueva === b.default_currency) return b;
+        const vieja = b.default_currency;
+        const propios = Object.fromEntries(CAMPOS_MONTO.map((k) => [k, b[k]])) as MontosMoneda;
+        const { [nueva]: deLaNueva, ...resto } = b.currency_limits;
+        return { ...b, ...(deLaNueva ?? MONTOS_VACIOS), default_currency: nueva, currency_limits: { ...resto, [vieja]: propios } };
+      });
+      quitarErrores(['default_currency', ...CAMPOS_MONTO]);
+    },
+    [soloLectura, quitarErrores],
   );
 
   const cambios = useMemo<CampoCambiado[]>(() => {
     if (!borrador || !original) return [];
-    return LLAVES.filter((k) => !iguales(borrador[k], original[k])).map((campo) => ({ campo, etiqueta: ETIQUETAS[campo] }));
+    const b = montosPorMoneda(borrador);
+    const o = montosPorMoneda(original);
+    const otras = Object.keys(MONEDAS).filter((c) => c !== borrador.default_currency);
+    const lista: CampoCambiado[] = [];
+    for (const campo of LLAVES) {
+      if (!esMonto(campo)) {
+        if (!iguales(borrador[campo], original[campo])) lista.push({ campo, etiqueta: ETIQUETAS[campo] });
+        continue;
+      }
+      // Los montos se comparan moneda por moneda: cambiar la moneda por defecto no los cuenta como cambiados.
+      if (!iguales(b[borrador.default_currency]?.[campo], o[borrador.default_currency]?.[campo])) {
+        lista.push({ campo, etiqueta: ETIQUETAS[campo] });
+      }
+      for (const moneda of otras) {
+        if (!iguales(b[moneda]?.[campo], o[moneda]?.[campo])) {
+          lista.push({ campo, etiqueta: `${ETIQUETAS[campo]} (${simboloMoneda(moneda)})`, moneda });
+        }
+      }
+    }
+    return lista;
   }, [borrador, original]);
 
+  /** «Antes:» de un campo; los montos, en `moneda` (por defecto, la de por defecto del borrador). */
   const antes = useCallback(
-    (k: CampoPolitica): string | null => {
-      if (!original || !borrador || iguales(borrador[k], original[k])) return null;
+    (k: CampoPolitica, moneda?: string): string | null => {
+      if (!original || !borrador) return null;
       const spec = CAMPOS[k];
-      const v = original[k];
+      let v: unknown;
+      if (esMonto(k)) {
+        const m = moneda ?? borrador.default_currency;
+        const actual = montosPorMoneda(borrador)[m]?.[k];
+        v = montosPorMoneda(original)[m]?.[k];
+        if (iguales(actual, v)) return null;
+      } else {
+        if (iguales(borrador[k], original[k])) return null;
+        v = original[k];
+      }
       if (spec.tipo === 'bool') return v ? 'Sí' : 'No';
       if (spec.tipo === 'opcion') return spec.opciones[v as string] ?? String(v);
+      if (spec.tipo === 'lista') return (v as string[]).map(simboloMoneda).join(', ') || 'ninguna';
       return vacio(v) ? (spec.vacio ?? 'vacío') : String(v);
     },
     [original, borrador],
@@ -325,18 +510,26 @@ export function useBorradorPolitica() {
   }, [original]);
 
   const guardar = useCallback(async () => {
-    if (soloLectura || !borrador || !cambios.length) return;
-    const campos = cambios.map((c) => c.campo);
-    const invalidos = validar(borrador, campos);
+    if (soloLectura || !borrador || !original || !cambios.length) return;
+    const cambioMoneda = borrador.default_currency !== original.default_currency;
+    // Con otra moneda por defecto, sus montos van todos: el backend los toma como de la moneda nueva.
+    const campos = [
+      ...new Set<CampoPolitica>([...cambios.filter((c) => !c.moneda).map((c) => c.campo), ...(cambioMoneda ? CAMPOS_MONTO : [])]),
+    ];
+    const otras = monedasCambiadas(borrador, original);
+    const invalidos = validar(borrador, campos, otras);
     if (Object.keys(invalidos).length) {
       setErrores(invalidos);
       setResumenError('Revisa los campos marcados.');
       return;
     }
-    const cuerpo = Object.fromEntries(campos.map((k) => [k, aApi(k, borrador[k])]));
+    const cuerpo: Record<string, unknown> = Object.fromEntries(campos.map((k) => [k, aApi(k, borrador[k])]));
+    // Cada moneda que va en `currency_limits` reemplaza su entrada entera: se manda completa.
+    if (otras.length) cuerpo.currency_limits = Object.fromEntries(otras.map((c) => [c, entradaApi(borrador.currency_limits[c])]));
     setGuardando(true);
     setError(null);
     setResumenError(null);
+    setMonedaMoraError(null);
     try {
       const res = await tenantsAPI.updateSettings(cuerpo as TenantUpdateData);
       setErrores({});
@@ -348,19 +541,57 @@ export function useBorradorPolitica() {
       void qc.invalidateQueries({ queryKey: ['settings-summary'] });
       void refreshTenant?.();
     } catch (e) {
-      const r = apiFieldErrors(e, ETIQUETAS);
+      const r = apiFieldErrors(e, ETIQUETAS_API);
+      const campos400 = { ...r.fields };
+      // «Falta el monto de mora en US$.»: va al monto de mora de esa moneda, en 03.
+      for (const llave of ['late_fee_fixed_amount', 'currency_limits']) {
+        const moneda = campos400[llave] ? monedaDeMensaje(campos400[llave]) : null;
+        if (!moneda) continue;
+        if (moneda !== borrador.default_currency) {
+          campos400[llaveMonto('late_fee_fixed_amount', moneda)] = campos400[llave];
+          delete campos400[llave];
+        } else campos400.late_fee_fixed_amount = campos400[llave];
+        setMonedaMoraError({ moneda });
+      }
       setError(e);
-      setErrores(r.fields);
+      setErrores(campos400);
       setResumenError(r.summary);
     } finally {
       setGuardando(false);
     }
-  }, [soloLectura, borrador, cambios, qc, refreshTenant]);
+  }, [soloLectura, borrador, original, cambios, qc, refreshTenant]);
+
+  /**
+   * Lo que ve una sección con el segmentado en `moneda`: los montos de esa moneda
+   * (leen y escriben `currency_limits` si no es la de por defecto) y sus errores.
+   */
+  const vista = useCallback(
+    (moneda: string): SeccionProps | null => {
+      if (!borrador) return null;
+      const propia = moneda === borrador.default_currency;
+      const montos = propia ? null : { ...MONTOS_VACIOS, ...borrador.currency_limits[moneda] };
+      const erroresVista: Record<string, string> = {};
+      for (const [k, msg] of Object.entries(errores)) if (!k.includes('@') && (propia || !esMonto(k))) erroresVista[k] = msg;
+      if (!propia) for (const k of CAMPOS_MONTO) if (errores[llaveMonto(k, moneda)]) erroresVista[k] = errores[llaveMonto(k, moneda)];
+      return {
+        borrador: montos ? { ...borrador, ...montos } : borrador,
+        set: ((k: CampoPolitica, v: Politica[CampoPolitica]) => (esMonto(k) ? setMonto(k, moneda, v as string) : set(k, v))) as typeof set,
+        antes: (k: CampoPolitica) => antes(k, moneda),
+        soloLectura,
+        errores: erroresVista,
+        moneda,
+      };
+    },
+    [borrador, errores, set, setMonto, antes, soloLectura],
+  );
 
   return {
     original,
     borrador,
     set,
+    setMonto,
+    setMonedaDefecto,
+    vista,
     cambios,
     antes,
     guardar,
@@ -369,9 +600,11 @@ export function useBorradorPolitica() {
     error,
     errores,
     resumenError,
+    monedaMoraError,
     soloLectura,
-    /** Moneda por defecto de la financiera (el selector llega con Task 9). */
-    moneda: consulta.data?.default_currency || 'DOP',
+    /** Moneda por defecto del borrador. */
+    moneda: borrador?.default_currency ?? 'DOP',
+    monedas: borrador ? monedasAdmitidas(borrador) : ['DOP'],
     cargando: consulta.isLoading,
     errorCarga: consulta.error,
     recargar: consulta.refetch,
@@ -383,9 +616,11 @@ export type BorradorPolitica = ReturnType<typeof useBorradorPolitica>;
 /** Lo que recibe cada sección. */
 export interface SeccionProps {
   borrador: Politica;
-  set: BorradorPolitica['set'];
-  antes: BorradorPolitica['antes'];
+  set: <K extends CampoPolitica>(k: K, v: Politica[K]) => void;
+  antes: (k: CampoPolitica) => string | null;
   soloLectura: boolean;
   errores: Record<string, string>;
   moneda: string;
+  /** Segmentado de moneda de la sección (02–05), si la financiera admite más de una. */
+  seg?: ReactNode;
 }

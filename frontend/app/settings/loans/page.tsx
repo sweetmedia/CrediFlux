@@ -1,4 +1,5 @@
 import { useEffect, useState, type MouseEvent } from 'react';
+import { simboloMoneda } from '@/lib/utils/currency';
 import { AlertTriangle, ArrowLeft, Loader2 } from 'lucide-react';
 import Link from '@/lib/navigation/link';
 import { useAvisoSalida } from '@/lib/navigation';
@@ -17,6 +18,8 @@ import { Aprobacion } from './secciones/Aprobacion';
 import { Pagos } from './secciones/Pagos';
 import { Recordatorios } from './secciones/Recordatorios';
 import { RailTipico } from './RailTipico';
+import { MonedaSeg } from './MonedaSeg';
+import { BloqueoPolitica } from './secciones/campos';
 
 interface SeccionNav {
   id: string;
@@ -25,7 +28,20 @@ interface SeccionNav {
 }
 
 const SECCIONES: SeccionNav[] = [
-  { id: 'sl-def', nombre: 'Valores por defecto', campos: ['default_loan_type', 'default_payment_frequency', 'default_loan_term_months', 'default_interest_rate'] },
+  {
+    id: 'sl-def',
+    nombre: 'Valores por defecto',
+    campos: [
+      'default_loan_type',
+      'default_payment_frequency',
+      'default_loan_term_months',
+      'default_interest_rate',
+      'default_grace_period_days',
+      'default_currency',
+      'allow_multiple_currencies',
+      'supported_currencies',
+    ],
+  },
   {
     id: 'sl-lim',
     nombre: 'Límites',
@@ -111,6 +127,9 @@ function useSeccionActiva(ids: string[], activo: boolean): [string, (id: string)
 
 const IDS = SECCIONES.map((s) => s.id);
 
+/** Secciones con montos por moneda (cada una con su segmentado). */
+type SeccionMonto = 'lim' | 'mora' | 'req' | 'apr';
+
 export default function LoanSettingsPage() {
   const p = useBorradorPolitica();
   const movil = useIsMobile();
@@ -118,6 +137,24 @@ export default function LoanSettingsPage() {
   const hayCambios = p.cambios.length > 0 && !p.soloLectura;
   const listo = !!p.borrador;
   const [activa, setActiva] = useSeccionActiva(IDS, listo && !movil);
+  const [segs, setSegs] = useState<Partial<Record<SeccionMonto, string>>>({});
+
+  // «Falta el monto de mora en US$.»: el segmentado de 03 pasa a esa moneda.
+  const [errorMoraVisto, setErrorMoraVisto] = useState(p.monedaMoraError);
+  if (errorMoraVisto !== p.monedaMoraError) {
+    setErrorMoraVisto(p.monedaMoraError);
+    if (p.monedaMoraError) setSegs((s) => ({ ...s, mora: p.monedaMoraError!.moneda }));
+  }
+
+  const cambiarMoneda = async (nueva: string) => {
+    if (!p.borrador || nueva === p.borrador.default_currency) return;
+    const ok = await confirmar({
+      title: `Los montos de ${simboloMoneda(p.borrador.default_currency)} se guardan aparte y los préstamos que ya existen no cambian. ¿Cambiar la moneda por defecto a ${simboloMoneda(nueva)}?`,
+      confirmLabel: 'Cambiar la moneda',
+      cancelLabel: 'Cancelar',
+    });
+    if (ok) p.setMonedaDefecto(nueva);
+  };
 
   useAvisoSalida(hayCambios, () =>
     confirmar({
@@ -170,6 +207,13 @@ export default function LoanSettingsPage() {
 
   const cambiados = new Set(p.cambios.map((c) => c.campo));
   const props = { borrador: p.borrador, set: p.set, antes: p.antes, soloLectura: p.soloLectura, errores: p.errores, moneda: p.moneda };
+  /** Props de una sección con montos: los de la moneda de su segmentado (si ya no se admite, la de por defecto). */
+  const conMoneda = (sec: SeccionMonto, usaSeg = true) => {
+    const elegida = segs[sec];
+    const moneda = usaSeg && elegida && p.monedas.includes(elegida) ? elegida : p.moneda;
+    const seg = <MonedaSeg monedas={p.monedas} valor={moneda} onCambio={(m) => setSegs((s) => ({ ...s, [sec]: m }))} />;
+    return { ...p.vista(moneda)!, seg };
+  };
 
   const barra = hayCambios ? (
     <div className={`cf-save-bar cf-edit-savebar${movil ? ' cf-save-bar--movil' : ''}`} role="region" aria-label="Cambios sin guardar">
@@ -228,15 +272,17 @@ export default function LoanSettingsPage() {
             </nav>
           )}
 
-          <fieldset disabled={p.soloLectura || p.guardando} className="col-span-12 min-w-0 lg:col-span-7">
-            <ValoresPorDefecto {...props} />
-            <Limites {...props} />
-            <Mora {...props} />
-            <Requisitos {...props} />
-            <Aprobacion {...props} />
-            <Pagos {...props} />
-            <Recordatorios {...props} />
-          </fieldset>
+          <div className="col-span-12 min-w-0 lg:col-span-7">
+            <BloqueoPolitica.Provider value={p.soloLectura || p.guardando}>
+              <ValoresPorDefecto {...props} onMonedaDefecto={(m) => void cambiarMoneda(m)} />
+              <Limites {...conMoneda('lim')} />
+              <Mora {...conMoneda('mora', p.borrador.late_fee_type === 'fixed')} />
+              <Requisitos {...conMoneda('req')} />
+              <Aprobacion {...conMoneda('apr')} />
+              <Pagos {...props} />
+              <Recordatorios {...props} />
+            </BloqueoPolitica.Provider>
+          </div>
 
           <aside className="col-span-12 lg:col-span-3" data-testid="rail-politica">
             {p.original ? <RailTipico borrador={p.borrador} original={p.original} moneda={p.moneda} /> : null}

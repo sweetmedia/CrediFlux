@@ -24,6 +24,7 @@ import {
   applicableTemplates,
   buildCollateralBody,
   buildLoanPayload,
+  graciaPolitica,
   defaultTemplate,
   emptyDraft,
   emptyGuarantor,
@@ -237,6 +238,7 @@ export default function NewLoanPage() {
     try {
       const payload = buildLoanPayload(form, {
         payment_amount: elegido.payment_amount,
+        graciaDias: graciaPolitica(policy),
         loan_officer: user?.tenant != null ? user.id : undefined,
       });
       loan = (await loansAPI.createLoan(payload as never)) as unknown as typeof loan;

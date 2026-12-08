@@ -1,7 +1,5 @@
-import type { CampoPolitica, CampoTexto, SeccionProps } from '../useBorradorPolitica';
+import type { CampoBool, SeccionProps } from '../useBorradorPolitica';
 import { Casilla, CampoNumero, Fila, Seccion, Unidad, ayudaDe } from './campos';
-
-type CampoBool = Exclude<CampoPolitica, CampoTexto>;
 
 const CANALES: [CampoBool, string][] = [
   ['enable_whatsapp_reminders', 'WhatsApp'],

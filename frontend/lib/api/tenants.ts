@@ -69,6 +69,8 @@ export interface Tenant {
   default_currency?: string;
   allow_multiple_currencies?: boolean;
   supported_currencies?: string[];
+  /** Montos de la política de cada moneda que no es la de por defecto («500.00» o null). */
+  currency_limits?: Record<string, Partial<Record<string, string | null>>>;
 
   // Document Requirements
   require_id_document?: boolean;
@@ -179,6 +181,8 @@ export interface TenantUpdateData {
   default_currency?: string;
   allow_multiple_currencies?: boolean;
   supported_currencies?: string[];
+  /** Montos de la política de cada moneda que no es la de por defecto («500.00» o null). */
+  currency_limits?: Record<string, Partial<Record<string, string | null>>>;
 
   // Document Requirements
   require_id_document?: boolean;

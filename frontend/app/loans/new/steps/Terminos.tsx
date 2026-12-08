@@ -4,7 +4,7 @@ import { RotateCw } from 'lucide-react';
 import { DataTable } from '@/components/ui/data-table';
 import { formatMoney } from '@/lib/utils/currency';
 import { fechaCorta } from '@/app/customers/new/schema';
-import { FREQUENCIES, MAX_PAYMENTS, METHODS, anual, cuotasDeMas, dueDates, firstPaymentDate, numberOfPayments, tasaPolitica } from '../schema';
+import { FREQUENCIES, MAX_PAYMENTS, METHODS, anual, cuotasDeMas, dueDates, firstPaymentDate, graciaPolitica, numberOfPayments, tasaPolitica } from '../schema';
 import type { CalculationsState } from '../useCalculations';
 import { Field, GroupError, SecHead, fieldA11y, type LoanStepProps } from './ui';
 
@@ -45,7 +45,8 @@ export function Terminos({ draft, set, errors, policy, disabled, calc }: LoanSte
   const elegido = listo ? calc.byMethod[draft.interest_type] : undefined;
   const plazo = Number(draft.term_months);
   const demasiadas = Number.isInteger(plazo) && plazo > 0 && numberOfPayments(plazo, draft.payment_frequency) > MAX_PAYMENTS;
-  const primer = firstPaymentDate(draft.disbursement_date, draft.payment_frequency, draft.payday);
+  const gracia = graciaPolitica(policy);
+  const primer = firstPaymentDate(draft.disbursement_date, draft.payment_frequency, draft.payday, gracia);
   const fechas = elegido ? dueDates(primer, draft.payment_frequency, elegido.schedule.length) : [];
   const filas: PreviewRow[] = elegido
     ? elegido.schedule.map((r, i) => ({
@@ -60,7 +61,12 @@ export function Terminos({ draft, set, errors, policy, disabled, calc }: LoanSte
   const vista = filas.length > 7 ? [...filas.slice(0, 6), filas[filas.length - 1]] : filas;
   const tasaHint = [anual(draft.interest_rate) ? `${anual(draft.interest_rate)} nominal anual` : null, tasaPolitica(policy)].filter(Boolean).join(' · ');
   const mensual = draft.payment_frequency === 'monthly';
-  const primerHint = mensual ? 'Se calcula con el día de pago' : 'Un período después del desembolso';
+  const primerHint = [
+    mensual ? 'Se calcula con el día de pago' : 'Un período después del desembolso',
+    gracia ? `más ${gracia} ${gracia === 1 ? 'día' : 'días'} de gracia` : null,
+  ]
+    .filter(Boolean)
+    .join(', ');
 
   return (
     <div>

@@ -57,6 +57,7 @@ vi.mock('sonner', () => ({ toast }));
 window.scrollTo = vi.fn() as unknown as typeof window.scrollTo;
 
 import NewLoanPage from '@/app/loans/new/page';
+import { firstPaymentDate } from '@/app/loans/new/schema';
 
 const CLIENTE = {
   id: 'c-1',
@@ -420,6 +421,27 @@ describe('nuevo préstamo en 6 pasos (/loans/new)', () => {
     const select = screen.getByLabelText('Plantilla de contrato') as HTMLSelectElement;
     expect(select.value).toBe('t-1');
     expect(within(select).queryByRole('option', { name: /personal/i })).toBeNull();
+  });
+
+  it('firstPaymentDate suma la gracia', () => {
+    expect(firstPaymentDate('2027-01-15', 'monthly', '15')).toBe('2027-02-15');
+    expect(firstPaymentDate('2027-01-15', 'monthly', '15', 10)).toBe('2027-02-25');
+    expect(firstPaymentDate('2027-01-15', 'weekly', '', 3)).toBe('2027-01-25');
+  });
+
+  it('el formulario sugiere el primer pago con la gracia de la política', async () => {
+    getSettings.mockResolvedValue({ ...POLITICA, default_grace_period_days: 10 });
+    montar('/loans/new?customer=c-1&principal=75000&rate=4.5&term=12&frequency=monthly&method=german&start_date=2026-12-10');
+    const u = userEvent.setup();
+    await screen.findByText(/perfil de crédito/i);
+    await continuar(u);
+    await screen.findByRole('heading', { name: 'Préstamo' });
+    await u.click(screen.getByRole('radio', { name: /^Personal/ }));
+    await continuar(u);
+    await screen.findByRole('heading', { name: 'Términos' });
+    const primer = screen.getByLabelText('Primer pago');
+    expect(primer).toHaveValue('20 · ene · 2027');
+    expect(primer).toHaveAccessibleDescription(/10 días de gracia/);
   });
 
   it('pago diario con demasiadas cuotas da un mensaje claro', async () => {

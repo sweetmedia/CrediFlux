@@ -1,7 +1,15 @@
 import { FRECUENCIAS, TIPOS_PRESTAMO, type SeccionProps } from '../useBorradorPolitica';
 import { CampoNumero, Fila, Seccion, Selector, Unidad, ayudaDe } from './campos';
+import { Monedas } from './Monedas';
 
-export function ValoresPorDefecto({ borrador, set, antes, soloLectura, errores }: SeccionProps) {
+export function ValoresPorDefecto({
+  borrador,
+  set,
+  antes,
+  soloLectura,
+  errores,
+  onMonedaDefecto,
+}: SeccionProps & { onMonedaDefecto: (moneda: string) => void }) {
   return (
     <Seccion id="sl-def" n="01" titulo="Valores por defecto" desc="Lo que trae un préstamo nuevo antes de que el oficial lo cambie.">
       <Fila
@@ -87,6 +95,30 @@ export function ValoresPorDefecto({ borrador, set, antes, soloLectura, errores }
           </span>
         )}
       </Fila>
+      <Fila
+        id="f-gracia-primer-pago"
+        etiqueta="Gracia antes del primer pago"
+        htmlFor="default_grace_period_days"
+        ayuda={ayudaDe(antes('default_grace_period_days'), 'Días que se suman a la fecha del primer pago. No es la gracia de la mora.')}
+        cambiada={antes('default_grace_period_days') != null}
+        errores={[errores.default_grace_period_days]}
+      >
+        {(a11y) => (
+          <span className="cf-set-row__grupo">
+            <CampoNumero
+              id="default_grace_period_days"
+              valor={borrador.default_grace_period_days}
+              decimales={0}
+              disabled={soloLectura}
+              invalido={!!errores.default_grace_period_days}
+              onCambio={(v) => set('default_grace_period_days', v)}
+              {...a11y}
+            />
+            <Unidad>días</Unidad>
+          </span>
+        )}
+      </Fila>
+      <Monedas borrador={borrador} set={set} antes={antes} soloLectura={soloLectura} errores={errores} onMonedaDefecto={onMonedaDefecto} />
     </Seccion>
   );
 }

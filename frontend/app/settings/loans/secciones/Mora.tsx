@@ -2,7 +2,7 @@ import { simboloMoneda } from '@/lib/utils/currency';
 import { FRECUENCIAS_MORA, TIPOS_MORA, type SeccionProps } from '../useBorradorPolitica';
 import { CampoNumero, Fila, Seccion, Selector, Unidad, ayudaDe, montoAntes, tasaAntes } from './campos';
 
-export function Mora({ borrador, set, antes, soloLectura, errores, moneda }: SeccionProps) {
+export function Mora({ borrador, set, antes, soloLectura, errores, moneda, seg }: SeccionProps) {
   const tipo = borrador.late_fee_type;
   const fijo = tipo === 'fixed';
   const campoMonto = fijo ? 'late_fee_fixed_amount' : 'late_fee_percentage';
@@ -10,7 +10,7 @@ export function Mora({ borrador, set, antes, soloLectura, errores, moneda }: Sec
   const simbolo = simboloMoneda(moneda);
 
   return (
-    <Seccion id="sl-mora" n="03" titulo="Mora" desc="Se cobra primero, antes que el interés y el capital de cada cuota.">
+    <Seccion id="sl-mora" n="03" titulo="Mora" desc="Se cobra primero, antes que el interés y el capital de cada cuota." herramienta={fijo ? seg : null}>
       <Fila
         id="f-mora-tipo"
         etiqueta="Tipo de cargo"
