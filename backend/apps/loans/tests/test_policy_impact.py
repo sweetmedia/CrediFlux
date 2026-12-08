@@ -82,6 +82,11 @@ def test_servicio_none_es_sin_tope(loan_factory):
     ({'max_interest_rate': '1e999999'}, 'max_interest_rate'),
     ({'max_loan_term_months': '99999999999999999999'}, 'max_loan_term_months'),
     ({'min_loan_term_months': '1e999999'}, 'min_loan_term_months'),
+    # Exponente muy negativo: Postgres da «value overflows numeric format» (antes 500).
+    ({'max_loan_amount': '1e-999999'}, 'max_loan_amount'),
+    ({'min_loan_amount': '0.001'}, 'min_loan_amount'),
+    ({'max_interest_rate': '1e-999999'}, 'max_interest_rate'),
+    ({'min_interest_rate': '2.125'}, 'min_interest_rate'),
 ])
 def test_parametros_invalidos_400(auth_client, params, campo):
     resp = auth_client.get(URL, params)
@@ -108,3 +113,10 @@ def test_impacto_exige_settings_view(api_client, user_factory, tenant_schema):
     assert sin.get(URL).status_code == 403
     con = _cliente(api_client, user_factory(role='ve-config'))
     assert con.get(URL).status_code == 200
+
+
+def test_tasas_y_montos_validos_con_decimales_200(auth_client):
+    """Las tasas y montos con hasta 2 decimales (lo que guarda la política) siguen valiendo."""
+    resp = auth_client.get(URL, {'min_interest_rate': '0.5', 'max_interest_rate': '12.75',
+                                 'min_loan_amount': '100.50', 'max_loan_amount': '2500.500'})
+    assert resp.status_code == 200, resp.content

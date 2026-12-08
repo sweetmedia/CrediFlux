@@ -15,6 +15,7 @@ from .services.policy_impact import prestamos_fuera_de_topes
 # Cotas para que un valor enorme no desborde el numeric de Postgres (nunca 500).
 MAX_NUMERO = Decimal('1e15')
 MAX_PLAZO = 1201  # meses; hasta 1200
+CENT = Decimal('0.01')
 
 # (parámetro, clave del servicio, etiqueta del mensaje, entero)
 TOPES = (
@@ -47,6 +48,10 @@ def _numero(texto, entero):
         if valor != valor.to_integral_value():
             raise ValueError(texto)
         return int(valor)
+    # Tasas y montos se guardan con 2 decimales; más (o un exponente como 1e-999999, que
+    # desborda el numeric de Postgres) no es un tope válido.
+    if valor != valor.quantize(CENT):
+        raise ValueError(texto)
     return valor
 
 
