@@ -72,6 +72,16 @@ def schedule_due_dates(first, frequency, n):
     return [first + step * i for i in range(n)]
 
 
+def primer_pago_sugerido(desde, frecuencia, gracia_dias=0):
+    """Fecha del primer pago: un período después de `desde` más `gracia_dias` de gracia.
+
+    Mensual +1 mes, trimestral +3 meses, diaria/semanal/quincenal +1/7/14 días (como
+    `schedule_due_dates`; una frecuencia desconocida cuenta como mensual).
+    """
+    primera = schedule_due_dates(desde, frecuencia, 2)[1]
+    return primera + timedelta(days=gracia_dias or 0)
+
+
 def build_installments(principal, monthly_rate_pct, num_payments, frequency, method):
     """
     Devuelve (cuotas, cuota_representativa, interés_total).

@@ -36,6 +36,7 @@ from .views_geolocation import CollectorVisitViewSet, CollectorLocationViewSet
 from .views_dashboard import CollectionsDashboardView, ManagerDashboardView
 from .views_collectors import AssignCollectorView, CollectorsView
 from .views_overdue import OverdueBoardView
+from .views_policy import PolicyImpactView
 router.register(r'collector-visits', CollectorVisitViewSet, basename='collector-visit')
 router.register(r'collector-locations', CollectorLocationViewSet, basename='collector-location')
 
@@ -54,6 +55,7 @@ urlpatterns = [
     path('collectors/', CollectorsView.as_view(), name='collectors'),
     path('assign-collector/', AssignCollectorView.as_view(), name='assign-collector'),
     path('overdue-board/', OverdueBoardView.as_view(), name='overdue-board'),
+    path('policy-impact/', PolicyImpactView.as_view(), name='policy-impact'),
 
     # Public contract signature endpoints (no auth required)
     path('public/contracts/<str:token>/', public_contract_view, name='public-contract-view'),

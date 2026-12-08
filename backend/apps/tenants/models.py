@@ -581,7 +581,7 @@ class Tenant(TenantMixin):
             ('business', 'Empresarial'),
             ('mortgage', 'Hipotecario'),
             ('auto', 'Vehicular'),
-            ('education', 'Educativo'),
+            ('student', 'Estudiantil'),
         ],
         default='personal',
         help_text='Tipo de préstamo predeterminado'

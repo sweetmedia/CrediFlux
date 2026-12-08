@@ -9,7 +9,7 @@ y genera el cronograma; quien llama lo envuelve en una transacción.
 from django.utils import timezone
 from rest_framework import serializers
 
-from .policy import validate_approval, validate_disbursement
+from .policy import get_policy_tenant, validate_approval, validate_disbursement
 
 # Estados de contrato con los que se puede desembolsar (lista positiva).
 DISBURSABLE_CONTRACT_STATUSES = ('pending_signature', 'signed', 'active')
@@ -105,7 +105,7 @@ def generate_payment_schedule(loan):
     """
     from moneyed import Money
 
-    from .amortization import build_installments, number_of_payments, schedule_due_dates
+    from .amortization import build_installments, number_of_payments, primer_pago_sugerido, schedule_due_dates
     from .models import LoanSchedule
 
     currency = loan.principal_amount.currency
@@ -119,7 +119,12 @@ def generate_payment_schedule(loan):
         getattr(loan, 'interest_type', 'fixed'),
     )
 
-    first_date = loan.first_payment_date or loan.disbursement_date
+    first_date = loan.first_payment_date
+    if first_date is None:
+        tenant = get_policy_tenant()
+        first_date = primer_pago_sugerido(
+            loan.disbursement_date, loan.payment_frequency, getattr(tenant, 'default_grace_period_days', 0),
+        )
     due_dates = schedule_due_dates(first_date, loan.payment_frequency, len(rows))
     schedules = []
     for i, (row, due_date) in enumerate(zip(rows, due_dates), start=1):

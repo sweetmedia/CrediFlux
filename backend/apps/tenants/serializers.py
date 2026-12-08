@@ -826,6 +826,10 @@ class TenantUpdateSerializer(serializers.ModelSerializer):
             if low_field not in errors and low is not None and high is not None and low > high:
                 errors[low_field] = message
 
+        gracia = current('default_grace_period_days')
+        if gracia is not None and not 0 <= gracia <= 90:
+            errors['default_grace_period_days'] = 'La gracia antes del primer pago va de 0 a 90 días.'
+
         max_loans = current('max_active_loans_per_customer')
         if max_loans is not None and max_loans < 1:
             errors['max_active_loans_per_customer'] = 'Debe permitir al menos 1 préstamo activo por cliente.'
