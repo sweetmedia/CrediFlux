@@ -20,7 +20,7 @@ export function Requisitos({ borrador, set, antes, soloLectura, errores, moneda 
   const umbral = (id: string, etiqueta: string, bandera: CampoBool, banderaEtiqueta: string, campo: CampoTexto) => {
     const aBandera = antes(bandera);
     const aMonto = antes(campo);
-    const previo = aMonto != null ? `Antes: ${aMonto === 'vacío' ? 'siempre' : montoAntes(aMonto, simbolo)}` : aBandera != null ? `Antes: ${aBandera}` : null;
+    const previo = aMonto != null ? (aMonto === 'vacío' ? 'siempre' : montoAntes(aMonto, simbolo)) : aBandera;
     return (
       <Fila id={id} etiqueta={etiqueta} ayuda={ayudaDe(previo, SIEMPRE)} cambiada={aBandera != null || aMonto != null} errores={[errores[campo]]}>
         {(a11y) => (

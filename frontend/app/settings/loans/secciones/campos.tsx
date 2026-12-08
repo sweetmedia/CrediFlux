@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { parseMoneyInput } from '@/components/ui/money-input';
 
 /** Sección numerada del DS («01», «02»…), con nombre accesible para la región. */
@@ -145,6 +145,16 @@ export function CampoNumero({
   'aria-describedby'?: string;
 }) {
   const [foco, setFoco] = useState(false);
+  // Enteros: «.» o «,» corta el número; lo que se teclee después se ignora hasta borrar, pegar o salir del campo.
+  const cortado = useRef(false);
+  const alTeclear = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (decimales !== 0) return;
+    if (e.key === '.' || e.key === ',') {
+      e.preventDefault();
+      cortado.current = true;
+    } else if (e.key === 'Backspace' || e.key === 'Delete') cortado.current = false;
+    else if (cortado.current && /^\d$/.test(e.key)) e.preventDefault();
+  };
   const n = Number(valor);
   const mostrado =
     monto && !foco && valor !== '' && !Number.isNaN(n)
@@ -162,7 +172,14 @@ export function CampoNumero({
       disabled={disabled}
       aria-invalid={invalido ? true : undefined}
       onFocus={() => setFoco(true)}
-      onBlur={() => setFoco(false)}
+      onBlur={() => {
+        setFoco(false);
+        cortado.current = false;
+      }}
+      onKeyDown={alTeclear}
+      onPaste={() => {
+        cortado.current = false;
+      }}
       onChange={(e) => onCambio(limpiar(e.target.value, decimales))}
       {...rest}
     />

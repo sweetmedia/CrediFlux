@@ -31,7 +31,7 @@ function ejemploReparto(orden: Concepto[], modo: string | undefined, simbolo: st
 export function Pagos({ borrador, set, antes, soloLectura, errores, moneda }: SeccionProps) {
   const simbolo = simboloMoneda(moneda);
   const sinMetodos = !METODOS_PAGO.some((k: CampoBool) => borrador[k]);
-  const errorMetodos = sinMetodos ? SIN_METODOS_ERROR : errores.metodos_pago;
+  const errorMetodos = soloLectura ? undefined : sinMetodos ? SIN_METODOS_ERROR : errores.metodos_pago;
 
   const ordenPagos = ordenDe(borrador.payment_concept_order);
   const modoPagos = borrador.payment_allocation_mode;
@@ -71,7 +71,7 @@ export function Pagos({ borrador, set, antes, soloLectura, errores, moneda }: Se
         )}
       </Fila>
       <Fila id="f-revertir" etiqueta="Revertir un pago" ayuda="Siempre con el código del dueño o de un administrador.">
-        {() => <span className="text-[12px] text-sage-600">Fijo</span>}
+        {() => <span className="cf-hint" style={{ marginTop: 0 }}>Fijo</span>}
       </Fila>
 
       <div className="mt-6 space-y-6">

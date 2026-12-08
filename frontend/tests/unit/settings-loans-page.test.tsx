@@ -531,6 +531,17 @@ describe('secciones 04–07 (requisitos, aprobación, pagos, recordatorios)', ()
     expect(within(pagos).getByText('Fijo')).toBeInTheDocument();
   });
 
+  it('el entero se corta en el punto: teclear «12.5» queda «12»', async () => {
+    getSettings.mockResolvedValue({ default_loan_term_months: 24 });
+    montar();
+    const u = userEvent.setup();
+    const plazo = await screen.findByRole('textbox', { name: 'Plazo mínimo' });
+    await u.type(plazo, '12.5');
+    expect(plazo).toHaveValue('12');
+    await u.type(plazo, '{Backspace}7');
+    expect(plazo).toHaveValue('17');
+  });
+
   it('el entero se corta en el punto: pegar «12.5» queda «12»', async () => {
     getSettings.mockResolvedValue({ default_loan_term_months: 24 });
     montar();
@@ -566,5 +577,27 @@ describe('secciones 04–07 (requisitos, aprobación, pagos, recordatorios)', ()
     expect(within(barra()!).getByText('1 cambio sin guardar · tipo de cargo')).toBeInTheDocument();
     await u.click(screen.getByRole('button', { name: /guardar cambios/i }));
     await waitFor(() => expect(updateSettings).toHaveBeenCalledWith({ late_fee_type: 'percentage' }));
+  });
+});
+
+describe('«Antes:» en Requisitos', () => {
+  it('aparece una sola vez', async () => {
+    getSettings.mockResolvedValue({ require_guarantor: true, guarantor_required_above: '500.00' });
+    montar();
+    const u = userEvent.setup();
+    const g = await screen.findByRole('textbox', { name: 'Garante obligatorio desde' });
+    await u.clear(g);
+    await u.type(g, '900');
+    expect(g).toHaveAccessibleDescription('Antes: RD$ 500.00 · vacío: siempre.');
+    await u.clear(g);
+    expect(g).toHaveAccessibleDescription('Antes: RD$ 500.00 · vacío: siempre.');
+  });
+
+  it('el aviso de métodos no sale en sólo lectura', async () => {
+    permisos.editar = false;
+    getSettings.mockResolvedValue({ enable_cash_payments: false, enable_bank_transfer_payments: false, enable_check_payments: false });
+    montar();
+    await screen.findByRole('region', { name: 'Pagos' });
+    expect(screen.queryByText(/debe quedar al menos un método/i)).toBeNull();
   });
 });
