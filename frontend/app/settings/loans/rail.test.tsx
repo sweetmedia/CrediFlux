@@ -138,4 +138,20 @@ describe('RailTipico', () => {
     expect(calculateLoan).toHaveBeenCalledTimes(1);
     expect(calculateLoan.mock.calls[0][0].interest_rate).toBe('2.7');
   });
+
+  it('más de 600 cuotas no pide la cuota y avisa', async () => {
+    montar({ default_payment_frequency: 'daily', default_loan_term_months: '21' });
+    await esperar();
+    expect(calculateLoan).not.toHaveBeenCalled();
+    expect(screen.getByText('Más de 600 cuotas: la calculadora no lo admite.')).toBeInTheDocument();
+  });
+
+  it('un error al calcular la cuota o el impacto se avisa', async () => {
+    calculateLoan.mockRejectedValue(new Error('x'));
+    policyImpact.mockRejectedValue(new Error('x'));
+    montar({ max_interest_rate: '4' }, { max_interest_rate: '6' });
+    await esperar();
+    expect(screen.getByText('No se pudo calcular la cuota.')).toBeInTheDocument();
+    expect(screen.getByText('No se pudo calcular el impacto.')).toBeInTheDocument();
+  });
 });

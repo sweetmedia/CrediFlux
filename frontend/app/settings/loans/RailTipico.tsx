@@ -2,14 +2,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { loansAPI, type PolicyImpactParams } from '@/lib/api/loans';
 import { formatMoney, simboloMoneda } from '@/lib/utils/currency';
+import { MAX_PAYMENTS, numberOfPayments, type Frequency } from '@/app/loans/new/schema';
 import type { Politica } from './useBorradorPolitica';
 
 const DEBOUNCE_MS = 400;
 const MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 /** Monto del ejemplo: 5,000 en monedas fuertes, 75,000 en pesos. */
 const MONTO_EJEMPLO: Record<string, number> = { USD: 5000, EUR: 5000, GBP: 5000 };
-/** Pagos por mes de cada frecuencia, para llevar el plazo en meses a número de cuotas. */
-const CUOTAS_POR_MES: Record<string, number> = { monthly: 1, biweekly: 2, weekly: 4, daily: 30 };
 
 function useDebounced<T>(valor: T, ms: number): T {
   const [v, setV] = useState(valor);
@@ -65,8 +64,9 @@ export function RailTipico({ borrador, original, moneda }: Props) {
   const frecuencia = borrador.default_payment_frequency;
   const tasaTexto = borrador.default_interest_rate;
   const tasa = numero(tasaTexto);
-  const cuotas = plazo === null ? null : Math.max(1, Math.round(plazo * (CUOTAS_POR_MES[frecuencia] ?? 1)));
-  const calculable = tasa !== null && cuotas !== null && plazo !== null && plazo > 0 && monto > 0;
+  const cuotas = plazo === null ? null : Math.max(1, numberOfPayments(plazo, frecuencia as Frequency));
+  const demasiadas = cuotas !== null && cuotas > MAX_PAYMENTS;
+  const calculable = tasa !== null && cuotas !== null && !demasiadas && plazo !== null && plazo > 0 && monto > 0;
 
   const cuerpo = useMemo(() => ({ monto: String(monto), tasa: tasaTexto, cuotas, frecuencia }), [monto, tasaTexto, cuotas, frecuencia]);
   const pedido = useDebounced(cuerpo, DEBOUNCE_MS);
@@ -150,6 +150,8 @@ export function RailTipico({ borrador, original, moneda }: Props) {
             {pago !== null && Number.isFinite(pago) ? dinero(pago, 2) : '—'}
           </span>
         </div>
+        {demasiadas ? <p className="py-2 text-[12px] text-sage-600">Más de {MAX_PAYMENTS} cuotas: la calculadora no lo admite.</p> : null}
+        {cuota.isError && pedidoOk && !demasiadas ? <p role="alert" className="py-2 text-[12px] text-flame-600">No se pudo calcular la cuota.</p> : null}
         <div className={fila}>
           <span className="text-sage-600">Garante</span>
           <span className="text-forest-900">{hayGarante ? 'Hace falta' : 'No hace falta'}</span>
@@ -165,6 +167,9 @@ export function RailTipico({ borrador, original, moneda }: Props) {
           </div>
         ) : null}
       </div>
+      {impacto.isError && topesPedidos !== null ? (
+        <p role="alert" className="mt-4 text-[12px] leading-relaxed text-flame-600">No se pudo calcular el impacto.</p>
+      ) : null}
       {frases.map((f) => (
         <p key={f} className="mt-4 text-[12px] leading-relaxed text-sage-600">
           {f}
