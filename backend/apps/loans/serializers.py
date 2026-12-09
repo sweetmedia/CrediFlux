@@ -125,7 +125,8 @@ class CustomerSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
     guarantor_of = serializers.SerializerMethodField()
     in_arrears = serializers.SerializerMethodField()
 
-    # Ingreso en DOP: se escribe y se lee como número (no como Money ni string).
+    # Ingreso: se escribe y se lee como número (no como Money ni string); al darlo de alta va en
+    # la moneda por defecto de la financiera y al editarlo conserva la suya.
     monthly_income = MoneyAmountField(
         max_digits=14, decimal_places=2, min_value=Decimal('0'), coerce_to_string=False,
         allow_null=True, required=False,
@@ -380,7 +381,8 @@ class CollateralSerializer(SignedFilesModelSerializer):
 
         request = self.context.get('request')
         tenant = getattr(request, 'tenant', None) if request else None
-        currency = getattr(tenant, 'default_currency', 'DOP') if tenant else 'DOP'
+        # Una garantía editada conserva su moneda (la de su alta), no toma la por defecto de hoy.
+        currency = instance.estimated_value.currency.code
 
         # Convert decimal to Money for estimated_value
         if 'estimated_value' in validated_data:
@@ -1472,7 +1474,8 @@ class ContractCreateSerializer(SignedFilesModelSerializer):
 class GuarantorSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
     """Full serializer for Guarantor CRUD"""
     full_name = serializers.SerializerMethodField()
-    # Ingreso en DOP: se escribe y se lee como número; "" llega como nulo (BlankAsNullMixin).
+    # Ingreso: se escribe y se lee como número; "" llega como nulo (BlankAsNullMixin). Al darlo de
+    # alta va en la moneda por defecto de la financiera y al editarlo conserva la suya.
     monthly_income = MoneyAmountField(
         max_digits=14, decimal_places=2, min_value=Decimal('0'), coerce_to_string=False,
         allow_null=True, required=False,

@@ -211,3 +211,23 @@ def test_revisar_monedas_schema_desconocido_es_error(tenant_schema):
 
     with pytest.raises(CommandError, match="no-existe"):
         call_command("revisar_monedas", "--schema", "no-existe", stdout=StringIO())
+
+
+@pytest.mark.django_db
+def test_editar_garantia_conserva_su_moneda(auth_client, tenant_schema, loan_factory):
+    from apps.loans.models import Collateral
+
+    assert tenant_schema.default_currency == "DOP"
+    loan = loan_factory(status="pending")
+    garantia = Collateral.objects.create(
+        loan=loan, collateral_type="other", description="Vehículo",
+        estimated_value=Money(Decimal("5000.00"), "USD"), appraisal_value=Money(Decimal("4800.00"), "USD"),
+    )
+    resp = auth_client.patch(
+        f"/api/loans/collaterals/{garantia.id}/",
+        {"estimated_value": "5200.00", "appraisal_value": "4900.00"}, format="json",
+    )
+    assert resp.status_code == 200, resp.content
+    garantia.refresh_from_db()
+    assert garantia.estimated_value == Money(Decimal("5200.00"), "USD")
+    assert garantia.appraisal_value == Money(Decimal("4900.00"), "USD")
