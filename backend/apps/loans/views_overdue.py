@@ -67,6 +67,7 @@ def _fila(loan) -> dict:
         'collector_name': (collector.get_full_name() or collector.email) if collector else None,
         # null sin cobrador; false si el asignado ya no puede cobrar (desactivado o sin permiso).
         'collector_elegible': loan._cobrador_ok,
+        'moneda': loan.principal_amount_currency,
         'vencido': _dinero(overdue_board._q(loan._vencido)),
         'cuotas_vencidas': int(loan._cuotas or 0),
         'mora': _dinero(loan._mora),
@@ -97,14 +98,11 @@ class OverdueBoardView(APIView):
             raise ValidationError(exc.message_dict)
         paginador = TableroPagination()
         pagina = paginador.paginate_queryset(qs, request, view=self)
-        resumen = overdue_board.resumen(hoy)
+        defecto = getattr(request.tenant, 'default_currency', None) or 'DOP'
+        resumen = overdue_board.resumen(hoy, defecto)
         resumen = {
             **resumen,
-            'saldo_en_riesgo': _dinero(resumen['saldo_en_riesgo']),
-            'vencido': _dinero(resumen['vencido']),
-            'mora': _dinero(resumen['mora']),
-            'pct_cartera': None if resumen['pct_cartera'] is None else float(resumen['pct_cartera']),
-            'promesas': {**resumen['promesas'], 'monto': _dinero(resumen['promesas']['monto'])},
+            'pct_cartera': {m: float(p) for m, p in resumen['pct_cartera'].items()},
         }
         return paginador.get_paginated_response(
             [_fila(loan) for loan in pagina],

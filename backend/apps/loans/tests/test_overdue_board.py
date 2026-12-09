@@ -87,7 +87,7 @@ def test_fila_trae_vencido_cuotas_mora_dias_y_cobrador(tablero, auth_client):
     assert fila == {
         'id': str(t['A'].id), 'numero': t['A'].loan_number,
         'cliente': t['A'].customer.get_full_name(), 'customer_id': str(t['A'].customer_id),
-        'telefono': '+18095551234',
+        'telefono': '+18095551234', 'moneda': 'DOP',
         'collector': t['carlos'].pk, 'collector_name': 'Carlos Mejía', 'collector_elegible': True,
         'vencido': '1340.00', 'cuotas_vencidas': 1, 'mora': '100.00', 'dias': 10,
         'ultima_gestion': {'fecha': (t['hoy'] - timedelta(days=3)).isoformat(), 'tipo': 'phone_call',
@@ -136,7 +136,7 @@ def test_promesa_cumplida_no_cuenta(tablero, auth_client):
     data = _get(auth_client)
     assert next(f for f in data['results'] if f['id'] == str(t['A'].id))['promesa'] is None
     assert data['conteos']['con_promesa'] == 0
-    assert data['resumen']['promesas'] == {'monto': '0.00', 'prestamos': 0, 'hoy': 0}
+    assert data['resumen']['promesas'] == {'monto': {}, 'prestamos': 0, 'hoy': 0}
 
 
 def test_filtros_tramo_con_promesa_sin_gestion_y_sin_cobrador(tablero, auth_client):
@@ -226,12 +226,13 @@ def test_resumen_y_conteos_no_dependen_del_filtro(tablero, auth_client):
     saldo = sum(l.outstanding_balance.amount for l in en_mora)
     cartera = sum(l.outstanding_balance.amount for l in Loan.objects.filter(status__in=('active', 'defaulted')))
     assert base['resumen'] == {
-        'saldo_en_riesgo': f'{saldo:.2f}',
-        'pct_cartera': float((saldo * 100 / cartera).quantize(D('0.1'))),
-        'vencido': '12500.00', 'cuotas_vencidas': 10, 'mora': '100.00', 'dias_promedio': 55,
-        'promesas': {'monto': '500.00', 'prestamos': 1, 'hoy': 0},
+        'saldo_en_riesgo': {'DOP': f'{saldo:.2f}'},
+        'pct_cartera': {'DOP': float((saldo * 100 / cartera).quantize(D('0.1')))},
+        'vencido': {'DOP': '12500.00'}, 'cuotas_vencidas': 10, 'mora': {'DOP': '100.00'},
+        'dias_promedio': 55,
+        'promesas': {'monto': {'DOP': '500.00'}, 'prestamos': 1, 'hoy': 0},
     }
-    assert 0 < base['resumen']['pct_cartera'] < 100
+    assert 0 < base['resumen']['pct_cartera']['DOP'] < 100
 
 
 def test_promesa_de_hoy_cuenta_en_resumen(tablero, auth_client):
@@ -239,16 +240,16 @@ def test_promesa_de_hoy_cuenta_en_resumen(tablero, auth_client):
 
     CollectionContact.objects.filter(loan=tablero['A']).update(promise_date=tablero['hoy'])
 
-    assert _get(auth_client)['resumen']['promesas'] == {'monto': '500.00', 'prestamos': 1, 'hoy': 1}
+    assert _get(auth_client)['resumen']['promesas'] == {'monto': {'DOP': '500.00'}, 'prestamos': 1, 'hoy': 1}
 
 
 def test_sin_mora_el_tablero_sale_vacio(prestamo, auth_client, policy):  # noqa: F811
     data = _get(auth_client)
 
     assert data['count'] == 0 and data['results'] == []
-    assert data['resumen'] == {'saldo_en_riesgo': '0.00', 'pct_cartera': None, 'vencido': '0.00',
-                               'cuotas_vencidas': 0, 'mora': '0.00', 'dias_promedio': 0,
-                               'promesas': {'monto': '0.00', 'prestamos': 0, 'hoy': 0}}
+    assert data['resumen'] == {'saldo_en_riesgo': {}, 'pct_cartera': {}, 'vencido': {},
+                               'cuotas_vencidas': 0, 'mora': {}, 'dias_promedio': 0,
+                               'promesas': {'monto': {}, 'prestamos': 0, 'hoy': 0}}
     assert set(data['conteos'].values()) == {0}
 
 

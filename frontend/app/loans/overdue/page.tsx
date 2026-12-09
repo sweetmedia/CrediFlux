@@ -16,7 +16,11 @@ import { useCan } from '@/lib/permissions';
 import { apiFieldErrors } from '@/lib/api/errors';
 import { loansAPI, type OverdueParams, type OverdueRow, type OverdueTramo } from '@/lib/api/loans';
 import { elegirDashboard, puedeAlternar } from '@/app/dashboard/elegir';
-import { amount, diasHasta, fechaCelda, telRD, waNumber } from '@/app/customers/format';
+import { diasHasta, fechaCelda, money, telRD, waNumber } from '@/app/customers/format';
+import { MontosPorMoneda } from '@/components/cf/MontosPorMoneda';
+import { useConfig } from '@/lib/contexts/ConfigContext';
+import { formatMontos, sumarPorMoneda, type Montos } from '@/lib/utils/montos';
+import { simboloMoneda } from '@/lib/utils/currency';
 import AsignarCobrador from './AsignarCobrador';
 import MoraMovil, { type TabMora } from './MoraMovil';
 
@@ -43,10 +47,10 @@ function orderingDe(sort: DataTableSort | undefined): string | undefined {
   return campo && sort ? (sort.desc ? `-${campo}` : campo) : undefined;
 }
 
-/** Suma en centavos para no arrastrar error de coma flotante. */
-function sumaVencido(filas: OverdueRow[]): string {
-  const centavos = filas.reduce((s, f) => s + Math.round(parseFloat(f.vencido) * 100), 0);
-  return amount(centavos / 100, 2);
+/** Vencido de las filas, por moneda y redondeado a centavos (no se suman monedas distintas). */
+function sumaVencido(filas: OverdueRow[]): Montos {
+  const total = sumarPorMoneda(filas, (f) => f.moneda, (f) => f.vencido);
+  return Object.fromEntries(Object.entries(total).map(([m, v]) => [m, Math.round(Number(v) * 100) / 100]));
 }
 
 function Casilla({ marcada, onChange, label, indeterminada = false }: { marcada: boolean; onChange: () => void; label: string; indeterminada?: boolean }) {
@@ -59,6 +63,7 @@ function Casilla({ marcada, onChange, label, indeterminada = false }: { marcada:
 
 export default function OverdueLoansPage() {
   const movil = useIsMobile();
+  const { config } = useConfig();
   const { user } = useAuth();
   const can = useCan();
   const puedeAsignar = can('collections.supervise');
@@ -218,22 +223,22 @@ export default function OverdueLoansPage() {
       },
       {
         id: 'vencido',
-        header: 'Vencido RD$',
+        header: 'Vencido',
         accessorKey: 'vencido',
         meta: { type: 'num' },
         cell: ({ row }) => (
           <>
-            <span className="cf-amount">{amount(row.original.vencido, 2)}</span>
+            <span className="cf-amount">{money(row.original.vencido, row.original.moneda)}</span>
             <span className="cf-table__sub">{row.original.cuotas_vencidas === 1 ? '1 cuota' : `${row.original.cuotas_vencidas} cuotas`}</span>
           </>
         ),
       },
       {
         id: 'mora',
-        header: 'Mora RD$',
+        header: 'Mora',
         accessorKey: 'mora',
         meta: { type: 'num' },
-        cell: ({ getValue }) => <span className="cf-amount">{amount(getValue() as string, 2)}</span>,
+        cell: ({ row, getValue }) => <span className="cf-amount">{money(getValue() as string, row.original.moneda)}</span>,
       },
       {
         id: 'dias',
@@ -268,7 +273,7 @@ export default function OverdueLoansPage() {
         cell: ({ row }) => {
           const p = row.original.promesa;
           if (!p) return <span className="cf-table__sub">—</span>;
-          const monto = parseFloat(p.monto) > 0 ? <span className="cf-table__sub cf-mono">RD$ {amount(p.monto, 2)}</span> : null;
+          const monto = parseFloat(p.monto) > 0 ? <span className="cf-table__sub cf-mono">{money(p.monto, row.original.moneda)}</span> : null;
           return diasHasta(p.fecha) === 0 ? (
             <>
               <span className="cf-pill cf-pill--today">Hoy</span>
@@ -347,26 +352,30 @@ export default function OverdueLoansPage() {
   }
 
   const r = data?.resumen;
+  const pcts = r ? Object.entries(r.pct_cartera) : [];
+  const hintPct =
+    pcts.length === 0
+      ? undefined
+      : pcts.length === 1
+        ? `${pcts[0][1].toFixed(1)} % de la cartera`
+        : `${pcts.map(([m, p]) => `${simboloMoneda(m)} ${p.toFixed(1)} %`).join(' · ')} de la cartera`;
   const kpis: KpiItem[] = [
     {
       label: 'Saldo en riesgo',
-      currency: 'RD$',
-      value: r ? amount(r.saldo_en_riesgo, 2) : '—',
+      value: r ? <MontosPorMoneda montos={r.saldo_en_riesgo} decimales={2} /> : '—',
       tone: 'overdue',
-      hint: r && r.pct_cartera !== null ? `${r.pct_cartera.toFixed(1)} % de la cartera` : undefined,
+      hint: hintPct,
     },
     {
       label: 'Cuotas vencidas',
-      currency: 'RD$',
-      value: r ? amount(r.vencido, 2) : '—',
+      value: r ? <MontosPorMoneda montos={r.vencido} decimales={2} /> : '—',
       hint: r ? `${r.cuotas_vencidas} cuotas` : undefined,
     },
-    { label: 'Mora acumulada', currency: 'RD$', value: r ? amount(r.mora, 2) : '—', hint: 'recargos por atraso' },
+    { label: 'Mora acumulada', value: r ? <MontosPorMoneda montos={r.mora} decimales={2} /> : '—', hint: 'recargos por atraso' },
     { label: 'Días promedio', value: r ? r.dias_promedio.toLocaleString('es-DO') : '—', hint: 'de atraso por préstamo' },
     {
       label: 'Promesas activas',
-      currency: 'RD$',
-      value: r ? amount(r.promesas.monto, 2) : '—',
+      value: r ? <MontosPorMoneda montos={r.promesas.monto} decimales={2} /> : '—',
       hint: r ? `${r.promesas.prestamos} préstamos · ${r.promesas.hoy} vence hoy` : undefined,
     },
   ];
@@ -457,7 +466,7 @@ export default function OverdueLoansPage() {
         <PermissionGate code="collections.supervise">
           {seleccionadas.length > 0 ? (
             <div className="cf-overdue-bulk">
-              <span className="cf-overdue-bulk__n">{`${seleccionadas.length} seleccionados · RD$ ${sumaVencido(seleccionadas)}`}</span>
+              <span className="cf-overdue-bulk__n">{`${seleccionadas.length} seleccionados · ${formatMontos(sumaVencido(seleccionadas), config.currency, { decimales: 2 })}`}</span>
               <button type="button" className="cf-btn cf-btn--sm" onClick={() => setAsignando(true)}>
                 Asignar cobrador
               </button>

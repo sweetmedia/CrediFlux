@@ -3,6 +3,8 @@ import { MChip, MChips, MEstado, MBuscar, MIniciales, MKpi, MKpis, MMas, MOrden,
 import type { DataTableSort } from '@/components/ui/data-table';
 import type { OverdueBoard, OverdueRow } from '@/lib/api/loans';
 import { amount } from '@/app/customers/format';
+import { MontosPorMoneda } from '@/components/cf/MontosPorMoneda';
+import { simboloMoneda } from '@/lib/utils/currency';
 
 export interface TabMora {
   id: string;
@@ -40,8 +42,8 @@ export default function MoraMovil(p: MoraMovilProps) {
       </div>
       <div className="mt-3">
         <MKpis>
-          <MKpi etiqueta="Saldo en riesgo" valor={p.resumen ? `RD$ ${amount(p.resumen.saldo_en_riesgo, 2)}` : '—'} tono="alerta" />
-          <MKpi etiqueta="Vencido" valor={p.resumen ? `RD$ ${amount(p.resumen.vencido, 2)}` : '—'} nota={p.resumen ? `${p.resumen.cuotas_vencidas} cuotas` : undefined} />
+          <MKpi etiqueta="Saldo en riesgo" valor={p.resumen ? <MontosPorMoneda montos={p.resumen.saldo_en_riesgo} decimales={2} /> : '—'} tono="alerta" />
+          <MKpi etiqueta="Vencido" valor={p.resumen ? <MontosPorMoneda montos={p.resumen.vencido} decimales={2} /> : '—'} nota={p.resumen ? `${p.resumen.cuotas_vencidas} cuotas` : undefined} />
         </MKpis>
       </div>
       <div className="mt-3">
@@ -93,7 +95,7 @@ export default function MoraMovil(p: MoraMovilProps) {
                   {f.collector_elegible === false ? <span className="text-flame-700"> (inactivo)</span> : null}
                 </>
               }
-              fin={<><small>RD$</small><span>{amount(f.vencido, 2)}</span></>}
+              fin={<><small>{simboloMoneda(f.moneda)}</small><span>{amount(f.vencido, 2)}</span></>}
               finDetalle={<MEstado tono="mora">{`${f.dias} D`}</MEstado>}
             />
           ))}

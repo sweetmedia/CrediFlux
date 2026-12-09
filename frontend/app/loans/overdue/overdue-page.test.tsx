@@ -43,6 +43,7 @@ const fila = (over: Partial<OverdueRow>): OverdueRow => ({
   collector: null,
   collector_name: null,
   collector_elegible: null,
+  moneda: 'DOP',
   vencido: '12500.00',
   cuotas_vencidas: 3,
   mora: '1500.00',
@@ -72,13 +73,13 @@ const BOARD: OverdueBoard = {
   previous: null,
   results: FILAS,
   resumen: {
-    saldo_en_riesgo: '284600.00',
-    pct_cartera: 2.3,
-    vencido: '20500.00',
+    saldo_en_riesgo: { DOP: '284600.00' },
+    pct_cartera: { DOP: 2.3 },
+    vencido: { DOP: '20500.00' },
     cuotas_vencidas: 5,
-    mora: '1900.00',
+    mora: { DOP: '1900.00' },
     dias_promedio: 70,
-    promesas: { monto: '5000.00', prestamos: 1, hoy: 1 },
+    promesas: { monto: { DOP: '5000.00' }, prestamos: 1, hoy: 1 },
   },
   conteos: { todos: 2, '1-30': 0, '31-60': 1, '61-90': 0, '90+': 1, con_promesa: 1, sin_gestion: 1, sin_cobrador: 1 },
 };
@@ -129,7 +130,7 @@ describe('/loans/overdue (escritorio)', () => {
     expect(await screen.findByText('LN-2025-0001')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Préstamos en mora' })).toBeInTheDocument();
     expect(screen.getByText('2 préstamos, 1 con promesa de pago activa.')).toBeInTheDocument();
-    expect(screen.getByText('284,600.00')).toBeInTheDocument();
+    expect(screen.getByText('RD$ 284,600.00')).toBeInTheDocument();
     expect(screen.getByText('2.3 % de la cartera')).toBeInTheDocument();
     expect(screen.getByText('5 cuotas')).toBeInTheDocument();
     expect(screen.getByText('1 préstamos · 1 vence hoy')).toBeInTheDocument();
@@ -143,8 +144,8 @@ describe('/loans/overdue (escritorio)', () => {
     expect(within(tabla).getByRole('link', { name: 'LN-2025-0001' })).toHaveAttribute('href', '/loans/l-1');
   });
 
-  it('omite el porcentaje de cartera si es null', async () => {
-    getOverdueBoard.mockResolvedValue({ ...BOARD, resumen: { ...BOARD.resumen, pct_cartera: null } });
+  it('omite el porcentaje de cartera si no hay', async () => {
+    getOverdueBoard.mockResolvedValue({ ...BOARD, resumen: { ...BOARD.resumen, pct_cartera: {} } });
     montar();
     await screen.findByText('LN-2025-0001');
     expect(screen.queryByText(/de la cartera/)).not.toBeInTheDocument();
@@ -210,6 +211,40 @@ describe('/loans/overdue (escritorio)', () => {
     await screen.findByText('LN-2025-0001');
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Asignar cobrador' })).not.toBeInTheDocument();
+  });
+
+  it('con dos monedas los KPI, las filas y la barra de seleccionados no mezclan monedas', async () => {
+    const user = userEvent.setup();
+    getOverdueBoard.mockResolvedValue({
+      ...BOARD,
+      results: [FILAS[0], { ...FILAS[1], moneda: 'USD', vencido: '8000.00', mora: '400.00' }],
+      resumen: {
+        ...BOARD.resumen,
+        saldo_en_riesgo: { DOP: '284600.00', USD: '9000.00' },
+        pct_cartera: { DOP: 2.3, USD: 100 },
+        vencido: { DOP: '12500.00', USD: '8000.00' },
+      },
+    });
+    montar();
+    await screen.findByText('LN-2025-0001');
+    expect(screen.getByText('RD$ 284,600.00 · US$ 9,000.00')).toBeInTheDocument();
+    expect(screen.getByText('RD$ 2.3 % · US$ 100.0 % de la cartera')).toBeInTheDocument();
+    const tabla = screen.getByRole('table');
+    expect(within(tabla).getByText('US$ 8,000.00')).toBeInTheDocument();
+    expect(within(tabla).getByText('RD$ 12,500.00')).toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: 'Seleccionar todo' }));
+    expect(screen.getByText('2 seleccionados · RD$ 12,500.00 · US$ 8,000.00')).toBeInTheDocument();
+  });
+
+  it('con mora sólo en US$ los KPI dicen US$ y no RD$ 0', async () => {
+    getOverdueBoard.mockResolvedValue({
+      ...BOARD,
+      resumen: { ...BOARD.resumen, saldo_en_riesgo: { USD: '900.00' }, pct_cartera: { USD: 5 } },
+    });
+    montar();
+    await screen.findByText('LN-2025-0001');
+    expect(screen.getByText('US$ 900.00')).toBeInTheDocument();
+    expect(screen.queryByText(/RD\$ 0 · US\$/)).not.toBeInTheDocument();
   });
 
   it('seleccionar muestra la barra con el total y asigna en lote', async () => {

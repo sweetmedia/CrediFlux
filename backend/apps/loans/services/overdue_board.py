@@ -171,28 +171,40 @@ def filas(hoy: date, filtros: dict, tenant):
     return qs.order_by(*claves, 'loan_number')
 
 
-def resumen(hoy: date) -> dict:
-    """Cifras de toda la mora (no del filtro)."""
+def resumen(hoy: date, defecto: str = 'DOP') -> dict:
+    """Cifras de toda la mora (no del filtro). Los montos van por moneda (`{moneda: 'total'}`,
+    sin convertir) y `pct_cartera` es `{moneda: pct}` con la cartera de esa moneda como base."""
+    from apps.core.montos import agregados_por_moneda, columna
     from apps.loans.models import Loan
 
     con_promesa = Q(_promesa_fecha__isnull=False)
-    mora = _base(hoy).aggregate(
-        saldo=Sum('outstanding_balance'), vencido=Sum('_vencido'), cuotas=Sum('_cuotas'),
-        mora=Sum('_mora'), dias=Avg('_dias'),
-        promesas=Count('pk', filter=con_promesa),
+    base = _base(hoy)
+    por_moneda = agregados_por_moneda(
+        base, 'principal_amount_currency', defecto=defecto,
+        saldo=Sum('outstanding_balance'), vencido=Sum('_vencido'), mora=Sum('_mora'),
         promesas_monto=Sum('_promesa_monto', filter=con_promesa),
+    )
+    mora = base.aggregate(
+        cuotas=Sum('_cuotas'), dias=Avg('_dias'),
+        promesas=Count('pk', filter=con_promesa),
         promesas_hoy=Count('pk', filter=Q(_promesa_fecha=hoy)),
     )
-    cartera = Loan.objects.filter(status__in=EN_CARTERA).aggregate(saldo=Sum('outstanding_balance'))['saldo']
-    saldo = _q(mora['saldo'])
+    cartera = agregados_por_moneda(
+        Loan.objects.filter(status__in=EN_CARTERA), 'principal_amount_currency', defecto=defecto,
+        saldo=Sum('outstanding_balance'),
+    )
+    pct = {m: _pct(v['saldo'], cartera.get(m, {}).get('saldo')) for m, v in por_moneda.items()}
     return {
-        'saldo_en_riesgo': saldo,
-        'pct_cartera': _pct(saldo, cartera),
-        'vencido': _q(mora['vencido']),
+        'saldo_en_riesgo': columna(por_moneda, 'saldo'),
+        'pct_cartera': {m: p for m, p in pct.items() if p is not None},
+        'vencido': columna(por_moneda, 'vencido'),
         'cuotas_vencidas': int(mora['cuotas'] or 0),
-        'mora': _q(mora['mora']),
+        'mora': columna(por_moneda, 'mora'),
         'dias_promedio': round(mora['dias'] or 0),
-        'promesas': {'monto': _q(mora['promesas_monto']), 'prestamos': mora['promesas'], 'hoy': mora['promesas_hoy']},
+        'promesas': {
+            'monto': columna(por_moneda, 'promesas_monto'),
+            'prestamos': mora['promesas'], 'hoy': mora['promesas_hoy'],
+        },
     }
 
 

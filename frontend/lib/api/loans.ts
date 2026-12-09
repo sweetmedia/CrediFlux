@@ -145,6 +145,8 @@ export interface OverdueRow {
   collector_name: string | null;
   /** null sin cobrador; false si el asignado ya no puede cobrar (desactivado o sin permiso de cobrador). */
   collector_elegible: boolean | null;
+  /** Moneda del préstamo: `vencido`, `mora` y el monto de la promesa vienen en ella. */
+  moneda: string;
   vencido: string;
   cuotas_vencidas: number;
   mora: string;
@@ -155,14 +157,15 @@ export interface OverdueRow {
   promesa: { fecha: string; monto: string } | null;
 }
 
+/** Totales por moneda (`{DOP: '1200.00', USD: '15.00'}`); `pct_cartera` es el % de la cartera de cada moneda. */
 export interface OverdueSummary {
-  saldo_en_riesgo: string;
-  pct_cartera: number | null;
-  vencido: string;
+  saldo_en_riesgo: Montos;
+  pct_cartera: Record<string, number>;
+  vencido: Montos;
   cuotas_vencidas: number;
-  mora: string;
+  mora: Montos;
   dias_promedio: number;
-  promesas: { monto: string; prestamos: number; hoy: number };
+  promesas: { monto: Montos; prestamos: number; hoy: number };
 }
 
 /** Pestañas del tablero (toda la mora, no el filtro actual). */
