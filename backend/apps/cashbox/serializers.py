@@ -1,4 +1,5 @@
 """Serializers for Cash Management."""
+from moneyed import Money
 from rest_framework import serializers
 from .models import CashRegister, CashSession, CashMovement, DenominationCount
 
@@ -84,6 +85,14 @@ class CashMovementCreateSerializer(serializers.ModelSerializer):
         if amount is None or amount <= 0:
             raise serializers.ValidationError('El monto debe ser mayor que cero.')
         return value
+
+    def validate(self, attrs):
+        # Un movimiento manual va en la moneda de su sesión (la de la caja), no en el DOP del modelo.
+        session = attrs.get('session') or getattr(self.instance, 'session', None)
+        if 'amount' in attrs and session is not None:
+            attrs['amount'] = Money(getattr(attrs['amount'], 'amount', attrs['amount']),
+                                    session.opening_balance.currency.code)
+        return attrs
 
 
 class CashSessionSerializer(serializers.ModelSerializer):

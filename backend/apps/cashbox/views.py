@@ -9,6 +9,7 @@ from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.exceptions import ValidationError
 from django_filters.rest_framework import DjangoFilterBackend
+from moneyed import Money
 from rest_framework import filters
 
 from apps.users.authz import ViewPermissionRequired
@@ -103,10 +104,13 @@ class CashSessionViewSet(viewsets.ReadOnlyModelViewSet):
         except CashRegister.DoesNotExist:
             return Response({'error': 'Caja no encontrada'}, status=status.HTTP_404_NOT_FOUND)
 
+        # La caja abre en la moneda por defecto de la financiera (la que muestra la pantalla),
+        # no en el DOP del modelo; el cierre y los movimientos manuales siguen a la sesión.
+        moneda = getattr(getattr(request, 'tenant', None), 'default_currency', None) or 'DOP'
         session = CashSession.objects.create(
             register=register,
             cashier=request.user,
-            opening_balance=serializer.validated_data['opening_balance'],
+            opening_balance=Money(serializer.validated_data['opening_balance'], moneda),
             opening_notes=serializer.validated_data.get('opening_notes', ''),
             status='open',
             created_by=request.user,
@@ -145,9 +149,10 @@ class CashSessionViewSet(viewsets.ReadOnlyModelViewSet):
         expected = opening + inflows - outflows
         difference = closing_balance - expected
 
-        session.closing_balance = closing_balance
-        session.expected_balance = expected
-        session.difference = difference
+        moneda = session.opening_balance.currency.code
+        session.closing_balance = Money(closing_balance, moneda)
+        session.expected_balance = Money(expected, moneda)
+        session.difference = Money(difference, moneda)
         session.closing_notes = serializer.validated_data.get('closing_notes', '')
         session.closed_at = timezone.now()
         session.closed_by = request.user
