@@ -153,6 +153,18 @@ def test_amount_to_words_conserva_firma_antigua():
     assert amount_to_words_es(D('1')) == 'UN PESO CON 00/100'
 
 
+def test_amount_to_words_uno_en_singular_gramatical():
+    from apps.loans.utils_contracts import amount_to_words_es
+
+    uno = D('1')
+    assert amount_to_words_es(uno, nombre_moneda_letras('DOP')) == 'UN PESO DOMINICANO CON 00/100'
+    assert amount_to_words_es(uno, nombre_moneda_letras('USD')) == 'UN DÓLAR ESTADOUNIDENSE CON 00/100'
+    assert amount_to_words_es(uno, nombre_moneda_letras('EUR')) == 'UN EURO CON 00/100'
+    assert amount_to_words_es(uno, nombre_moneda_letras('GBP')) == 'UNA LIBRA ESTERLINA CON 00/100'
+    assert amount_to_words_es(uno, 'CHF') == 'UN CHF CON 00/100'
+    assert amount_to_words_es(D('2'), nombre_moneda_letras('USD')) == 'DOS DÓLARES ESTADOUNIDENSES CON 00/100'
+
+
 # --- PDFs ---------------------------------------------------------------------------------
 
 

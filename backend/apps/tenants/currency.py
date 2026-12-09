@@ -36,6 +36,21 @@ NOMBRES_MONEDA_LETRAS = {
 }
 
 
+# Plural -> (artículo, singular) para «UN PESO DOMINICANO», «UNA LIBRA ESTERLINA».
+SINGULAR_MONEDA_LETRAS = {
+    'PESOS': ('UN', 'PESO'),
+    'PESOS DOMINICANOS': ('UN', 'PESO DOMINICANO'),
+    'DÓLARES ESTADOUNIDENSES': ('UN', 'DÓLAR ESTADOUNIDENSE'),
+    'EUROS': ('UN', 'EURO'),
+    'LIBRAS ESTERLINAS': ('UNA', 'LIBRA ESTERLINA'),
+}
+
+
+def singular_moneda_letras(nombre):
+    """(artículo, singular) del nombre en plural; un nombre desconocido (código ISO) no cambia."""
+    return SINGULAR_MONEDA_LETRAS.get(nombre, ('UN', nombre))
+
+
 def nombre_moneda_letras(codigo):
     """Nombre de la moneda en mayúsculas para el monto en letras; otra moneda: su código."""
     return NOMBRES_MONEDA_LETRAS.get(codigo, codigo)

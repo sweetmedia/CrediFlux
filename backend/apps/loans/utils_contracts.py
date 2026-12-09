@@ -5,7 +5,7 @@ from decimal import Decimal
 from django.utils import timezone
 import re
 
-from apps.tenants.currency import nombre_moneda_letras, simbolo_moneda
+from apps.tenants.currency import nombre_moneda_letras, simbolo_moneda, singular_moneda_letras
 
 from .amortization import normalize_method, number_of_payments, schedule_due_dates
 
@@ -91,7 +91,8 @@ def amount_to_words_es(amount, currency_name='PESOS'):
     integer_part = int(amount)
     cents = int((amount - integer_part) * 100)
     if integer_part == 1:
-        return f"UN {currency_name[:-1] if currency_name.endswith('S') else currency_name} CON {cents:02d}/100"
+        articulo, singular = singular_moneda_letras(currency_name)
+        return f"{articulo} {singular} CON {cents:02d}/100"
     words = number_to_words_es(integer_part)
     if words.endswith('MILLÓN') or words.endswith('MILLONES'):
         words += ' DE'
