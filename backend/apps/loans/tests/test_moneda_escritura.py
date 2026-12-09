@@ -32,7 +32,13 @@ def _pagar(client, loan, **extra):
 
 
 @pytest.mark.django_db
-def test_pago_toma_la_moneda_del_prestamo(auth_client, prestamo_usd):
+def test_pago_toma_la_moneda_del_prestamo(auth_client, prestamo_usd, admin_user):
+    from apps.cashbox.models import CashMovement, CashRegister, CashSession
+
+    CashSession.objects.create(
+        register=CashRegister.objects.create(name="Caja", code="CAJA-PAGO-USD"), cashier=admin_user,
+        opening_balance=Money(Decimal("0.00"), "USD"), status="open",
+    )
     resp = _pagar(auth_client, prestamo_usd)
     assert resp.status_code == 201, resp.content
     pago = LoanPayment.objects.get(pk=resp.json()["id"])
@@ -44,6 +50,9 @@ def test_pago_toma_la_moneda_del_prestamo(auth_client, prestamo_usd):
     for ln in lineas:
         for campo in ("principal_paid", "interest_paid", "late_fee_paid", "interest_waived"):
             assert getattr(ln, campo).currency.code == "USD", campo
+    movimientos = list(CashMovement.objects.filter(loan_payment=pago))
+    assert movimientos
+    assert {m.amount.currency.code for m in movimientos} == {"USD"}
 
 
 @pytest.mark.django_db
@@ -141,3 +150,64 @@ def test_revisar_monedas_lista_y_corrige(prestamo_usd):
     salida = StringIO()
     call_command("revisar_monedas", stdout=salida)
     assert pago.payment_number not in salida.getvalue()
+
+
+@pytest.mark.django_db
+def test_revisar_monedas_cuotas_condonaciones_promesas_y_caja(prestamo_usd, user_factory):
+    from django.utils import timezone
+
+    from apps.cashbox.models import CashMovement, CashRegister, CashSession
+    from apps.loans.models import LateFeeWaiver, LoanSchedule
+
+    cuota = prestamo_usd.payment_schedules.first()
+    LoanSchedule.objects.filter(pk=cuota.pk).update(total_amount_currency="DOP")
+    condonacion = LateFeeWaiver.objects.create(
+        loan=prestamo_usd, schedule=cuota, amount=Money(Decimal("5.00"), "USD"), reason="Prueba",
+    )
+    LateFeeWaiver.objects.filter(pk=condonacion.pk).update(amount_currency="DOP")
+    promesa = CollectionContact.objects.create(
+        loan=prestamo_usd, customer=prestamo_usd.customer, contact_date=timezone.now(),
+        contact_type="phone_call", outcome="promise_to_pay", promise_amount=Money(Decimal("250.00"), "DOP"),
+    )
+    sesion = CashSession.objects.create(
+        register=CashRegister.objects.create(name="Caja", code="CAJA-RM-01"),
+        cashier=user_factory(role="cashier"), opening_balance=Money(Decimal("0.00"), "DOP"),
+    )
+    movimiento = CashMovement.objects.create(
+        session=sesion, movement_type="inflow", category="loan_payment", reference="REF-RM-1",
+        amount=Money(Decimal("100.00"), "DOP"), description="Pago", loan=prestamo_usd,
+    )
+    manual = CashMovement.objects.create(
+        session=sesion, movement_type="inflow", category="other_income", reference="REF-RM-2",
+        amount=Money(Decimal("30.00"), "DOP"), description="Manual sin préstamo",
+    )
+
+    salida = StringIO()
+    call_command("revisar_monedas", stdout=salida)
+    texto = salida.getvalue()
+    assert f"cuota {cuota.installment_number}" in texto
+    assert f"condonación de mora {condonacion.pk}" in texto
+    assert f"promesa de pago {promesa.pk}" in texto
+    assert "movimiento de caja REF-RM-1" in texto
+    assert "REF-RM-2" not in texto
+
+    call_command("revisar_monedas", "--corregir", stdout=StringIO())
+    for obj, campo in ((cuota, "total_amount"), (condonacion, "amount"), (promesa, "promise_amount"),
+                       (movimiento, "amount")):
+        obj.refresh_from_db()
+        assert getattr(obj, campo).currency.code == "USD", obj
+    assert movimiento.amount.amount == Decimal("100.00")
+    manual.refresh_from_db()
+    assert manual.amount.currency.code == "DOP"
+
+    salida = StringIO()
+    call_command("revisar_monedas", stdout=salida)
+    assert salida.getvalue().startswith("0 objetos")
+
+
+@pytest.mark.django_db
+def test_revisar_monedas_schema_desconocido_es_error(tenant_schema):
+    from django.core.management.base import CommandError
+
+    with pytest.raises(CommandError, match="no-existe"):
+        call_command("revisar_monedas", "--schema", "no-existe", stdout=StringIO())

@@ -1,7 +1,7 @@
 """Revisa (y con `--corregir` reescribe) los montos cuya moneda no es la de su préstamo.
 
-Todo lo que cuelga de un préstamo (cuotas, pagos, líneas de reparto, condonaciones y
-promesas) va en la moneda del préstamo (`principal_amount_currency`). Antes de F4b-bis la
+Todo lo que cuelga de un préstamo (cuotas, pagos, líneas de reparto, condonaciones,
+promesas y movimientos de caja con préstamo) va en la moneda del préstamo (`principal_amount_currency`). Antes de F4b-bis la
 escritura caía a DOP por omisión: un pago a un préstamo en US$ quedaba en RD$ con las
 mismas cifras. Este comando lista esos objetos y, con `--corregir`, deja el código de
 moneda del préstamo SIN convertir cifras (el monto tecleado ya era el del préstamo).
@@ -9,11 +9,12 @@ moneda del préstamo SIN convertir cifras (el monto tecleado ya era el del prés
 Sin `--corregir` no escribe nada. Con él, cada financiera se corrige en una transacción y
 se usa `update()` (sin señales ni auditoría por objeto).
 """
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.db.models import F, Q
 from django_tenants.utils import schema_context
 
+from apps.cashbox.models import CashMovement
 from apps.loans.models import LateFeeWaiver, LoanPayment, LoanSchedule, PaymentAllocation
 from apps.loans.models_collections import CollectionContact
 from apps.tenants.models import Tenant
@@ -30,6 +31,8 @@ OBJETOS = (
     ), lambda o: f'cuota {o.installment_number}'),
     (LateFeeWaiver, 'loan', ('amount',), lambda o: f'condonación de mora {o.pk}'),
     (CollectionContact, 'loan', ('promise_amount',), lambda o: f'promesa de pago {o.pk}'),
+    # Sólo los que tienen préstamo (pago, mora, desembolso); los manuales no cuelgan de uno.
+    (CashMovement, 'loan', ('amount',), lambda o: f'movimiento de caja {o.reference or o.pk}'),
 )
 
 
@@ -38,11 +41,15 @@ def _moneda_del_prestamo(ruta):
 
 
 def _desajustados(modelo, ruta, campos):
-    """Objetos con algún monto cuya moneda ≠ la de su préstamo."""
+    """Objetos con préstamo y algún monto cuya moneda ≠ la de su préstamo.
+
+    El préstamo se exige explícitamente: negar una comparación con `F()` sobre un join nulo
+    (un movimiento de caja sin préstamo) no es una forma fiable de excluirlo.
+    """
     desajuste = Q()
     for campo in campos:
         desajuste |= Q(**{f'{campo}__isnull': False}) & ~Q(**{f'{campo}_currency': _moneda_del_prestamo(ruta)})
-    return modelo.objects.filter(desajuste)
+    return modelo.objects.filter(**{f'{ruta}__isnull': False}).filter(desajuste)
 
 
 class Command(BaseCommand):
@@ -59,8 +66,7 @@ class Command(BaseCommand):
         if schema:
             tenants = list(Tenant.objects.filter(schema_name=schema))
             if not tenants:
-                self.stdout.write(self.style.ERROR(f'Schema "{schema}" no encontrado'))
-                return
+                raise CommandError(f'Schema "{schema}" no encontrado')
         else:
             tenants = list(Tenant.objects.provisioned())
 
