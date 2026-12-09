@@ -147,6 +147,17 @@ class CustomerSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
         ]
         read_only_fields = ['id', 'customer_id', 'created_at', 'updated_at']
 
+    def create(self, validated_data):
+        # El ingreso se guarda en la moneda por defecto de la financiera (como el del garante);
+        # un PATCH no la cambia (`update` no la toca).
+        request = self.context.get('request')
+        tenant = getattr(request, 'tenant', None) if request else None
+        moneda = getattr(tenant, 'default_currency', None)
+        if moneda and validated_data.get('monthly_income') is not None:
+            from moneyed import Money
+            validated_data['monthly_income'] = Money(validated_data['monthly_income'], moneda)
+        return super().create(validated_data)
+
     def get_in_arrears(self, obj):
         """Misma regla que la lista (services/arrears.py)."""
         from .services.arrears import loans_in_arrears
@@ -529,6 +540,25 @@ def _fecha_de_pago_no_futura(value):
     return value
 
 
+def _dinero_en_moneda_del_prestamo(loan, valor, initial_data, campo, que):
+    """`valor` (Money) en la moneda del préstamo.
+
+    Sin `<campo>_currency` en el cuerpo, el monto toma la del préstamo (nunca la de omisión
+    del campo, DOP). Con una moneda explícita distinta de la del préstamo, es un error de `campo`.
+    """
+    from moneyed import Money
+
+    from apps.tenants.currency import simbolo_moneda
+
+    moneda = loan.principal_amount.currency.code
+    enviada = initial_data.get(f'{campo}_currency') if hasattr(initial_data, 'get') else None
+    if enviada and str(enviada).upper() != moneda:
+        raise serializers.ValidationError({
+            campo: f'El préstamo es en {simbolo_moneda(moneda)}; {que} va en esa moneda.'
+        })
+    return Money(valor.amount, moneda)
+
+
 class PaymentPreviewSerializer(serializers.Serializer):
     """Cuerpo de la vista previa: préstamo, monto opcional y fecha del pago (hoy por defecto)."""
 
@@ -568,6 +598,15 @@ class LoanPaymentCreateSerializer(SignedFilesModelSerializer):
     def validate_payment_date(self, value):
         return _fecha_de_pago_no_futura(value)
 
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        loan = attrs.get('loan')
+        if loan is not None and attrs.get('amount') is not None:
+            attrs['amount'] = _dinero_en_moneda_del_prestamo(
+                loan, attrs['amount'], self.initial_data, 'amount', 'el pago'
+            )
+        return attrs
+
     def create(self, validated_data):
         """
         Reparte el pago según la política de la financiera (`services.payment_allocation`).
@@ -597,7 +636,7 @@ class LoanPaymentCreateSerializer(SignedFilesModelSerializer):
 
         loan = validated_data['loan']
         amount = validated_data['amount']
-        currency = amount.currency if hasattr(amount, 'currency') else 'DOP'
+        currency = amount.currency
 
         for campo in ('principal_paid', 'interest_paid', 'late_fee_paid'):
             validated_data.pop(campo, None)
@@ -1202,6 +1241,12 @@ class CollectionContactCreateSerializer(SignedFilesModelSerializer):
                 raise serializers.ValidationError("Se requiere fecha de promesa de pago")
             if not attrs.get('promise_amount'):
                 raise serializers.ValidationError("Se requiere monto de promesa de pago")
+
+        # La promesa va en la moneda del préstamo.
+        if loan is not None and attrs.get('promise_amount') is not None:
+            attrs['promise_amount'] = _dinero_en_moneda_del_prestamo(
+                loan, attrs['promise_amount'], self.initial_data, 'promise_amount', 'la promesa'
+            )
 
         return attrs
 

@@ -1,0 +1,143 @@
+"""La escritura nunca cae a DOP por omisión: lo que cuelga de un préstamo va en SU moneda
+y el ingreso del cliente en la moneda por defecto de la financiera."""
+
+from decimal import Decimal
+from io import StringIO
+
+import pytest
+from django.core.management import call_command
+from moneyed import Money
+
+from apps.loans.models import Customer, LoanPayment, PaymentAllocation
+from apps.loans.models_collections import CollectionContact
+
+
+@pytest.fixture
+def prestamo_usd(loan_factory):
+    from apps.loans.views import LoanViewSet
+
+    loan = loan_factory(
+        principal_amount=Money(Decimal("1000.00"), "USD"),
+        payment_amount=Money(Decimal("1.00"), "USD"),
+        status="active",
+    )
+    LoanViewSet()._generate_payment_schedule(loan)
+    loan.refresh_from_db()
+    return loan
+
+
+def _pagar(client, loan, **extra):
+    body = {"loan": str(loan.id), "amount": "100.00", "payment_method": "cash", **extra}
+    return client.post("/api/loans/payments/", body, format="json")
+
+
+@pytest.mark.django_db
+def test_pago_toma_la_moneda_del_prestamo(auth_client, prestamo_usd):
+    resp = _pagar(auth_client, prestamo_usd)
+    assert resp.status_code == 201, resp.content
+    pago = LoanPayment.objects.get(pk=resp.json()["id"])
+    assert pago.amount.currency.code == "USD"
+    for campo in ("principal_paid", "interest_paid", "late_fee_paid"):
+        assert getattr(pago, campo).currency.code == "USD", campo
+    lineas = list(PaymentAllocation.objects.filter(payment=pago))
+    assert lineas
+    for ln in lineas:
+        for campo in ("principal_paid", "interest_paid", "late_fee_paid", "interest_waived"):
+            assert getattr(ln, campo).currency.code == "USD", campo
+
+
+@pytest.mark.django_db
+def test_pago_con_moneda_explicita_igual_a_la_del_prestamo_se_acepta(auth_client, prestamo_usd):
+    resp = _pagar(auth_client, prestamo_usd, amount_currency="USD")
+    assert resp.status_code == 201, resp.content
+
+
+@pytest.mark.django_db
+def test_pago_con_moneda_distinta_se_rechaza(auth_client, prestamo_usd):
+    resp = _pagar(auth_client, prestamo_usd, amount_currency="DOP")
+    assert resp.status_code == 400, resp.content
+    assert "US$" in str(resp.json()["amount"])
+    assert not LoanPayment.objects.filter(loan=prestamo_usd).exists()
+
+
+@pytest.mark.django_db
+def test_promesa_toma_la_moneda_del_prestamo(auth_client, prestamo_usd):
+    resp = auth_client.post(
+        "/api/loans/collection-contacts/",
+        {
+            "loan": str(prestamo_usd.id), "customer": str(prestamo_usd.customer_id),
+            "contact_date": "2026-03-01T10:00:00Z", "contact_type": "phone_call",
+            "outcome": "promise_to_pay", "promise_date": "2026-03-10", "promise_amount": "250.00", "notes": "Promete pagar",
+        },
+        format="json",
+    )
+    assert resp.status_code == 201, resp.content
+    contacto = CollectionContact.objects.get(loan=prestamo_usd)
+    assert contacto.promise_amount.currency.code == "USD"
+    assert contacto.promise_amount.amount == Decimal("250.00")
+
+
+@pytest.mark.django_db
+def test_ingreso_del_cliente_en_moneda_por_defecto(auth_client, tenant_schema, customer_factory):
+    antes = tenant_schema.default_currency
+    tenant_schema.default_currency = "USD"
+    tenant_schema.save()
+    try:
+        cliente = customer_factory()
+        body = {
+            "first_name": "Ana", "last_name": "Nueva", "date_of_birth": "1990-01-01", "gender": "F",
+            "email": "ana.nueva@crediflux.test", "phone": "+18095550123",
+            "address_line1": "Calle 1", "city": "Santo Domingo", "state": "DN", "postal_code": "10101",
+            "id_type": "cedula", "id_number": "00112345678", "employment_status": "employed",
+            "monthly_income": 1500,
+        }
+        resp = auth_client.post("/api/loans/customers/", body, format="json")
+        assert resp.status_code == 201, resp.content
+        nuevo = Customer.objects.get(pk=resp.json()["id"])
+        assert nuevo.monthly_income.currency.code == "USD"
+        assert nuevo.monthly_income.amount == Decimal("1500.00")
+
+        # Un PATCH no cambia la moneda de un ingreso ya guardado.
+        cliente.monthly_income = Money(Decimal("900.00"), "DOP")
+        cliente.save()
+        resp = auth_client.patch(f"/api/loans/customers/{cliente.id}/", {"monthly_income": 950}, format="json")
+        assert resp.status_code == 200, resp.content
+        cliente.refresh_from_db()
+        assert cliente.monthly_income.currency.code == "DOP"
+        assert cliente.monthly_income.amount == Decimal("950.00")
+    finally:
+        tenant_schema.default_currency = antes
+        tenant_schema.save()
+
+
+@pytest.mark.django_db
+def test_revisar_monedas_lista_y_corrige(prestamo_usd):
+    pago = LoanPayment.objects.create(
+        loan=prestamo_usd, amount=Money(Decimal("100.00"), "DOP"), payment_method="cash",
+        principal_paid=Money(Decimal("80.00"), "DOP"), interest_paid=Money(Decimal("20.00"), "DOP"),
+        late_fee_paid=Money(Decimal("0.00"), "DOP"), status="completed",
+    )
+    linea = PaymentAllocation.objects.create(
+        payment=pago, schedule=prestamo_usd.payment_schedules.first(), kind="cuota",
+        principal_paid=Money(Decimal("80.00"), "DOP"), interest_paid=Money(Decimal("20.00"), "DOP"),
+        late_fee_paid=Money(Decimal("0.00"), "DOP"), interest_waived=Money(Decimal("0.00"), "DOP"),
+    )
+
+    salida = StringIO()
+    call_command("revisar_monedas", stdout=salida)
+    assert pago.payment_number in salida.getvalue()
+    pago.refresh_from_db()
+    assert pago.amount.currency.code == "DOP"
+
+    call_command("revisar_monedas", "--corregir", stdout=StringIO())
+    pago.refresh_from_db()
+    linea.refresh_from_db()
+    for campo in ("amount", "principal_paid", "interest_paid", "late_fee_paid"):
+        assert getattr(pago, campo).currency.code == "USD", campo
+    for campo in ("principal_paid", "interest_paid", "late_fee_paid", "interest_waived"):
+        assert getattr(linea, campo).currency.code == "USD", campo
+    assert pago.amount.amount == Decimal("100.00")
+
+    salida = StringIO()
+    call_command("revisar_monedas", stdout=salida)
+    assert pago.payment_number not in salida.getvalue()
