@@ -61,18 +61,18 @@ import NewInvoicePage from '@/app/billing/new/page';
 const STATS = {
   total_count: 6,
   active_count: 3,
-  active_balance: '125000.00',
+  active_balance: { DOP: '125000.00' },
   pending_count: 1,
-  pending_amount: '45000.00',
+  pending_amount: { DOP: '45000.00' },
   pending_oldest_date: '2026-12-02',
   approved_count: 1,
   paid_count: 1,
   rejected_count: 0,
   overdue_count: 1,
   overdue_30_count: 1,
-  overdue_30_amount: '37500.00',
+  overdue_30_amount: { DOP: '37500.00' },
   disbursed_month_count: 1,
-  disbursed_month_amount: '20000.00',
+  disbursed_month_amount: { DOP: '20000.00' },
   officers: [{ id: 4, name: 'Ramón Peña', count: 2 }],
 };
 
@@ -281,8 +281,20 @@ describe('lista de préstamos', () => {
   it('el resumen y los KPI vienen del servidor', async () => {
     montar('/loans');
     expect(await screen.findByText(/esperando aprobación/i)).toBeInTheDocument();
-    expect(screen.getByText('125,000')).toBeInTheDocument();
-    expect(screen.getByText('37,500')).toBeInTheDocument();
+    expect(screen.getByText('RD$ 125K')).toBeInTheDocument();
+    expect(screen.getByText('RD$ 37.5K')).toBeInTheDocument();
+  });
+
+  it('los KPI de cartera traen un total por moneda y una sola moneda sólo su símbolo', async () => {
+    getStats.mockResolvedValue({
+      ...STATS,
+      active_balance: { DOP: '125000.00', USD: '8000.00' },
+      pending_amount: { USD: '500.00' },
+    });
+    montar('/loans');
+    expect(await screen.findByText('RD$ 125K · US$ 8K')).toBeInTheDocument();
+    expect(screen.getByText('US$ 500.00')).toBeInTheDocument();
+    expect(screen.queryByText(/RD\$ 0 · US\$ 500/)).not.toBeInTheDocument();
   });
 
   it('filtra por tipo y por oficial en el servidor', async () => {

@@ -11,10 +11,11 @@ import { DataTable, type DataTableSort } from '@/components/ui/data-table';
 import { paymentsAPI, type PaymentFilters, type PaymentStats } from '@/lib/api/loans';
 import { usersAPI } from '@/lib/api/users';
 import { apiFieldErrors } from '@/lib/api/errors';
-import { useConfig } from '@/lib/contexts/ConfigContext';
 import { useCan } from '@/lib/permissions';
 import type { LoanPayment } from '@/types';
-import { PAYMENT_METHOD_LABEL, PAYMENT_STATUS, PayBar, SIN_EFECTO, amount, fechaHora, money } from './format';
+import { MontosPorMoneda } from '@/components/cf/MontosPorMoneda';
+import { sumarPorMoneda } from '@/lib/utils/montos';
+import { PAYMENT_METHOD_LABEL, PAYMENT_STATUS, PayBar, SIN_EFECTO, fechaHora, money } from './format';
 
 const PAGE_SIZE = 20;
 
@@ -151,7 +152,6 @@ interface Cobrador {
 
 export default function PaymentsListPage() {
   const can = useCan();
-  const monedaDefecto = useConfig().config.currency;
   const searchParams = useSearchParams();
   const prestamo = searchParams.get('loan') ?? '';
   const [tab, setTab] = useState<Tab>('todos');
@@ -302,20 +302,17 @@ export default function PaymentsListPage() {
     return [
       {
         label: labels[0],
-        currency: 'RD$',
-        value: amount(stats.today.amount),
+        value: <MontosPorMoneda montos={stats.today.amount} corto />,
         hint: `${plural(stats.today.count, 'pago', 'pagos')} · ${stats.today.field_count.toLocaleString('es-DO')} en campo`,
       },
       {
         label: labels[1],
-        currency: 'RD$',
-        value: amount(stats.month.amount),
+        value: <MontosPorMoneda montos={stats.month.amount} corto />,
         hint: plural(stats.month.count, 'pago', 'pagos'),
       },
       {
         label: labels[2],
-        currency: 'RD$',
-        value: amount(stats.month.late_fee_amount),
+        value: <MontosPorMoneda montos={stats.month.late_fee_amount} corto />,
         hint: plural(stats.month.late_fee_installments, 'cuota con recargo', 'cuotas con recargo'),
       },
       {
@@ -331,17 +328,29 @@ export default function PaymentsListPage() {
         label: labels[4],
         value: stats.reversed_month.count.toLocaleString('es-DO'),
         tone: stats.reversed_month.count > 0 ? 'overdue' : undefined,
-        // parte 2: total por moneda
-        hint: stats.reversed_month.count > 0 ? `${money(stats.reversed_month.amount, monedaDefecto)} · con motivo` : 'ninguno',
+        hint: stats.reversed_month.count > 0 ? (
+          <>
+            <MontosPorMoneda montos={stats.reversed_month.amount} /> · con motivo
+          </>
+        ) : (
+          'ninguno'
+        ),
       },
     ];
-  }, [stats, statsError, nMes, monedaDefecto]);
+  }, [stats, statsError, nMes]);
 
   const pages = Math.max(1, Math.ceil(count / PAGE_SIZE));
   const desde = count === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
   const hasta = Math.min(page * PAGE_SIZE, count);
   const filtrado = Boolean(query || metodo || cobrador || prestamo || tab !== 'todos');
-  const sumaVisible = rows.reduce((s, p) => (SIN_EFECTO.includes(p.status) ? s : s + Number(p.amount || 0)), 0);
+  const sumaVisible = useMemo(() => {
+    const suma = sumarPorMoneda(
+      rows.filter((p) => !SIN_EFECTO.includes(p.status)),
+      (p) => p.currency,
+      (p) => p.amount,
+    );
+    return Object.fromEntries(Object.entries(suma).map(([m, v]) => [m, Math.round(Number(v) * 100) / 100]));
+  }, [rows]);
 
   return (
     <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8">
@@ -353,8 +362,7 @@ export default function PaymentsListPage() {
             stats ? (
               <>
                 Hoy {stats.today.count === 1 ? 'entró' : 'entraron'} <span className="cf-mono">{stats.today.count.toLocaleString('es-DO')}</span>{' '}
-                {/* parte 2: total por moneda */}
-                {stats.today.count === 1 ? 'pago' : 'pagos'} por <span className="cf-mono">{money(stats.today.amount, monedaDefecto, 0)}</span>. Cada pago se
+                {stats.today.count === 1 ? 'pago' : 'pagos'} por <span className="cf-mono"><MontosPorMoneda montos={stats.today.amount} /></span>. Cada pago se
                 reparte entre mora, interés y capital según el orden que tiene configurado la financiera.
               </>
             ) : undefined
@@ -468,7 +476,7 @@ export default function PaymentsListPage() {
                     <td colSpan={6} className="text-[12px] text-sage-600">
                       {rows.length.toLocaleString('es-DO')} de {plural(count, 'pago', 'pagos')} · suma visible sin revertidos, anulados ni fallidos
                     </td>
-                    <td className="cf-num cf-amount">{amount(sumaVisible, 2)}</td>
+                    <td className="cf-num cf-amount"><MontosPorMoneda montos={sumaVisible} decimales={2} /></td>
                     <td />
                   </tr>
                 ) : undefined

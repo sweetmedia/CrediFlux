@@ -1,4 +1,5 @@
 import { apiClient } from './client';
+import type { Montos } from '@/lib/utils/montos';
 import { Customer, PaginatedResponse, Loan, CustomerStatistics } from '@/types';
 
 export const customersAPI = {
@@ -98,7 +99,8 @@ export interface CustomerListItem {
   status: 'active' | 'inactive' | 'blacklisted';
   total_loans: number;
   active_loans: number;
-  total_balance: number;
+  /** Saldo vivo por moneda (`{}` sin préstamos activos). */
+  total_balance: Montos;
   last_payment_date: string | null;
   in_arrears: boolean;
   days_in_arrears: number;

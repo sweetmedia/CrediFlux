@@ -10,7 +10,8 @@ import { customersAPI, type CustomerListItem, type CustomerStats } from '@/lib/a
 import { apiFieldErrors } from '@/lib/api/errors';
 import { formatDisplayIDNumber } from '@/lib/utils/id-formatter';
 import { useIsMobile } from '@/components/layout/useIsMobile';
-import { CUSTOMER_STATUS, amount, fecha, telRD } from './format';
+import { MontosPorMoneda } from '@/components/cf/MontosPorMoneda';
+import { CUSTOMER_STATUS, fecha, telRD } from './format';
 import ClientesMovil from './ClientesMovil';
 
 const PAGE_SIZE = 20;
@@ -77,7 +78,11 @@ const COLUMNAS: ColumnDef<CustomerListItem, any>[] = [
     header: 'Balance',
     accessorKey: 'total_balance',
     meta: { type: 'num' },
-    cell: ({ getValue }) => <span className="cf-amount">{amount(getValue() as number, 2)}</span>,
+    cell: ({ row }) => (
+      <span className="cf-amount whitespace-nowrap">
+        <MontosPorMoneda montos={row.original.total_balance} decimales={2} />
+      </span>
+    ),
   },
   {
     id: 'estado',

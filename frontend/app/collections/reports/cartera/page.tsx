@@ -5,6 +5,8 @@ import { useAuth } from '@/lib/contexts/AuthContext';
 import { loansAPI, schedulesAPI } from '@/lib/api/loans';
 import { Loan, LoanSchedule } from '@/types';
 import { moraPendiente } from '@/lib/utils/late-fee';
+import { MontosPorMoneda } from '@/components/cf/MontosPorMoneda';
+import type { Montos } from '@/lib/utils/montos';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Loader2, ArrowLeft, ArrowRight, Wallet, TriangleAlert, BadgeDollarSign, FileText } from 'lucide-react';
@@ -14,8 +16,8 @@ interface LoanStats {
   active_loans: number;
   overdue_loans: number;
   defaulted_loans: number;
-  total_outstanding: number;
-  total_collected: number;
+  total_outstanding: Montos;
+  total_collected: Montos;
 }
 
 export default function CarteraReportPage() {
@@ -122,7 +124,7 @@ export default function CarteraReportPage() {
               <div className="grid gap-4 lg:grid-cols-4">
                 <div>
                   <p className="text-sm text-white/70">Balance pendiente</p>
-                  <p className="mt-2 text-3xl font-semibold">{formatCurrency(stats?.total_outstanding)}</p>
+                  <p className="mt-2 text-3xl font-semibold"><MontosPorMoneda montos={stats?.total_outstanding ?? {}} decimales={2} /></p>
                 </div>
                 <div>
                   <p className="text-sm text-white/70">Exposición vencida</p>

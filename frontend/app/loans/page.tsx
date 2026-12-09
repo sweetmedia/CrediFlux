@@ -14,7 +14,8 @@ import { formatDisplayIDNumber } from '@/lib/utils/id-formatter';
 import { useIsMobile } from '@/components/layout/useIsMobile';
 import PrestamosMovil from './PrestamosMovil';
 import { LOAN_TYPES } from './new/schema';
-import { LOAN_TYPE_LABEL, METHOD_LABEL, amount, diasHasta, fecha, loanBadge, money, tasa } from './format';
+import { MontosPorMoneda } from '@/components/cf/MontosPorMoneda';
+import { LOAN_TYPE_LABEL, METHOD_LABEL, diasHasta, fecha, loanBadge, money, tasa } from './format';
 
 const PAGE_SIZE = 20;
 
@@ -289,27 +290,23 @@ export default function LoansListPage() {
     return [
       {
         label: 'Cartera activa',
-        currency: 'RD$',
-        value: amount(stats.active_balance),
+        value: <MontosPorMoneda montos={stats.active_balance} corto />,
         hint: `${stats.active_count.toLocaleString('es-DO')} ${stats.active_count === 1 ? 'préstamo' : 'préstamos'}`,
       },
       {
         label: `Desembolsado · ${MESES[hoy.getMonth()]}`,
-        currency: 'RD$',
-        value: amount(stats.disbursed_month_amount),
+        value: <MontosPorMoneda montos={stats.disbursed_month_amount} corto />,
         hint: `${stats.disbursed_month_count} ${stats.disbursed_month_count === 1 ? 'préstamo nuevo' : 'préstamos nuevos'}`,
       },
       {
         label: 'Vencido +30 días',
-        currency: 'RD$',
-        value: amount(stats.overdue_30_amount),
+        value: <MontosPorMoneda montos={stats.overdue_30_amount} corto />,
         tone: stats.overdue_30_count > 0 ? 'overdue' : undefined,
         hint: `${stats.overdue_30_count} ${stats.overdue_30_count === 1 ? 'préstamo' : 'préstamos'} · ${stats.overdue_count} en mora en total`,
       },
       {
         label: 'Por aprobar',
-        currency: 'RD$',
-        value: amount(stats.pending_amount),
+        value: <MontosPorMoneda montos={stats.pending_amount} corto />,
         hint:
           stats.pending_count === 0
             ? 'sin solicitudes'

@@ -34,6 +34,7 @@ from .services.contracts import (
 from apps.tenants.currency import formato_monto
 from apps.users.authz import has_perm
 from .utils_ids import normalize_id_number
+from apps.core.montos import agregados_por_moneda, columna, sumar_por_moneda
 from apps.core.ordering import StableOrderingFilter
 from .serializers import (
     CustomerSerializer, CustomerListSerializer,
@@ -56,6 +57,11 @@ from .locks import (
 from .disbursement import (
     apply_disbursement, calculate_payment_amount, check_disbursable, generate_payment_schedule,
 )
+
+
+def _moneda_defecto(request):
+    """Moneda por defecto de la financiera (la de los totales que no se separan)."""
+    return getattr(getattr(request, 'tenant', None), 'default_currency', None) or 'DOP'
 
 
 class CustomerViewSet(viewsets.ModelViewSet):
@@ -94,13 +100,46 @@ class CustomerViewSet(viewsets.ModelViewSet):
             if self.request.query_params.get('in_arrears') in ('1', 'true', 'True'):
                 queryset = queryset.filter(customer_in_arrears())
         if self.action == 'list':
-            queryset = self._annotate_list(queryset)
+            queryset = self._annotate_list(queryset, _moneda_defecto(self.request))
         return self._search(queryset)
 
+    def paginate_queryset(self, queryset):
+        """El balance por moneda de los clientes de la página, en una sola consulta."""
+        page = super().paginate_queryset(queryset)
+        if page is not None and self.action == 'list':
+            self._saldos = self._saldos_por_cliente([c.pk for c in page])
+        return page
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        saldos = getattr(self, '_saldos', None)
+        if saldos is not None:
+            context['saldos_por_cliente'] = saldos
+        return context
+
+    def _saldos_por_cliente(self, ids):
+        """`{cliente: {moneda: 'saldo'}}` de los préstamos activos y en mora."""
+        defecto = _moneda_defecto(self.request)
+        filas = (
+            Loan.objects.filter(customer__in=ids, status__in=['active', 'defaulted'])
+            .order_by().values('customer', 'principal_amount_currency')
+            .annotate(total=Sum('outstanding_balance'))
+        )
+        por_cliente = {}
+        for fila in filas:
+            if fila['total']:
+                por_cliente.setdefault(fila['customer'], {})[fila['principal_amount_currency']] = (
+                    f"{getattr(fila['total'], 'amount', fila['total']):.2f}"
+                )
+        return {
+            c: {m: v[m] for m in sorted(v, key=lambda m: (m != defecto, m))} for c, v in por_cliente.items()
+        }
+
     @staticmethod
-    def _annotate_list(queryset):
+    def _annotate_list(queryset, defecto='DOP'):
         """Préstamos, balance, último pago y mora por fila con subconsultas (sin N+1
-        y sin multiplicar filas por los joins)."""
+        y sin multiplicar filas por los joins). `_total_balance` es el balance en la moneda
+        por defecto de la financiera: sólo sirve para ordenar (la API muestra uno por moneda)."""
         money = DecimalField(max_digits=14, decimal_places=2)
         loans = Loan.objects.filter(customer=OuterRef('pk')).order_by().values('customer')
 
@@ -112,7 +151,7 @@ class CustomerViewSet(viewsets.ModelViewSet):
             _active_loans=contar(loans.filter(status='active')),
             _total_balance=Coalesce(
                 Subquery(
-                    loans.filter(status__in=['active', 'defaulted'])
+                    loans.filter(status__in=['active', 'defaulted'], principal_amount_currency=defecto)
                     .annotate(s=Sum('outstanding_balance')).values('s')[:1],
                     output_field=money,
                 ),
@@ -1063,6 +1102,7 @@ class LoanViewSet(viewsets.ModelViewSet):
 
         loans = self.get_queryset()
         today = timezone.localdate()
+        defecto = _moneda_defecto(request)
 
         # Count overdue loans from real overdue schedules, not only defaulted loans.
         overdue_loans = loans.filter(
@@ -1077,15 +1117,17 @@ class LoanViewSet(viewsets.ModelViewSet):
             'paid_loans': loans.filter(status='paid').count(),
             'defaulted_loans': loans.filter(status='defaulted').count(),
             'overdue_loans': overdue_loans,
-            'total_disbursed': loans.filter(
-                status__in=['active', 'paid', 'defaulted']
-            ).aggregate(total=Sum('principal_amount'))['total'] or 0,
-            'total_outstanding': loans.filter(status='active').aggregate(
-                total=Sum('outstanding_balance')
-            )['total'] or 0,
-            'total_collected': loans.aggregate(
-                total=Sum('total_paid')
-            )['total'] or 0,
+            'total_disbursed': sumar_por_moneda(
+                loans.filter(status__in=['active', 'paid', 'defaulted']),
+                'principal_amount_currency', Sum('principal_amount'), defecto=defecto,
+            ),
+            'total_outstanding': sumar_por_moneda(
+                loans.filter(status='active'), 'principal_amount_currency',
+                Sum('outstanding_balance'), defecto=defecto,
+            ),
+            'total_collected': sumar_por_moneda(
+                loans, 'principal_amount_currency', Sum('total_paid'), defecto=defecto,
+            ),
         }
 
         return Response(stats)
@@ -1111,23 +1153,25 @@ class LoanViewSet(viewsets.ModelViewSet):
         data = qs.aggregate(
             total_count=Count('pk'),
             active_count=Count('pk', filter=Q(status='active')),
-            active_balance=Sum('outstanding_balance', filter=Q(status='active')),
             pending_count=Count('pk', filter=Q(status='pending')),
-            pending_amount=Sum('principal_amount', filter=Q(status='pending')),
             pending_oldest_date=Min('application_date', filter=Q(status='pending')),
             approved_count=Count('pk', filter=Q(status='approved')),
             paid_count=Count('pk', filter=Q(status='paid')),
             rejected_count=Count('pk', filter=Q(status='rejected')),
             overdue_count=Count('pk', filter=en_mora),
             overdue_30_count=Count('pk', filter=mas_de_30),
-            overdue_30_amount=Sum('outstanding_balance', filter=mas_de_30),
             disbursed_month_count=Count('pk', filter=desembolsado),
+        )
+        # Las cifras de dinero van una por moneda (no se suman RD$ con US$).
+        dinero = agregados_por_moneda(
+            qs, 'principal_amount_currency', defecto=_moneda_defecto(request),
+            active_balance=Sum('outstanding_balance', filter=Q(status='active')),
+            pending_amount=Sum('principal_amount', filter=Q(status='pending')),
+            overdue_30_amount=Sum('outstanding_balance', filter=mas_de_30),
             disbursed_month_amount=Sum('principal_amount', filter=desembolsado),
         )
         for key in ('active_balance', 'pending_amount', 'overdue_30_amount', 'disbursed_month_amount'):
-            value = data[key]
-            value = getattr(value, 'amount', value)
-            data[key] = str((value or Decimal('0')).quantize(Decimal('0.01')))
+            data[key] = columna(dinero, key)
         oficiales = (
             qs.exclude(loan_officer__isnull=True)
             .values('loan_officer', 'loan_officer__first_name', 'loan_officer__last_name', 'loan_officer__username')
@@ -1507,61 +1551,64 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
         else:
             anio, mes = hoy.year, hoy.month
 
-        cero = Value(Decimal('0.00'), output_field=DecimalField(max_digits=14, decimal_places=2))
+        defecto = _moneda_defecto(request)
         pagos = LoanPayment.objects.all()
         del_mes = pagos.filter(payment_date__year=anio, payment_date__month=mes)
         completados = del_mes.filter(status='completed')
         es_cobrador = Q(created_by__role='collector')
 
-        dia = pagos.filter(status='completed', payment_date=hoy).aggregate(
-            amount=Coalesce(Sum('amount'), cero),
-            count=Count('pk'),
-            field_count=Count('pk', filter=es_cobrador),
-        )
-        mes_totales = completados.aggregate(
-            amount=Coalesce(Sum('amount'), cero),
-            count=Count('pk'),
-            late_fee_amount=Coalesce(Sum('late_fee_paid'), cero),
+        dia_qs = pagos.filter(status='completed', payment_date=hoy)
+        dia = dia_qs.aggregate(count=Count('pk'), field_count=Count('pk', filter=es_cobrador))
+        dia_montos = sumar_por_moneda(dia_qs, 'amount_currency', Sum('amount'), defecto=defecto)
+        mes_count = completados.count()
+        mes_montos = agregados_por_moneda(
+            completados, 'amount_currency', defecto=defecto,
+            amount=Sum('amount'), late_fee_amount=Sum('late_fee_paid'),
         )
         cuotas_con_mora = PaymentAllocation.objects.filter(
             payment__in=completados.values('pk'), late_fee_paid__gt=0,
         ).values('schedule').distinct().count()
-        por_metodo = list(
-            completados.order_by().values('payment_method')
-            .annotate(total=Coalesce(Sum('amount'), cero))
-            .order_by('-total', 'payment_method')
-        )
-        revertidos = del_mes.filter(status='reversed').aggregate(
-            amount=Coalesce(Sum('amount'), cero), count=Count('pk'),
-        )
+        metodos = {}
+        for fila in (
+            completados.order_by().values('payment_method', 'amount_currency')
+            .annotate(total=Sum('amount')).order_by('payment_method', 'amount_currency')
+        ):
+            metodos.setdefault(fila['payment_method'], {})[fila['amount_currency']] = (
+                getattr(fila['total'], 'amount', fila['total']) or Decimal('0')
+            )
+        revertidos_qs = del_mes.filter(status='reversed')
         estados = dict(del_mes.order_by().values_list('status').annotate(n=Count('pk')))
 
-        def monto(valor):
-            return getattr(valor, 'amount', valor) or Decimal('0')
-
-        total_mes = monto(mes_totales['amount'])
+        # El % de cada método se mide dentro de la moneda por defecto (no se mezclan monedas).
+        total_defecto = mes_montos.get(defecto, {}).get('amount', Decimal('0'))
         cien = Decimal('100')
+
+        def por_moneda(valores):
+            orden = sorted(valores, key=lambda m: (m != defecto, m))
+            return {m: dinero(valores[m]) for m in orden if valores[m]}
+
+        metodos_json = [
+            {
+                'method': metodo,
+                'amount': por_moneda(valores),
+                'pct': dinero(valores.get(defecto, Decimal('0')) * cien / total_defecto if total_defecto else 0),
+            }
+            for metodo, valores in metodos.items()
+        ]
+        metodos_json.sort(key=lambda f: (-Decimal(f['pct']), f['method']))
         return Response({
-            'today': {
-                'amount': dinero(dia['amount']),
-                'count': dia['count'],
-                'field_count': dia['field_count'],
-            },
+            'today': {'amount': dia_montos, 'count': dia['count'], 'field_count': dia['field_count']},
             'month': {
-                'amount': dinero(total_mes),
-                'count': mes_totales['count'],
-                'late_fee_amount': dinero(mes_totales['late_fee_amount']),
+                'amount': columna(mes_montos, 'amount'),
+                'count': mes_count,
+                'late_fee_amount': columna(mes_montos, 'late_fee_amount'),
                 'late_fee_installments': cuotas_con_mora,
             },
-            'methods': [
-                {
-                    'method': fila['payment_method'],
-                    'amount': dinero(fila['total']),
-                    'pct': dinero(monto(fila['total']) * cien / total_mes if total_mes else 0),
-                }
-                for fila in por_metodo
-            ],
-            'reversed_month': {'amount': dinero(revertidos['amount']), 'count': revertidos['count']},
+            'methods': metodos_json,
+            'reversed_month': {
+                'amount': sumar_por_moneda(revertidos_qs, 'amount_currency', Sum('amount'), defecto=defecto),
+                'count': revertidos_qs.count(),
+            },
             'by_status': {
                 estado: estados.get(estado, 0)
                 for estado in ('completed', 'pending', 'failed', 'reversed', 'cancelled')

@@ -1,4 +1,5 @@
 import { apiClient } from './client';
+import type { Montos } from '@/lib/utils/montos';
 import {
   Loan,
   LoanPayment,
@@ -62,18 +63,18 @@ export interface LoanListItem {
 export interface LoanStats {
   total_count: number;
   active_count: number;
-  active_balance: string;
+  active_balance: Montos;
   pending_count: number;
-  pending_amount: string;
+  pending_amount: Montos;
   pending_oldest_date: string | null;
   approved_count: number;
   paid_count: number;
   rejected_count: number;
   overdue_count: number;
   overdue_30_count: number;
-  overdue_30_amount: string;
+  overdue_30_amount: Montos;
   disbursed_month_count: number;
-  disbursed_month_amount: string;
+  disbursed_month_amount: Montos;
   officers: { id: number; name: string; count: number }[];
 }
 
@@ -426,13 +427,13 @@ export interface PaymentFilters {
   ordering?: string;
 }
 
-/** GET /api/loans/payments/stats/?month=AAAA-MM. Montos string con 2 decimales. */
+/** GET /api/loans/payments/stats/?month=AAAA-MM. Montos por moneda; `pct` es sobre la moneda por defecto. */
 export interface PaymentStats {
-  today: { amount: string; count: number; field_count: number };
-  month: { amount: string; count: number; late_fee_amount: string; late_fee_installments: number };
-  /** Completados del mes por método, de mayor a menor monto. */
-  methods: { method: string; amount: string; pct: string }[];
-  reversed_month: { amount: string; count: number };
+  today: { amount: Montos; count: number; field_count: number };
+  month: { amount: Montos; count: number; late_fee_amount: Montos; late_fee_installments: number };
+  /** Completados del mes por método, de mayor a menor monto en la moneda por defecto. */
+  methods: { method: string; amount: Montos; pct: string }[];
+  reversed_month: { amount: Montos; count: number };
   by_status: { completed: number; pending: number; failed: number; reversed: number; cancelled: number };
 }
 

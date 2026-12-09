@@ -74,6 +74,7 @@ const fila = (over: Record<string, unknown>) => ({
   phone: '+18095551234',
   total_loans: 1,
   active_loans: 1,
+  total_balance: {},
   last_payment_date: null,
   in_arrears: false,
   created_at: '2026-01-15T10:00:00Z',
@@ -142,8 +143,8 @@ beforeEach(() => {
     next: null,
     previous: null,
     results: [
-      fila({ id: 'c-1', full_name: 'Ana Ramírez', id_number: '00156789014', total_balance: 90000 }),
-      fila({ id: 'c-2', full_name: 'Carlos Díaz', id_number: '00198765432', total_balance: 500, in_arrears: true }),
+      fila({ id: 'c-1', full_name: 'Ana Ramírez', id_number: '00156789014', total_balance: { DOP: '90000.00' } }),
+      fila({ id: 'c-2', full_name: 'Carlos Díaz', id_number: '00198765432', total_balance: { DOP: '500.00' }, in_arrears: true }),
     ],
   });
   getCustomer.mockResolvedValue(CLIENTE);
@@ -159,6 +160,15 @@ describe('lista de clientes', () => {
     montar('/customers');
     const link = await screen.findByRole('link', { name: 'Ana Ramírez' });
     expect(link).toHaveAttribute('href', '/customers/c-1');
+  });
+
+  it('la columna Balance trae un saldo por moneda y los separa', async () => {
+    getCustomers.mockResolvedValue({
+      count: 1, next: null, previous: null,
+      results: [fila({ id: 'c-1', full_name: 'Ana Ramírez', id_number: '00156789014', total_balance: { DOP: '90000.00', USD: '500.00' } })],
+    });
+    montar('/customers');
+    expect(await screen.findByText('RD$ 90,000.00 · US$ 500.00')).toBeInTheDocument();
   });
 
   it('la cabecera Balance pide el orden al servidor (todo el directorio, no la página)', async () => {

@@ -93,7 +93,7 @@ def test_lista_trae_prestamos_balance_ultimo_pago_y_mora(auth_client, escenario)
     escenario["prestamo_al_dia"].refresh_from_db()
     saldo = escenario["prestamo_al_dia"].outstanding_balance.amount
     assert saldo > 0
-    assert Decimal(str(al_dia["total_balance"])) == saldo
+    assert al_dia["total_balance"] == {"DOP": f"{saldo:.2f}"}
     assert al_dia["last_payment_date"] == "2026-03-05"
     assert al_dia["in_arrears"] is False
 
@@ -105,7 +105,7 @@ def test_lista_trae_prestamos_balance_ultimo_pago_y_mora(auth_client, escenario)
 
     inactivo = filas[str(escenario["inactivo"].id)]
     assert inactivo["total_loans"] == 0
-    assert Decimal(str(inactivo["total_balance"])) == Decimal("0")
+    assert inactivo["total_balance"] == {}
 
 
 @pytest.mark.django_db
@@ -228,7 +228,7 @@ def test_ordenar_por_balance_ordena_en_la_bd(auth_client, escenario, customer_fa
     Customer.objects.filter(pk=grande.pk).update(created_at=timezone.now() - timedelta(days=900))
     filas = auth_client.get(LIST_URL, {"ordering": "-_total_balance"}).json()["results"]
     assert filas[0]["id"] == str(grande.id)
-    saldos = [Decimal(str(f["total_balance"])) for f in filas]
+    saldos = [Decimal(f["total_balance"].get("DOP", "0")) for f in filas]
     assert saldos == sorted(saldos, reverse=True)
     asc = auth_client.get(LIST_URL, {"ordering": "_total_balance"}).json()["results"]
     assert asc[-1]["id"] == str(grande.id)

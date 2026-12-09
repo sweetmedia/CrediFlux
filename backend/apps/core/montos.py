@@ -33,6 +33,11 @@ def agregados_por_moneda(qs, campo_moneda, *, defecto, **aggs):
     return {m: por_moneda[m] for m in _ordenar(por_moneda, defecto)}
 
 
+def columna(agregados, nombre):
+    """`{moneda: 'total'}` de un agregado de `agregados_por_moneda`; sin las monedas donde vale 0."""
+    return {m: f'{v[nombre]:.2f}' for m, v in agregados.items() if v[nombre]}
+
+
 def sumar_por_moneda(qs, campo_moneda, expr, *, defecto):
     """`{moneda: 'total'}` de una sola expresión (`Sum(...)`), con 2 decimales."""
     agregados = agregados_por_moneda(qs, campo_moneda, defecto=defecto, t=expr)

@@ -272,20 +272,20 @@ def test_stats_mes_y_metodos(auth_client, active_loan, user_factory):
     assert response.status_code == 200, response.content
     data = response.data
 
-    assert data['today'] == {'amount': '300.00', 'count': 3, 'field_count': 1}
-    assert data['month']['amount'] == '300.00'
+    assert data['today'] == {'amount': {'DOP': '300.00'}, 'count': 3, 'field_count': 1}
+    assert data['month']['amount'] == {'DOP': '300.00'}
     assert data['month']['count'] == 3
     assert data['methods'] == [
-        {'method': 'cash', 'amount': '200.00', 'pct': '66.67'},
-        {'method': 'bank_transfer', 'amount': '100.00', 'pct': '33.33'},
+        {'method': 'cash', 'amount': {'DOP': '200.00'}, 'pct': '66.67'},
+        {'method': 'bank_transfer', 'amount': {'DOP': '100.00'}, 'pct': '33.33'},
     ]
-    assert data['reversed_month'] == {'amount': '40.00', 'count': 1}
+    assert data['reversed_month'] == {'amount': {'DOP': '40.00'}, 'count': 1}
     assert data['by_status'] == {'completed': 3, 'pending': 0, 'failed': 0, 'reversed': 1, 'cancelled': 0}
 
     # Otro mes: vacío, sin dividir entre cero.
     data = auth_client.get('/api/loans/payments/stats/', {'month': '2020-01'}).data
     assert data['month'] == {
-        'amount': '0.00', 'count': 0, 'late_fee_amount': '0.00', 'late_fee_installments': 0,
+        'amount': {}, 'count': 0, 'late_fee_amount': {}, 'late_fee_installments': 0,
     }
     assert data['methods'] == []
     assert auth_client.get('/api/loans/payments/stats/', {'month': 'enero'}).status_code == 400
@@ -296,7 +296,7 @@ def test_stats_mora_del_mes(auth_client, prototipo):  # noqa: F811
 
     data = auth_client.get('/api/loans/payments/stats/').data
 
-    assert data['month']['late_fee_amount'] == '1000.00'
+    assert data['month']['late_fee_amount'] == {'DOP': '1000.00'}
     assert data['month']['late_fee_installments'] == 2
 
 

@@ -275,14 +275,18 @@ class CustomerListSerializer(SignedFilesModelSerializer):
         return obj.loans.filter(status='active').count()
 
     def get_total_balance(self, obj):
-        """Saldo de los préstamos activos y en mora (exposición)."""
-        if hasattr(obj, '_total_balance'):
-            return float(obj._total_balance or 0)
+        """Saldo de los préstamos activos y en mora (exposición), uno por moneda."""
+        saldos = self.context.get('saldos_por_cliente')
+        if saldos is not None:
+            return saldos.get(obj.pk, {})
         from django.db.models import Sum
-        total = obj.loans.filter(status__in=['active', 'defaulted']).aggregate(
-            total=Sum('outstanding_balance')
-        )['total']
-        return float(getattr(total, 'amount', total) or 0)
+        from apps.core.montos import sumar_por_moneda
+        request = self.context.get('request')
+        defecto = getattr(getattr(request, 'tenant', None), 'default_currency', None) or 'DOP'
+        return sumar_por_moneda(
+            obj.loans.filter(status__in=['active', 'defaulted']),
+            'principal_amount_currency', Sum('outstanding_balance'), defecto=defecto,
+        )
 
     def get_last_payment_date(self, obj):
         if hasattr(obj, '_last_payment_date'):

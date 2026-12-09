@@ -39,13 +39,13 @@ const MES_ACTUAL = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2
 const NOMBRE_MES = MESES[hoy.getMonth()];
 
 const STATS = {
-  today: { amount: '96840.00', count: 23, field_count: 6 },
-  month: { amount: '1840500.00', count: 412, late_fee_amount: '41500.00', late_fee_installments: 83 },
+  today: { amount: { DOP: '96840.00' }, count: 23, field_count: 6 },
+  month: { amount: { DOP: '1840500.00' }, count: 412, late_fee_amount: { DOP: '41500.00' }, late_fee_installments: 83 },
   methods: [
-    { method: 'cash', amount: '1141110.00', pct: '62.00' },
-    { method: 'bank_transfer', amount: '570555.00', pct: '31.00' },
+    { method: 'cash', amount: { DOP: '1141110.00' }, pct: '62.00' },
+    { method: 'bank_transfer', amount: { DOP: '570555.00' }, pct: '31.00' },
   ],
-  reversed_month: { amount: '7600.00', count: 2 },
+  reversed_month: { amount: { DOP: '7600.00' }, count: 2 },
   by_status: { completed: 1271, pending: 9, failed: 2, reversed: 2, cancelled: 0 },
 };
 
@@ -134,20 +134,31 @@ beforeEach(() => {
 });
 
 describe('lista de pagos', () => {
+  it('con cobros en dos monedas cada KPI trae un total por moneda', async () => {
+    getStats.mockResolvedValue({
+      ...STATS,
+      today: { ...STATS.today, amount: { DOP: '96840.00', USD: '1500.00' } },
+    });
+    montar();
+    const kpi = (label: string) => screen.getByText(label).closest('.cf-kpi') as HTMLElement;
+    expect(await screen.findByText('RD$ 96.8K · US$ 1.5K')).toBeInTheDocument();
+    expect(within(kpi(`Cobrado · ${NOMBRE_MES}`)).getByText('RD$ 1.84M')).toBeInTheDocument();
+  });
+
   it('los KPI pintan las cifras del servidor', async () => {
     montar();
     const kpi = (label: string) => screen.getByText(label).closest('.cf-kpi') as HTMLElement;
-    await screen.findByText('96,840');
+    await screen.findByText('RD$ 96.8K');
     expect(within(kpi('Cobrado hoy')).getByText('23 pagos · 6 en campo')).toBeInTheDocument();
-    expect(within(kpi(`Cobrado · ${NOMBRE_MES}`)).getByText('1,840,500')).toBeInTheDocument();
+    expect(within(kpi(`Cobrado · ${NOMBRE_MES}`)).getByText('RD$ 1.84M')).toBeInTheDocument();
     expect(within(kpi(`Cobrado · ${NOMBRE_MES}`)).getByText('412 pagos')).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/de la meta/);
-    expect(within(kpi(`Mora cobrada · ${NOMBRE_MES}`)).getByText('41,500')).toBeInTheDocument();
+    expect(within(kpi(`Mora cobrada · ${NOMBRE_MES}`)).getByText('RD$ 41.5K')).toBeInTheDocument();
     expect(within(kpi(`Mora cobrada · ${NOMBRE_MES}`)).getByText('83 cuotas con recargo')).toBeInTheDocument();
     expect(within(kpi('Método más usado')).getByText('Efectivo')).toBeInTheDocument();
     expect(within(kpi('Método más usado')).getByText('62% · transferencia 31%')).toBeInTheDocument();
     expect(within(kpi(`Revertidos · ${NOMBRE_MES}`)).getByText('2')).toBeInTheDocument();
-    expect(within(kpi(`Revertidos · ${NOMBRE_MES}`)).getByText(/RD\$ 7,600\.00/)).toBeInTheDocument();
+    expect(within(kpi(`Revertidos · ${NOMBRE_MES}`)).getByText('RD$ 7,600')).toBeInTheDocument();
     expect(getStats).toHaveBeenCalledWith(MES_ACTUAL);
   });
 

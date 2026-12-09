@@ -8,7 +8,7 @@ vi.mock('@/lib/permissions', () => ({ useCan: () => () => true }));
 
 const base: CustomerListItem = {
   id: 'c-1', customer_id: 'CL-0001', first_name: 'Ana', last_name: 'Pérez', full_name: 'Ana Pérez', nickname: 'Anita',
-  id_type: 'cedula', id_number: '00112345678', status: 'active', total_loans: 2, active_loans: 1, total_balance: 52000,
+  id_type: 'cedula', id_number: '00112345678', status: 'active', total_loans: 2, active_loans: 1, total_balance: { DOP: '52000.00' },
   last_payment_date: null, in_arrears: false, days_in_arrears: 0, created_at: '2026-01-01',
 };
 
@@ -42,16 +42,21 @@ describe('Clientes móvil', () => {
   });
 
   it('cliente sin saldo no lleva chip', () => {
-    montar({}, [{ ...base, total_balance: 0, active_loans: 0 }]);
+    montar({}, [{ ...base, total_balance: {}, active_loans: 0 }]);
     expect(screen.queryByText('Al día')).not.toBeInTheDocument();
     expect(screen.queryByText(/ D$/)).not.toBeInTheDocument();
   });
 
   it('nombre largo trunca y el monto queda entero', () => {
     const largo = 'N'.repeat(60);
-    montar({}, [{ ...base, full_name: largo, nickname: '', total_balance: 1234567.89 }]);
+    montar({}, [{ ...base, full_name: largo, nickname: '', total_balance: { DOP: '1234567.89' } }]);
     expect(screen.getByText(largo).className).toContain('truncate');
-    expect(screen.getByText('1,234,567.89')).toBeInTheDocument();
+    expect(screen.getByText('RD$ 1,234,567.89')).toBeInTheDocument();
+  });
+
+  it('con dos monedas muestra un saldo por moneda', () => {
+    montar({}, [{ ...base, total_balance: { DOP: '52000.00', USD: '500.00' } }]);
+    expect(screen.getByText('RD$ 52,000.00 · US$ 500.00')).toBeInTheDocument();
   });
 
   it('ordenar por balance cambia el orden pedido', () => {

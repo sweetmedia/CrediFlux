@@ -73,7 +73,7 @@ def test_stats_cuenta_en_la_bd(auth_client, cartera):
     resp = auth_client.get(STATS_URL)
     assert resp.status_code == 200, resp.content
     data = resp.json()
-    num = lambda k: Decimal(str(data[k]))  # noqa: E731
+    num = lambda k: Decimal(data[k]["DOP"])  # noqa: E731
 
     assert data["total_count"] == 7
     assert data["active_count"] == 3
@@ -113,7 +113,7 @@ def test_stats_respeta_busqueda_tipo_y_oficial(auth_client, cartera):
 def test_stats_sin_prestamos_da_ceros(auth_client, tenant_schema):
     data = auth_client.get(STATS_URL).json()
     assert data["active_count"] == 0
-    assert Decimal(str(data["active_balance"])) == 0
+    assert data["active_balance"] == {}
     assert data["pending_oldest_date"] is None
     assert data["officers"] == []
 
@@ -256,7 +256,7 @@ def test_desembolsado_del_mes_no_cuenta_fechas_futuras(auth_client, cartera, loa
     )
     data = auth_client.get(STATS_URL).json()
     assert data["disbursed_month_count"] == 1
-    assert Decimal(str(data["disbursed_month_amount"])) == Decimal("20000.00")
+    assert data["disbursed_month_amount"] == {"DOP": "20000.00"}
 
 
 @pytest.mark.django_db

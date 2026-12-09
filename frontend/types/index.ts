@@ -1,3 +1,4 @@
+import type { Montos } from '@/lib/utils/montos';
 // Billing Types (re-export)
 export * from './billing';
 
@@ -576,9 +577,9 @@ export interface LoanStatistics {
   paid_loans: number;
   defaulted_loans: number;
   overdue_loans: number;
-  total_disbursed: number;
-  total_outstanding: number;
-  total_collected: number;
+  total_disbursed: Montos;
+  total_outstanding: Montos;
+  total_collected: Montos;
 }
 
 export interface CustomerStatistics {
