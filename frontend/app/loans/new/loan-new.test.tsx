@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createMemoryRouter, RouterProvider } from 'react-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatMoney } from '@/lib/utils/currency';
 
 const calculateLoan = vi.fn();
@@ -47,6 +47,16 @@ vi.mock('@/lib/contexts/AuthContext', () => ({
   useAuth: () => ({
     user: { id: 7, full_name: 'María Fernández', tenant: 3 },
     tenant: { id: 3, name: 'Financiera Demo' },
+  }),
+}));
+
+// Moneda de la configuración de la financiera (`/api/config/`); DOP salvo que la prueba la cambie.
+const configMoneda = vi.hoisted(() => ({ currency: 'DOP' }));
+vi.mock('@/lib/contexts/ConfigContext', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/contexts/ConfigContext')>()),
+  useConfig: () => ({
+    config: { currency: configMoneda.currency, currency_symbol: '', decimal_places: 2, company_name: 'Financiera Demo' },
+    isLoading: false,
   }),
 }));
 
@@ -729,5 +739,33 @@ describe('LTV y cuota / ingreso sólo en la misma moneda', () => {
     const u = userEvent.setup();
     await revisionConGarantia(u, 'USD', '4000');
     expect(valorDe('Cuota / ingreso')).toHaveTextContent('59.4%');
+  });
+});
+
+describe('sin política cargada', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    getCustomer.mockResolvedValue({ ...CLIENTE, monthly_income_currency: 'USD' });
+    getCustomers.mockResolvedValue({ count: 1, next: null, previous: null, results: [CLIENTE] });
+    guarantorCheck.mockResolvedValue({ is_customer: false, customer_id: null, guarantor_of: [] });
+    getSettings.mockRejectedValue(new Error('sin red'));
+    getTemplates.mockResolvedValue({ count: 3, next: null, previous: null, results: PLANTILLAS });
+    calculateLoan.mockImplementation(calculo);
+    configMoneda.currency = 'USD';
+  });
+  afterEach(() => {
+    configMoneda.currency = 'DOP';
+  });
+
+  it('la moneda es la por defecto de la configuración de la financiera, no RD$', async () => {
+    montar('/loans/new?customer=c-1');
+    const u = userEvent.setup();
+    await screen.findByText(/perfil de crédito/i);
+    await continuar(u);
+    await screen.findByRole('heading', { name: 'Préstamo' });
+    await u.type(screen.getByLabelText('Monto'), '50000');
+    expect(screen.getAllByText('US$').length).toBeGreaterThan(0);
+    expect(document.body.textContent ?? '').not.toContain('RD$');
   });
 });

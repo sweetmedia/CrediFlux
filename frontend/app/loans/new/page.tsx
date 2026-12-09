@@ -6,6 +6,7 @@ import Link from '@/lib/navigation/link';
 import { PageHeader } from '@/components/cf/PageHeader';
 import { Stepper } from '@/components/cf/Stepper';
 import { useAuth } from '@/lib/contexts/AuthContext';
+import { useConfig } from '@/lib/contexts/ConfigContext';
 import { collateralsAPI, collectionsAPI, loansAPI } from '@/lib/api/loans';
 import { customersAPI } from '@/lib/api/customers';
 import { tenantsAPI } from '@/lib/api/tenants';
@@ -127,7 +128,12 @@ export default function NewLoanPage() {
 
   // ------------------------------------------------------------------ fuentes
   const policySrc = useSource<LoanPolicy | null>(() => tenantsAPI.getSettings() as Promise<LoanPolicy>, null, 'politica');
-  const policy = policySrc.data;
+  const politicaCargada = policySrc.data !== null;
+  // Sin política cargada, la moneda es la por defecto de la configuración de la financiera (como
+  // en la calculadora), no RD$; los topes, tasas y gracia siguen sin definir.
+  const monedaConfig = useConfig().config.currency || 'DOP';
+  const sinPolitica = useMemo<LoanPolicy>(() => ({ default_currency: monedaConfig }), [monedaConfig]);
+  const policy = policySrc.data ?? sinPolitica;
   const profileSrc = useSource<CustomerProfile | null>(
     form.customer
       ? () =>
@@ -179,7 +185,7 @@ export default function NewLoanPage() {
 
   const moneda = monedaDe(form, policy);
   // Sin política no se sabe la moneda: cálculo y préstamo van sin ella (el servidor usa la por defecto).
-  const monedaApi = policy ? moneda : '';
+  const monedaApi = politicaCargada ? moneda : '';
   const calc = useCalculations({ ...form, moneda: monedaApi });
   const elegido = calc.status === 'ok' ? calc.byMethod[form.interest_type] : undefined;
 

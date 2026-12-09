@@ -122,7 +122,7 @@ export default function CollectorMobilePage() {
         installment_number: schedule.installment_number,
         due_date: schedule.due_date,
         total_amount: parseFloat(schedule.total_amount) || 0,
-        currency: schedule.currency || 'DOP',
+        currency: schedule.currency || monedaDefecto,
         principal_amount: parseFloat(schedule.principal_amount) || 0,
         interest_amount: parseFloat(schedule.interest_amount) || 0,
         late_fee_amount: moraPendiente(schedule),

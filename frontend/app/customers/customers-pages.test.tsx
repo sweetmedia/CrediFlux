@@ -37,6 +37,16 @@ vi.mock('@/lib/api/audit', () => ({
 }));
 vi.mock('@/lib/api/documents', () => ({ documentsAPI: { uploadDocument: vi.fn() } }));
 
+// Moneda de la configuración de la financiera; DOP salvo que la prueba la cambie.
+const configMoneda = vi.hoisted(() => ({ currency: 'DOP' }));
+vi.mock('@/lib/contexts/ConfigContext', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/contexts/ConfigContext')>()),
+  useConfig: () => ({
+    config: { currency: configMoneda.currency, currency_symbol: '', decimal_places: 2, company_name: 'Financiera Demo' },
+    isLoading: false,
+  }),
+}));
+
 const validateCedula = vi.fn();
 vi.mock('@/lib/api/cedula', () => ({
   cedulaAPI: { validate: (...a: unknown[]) => validateCedula(...a) },
@@ -247,6 +257,18 @@ describe('ficha: monedas', () => {
     await waitFor(() => expect(kpi).toHaveTextContent('US$'));
     expect(kpi).not.toHaveTextContent('RD$');
     expect(await screen.findByText(/US\$ 65,000/)).toBeInTheDocument();
+  });
+
+  it('un ingreso sin moneda guardada se ve en la moneda por defecto de la financiera, no en RD$', async () => {
+    configMoneda.currency = 'USD';
+    try {
+      getCustomer.mockResolvedValue({ ...CLIENTE, monthly_income_currency: undefined });
+      montar('/customers/c-1');
+      expect(await screen.findByText(/US\$ 65,000/)).toBeInTheDocument();
+      expect(screen.queryByText(/RD\$ 65,000/)).toBeNull();
+    } finally {
+      configMoneda.currency = 'DOP';
+    }
   });
 
   it('editar: el ingreso mensual lleva la moneda con que se guardó', async () => {

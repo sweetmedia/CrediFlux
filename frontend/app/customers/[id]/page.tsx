@@ -466,7 +466,7 @@ export default function CustomerDetailPage() {
                 {customer.supervisor_name ? <Fila label="Supervisor">{customer.supervisor_name}</Fila> : null}
                 {customer.housing_type ? <Fila label="Vivienda">{labelOf(HOUSING_OPTIONS, customer.housing_type)}</Fila> : null}
                 <Fila label="Ingreso mensual" mono>
-                  {ingreso > 0 ? money(ingreso, customer.monthly_income_currency ?? 'DOP', 0) : '—'}
+                  {ingreso > 0 ? money(ingreso, customer.monthly_income_currency ?? monedaDefecto, 0) : '—'}
                 </Fila>
               </dl>
               {ratio !== null ? (
