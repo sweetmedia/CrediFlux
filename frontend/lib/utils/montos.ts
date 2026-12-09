@@ -1,0 +1,51 @@
+import { montoCorto } from '@/lib/format/montoCorto';
+import { formatMoney, simboloMoneda } from '@/lib/utils/currency';
+
+/** Total monetario de la API: `{ DOP: '1200000.00', USD: '15000.00' }`. No se convierte entre monedas. */
+export type Montos = Record<string, string | number>;
+
+const num = (v: string | number | null | undefined): number => {
+  const n = typeof v === 'string' ? parseFloat(v) : v;
+  return typeof n === 'number' && Number.isFinite(n) ? n : 0;
+};
+
+/** La moneda por defecto primero (si está) y el resto por código. */
+export function ordenarMontos(m: Montos, defecto: string): Montos {
+  const claves = Object.keys(m).sort((a, b) => Number(a !== defecto) - Number(b !== defecto) || a.localeCompare(b));
+  return Object.fromEntries(claves.map((c) => [c, m[c]]));
+}
+
+/** Suma `monto` por moneda, en orden de primera aparición; se salta los vacíos. */
+export function sumarPorMoneda<T>(
+  filas: T[],
+  moneda: (f: T) => string,
+  monto: (f: T) => number | string | null | undefined,
+): Montos {
+  const total: Record<string, number> = {};
+  for (const f of filas) {
+    const v = monto(f);
+    if (v === null || v === undefined) continue;
+    const m = moneda(f);
+    total[m] = (total[m] ?? 0) + num(v);
+  }
+  return total;
+}
+
+/**
+ * «RD$ 1.2M · US$ 15K»: una moneda por segmento, la por defecto primero. La por defecto sólo
+ * sale si tiene datos; sin ninguna moneda con datos, «RD$ 0» en la por defecto.
+ */
+export function formatMontos(
+  m: Montos,
+  defecto: string,
+  opts: { corto?: boolean; decimales?: number } = {},
+): string {
+  const { corto = false, decimales = 0 } = opts;
+  const pinta = (code: string, valor: number) =>
+    `${simboloMoneda(code)} ${corto && valor !== 0 ? montoCorto(valor) : formatMoney(valor, '', decimales)}`;
+  const ordenado = ordenarMontos(m, defecto);
+  const partes = Object.entries(ordenado)
+    .filter(([, v]) => num(v) !== 0)
+    .map(([code, v]) => pinta(code, num(v)));
+  return partes.length ? partes.join(' · ') : pinta(defecto, 0);
+}
