@@ -409,6 +409,21 @@ C="docker compose -f docker-compose.prod.yml --env-file .env.production"
 
 ## 8. Actualizar
 
+**Antes, en la Mac: publicar la versión.** Desde la rama que se va a desplegar, con el árbol limpio:
+
+```bash
+scripts/release/publicar.sh        # node 24; sólo revisar: node scripts/release/release.mjs --revisar
+git push github HEAD:v2 vX.Y.Z     # la versión que imprimió
+```
+
+`publicar.sh` junta las entradas de `changelog.d/` en `CHANGELOG.md` y en la pantalla
+`/novedades`, calcula la versión (MINOR si hay algo nuevo, PATCH si sólo corrige), las borra, hace
+el commit `release: vX.Y.Z (…)` y el tag. Se niega si hay otros cambios sin commitear o si el tag ya
+existe; si sólo hay entradas internas, no crea versión y se despliega igual. Ver
+[`changelog.d/README.md`](../../changelog.d/README.md).
+
+Después, en el VPS:
+
 ```bash
 cd /opt/crediflux-prod && git pull --ff-only
 $C build && $C run --rm backend python manage.py migrate_schemas && $C up -d
