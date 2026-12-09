@@ -20,7 +20,7 @@ import {
 const SUGGESTED_PROMPTS = [
   { icon: '📊', text: 'Resumen del dashboard' },
   { icon: '⚠️', text: '¿Quiénes están en mora?' },
-  { icon: '🧮', text: 'Calcula un préstamo de RD$50,000' },
+  { icon: '🧮', text: 'Calcula un préstamo de 50,000' },
   { icon: '📅', text: 'Proyección de cobros 7 días' },
 ];
 

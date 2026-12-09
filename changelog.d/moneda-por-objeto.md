@@ -22,3 +22,4 @@ Los pagos, las cuotas, las garantías, las condonaciones, las gestiones de cobro
 - `money()` exige la moneda como segundo argumento; los totales de dashboard y cliente usan la moneda por defecto con la marca `parte 2: total por moneda`.
 - Los textos del backend usan `formato_monto`, `simbolo_moneda` y `nombre_moneda_letras` con la moneda del objeto; el monto en letras de un contrato en pesos dice «PESOS DOMINICANOS».
 - `POST /api/loans/calculate/` y `/calculate/pdf/` aceptan `currency` (por defecto la de la financiera; 400 si no está admitida). `LoanPolicy` (frontend) tipa `allow_multiple_currencies`, `supported_currencies` y `currency_limits`, y `monedasAdmitidas(policy)` calcula la lista.
+- **Asistente de IA** — Las herramientas del asistente dan el ingreso, los préstamos y las cuotas de un cliente en su moneda, y la calculadora usa la moneda por defecto de la financiera.

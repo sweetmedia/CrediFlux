@@ -7,10 +7,12 @@ from contextvars import ContextVar
 from datetime import timedelta
 from decimal import Decimal
 
+from django.db import connection
 from django.db.models import Q, Sum
 from django.utils import timezone
 from djangosdk import tool
 
+from apps.tenants.currency import formato_monto
 from apps.users.authz import has_perm
 
 # Usuario de la petición que está atendiendo el agente. ChatView lo fija alrededor de
@@ -54,6 +56,19 @@ def _monto(valor):
     if valor is None:
         return Decimal('0')
     return valor.amount if hasattr(valor, 'amount') else Decimal(str(valor))
+
+
+def _moneda(money, por_defecto=None):
+    """Código de la moneda de un Money; sin Money, el `por_defecto` o el de la financiera."""
+    currency = getattr(money, 'currency', None)
+    if currency is not None:
+        return currency.code
+    return por_defecto or getattr(connection.tenant, 'default_currency', None) or 'DOP'
+
+
+def _fmt(money):
+    """`US$ 1,000.00`: el monto de un Money en SU moneda."""
+    return formato_monto(_monto(money), _moneda(money))
 
 
 @tool
@@ -121,7 +136,7 @@ def resumen_cliente(customer_id: str) -> str:
         f"   Email: {customer.email or 'N/A'}",
         f"   Estado laboral: {customer.employment_status or 'N/A'}",
         f"   Empleador: {customer.employer_name or 'N/A'}",
-        f"   Ingreso mensual: RD$ {_monto(customer.monthly_income):,.2f}",
+        f"   Ingreso mensual: {_fmt(customer.monthly_income)}",
         "",
         "💰 Resumen financiero:",
     ]
@@ -140,7 +155,7 @@ def resumen_cliente(customer_id: str) -> str:
         ]
         for loan in active_loans:
             info.append(
-                f"   📌 Préstamo {loan.loan_number}: RD$ {_monto(loan.principal_amount):,.2f}"
+                f"   📌 Préstamo {loan.loan_number}: {_fmt(loan.principal_amount)}"
                 f" - {loan.get_status_display()}"
             )
 
@@ -197,12 +212,17 @@ def analizar_riesgo_cliente(customer_id: str) -> str:
 
     # Factor 3: Capacidad de pago (deuda vs ingreso)
     active_monthly_obligations = Decimal('0')
+    monedas_cuotas = set()
     for loan in loans.filter(status='active'):
         pending = schedules.filter(loan=loan, status='pending').first()
         if pending:
             active_monthly_obligations += _monto(pending.total_amount)
+            monedas_cuotas.add(_moneda(pending.total_amount))
 
     monthly_income = _monto(customer.monthly_income)
+    moneda_ingreso = _moneda(customer.monthly_income)
+    # Las cuotas van en la moneda de su préstamo; si hay varias, se rotula con la del ingreso.
+    moneda_cuotas = monedas_cuotas.pop() if len(monedas_cuotas) == 1 else moneda_ingreso
     debt_ratio = (active_monthly_obligations / monthly_income * 100) if monthly_income > 0 else 100
 
     # Score compuesto
@@ -238,8 +258,8 @@ def analizar_riesgo_cliente(customer_id: str) -> str:
         f"  • Pagos puntuales: {on_time_rate:.0f}% ({total_schedules - overdue_schedules}/{total_schedules} a tiempo)",
         f"  • Estabilidad laboral: {employment_score}/100",
         f"  • Ratio deuda/ingreso: {debt_ratio:.1f}% (score: {debt_score:.0f}/100)",
-        f"  • Ingreso mensual: RD$ {monthly_income:,.2f}",
-        f"  • Obligaciones mensuales: RD$ {active_monthly_obligations:,.2f}",
+        f"  • Ingreso mensual: {formato_monto(monthly_income, moneda_ingreso)}",
+        f"  • Obligaciones mensuales: {formato_monto(active_monthly_obligations, moneda_cuotas)}",
         "",
         f"💡 Recomendación: {recommendation}",
     ])
@@ -332,7 +352,7 @@ def clientes_en_mora() -> str:
         days = (today - s.due_date).days
         results.append(
             f"  {'🔴' if days > 30 else '🟡'} {customer.get_full_name()} — "
-            f"{days} días | RD$ {_monto(s.total_amount):,.2f} | "
+            f"{days} días | {_fmt(s.total_amount)} | "
             f"Préstamo: {s.loan.loan_number} | Tel: {customer.phone or 'N/A'}"
         )
 
@@ -344,7 +364,7 @@ def calcular_prestamo(monto: float, tasa_mensual: float, plazo_meses: int, metod
     """Calcula las cuotas de un préstamo con diferentes métodos de amortización.
 
     Args:
-        monto: Monto del préstamo en RD$.
+        monto: Monto del préstamo, en la moneda por defecto de la financiera.
         tasa_mensual: Tasa de interés mensual (ej: 3.5 para 3.5%).
         plazo_meses: Plazo en meses.
         metodo: Método de amortización: french, flat, saldo_insoluto, german.
@@ -352,6 +372,7 @@ def calcular_prestamo(monto: float, tasa_mensual: float, plazo_meses: int, metod
     if not isinstance(plazo_meses, int) or not 1 <= plazo_meses <= 600:
         return "plazo_meses debe estar entre 1 y 600."
 
+    moneda = _moneda(None)
     monto = Decimal(str(monto))
     tasa = Decimal(str(tasa_mensual)) / 100
 
@@ -388,14 +409,14 @@ def calcular_prestamo(monto: float, tasa_mensual: float, plazo_meses: int, metod
     return "\n".join([
         f"🧮 **Cálculo de Préstamo**",
         f"",
-        f"Monto: RD$ {monto:,.2f}",
+        f"Monto: {formato_monto(monto, moneda)}",
         f"Tasa mensual: {tasa_mensual}%",
         f"Plazo: {plazo_meses} meses",
         f"Método: {metodo}",
         f"",
-        f"{'Cuota fija' if metodo in ('french', 'flat') else 'Primera cuota'}: RD$ {cuota:,.2f}",
-        f"Total intereses: RD$ {total_interes:,.2f}",
-        f"Total a pagar: RD$ {total:,.2f}",
+        f"{'Cuota fija' if metodo in ('french', 'flat') else 'Primera cuota'}: {formato_monto(cuota, moneda)}",
+        f"Total intereses: {formato_monto(total_interes, moneda)}",
+        f"Total a pagar: {formato_monto(total, moneda)}",
     ])
 
 
