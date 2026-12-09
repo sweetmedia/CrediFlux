@@ -170,7 +170,8 @@ export function publicar({ changelog, novedades, fragmentos, ahora = new Date() 
   // Una tanda sólo interna no crea versión: cada `## vX.Y.Z` tiene que tener su novedad visible
   // (novedades.test.ts). Espera y sale plegada en «Interno» con la próxima versión visible.
   if (fragmentos.every((f) => f.tipo === "interno")) return { version: null, changelog, novedades };
-  const ordenados = [...fragmentos].sort((a, b) => a.id.localeCompare(b.id));
+  // Lo nuevo primero, luego mejoras, arreglos e internas (como las secciones del CHANGELOG); dentro, por id.
+  const ordenados = [...fragmentos].sort((a, b) => TIPOS.indexOf(a.tipo) - TIPOS.indexOf(b.tipo) || a.id.localeCompare(b.id));
   const version = siguienteVersion(versionActual(changelog), ordenados);
   const { iso, larga } = fechaRD(ahora);
 

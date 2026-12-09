@@ -138,7 +138,7 @@ describe('publicar', () => {
   });
 
   it('escribe la versión siguiente arriba del CHANGELOG y de las novedades, con la marca en cada viñeta', () => {
-    const fragmentos = [leer(ENTRADA('zz-arreglo', 'corregido'), 'zz-arreglo'), leer(ENTRADA('aa-nuevo', 'nuevo'), 'aa-nuevo')];
+    const fragmentos = [leer(ENTRADA('aa-arreglo', 'corregido'), 'aa-arreglo'), leer(ENTRADA('zz-nuevo', 'nuevo'), 'zz-nuevo')];
     const r = publicar({ changelog: CHANGELOG, novedades: NOVEDADES_TS, fragmentos, ahora });
     const [ma, mi] = CHANGELOG.match(/^## v(\d+)\.(\d+)\.\d+/m)!.slice(1).map(Number);
     expect(r.version).toBe(`${ma}.${mi + 1}.0`);
@@ -148,15 +148,15 @@ describe('publicar', () => {
     const seccion = r.changelog.split(/^(?=## )/m).find((b) => b.startsWith(`## v${r.version} `))!;
     expect(seccion.split('\n')[0]).toBe(`## v${r.version} — 9 de diciembre de 2026`);
     expect(seccion.indexOf('### Nuevo')).toBeLessThan(seccion.indexOf('### Corregido'));
-    expect(seccion).toContain('- **Préstamos** — Algo que el personal nota. <!-- aa-nuevo -->');
+    expect(seccion).toContain('- **Préstamos** — Algo que el personal nota. <!-- zz-nuevo -->');
     expect(seccion).toContain('<details>');
     expect(r.changelog.match(/<details>/g)!.length).toBe(r.changelog.match(/<\/details>/g)!.length);
 
-    // novedades.ts: dos entradas nuevas, en orden de id, con la versión y la fecha de RD
-    expect(r.novedades.indexOf("id: 'aa-nuevo'")).toBeLessThan(r.novedades.indexOf("id: 'zz-arreglo'"));
-    expect(r.novedades.indexOf("id: 'zz-arreglo'")).toBeLessThan(r.novedades.indexOf("id: 'v1-acceso'"));
+    // novedades.ts: dos entradas nuevas, lo nuevo antes que lo corregido, con la versión y la fecha de RD
+    expect(r.novedades.indexOf("id: 'zz-nuevo'")).toBeLessThan(r.novedades.indexOf("id: 'aa-arreglo'"));
+    expect(r.novedades.indexOf("id: 'aa-arreglo'")).toBeLessThan(r.novedades.indexOf("id: 'v1-acceso'"));
     expect(r.novedades).toContain("fecha: '2026-12-09',");
-    expect(idsTs(r.novedades, r.version!)).toEqual(['aa-nuevo', 'zz-arreglo']);
+    expect(idsTs(r.novedades, r.version!)).toEqual(['aa-arreglo', 'zz-nuevo']);
     expect(idsTs(r.novedades, r.version!)).toEqual(idsMd(r.changelog, r.version!));
   });
 
