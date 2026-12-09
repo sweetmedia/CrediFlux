@@ -285,7 +285,9 @@ def test_moneda_curso_por_moneda():
 
 def test_migracion_moneda_curso_solo_toca_copias_con_la_frase(tenant_schema, capsys):
     import importlib
+
     from django.apps import apps as django_apps
+
     from apps.loans.models_contracts import ContractTemplate
 
     migracion = importlib.import_module('apps.loans.migrations.0037_moneda_curso_plantillas')

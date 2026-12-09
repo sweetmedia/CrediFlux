@@ -9,7 +9,6 @@ todavía la tienen; una copia editada sin la frase no se toca. Imprime los conte
 """
 from django.db import migrations, models
 
-
 FRASE = 'moneda de curso legal'
 VARIABLE = '{{moneda_curso}}'
 
