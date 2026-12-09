@@ -12,7 +12,8 @@ import {
   describeCollateral,
   firstPaymentDate,
   graciaPolitica,
-  simboloPolitica,
+  simboloDe,
+  simboloPorDefecto,
 } from '../schema';
 import type { CalcResult } from '../useCalculations';
 import type { CustomerProfile } from './Cliente';
@@ -45,7 +46,7 @@ function Editar({ onClick }: { onClick: () => void }) {
 }
 
 export function Revision({ draft, set, errors, policy, disabled, profile, calc, templates, fromContract, sinPlantillaServidor, onEdit }: Props) {
-  const simbolo = simboloPolitica(policy);
+  const simbolo = simboloDe(draft, policy);
   const tipo = LOAN_TYPES.find((t) => t.value === draft.loan_type)?.label ?? '—';
   const metodo = METHODS.find((m) => m.value === draft.interest_type);
   const frecuencia = FREQUENCIES.find((f) => f.value === draft.payment_frequency)?.label.toLowerCase() ?? '';
@@ -141,7 +142,7 @@ export function Revision({ draft, set, errors, policy, disabled, profile, calc, 
           <dt>Garantía</dt>
           <dd className="break-words">
             {draft.collaterals.length
-              ? draft.collaterals.map((c) => `${describeCollateral(c)} · tasado ${formatMoney(parseMoney(c.estimated_value) ?? 0, `${simbolo} `, 0)}`).join('; ')
+              ? draft.collaterals.map((c) => `${describeCollateral(c)} · tasado ${formatMoney(parseMoney(c.estimated_value) ?? 0, `${simboloPorDefecto(policy)} `, 0)}`).join('; ')
               : 'Sin garantía'}
           </dd>
         </div>

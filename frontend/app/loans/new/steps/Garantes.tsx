@@ -9,7 +9,7 @@ import {
   GUARANTOR_RELATIONSHIPS,
   MAX_GUARANTORS,
   emptyGuarantor,
-  simboloPolitica,
+  simboloPorDefecto,
   validateGuarantor,
   type GuarantorDraft,
 } from '../schema';
@@ -132,7 +132,7 @@ export function Garantes({ draft, set, errors, policy, disabled, form, updateFor
               {g.first_name} {g.last_name} <span className="text-sage-600 font-normal">· {relLabel(g.relationship)}</span>
             </div>
             <div className="font-mono text-[11px] text-sage-600 break-words">
-              {[g.id_type === 'cedula' ? formatCedula(g.id_number) : g.id_number, g.phone, g.monthly_income ? `ingreso ${formatMoney(parseMoney(g.monthly_income) ?? 0, `${simboloPolitica(policy)} `, 0)}` : null]
+              {[g.id_type === 'cedula' ? formatCedula(g.id_number) : g.id_number, g.phone, g.monthly_income ? `ingreso ${formatMoney(parseMoney(g.monthly_income) ?? 0, `${simboloPorDefecto(policy)} `, 0)}` : null]
                 .filter(Boolean)
                 .join(' · ')}
             </div>
@@ -275,7 +275,7 @@ export function Garantes({ draft, set, errors, policy, disabled, form, updateFor
               />
             </Field>
             <Field id="g-monthly_income" label="Ingreso mensual" error={err('monthly_income')}>
-              <Prefixed prefix={simboloPolitica(policy)}>
+              <Prefixed prefix={simboloPorDefecto(policy)}>
                 <input
                   {...fieldA11y('g-monthly_income', err('monthly_income'))}
                   className="cf-input cf-input--mono"

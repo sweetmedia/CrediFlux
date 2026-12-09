@@ -194,6 +194,8 @@ export interface LoanDraft {
   guarantors: GuarantorDraft[];
   contract_template: string;
   special_terms: string;
+  /** Moneda del préstamo (código ISO); vacía = la por defecto de la financiera (ver `monedaDe`). */
+  moneda: string;
 }
 
 export function todayISO(now = new Date()): string {
@@ -219,15 +221,18 @@ export function emptyDraft(today = todayISO()): LoanDraft {
     guarantors: [],
     contract_template: '',
     special_terms: '',
+    moneda: '',
   };
 }
 
 const isFrequency = (v: string | null): v is Frequency => FREQUENCIES.some((f) => f.value === v);
 const isMethod = (v: string | null): v is Method => METHODS.some((m) => m.value === v);
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const ISO_MONEDA = /^[A-Z]{3}$/;
 
 /**
- * Prefill de la calculadora (`principal, rate, term, frequency, method, start_date`).
+ * Prefill de la calculadora (`principal, rate, term, frequency, method, start_date, currency`).
+ * La moneda se acepta tal cual; si la financiera no la admite, `monedaDe` usa la por defecto.
  * La calculadora cuenta cuotas; el préstamo, meses: se convierte con las cuotas por mes.
  */
 export function prefillFromParams(params: URLSearchParams, base: LoanDraft): { draft: LoanDraft; aviso: string | null } {
@@ -240,8 +245,10 @@ export function prefillFromParams(params: URLSearchParams, base: LoanDraft): { d
   const method = params.get('method');
   const start = params.get('start_date');
   const customer = params.get('customer');
+  const moneda = params.get('currency')?.toUpperCase() ?? '';
 
   if (customer) d.customer = customer;
+  if (ISO_MONEDA.test(moneda)) d.moneda = moneda;
   if (principal && parseMoney(principal) !== undefined) d.principal_amount = principal;
   if (rate && Number.isFinite(Number(rate))) d.interest_rate = rate;
   if (isFrequency(frequency)) d.payment_frequency = frequency;
@@ -356,9 +363,35 @@ export function monedasAdmitidas(policy: LoanPolicy | null): string[] {
   return monedas;
 }
 
-/** Símbolo de la moneda de los montos de la política (la por defecto de la financiera). */
-export function simboloPolitica(policy: LoanPolicy | null): string {
+/** Moneda del préstamo: la del borrador si la financiera la admite; si no, la por defecto. */
+export function monedaDe(d: Pick<LoanDraft, 'moneda'>, policy: LoanPolicy | null): string {
+  const admitidas = monedasAdmitidas(policy);
+  return d.moneda && admitidas.includes(d.moneda) ? d.moneda : admitidas[0];
+}
+
+/** Símbolo de la moneda del préstamo (monto, cuotas, intereses). */
+export function simboloDe(d: Pick<LoanDraft, 'moneda'>, policy: LoanPolicy | null): string {
+  return simboloMoneda(monedaDe(d, policy));
+}
+
+/** Símbolo de la moneda por defecto: garantías e ingresos de garantes se guardan en ella. */
+export function simboloPorDefecto(policy: LoanPolicy | null): string {
   return simboloMoneda(policy?.default_currency || 'DOP');
+}
+
+/** Campos de monto que cambian por moneda (como `CAMPOS_MONTO_POR_MONEDA` del backend). */
+const MONTOS_POR_MONEDA = ['min_loan_amount', 'max_loan_amount'] as const;
+
+/**
+ * La política vista en `moneda`: en la por defecto, tal cual; en otra, sus montos salen de
+ * `currency_limits[moneda]` (sin entrada = sin mínimo ni tope). Tasas y plazos no cambian.
+ */
+export function politicaEn(policy: LoanPolicy | null, moneda: string): LoanPolicy | null {
+  if (!policy || moneda === (policy.default_currency || 'DOP')) return policy;
+  const propios = policy.currency_limits?.[moneda] ?? {};
+  const vista: LoanPolicy = { ...policy };
+  for (const k of MONTOS_POR_MONEDA) vista[k] = propios[k] ?? null;
+  return vista;
 }
 
 /** null/""/0 en un tope mínimo = sin mínimo; null en un máximo = «Sin tope». */
@@ -374,11 +407,12 @@ export function graciaPolitica(policy: LoanPolicy | null): number {
   return n !== null && Number.isInteger(n) && n > 0 && n <= 90 ? n : 0;
 }
 
-/** Texto de la política de monto bajo «Monto». */
-export function montoPolitica(policy: LoanPolicy | null): string {
-  const max = num(policy?.max_loan_amount);
-  const min = num(policy?.min_loan_amount);
-  const s = `${simboloPolitica(policy)} `;
+/** Texto de la política de monto bajo «Monto», en `moneda` (por omisión, la por defecto). */
+export function montoPolitica(policy: LoanPolicy | null, moneda = policy?.default_currency || 'DOP'): string {
+  const vista = politicaEn(policy, moneda);
+  const max = num(vista?.max_loan_amount);
+  const min = num(vista?.min_loan_amount);
+  const s = `${simboloMoneda(moneda)} `;
   const tope = `Monto máximo: ${max === null ? 'Sin tope' : formatMoney(max, s, 0)}`;
   return min !== null && min > 0 ? `${tope} · mínimo ${formatMoney(min, s, 0)}` : tope;
 }
@@ -418,12 +452,16 @@ export function validateStep(step: number, d: LoanDraft, policy: LoanPolicy | nu
   if (step === 1 && !d.customer) e.customer = 'Elige un cliente.';
   if (step === 2) {
     if (!d.loan_type) e.loan_type = 'Elige el tipo de préstamo.';
+    // Topes de monto en la moneda del préstamo.
+    const moneda = monedaDe(d, policy);
+    const vista = politicaEn(policy, moneda);
+    const simbolo = simboloMoneda(moneda);
     const monto = parseMoney(d.principal_amount);
-    const max = num(policy?.max_loan_amount);
-    const min = num(policy?.min_loan_amount);
+    const max = num(vista?.max_loan_amount);
+    const min = num(vista?.min_loan_amount);
     if (monto === undefined || monto <= 0) e.principal_amount = 'Escribe un monto mayor que cero.';
-    else if (max !== null && monto > max) e.principal_amount = `El monto pasa el máximo de la política (${simboloPolitica(policy)} ${max.toLocaleString('en-US')}).`;
-    else if (min !== null && min > 0 && monto < min) e.principal_amount = `El monto es menor al mínimo de la política (${simboloPolitica(policy)} ${min.toLocaleString('en-US')}).`;
+    else if (max !== null && monto > max) e.principal_amount = `El monto pasa el máximo de la política (${simbolo} ${max.toLocaleString('en-US')}).`;
+    else if (min !== null && min > 0 && monto < min) e.principal_amount = `El monto es menor al mínimo de la política (${simbolo} ${min.toLocaleString('en-US')}).`;
   }
   if (step === 3) {
     const tasa = d.interest_rate.trim() === '' ? NaN : Number(d.interest_rate);
@@ -501,16 +539,19 @@ export function defaultTemplate(list: ContractTemplate[], type: LoanType | ''): 
 
 // ------------------------------------------------------------------ payload
 
-export function buildLoanPayload(d: LoanDraft, extra: { payment_amount: number; loan_officer?: number; graciaDias?: number }) {
+/** `extra.moneda`: la del préstamo (`monedaDe`); monto y cuota van en ella (vacía: no se envía). */
+export function buildLoanPayload(d: LoanDraft, extra: { payment_amount: number; moneda: string; loan_officer?: number; graciaDias?: number }) {
   return cleanPayload({
     customer: d.customer,
     loan_type: d.loan_type,
     principal_amount: parseMoney(d.principal_amount),
+    principal_amount_currency: extra.moneda,
     interest_rate: Number(d.interest_rate),
     interest_type: d.interest_type,
     term_months: Number(d.term_months),
     payment_frequency: d.payment_frequency,
     payment_amount: extra.payment_amount,
+    payment_amount_currency: extra.moneda,
     first_payment_date: firstPaymentDate(d.disbursement_date, d.payment_frequency, d.payday, extra.graciaDias),
     loan_officer: extra.loan_officer,
     purpose: d.purpose.trim(),

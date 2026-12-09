@@ -4,7 +4,7 @@ import { RotateCw } from 'lucide-react';
 import { DataTable } from '@/components/ui/data-table';
 import { formatMoney } from '@/lib/utils/currency';
 import { fechaCorta } from '@/app/customers/new/schema';
-import { FREQUENCIES, MAX_PAYMENTS, METHODS, anual, cuotasDeMas, dueDates, firstPaymentDate, graciaPolitica, numberOfPayments, simboloPolitica, tasaPolitica } from '../schema';
+import { FREQUENCIES, MAX_PAYMENTS, METHODS, anual, cuotasDeMas, dueDates, firstPaymentDate, graciaPolitica, numberOfPayments, simboloDe, tasaPolitica } from '../schema';
 import type { CalculationsState } from '../useCalculations';
 import { Field, GroupError, SecHead, fieldA11y, type LoanStepProps } from './ui';
 
@@ -45,7 +45,7 @@ export function Terminos({ draft, set, errors, policy, disabled, calc }: LoanSte
   const elegido = listo ? calc.byMethod[draft.interest_type] : undefined;
   const plazo = Number(draft.term_months);
   const demasiadas = Number.isInteger(plazo) && plazo > 0 && numberOfPayments(plazo, draft.payment_frequency) > MAX_PAYMENTS;
-  const simbolo = simboloPolitica(policy);
+  const simbolo = simboloDe(draft, policy);
   const columns = useMemo(() => columnas(simbolo), [simbolo]);
   const gracia = graciaPolitica(policy);
   const primer = firstPaymentDate(draft.disbursement_date, draft.payment_frequency, draft.payday, gracia);

@@ -1087,13 +1087,17 @@ class LoanCreateSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
         if hasattr(data, 'get') and data.get('contract_template') == '':
             data = data.copy()
             data.pop('contract_template')
-        # Un monto sin `*_currency` va en la moneda por defecto de la financiera, no en el
-        # DOP del modelo (si no, una financiera en US$ sin RD$ admitido no podría prestar).
+        # Un monto sin `*_currency` va en la moneda del préstamo (`principal_amount_currency`,
+        # validada contra las admitidas en `validate_origination`) o, sin ella, en la por defecto
+        # de la financiera, no en el DOP del modelo (si no, una financiera en US$ sin RD$
+        # admitido no podría prestar).
         if hasattr(data, 'get'):
             faltan = [c for c in self.MONEY_FIELDS if c in data and not data.get(f'{c}_currency')]
             if faltan:
-                tenant = get_policy_tenant(self.context.get('request'))
-                moneda = getattr(tenant, 'default_currency', None)
+                moneda = data.get('principal_amount_currency')
+                if not moneda:
+                    tenant = get_policy_tenant(self.context.get('request'))
+                    moneda = getattr(tenant, 'default_currency', None)
                 if moneda:
                     data = data.copy()
                     for campo in faltan:
@@ -1131,6 +1135,16 @@ class LoanCreateSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
 
         if attrs['term_months'] < 1:
             raise serializers.ValidationError("Term must be at least 1 month")
+
+        # Todo lo que cuelga del préstamo va en su moneda, la cuota también.
+        from apps.tenants.currency import simbolo_moneda
+
+        cuota = attrs.get('payment_amount')
+        moneda = attrs['principal_amount'].currency.code
+        if cuota is not None and cuota.currency.code != moneda:
+            raise serializers.ValidationError({
+                'payment_amount': f'El préstamo es en {simbolo_moneda(moneda)}; la cuota va en esa moneda.'
+            })
 
         validate_origination(attrs, attrs.get('customer'), self.context.get('request'))
 

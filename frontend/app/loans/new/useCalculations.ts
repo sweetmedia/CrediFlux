@@ -27,6 +27,8 @@ interface Inputs {
   term_months: string;
   payment_frequency: Frequency;
   disbursement_date: string;
+  /** Moneda del préstamo; vacía = sin `currency` (la por defecto de la financiera). */
+  moneda: string;
 }
 
 export const DEBOUNCE_MS = 300;
@@ -45,7 +47,7 @@ export function useCalculations(input: Inputs): CalculationsState {
     payments >= 1 && payments <= MAX_PAYMENTS;
   // Las fechas de la vista previa salen del primer pago (en el cliente): el desembolso
   // no cambia los montos, así que no dispara otro cálculo.
-  const key = valid ? [principal, rate, payments, input.payment_frequency].join('|') : '';
+  const key = valid ? [principal, rate, payments, input.payment_frequency, input.moneda].join('|') : '';
   const start = /^\d{4}-\d{2}-\d{2}$/.test(input.disbursement_date) ? input.disbursement_date : todayISO();
 
   useEffect(() => {
@@ -66,6 +68,7 @@ export function useCalculations(input: Inputs): CalculationsState {
             payment_frequency: input.payment_frequency,
             amortization_method: m.value,
             start_date: start,
+            ...(input.moneda ? { currency: input.moneda } : {}),
           }),
         ),
       ).then(

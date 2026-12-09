@@ -58,7 +58,7 @@ function textoWhatsApp(input: CalculatorInput, metodo: CalcMethod, r: MethodResu
 }
 
 /** `/loans/new` con los parámetros que lee `prefillFromParams`. Los gastos legales no van:
- *  el borrador del préstamo no tiene esos campos. */
+ *  el borrador del préstamo no tiene esos campos. La moneda sólo si no es la por defecto. */
 function enlaceCrearPrestamo(input: CalculatorInput, metodo: CalcMethod): string {
   const q = new URLSearchParams({
     principal: (input.principal as number).toFixed(2),
@@ -68,6 +68,7 @@ function enlaceCrearPrestamo(input: CalculatorInput, metodo: CalcMethod): string
     method: metodo,
     start_date: input.startDate,
   });
+  if (input.currency) q.set('currency', input.currency);
   return `/loans/new?${q.toString()}`;
 }
 

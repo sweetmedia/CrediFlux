@@ -12,7 +12,7 @@ import { tenantsAPI } from '@/lib/api/tenants';
 import { contractTemplatesAPI, type ContractTemplate } from '@/lib/api/contracts';
 import { apiFieldErrors } from '@/lib/api/errors';
 import { cleanPayload } from '@/lib/forms/clean-payload';
-import { formatMoney } from '@/lib/utils/currency';
+import { formatMoney, simboloMoneda } from '@/lib/utils/currency';
 import { useSource } from '@/app/customers/[id]/use-source';
 import { listaNi, parseMoney, toE164 } from '@/app/customers/new/schema';
 import {
@@ -32,8 +32,9 @@ import {
   num,
   perMonthOf,
   plazoPolitica,
+  monedaDe,
+  politicaEn,
   prefillFromParams,
-  simboloPolitica,
   validateStep,
   type GuarantorDraft,
   type LoanDraft,
@@ -175,7 +176,10 @@ export default function NewLoanPage() {
     if (profile?.full_name) setForm((f) => (f.customer_name === profile.full_name ? f : { ...f, customer_name: profile.full_name }));
   }, [profile?.full_name]);
 
-  const calc = useCalculations(form);
+  const moneda = monedaDe(form, policy);
+  // Sin política no se sabe la moneda: cálculo y préstamo van sin ella (el servidor usa la por defecto).
+  const monedaApi = policy ? moneda : '';
+  const calc = useCalculations({ ...form, moneda: monedaApi });
   const elegido = calc.status === 'ok' ? calc.byMethod[form.interest_type] : undefined;
 
   // ------------------------------------------------------------------ edición
@@ -186,6 +190,11 @@ export default function NewLoanPage() {
     setClientErrors((e) => (k in e ? omit(e, k) : e));
     setServerErrors((e) => (k in e ? omit(e, k) : e));
     if (k === 'loan_type') setSinPlantillaServidor(false);
+    // Los topes del monto cambian con la moneda.
+    if (k === 'moneda') {
+      setClientErrors((e) => ('principal_amount' in e ? omit(e, 'principal_amount') : e));
+      setServerErrors((e) => ('principal_amount' in e ? omit(e, 'principal_amount') : e));
+    }
   }, []);
 
   const errors = useMemo(() => ({ ...clientErrors, ...serverErrors }), [clientErrors, serverErrors]);
@@ -239,6 +248,7 @@ export default function NewLoanPage() {
     try {
       const payload = buildLoanPayload(form, {
         payment_amount: elegido.payment_amount,
+        moneda: monedaApi,
         graciaDias: graciaPolitica(policy),
         loan_officer: user?.tenant != null ? user.id : undefined,
       });
@@ -305,8 +315,8 @@ export default function NewLoanPage() {
   const ingreso = profile?.monthly_income ? Number(profile.monthly_income) : 0;
   const cuotaMensual = elegido ? elegido.payment_amount * perMonthOf(form.payment_frequency) : 0;
   const pct = Math.round(((step + 1) / STEPS.length) * 100);
-  const simbolo = simboloPolitica(policy);
-  const maxMonto = num(policy?.max_loan_amount);
+  const simbolo = simboloMoneda(moneda);
+  const maxMonto = num(politicaEn(policy, moneda)?.max_loan_amount);
   const maxTasa = num(policy?.max_interest_rate);
   const minPlazo = num(policy?.min_loan_term_months);
   const maxPlazo = num(policy?.max_loan_term_months);

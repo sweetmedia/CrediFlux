@@ -435,6 +435,21 @@ describe('Calculadora', () => {
       expect(downloadSimulationPdf.mock.calls[0][0]).toMatchObject({ currency: 'USD' });
     });
 
+    it('«Crear préstamo con estos términos» lleva la moneda elegida si no es la por defecto', async () => {
+      getSettings.mockResolvedValue({
+        default_currency: 'DOP',
+        allow_multiple_currencies: true,
+        supported_currencies: ['USD'],
+      });
+      renderPage();
+      const selector = await screen.findByLabelText('Moneda');
+      await listo();
+      const enlace = () => screen.getByRole('link', { name: 'Crear préstamo con estos términos' }).getAttribute('href')!;
+      expect(new URLSearchParams(enlace().split('?')[1]).has('currency')).toBe(false);
+      await userEvent.selectOptions(selector, 'USD');
+      await waitFor(() => expect(new URLSearchParams(enlace().split('?')[1]).get('currency')).toBe('USD'));
+    });
+
     it('si la moneda por defecto es USD, todo dice US$ sin elegir nada', async () => {
       getSettings.mockResolvedValue({ default_currency: 'USD', allow_multiple_currencies: false, supported_currencies: [] });
       renderPage();

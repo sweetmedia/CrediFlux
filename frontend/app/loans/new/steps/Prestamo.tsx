@@ -1,7 +1,11 @@
-import { LOAN_TYPES, montoPolitica, simboloPolitica } from '../schema';
+import { simboloMoneda } from '@/lib/utils/currency';
+import { LOAN_TYPES, monedaDe, monedasAdmitidas, montoPolitica } from '../schema';
 import { Field, GroupError, Prefixed, SecHead, fieldA11y, type LoanStepProps } from './ui';
 
 export function Prestamo({ draft, set, errors, policy, disabled, officer }: LoanStepProps & { officer: string }) {
+  const monedas = monedasAdmitidas(policy);
+  const moneda = monedaDe(draft, policy);
+  const politicaMonto = montoPolitica(policy, moneda);
   return (
     <div>
       <SecHead n={2} title="Préstamo" desc="Tipo, monto y para qué es. El tipo define qué garantías y documentos se piden después." />
@@ -33,11 +37,29 @@ export function Prestamo({ draft, set, errors, policy, disabled, officer }: Loan
       </div>
       <GroupError id="loan_type" error={errors.loan_type} />
 
+      {monedas.length > 1 ? (
+        <div className="grid sm:grid-cols-2 gap-8 mt-8">
+          <Field id="moneda" label="Moneda" error={errors.moneda}>
+            <select
+              {...fieldA11y('moneda', errors.moneda)}
+              className="cf-select-line"
+              value={moneda}
+              disabled={disabled}
+              onChange={(e) => set('moneda', e.target.value)}
+            >
+              {monedas.map((c) => (
+                <option key={c} value={c}>{`${simboloMoneda(c)} · ${c}`}</option>
+              ))}
+            </select>
+          </Field>
+        </div>
+      ) : null}
+
       <div className="grid sm:grid-cols-2 gap-8 mt-8">
-        <Field id="principal_amount" label="Monto" error={errors.principal_amount} hint={montoPolitica(policy)}>
-          <Prefixed prefix={simboloPolitica(policy)}>
+        <Field id="principal_amount" label="Monto" error={errors.principal_amount} hint={politicaMonto}>
+          <Prefixed prefix={simboloMoneda(moneda)}>
             <input
-              {...fieldA11y('principal_amount', errors.principal_amount, montoPolitica(policy))}
+              {...fieldA11y('principal_amount', errors.principal_amount, politicaMonto)}
               className="cf-input cf-input--large"
               inputMode="decimal"
               autoComplete="off"

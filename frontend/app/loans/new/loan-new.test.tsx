@@ -557,3 +557,104 @@ describe('asistente con una moneda por defecto distinta de DOP', () => {
     sinRD();
   });
 });
+
+describe('préstamo en otra moneda admitida', () => {
+  /** DOP por defecto sin tope + USD con tope de US$ 5,000. */
+  const DOP_USD = {
+    ...POLITICA,
+    default_currency: 'DOP',
+    allow_multiple_currencies: true,
+    supported_currencies: ['USD'],
+    currency_limits: { USD: { min_loan_amount: null, max_loan_amount: '5000.00' } },
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    getCustomer.mockResolvedValue(CLIENTE);
+    getCustomers.mockResolvedValue({ count: 1, next: null, previous: null, results: [CLIENTE] });
+    guarantorCheck.mockResolvedValue({ is_customer: false, customer_id: null, guarantor_of: [] });
+    getSettings.mockResolvedValue(DOP_USD);
+    getTemplates.mockResolvedValue({ count: 3, next: null, previous: null, results: PLANTILLAS });
+    calculateLoan.mockImplementation(calculo);
+    createLoan.mockResolvedValue({ id: 'l-1', contract: { id: 'k-1', contract_number: 'CT-2026-0007', status: 'pending_signature' } });
+    createCollateral.mockResolvedValue({});
+    createGuarantor.mockResolvedValue({});
+  });
+
+  async function hastaPrestamo(u: Usuario) {
+    await screen.findByText(/perfil de crédito/i);
+    await continuar(u);
+    await screen.findByRole('heading', { name: 'Préstamo' });
+    await u.click(screen.getByRole('radio', { name: /^Personal/ }));
+  }
+
+  it('con una sola moneda admitida no hay selector de moneda', async () => {
+    getSettings.mockResolvedValue(POLITICA);
+    montar('/loans/new?customer=c-1');
+    const u = userEvent.setup();
+    await hastaPrestamo(u);
+    expect(screen.queryByLabelText('Moneda')).toBeNull();
+  });
+
+  it('en US$ valida contra el tope de US$; en RD$ no', async () => {
+    montar('/loans/new?customer=c-1');
+    const u = userEvent.setup();
+    await hastaPrestamo(u);
+    const moneda = await screen.findByLabelText('Moneda');
+    expect(moneda).toHaveValue('DOP');
+    await u.selectOptions(moneda, 'USD');
+    expect(screen.getByText(/Monto máximo: US\$ 5,000/)).toBeInTheDocument();
+    await u.type(screen.getByLabelText('Monto'), '6000');
+    await continuar(u);
+    expect(screen.getByLabelText('Monto')).toHaveAccessibleDescription(/El monto pasa el máximo de la política \(US\$ 5,000\)\./);
+
+    await u.selectOptions(screen.getByLabelText('Moneda'), 'DOP');
+    await continuar(u);
+    await screen.findByRole('heading', { name: 'Términos' });
+  });
+
+  it('crea el préstamo en US$: cálculo, montos y cuerpo en US$; la garantía en RD$', async () => {
+    montar('/loans/new?customer=c-1');
+    const u = userEvent.setup();
+    await hastaPrestamo(u);
+    await u.selectOptions(await screen.findByLabelText('Moneda'), 'USD');
+    await u.type(screen.getByLabelText('Monto'), '4000');
+    await continuar(u);
+
+    await screen.findByRole('heading', { name: 'Términos' });
+    await u.type(screen.getByLabelText('Plazo'), '12');
+    await waitFor(() => expect(screen.getByText(formatMoney(5641.54, 'US$ '), { selector: '[data-pay="french"]' })).toBeInTheDocument());
+    expect(calculateLoan).toHaveBeenCalledWith(expect.objectContaining({ currency: 'USD', amortization_method: 'french' }));
+    expect(screen.getAllByText(formatMoney(4000, 'US$ ')).length).toBeGreaterThan(0);
+    expect(document.body.textContent).toContain(formatMoney(5000, 'US$ ', 0));
+    await continuar(u);
+
+    await screen.findByRole('heading', { name: 'Garantías' });
+    await u.click(screen.getByRole('radio', { name: /^Equipo/ }));
+    // El valor tasado de la garantía se guarda en la moneda por defecto.
+    expect(screen.getAllByText('RD$').length).toBeGreaterThan(0);
+    await u.click(screen.getByRole('button', { name: 'Quitar' }));
+    await continuar(u);
+    await screen.findByRole('heading', { name: 'Garantes' });
+    await continuar(u);
+    await screen.findByRole('heading', { name: 'Revisión' });
+    expect(document.body.textContent).toContain(formatMoney(4000, 'US$ '));
+
+    await u.click(screen.getByRole('button', { name: /crear solicitud/i }));
+    await waitFor(() => expect(createLoan).toHaveBeenCalledTimes(1));
+    expect(createLoan.mock.calls[0][0]).toMatchObject({
+      principal_amount: 4000,
+      principal_amount_currency: 'USD',
+      payment_amount: 5641.54,
+      payment_amount_currency: 'USD',
+    });
+  });
+
+  it('la moneda llega de la calculadora', async () => {
+    montar('/loans/new?customer=c-1&principal=4000&currency=USD');
+    const u = userEvent.setup();
+    await hastaPrestamo(u);
+    expect(await screen.findByLabelText('Moneda')).toHaveValue('USD');
+  });
+});
