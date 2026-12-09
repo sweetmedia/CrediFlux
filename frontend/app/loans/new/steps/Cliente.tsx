@@ -3,7 +3,7 @@ import { AlertTriangle, FileSignature, RotateCw } from 'lucide-react';
 import Link from '@/lib/navigation/link';
 import { customersAPI, type CustomerListItem, type GuaranteedLoan } from '@/lib/api/customers';
 import type { Customer } from '@/types';
-import { formatMoney } from '@/lib/utils/currency';
+import { formatMoney, simboloMoneda } from '@/lib/utils/currency';
 import type { LoanDraft } from '../schema';
 import { GroupError, SecHead, fieldA11y, iniciales } from './ui';
 
@@ -205,7 +205,7 @@ export function Cliente({ draft, errors, profile, fromContract, notice, onSelect
                 <div className="py-4 pr-4 cf-rule-r min-w-0">
                   <div className="cf-eyebrow">Ingreso mensual</div>
                   <div className="mt-1.5 font-mono text-[17px] font-medium truncate">
-                    {p.monthly_income ? formatMoney(p.monthly_income, 'RD$ ', 0) : '—'}
+                    {p.monthly_income ? formatMoney(p.monthly_income, `${simboloMoneda(p.monthly_income_currency ?? 'DOP')} `, 0) : '—'}
                   </div>
                 </div>
                 <div className="py-4 px-4 sm:cf-rule-r min-w-0">

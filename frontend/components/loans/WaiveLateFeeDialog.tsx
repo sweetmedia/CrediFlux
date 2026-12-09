@@ -9,7 +9,7 @@ import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { AutorizacionTotp, authError, fieldMessage, useAutorizacionTotp } from '@/components/payments/AutorizacionTotp';
 import { fechaTabla, parseMoney } from '@/app/customers/new/schema';
 import { loansAPI, type WaiveLateFeeResponse } from '@/lib/api/loans';
-import { formatMoney } from '@/lib/utils/currency';
+import { formatMoney, simboloMoneda } from '@/lib/utils/currency';
 import { moraPendiente } from '@/lib/utils/late-fee';
 import type { LateFeeWaiver } from '@/types';
 
@@ -24,7 +24,8 @@ export interface CuotaConMora {
 const centavos = (n: number) => Math.round(n * 100);
 /** Decimales que escribió el usuario (sin comas ni espacios): «500.001» → 3. */
 const decimales = (texto: string) => (texto.replace(/[,\s]/g, '').split('.')[1] ?? '').length;
-const rd = (n: number | string) => formatMoney(n, 'RD$ ');
+/** Monto con el símbolo de la moneda del préstamo (DOP si no se conoce). */
+const dinero = (n: number | string, moneda?: string | null) => formatMoney(n, `${simboloMoneda(moneda || 'DOP')} `);
 
 /** Cuotas con mora pendiente > 0 a partir del cronograma del préstamo. */
 export function cuotasConMora(
@@ -125,6 +126,8 @@ interface WaiveLateFeeDialogProps {
   loanId: string;
   loanNumber?: string | null;
   cuotas: CuotaConMora[];
+  /** Moneda del préstamo (código ISO); DOP si no viene. */
+  currency?: string | null;
   /** Tras condonar (el diálogo ya se cierra solo): refrescar préstamo, cronograma o vista previa. */
   onDone: (result: WaiveLateFeeResponse) => void | Promise<void>;
 }
@@ -132,7 +135,8 @@ interface WaiveLateFeeDialogProps {
 type Fila = { marcada: boolean; monto: string };
 type ErrorCuota = { amount?: string; schedule?: string };
 
-export function WaiveLateFeeDialog({ open, onOpenChange, loanId, loanNumber, cuotas, onDone }: WaiveLateFeeDialogProps) {
+export function WaiveLateFeeDialog({ open, onOpenChange, loanId, loanNumber, cuotas, currency, onDone }: WaiveLateFeeDialogProps) {
+  const rd = (n: number | string) => dinero(n, currency);
   const [filas, setFilas] = useState<Record<string, Fila>>({});
   const [reason, setReason] = useState('');
   const [reasonError, setReasonError] = useState<string | null>(null);
@@ -274,7 +278,7 @@ export function WaiveLateFeeDialog({ open, onOpenChange, loanId, loanNumber, cuo
                   </span>
                   <div className="cf-input-group cf-waive-row__amount">
                     <span className="cf-prefix" aria-hidden="true">
-                      RD$
+                      {simboloMoneda(currency || 'DOP')}
                     </span>
                     <input
                       className="cf-input cf-input--mono"
@@ -353,10 +357,13 @@ interface VoidLateFeeWaiverDialogProps {
   onOpenChange: (open: boolean) => void;
   loanId: string;
   waiver: LateFeeWaiver | null;
+  /** Moneda del préstamo (código ISO); DOP si no viene. */
+  currency?: string | null;
   onDone: () => void | Promise<void>;
 }
 
-export function VoidLateFeeWaiverDialog({ open, onOpenChange, loanId, waiver, onDone }: VoidLateFeeWaiverDialogProps) {
+export function VoidLateFeeWaiverDialog({ open, onOpenChange, loanId, waiver, currency, onDone }: VoidLateFeeWaiverDialogProps) {
+  const rd = (n: number | string) => dinero(n, currency);
   const [reason, setReason] = useState('');
   const [reasonError, setReasonError] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);

@@ -1,5 +1,5 @@
 import { parseMoney } from '@/app/customers/new/schema';
-import { COLLATERAL_TYPES, emptyCollateral, type CollateralDraft, type CollateralType } from '../schema';
+import { COLLATERAL_TYPES, emptyCollateral, type CollateralDraft, type CollateralType, simboloPolitica } from '../schema';
 import { Field, GroupError, Prefixed, SecHead, fieldA11y, type LoanStepProps } from './ui';
 import { VEHICLE_BRANDS, VEHICLE_BRAND_MODELS, VEHICLE_YEARS } from './vehiculos';
 
@@ -41,7 +41,7 @@ function Ltv({ principal, value }: { principal?: number; value?: number }) {
   );
 }
 
-export function Garantias({ draft, set, errors, disabled }: LoanStepProps) {
+export function Garantias({ draft, set, errors, policy, disabled }: LoanStepProps) {
   const cols = draft.collaterals;
   const principal = parseMoney(draft.principal_amount);
   const update = (i: number, patch: Partial<CollateralDraft>) =>
@@ -176,7 +176,7 @@ export function Garantias({ draft, set, errors, disabled }: LoanStepProps) {
 
             <div className="grid sm:grid-cols-2 gap-8 mt-8">
               <Field id={id('estimated_value')} label="Valor tasado" error={errors[id('estimated_value')]}>
-                <Prefixed prefix="RD$">
+                <Prefixed prefix={simboloPolitica(policy)}>
                   <input
                     {...fieldA11y(id('estimated_value'), errors[id('estimated_value')])}
                     className="cf-input cf-input--mono"

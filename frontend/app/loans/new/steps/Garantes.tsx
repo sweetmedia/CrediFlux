@@ -9,6 +9,7 @@ import {
   GUARANTOR_RELATIONSHIPS,
   MAX_GUARANTORS,
   emptyGuarantor,
+  simboloPolitica,
   validateGuarantor,
   type GuarantorDraft,
 } from '../schema';
@@ -33,7 +34,7 @@ interface Props extends LoanStepProps {
 
 const relLabel = (v: string) => GUARANTOR_RELATIONSHIPS.find((r) => r.value === v)?.label.toLowerCase() ?? '';
 
-export function Garantes({ draft, set, errors, disabled, form, updateForm }: Props) {
+export function Garantes({ draft, set, errors, policy, disabled, form, updateForm }: Props) {
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [lookup, setLookup] = useState<Lookup>('idle');
   const seq = useRef(0);
@@ -131,7 +132,7 @@ export function Garantes({ draft, set, errors, disabled, form, updateForm }: Pro
               {g.first_name} {g.last_name} <span className="text-sage-600 font-normal">· {relLabel(g.relationship)}</span>
             </div>
             <div className="font-mono text-[11px] text-sage-600 break-words">
-              {[g.id_type === 'cedula' ? formatCedula(g.id_number) : g.id_number, g.phone, g.monthly_income ? `ingreso ${formatMoney(parseMoney(g.monthly_income) ?? 0, 'RD$ ', 0)}` : null]
+              {[g.id_type === 'cedula' ? formatCedula(g.id_number) : g.id_number, g.phone, g.monthly_income ? `ingreso ${formatMoney(parseMoney(g.monthly_income) ?? 0, `${simboloPolitica(policy)} `, 0)}` : null]
                 .filter(Boolean)
                 .join(' · ')}
             </div>
@@ -274,7 +275,7 @@ export function Garantes({ draft, set, errors, disabled, form, updateForm }: Pro
               />
             </Field>
             <Field id="g-monthly_income" label="Ingreso mensual" error={err('monthly_income')}>
-              <Prefixed prefix="RD$">
+              <Prefixed prefix={simboloPolitica(policy)}>
                 <input
                   {...fieldA11y('g-monthly_income', err('monthly_income'))}
                   className="cf-input cf-input--mono"

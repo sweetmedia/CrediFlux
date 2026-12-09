@@ -101,6 +101,8 @@ export interface Customer {
   occupation?: string;
   employment_start_date?: string;
   monthly_income?: number;
+  /** Moneda del ingreso (código ISO; DOP si no viene). */
+  monthly_income_currency?: string;
   credit_score?: number;
   status: 'active' | 'inactive' | 'blacklisted';
   notes?: string;
@@ -201,6 +203,8 @@ export interface Loan {
   };
   loan_type: 'personal' | 'auto' | 'mortgage' | 'business' | 'student' | 'payday';
   principal_amount: number;
+  /** Moneda del préstamo (código ISO). */
+  currency?: string;
   interest_rate: number;
   interest_type: 'fixed' | 'variable' | 'variable_rd' | 'flat' | 'saldo_insoluto' | 'french' | 'german';
   term_months: number;

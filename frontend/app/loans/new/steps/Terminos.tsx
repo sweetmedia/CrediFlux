@@ -1,10 +1,10 @@
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { RotateCw } from 'lucide-react';
 import { DataTable } from '@/components/ui/data-table';
 import { formatMoney } from '@/lib/utils/currency';
 import { fechaCorta } from '@/app/customers/new/schema';
-import { FREQUENCIES, MAX_PAYMENTS, METHODS, anual, cuotasDeMas, dueDates, firstPaymentDate, graciaPolitica, numberOfPayments, tasaPolitica } from '../schema';
+import { FREQUENCIES, MAX_PAYMENTS, METHODS, anual, cuotasDeMas, dueDates, firstPaymentDate, graciaPolitica, numberOfPayments, simboloPolitica, tasaPolitica } from '../schema';
 import type { CalculationsState } from '../useCalculations';
 import { Field, GroupError, SecHead, fieldA11y, type LoanStepProps } from './ui';
 
@@ -19,13 +19,13 @@ interface PreviewRow {
 
 const money = (v: number) => formatMoney(v, '');
 
-const COLUMNS: ColumnDef<PreviewRow, any>[] = [
+const columnas = (simbolo: string): ColumnDef<PreviewRow, any>[] => [
   { id: 'n', header: '#', accessorKey: 'n', meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-mono">{getValue()}</span> },
   { id: 'vence', header: 'Vence', accessorKey: 'vence', meta: { type: 'date' }, cell: ({ getValue }) => <span className="cf-mono">{getValue() ? fechaCorta(getValue()) : '—'}</span> },
   { id: 'capital', header: 'Capital', accessorKey: 'capital', meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-mono">{money(getValue())}</span> },
   { id: 'interes', header: 'Interés', accessorKey: 'interes', meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-mono">{money(getValue())}</span> },
-  { id: 'cuota', header: 'Cuota RD$', accessorKey: 'cuota', meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-amount">{money(getValue())}</span> },
-  { id: 'saldo', header: 'Saldo RD$', accessorKey: 'saldo', meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-mono">{money(getValue())}</span> },
+  { id: 'cuota', header: `Cuota ${simbolo}`, accessorKey: 'cuota', meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-amount">{money(getValue())}</span> },
+  { id: 'saldo', header: `Saldo ${simbolo}`, accessorKey: 'saldo', meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-mono">{money(getValue())}</span> },
 ];
 
 function Sufijo({ sufijo, children }: { sufijo: string; children: ReactNode }) {
@@ -45,6 +45,8 @@ export function Terminos({ draft, set, errors, policy, disabled, calc }: LoanSte
   const elegido = listo ? calc.byMethod[draft.interest_type] : undefined;
   const plazo = Number(draft.term_months);
   const demasiadas = Number.isInteger(plazo) && plazo > 0 && numberOfPayments(plazo, draft.payment_frequency) > MAX_PAYMENTS;
+  const simbolo = simboloPolitica(policy);
+  const columns = useMemo(() => columnas(simbolo), [simbolo]);
   const gracia = graciaPolitica(policy);
   const primer = firstPaymentDate(draft.disbursement_date, draft.payment_frequency, draft.payday, gracia);
   const fechas = elegido ? dueDates(primer, draft.payment_frequency, elegido.schedule.length) : [];
@@ -145,7 +147,7 @@ export function Terminos({ draft, set, errors, policy, disabled, calc }: LoanSte
                   {r ? (
                     <>
                       {m.fixed ? null : <span className="text-[11px] text-sage-600">desde </span>}
-                      <span data-pay={m.value}>{formatMoney(r.payment_amount, 'RD$ ')}</span>
+                      <span data-pay={m.value}>{formatMoney(r.payment_amount, `${simbolo} `)}</span>
                     </>
                   ) : calc.status === 'loading' ? (
                     <span className="text-[11px] text-sage-500" aria-label="Calculando">…</span>
@@ -154,7 +156,7 @@ export function Terminos({ draft, set, errors, policy, disabled, calc }: LoanSte
               </div>
               <div className="opt__desc">{m.desc}</div>
               <div className="mt-2 font-mono text-[11px] text-sage-600">
-                interés total <span data-int={m.value}>{r ? formatMoney(r.total_interest, 'RD$ ') : '—'}</span>
+                interés total <span data-int={m.value}>{r ? formatMoney(r.total_interest, `${simbolo} `) : '—'}</span>
               </div>
             </label>
           );
@@ -205,7 +207,7 @@ export function Terminos({ draft, set, errors, policy, disabled, calc }: LoanSte
           <span className="cf-eyebrow">Vista previa de cuotas</span>
           {elegido ? (
             <span className="font-mono text-[11px] text-sage-600">
-              {elegido.schedule.length} cuotas · interés {formatMoney(elegido.total_interest, 'RD$ ')} · total {formatMoney(elegido.total_loan, 'RD$ ')}
+              {elegido.schedule.length} cuotas · interés {formatMoney(elegido.total_interest, `${simbolo} `)} · total {formatMoney(elegido.total_loan, `${simbolo} `)}
             </span>
           ) : null}
         </div>
@@ -227,7 +229,7 @@ export function Terminos({ draft, set, errors, policy, disabled, calc }: LoanSte
         ) : (
           <>
             <div className="cf-table-scroll">
-              <DataTable columns={COLUMNS} data={vista} className="cf-table--dense" />
+              <DataTable columns={columns} data={vista} className="cf-table--dense" />
             </div>
             <p className="mt-2 text-[12px] text-sage-600">Primeras 6 y última cuota. La tabla completa se genera al desembolsar.</p>
           </>

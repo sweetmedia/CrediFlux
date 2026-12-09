@@ -33,6 +33,7 @@ interface Elegido {
   outstanding_balance: string;
   in_arrears: boolean;
   days_overdue: number;
+  currency: string;
 }
 
 type Metodo = 'cash' | 'bank_transfer' | 'check' | 'card' | 'mobile_payment';
@@ -97,6 +98,7 @@ function elegidoDe(l: Record<string, any>): Elegido {
     outstanding_balance: str(l.outstanding_balance),
     in_arrears: !!(l.in_arrears ?? l.is_overdue),
     days_overdue: num(l.days_overdue),
+    currency: str(l.currency) || 'DOP',
   };
 }
 
@@ -1053,6 +1055,7 @@ export default function NewPaymentPage() {
           loanId={loan.id}
           loanNumber={loan.loan_number}
           cuotas={conMora}
+          currency={loan.currency}
           onDone={trasCondonar}
         />
       ) : null}

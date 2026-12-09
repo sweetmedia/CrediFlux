@@ -77,6 +77,14 @@ describe('condonar mora', () => {
     expect(digitos()).toHaveLength(6);
   });
 
+  it('usa el símbolo de la moneda del préstamo en el total, los montos y el prefijo', async () => {
+    renderWaive({ currency: 'USD' });
+    const dialogo = await screen.findByRole('alertdialog', { name: /condonar mora de LN-2025-0089/i });
+    expect(within(dialogo).getByTestId('waive-total')).toHaveTextContent('US$ 750.50');
+    expect(within(dialogo).getAllByText('US$').length).toBeGreaterThan(0);
+    expect(dialogo.textContent).not.toContain('RD$');
+  });
+
   it('envía las cuotas marcadas con su monto, el motivo y la autorización; luego cierra y avisa', async () => {
     waiveLateFee.mockResolvedValue({ waivers: [], loan: { outstanding_balance: '1.00', mora_pendiente: '250.50' } });
     const usuario = userEvent.setup();

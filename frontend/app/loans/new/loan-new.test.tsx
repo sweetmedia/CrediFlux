@@ -476,3 +476,84 @@ describe('montos de la política con el símbolo de su moneda', () => {
     expect(`${alto}${bajo}`).not.toContain('RD$');
   });
 });
+
+describe('asistente con una moneda por defecto distinta de DOP', () => {
+  const sinRD = () => expect(document.body.textContent ?? '').not.toContain('RD$');
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    getCustomer.mockResolvedValue({ ...CLIENTE, monthly_income_currency: 'EUR' });
+    getCustomers.mockResolvedValue({ count: 1, next: null, previous: null, results: [CLIENTE] });
+    guarantorCheck.mockResolvedValue({ is_customer: false, customer_id: null, guarantor_of: [] });
+    getSettings.mockResolvedValue({ ...POLITICA, default_currency: 'USD', max_loan_amount: '90000' });
+    getTemplates.mockResolvedValue({ count: 3, next: null, previous: null, results: PLANTILLAS });
+    calculateLoan.mockImplementation(calculo);
+    createLoan.mockResolvedValue({ id: 'l-1', contract: { id: 'k-1', contract_number: 'CT-2026-0007', status: 'pending_signature' } });
+    createCollateral.mockResolvedValue({});
+    createGuarantor.mockResolvedValue({});
+  });
+
+  it('el ingreso del cliente lleva el símbolo de su propia moneda, no el de la financiera', async () => {
+    montar('/loans/new?customer=c-1');
+    await screen.findByText(/perfil de crédito/i);
+    expect(screen.getByText(formatMoney(95000, '€ ', 0))).toBeInTheDocument();
+    sinRD();
+  });
+
+  it('monto, términos, garantías, garantes y revisión usan el símbolo de la moneda por defecto', async () => {
+    montar('/loans/new?customer=c-1');
+    const u = userEvent.setup();
+    await screen.findByText(/perfil de crédito/i);
+    await continuar(u);
+    await screen.findByRole('heading', { name: 'Préstamo' });
+    await u.click(screen.getByRole('radio', { name: /^Personal/ }));
+    await u.type(screen.getByLabelText('Monto'), '50000');
+    expect(screen.getAllByText('US$').length).toBeGreaterThan(0);
+    sinRD();
+    await continuar(u);
+
+    await screen.findByRole('heading', { name: 'Términos' });
+    await u.type(screen.getByLabelText('Plazo'), '12');
+    await waitFor(() => expect(screen.getByText(formatMoney(5641.54, 'US$ '), { selector: '[data-pay="french"]' })).toBeInTheDocument());
+    // Barra lateral: monto, cuota estimada y tope de la política.
+    expect(screen.getAllByText(formatMoney(50000, 'US$ ')).length).toBeGreaterThan(0);
+    expect(document.body.textContent).toContain(formatMoney(90000, 'US$ ', 0));
+    sinRD();
+    await continuar(u);
+
+    await screen.findByRole('heading', { name: 'Garantías' });
+    await u.click(screen.getByRole('radio', { name: /^Equipo/ }));
+    expect(screen.getAllByText('US$').length).toBeGreaterThan(0);
+    sinRD();
+    await u.click(screen.getByRole('button', { name: 'Quitar' }));
+    await continuar(u);
+    await screen.findByRole('heading', { name: 'Garantes' });
+    await u.click(screen.getAllByRole('button', { name: /agregar garante/i })[0]);
+    expect(screen.getAllByText('US$').length).toBeGreaterThan(0);
+    sinRD();
+  });
+
+  it('la revisión muestra los montos del préstamo en la moneda por defecto y el ingreso en la suya', async () => {
+    montar('/loans/new?customer=c-1');
+    const u = userEvent.setup();
+    await screen.findByText(/perfil de crédito/i);
+    await continuar(u);
+    await screen.findByRole('heading', { name: 'Préstamo' });
+    await u.click(screen.getByRole('radio', { name: /^Personal/ }));
+    await u.type(screen.getByLabelText('Monto'), '50000');
+    await continuar(u);
+    await screen.findByRole('heading', { name: 'Términos' });
+    await u.type(screen.getByLabelText('Plazo'), '12');
+    await waitFor(() => expect(screen.getByText(formatMoney(5641.54, 'US$ '), { selector: '[data-pay="french"]' })).toBeInTheDocument());
+    await continuar(u);
+    await screen.findByRole('heading', { name: 'Garantías' });
+    await continuar(u);
+    await screen.findByRole('heading', { name: 'Garantes' });
+    await continuar(u);
+    await screen.findByRole('heading', { name: 'Revisión' });
+    expect(document.body.textContent).toContain(formatMoney(50000, 'US$ '));
+    expect(document.body.textContent).toContain(formatMoney(95000, '€ ', 0));
+    sinRD();
+  });
+});

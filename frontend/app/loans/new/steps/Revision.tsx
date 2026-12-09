@@ -1,7 +1,7 @@
 import { RotateCw } from 'lucide-react';
 import Link from '@/lib/navigation/link';
 import type { ContractTemplate } from '@/lib/api/contracts';
-import { formatMoney } from '@/lib/utils/currency';
+import { formatMoney, simboloMoneda } from '@/lib/utils/currency';
 import { fechaCorta, parseMoney } from '@/app/customers/new/schema';
 import { formatCedula } from '@/lib/utils/id-formatter';
 import {
@@ -12,6 +12,7 @@ import {
   describeCollateral,
   firstPaymentDate,
   graciaPolitica,
+  simboloPolitica,
 } from '../schema';
 import type { CalcResult } from '../useCalculations';
 import type { CustomerProfile } from './Cliente';
@@ -44,6 +45,7 @@ function Editar({ onClick }: { onClick: () => void }) {
 }
 
 export function Revision({ draft, set, errors, policy, disabled, profile, calc, templates, fromContract, sinPlantillaServidor, onEdit }: Props) {
+  const simbolo = simboloPolitica(policy);
   const tipo = LOAN_TYPES.find((t) => t.value === draft.loan_type)?.label ?? '—';
   const metodo = METHODS.find((m) => m.value === draft.interest_type);
   const frecuencia = FREQUENCIES.find((f) => f.value === draft.payment_frequency)?.label.toLowerCase() ?? '';
@@ -77,7 +79,7 @@ export function Revision({ draft, set, errors, policy, disabled, profile, calc, 
         <div>
           <dt>Ingreso · score</dt>
           <dd>
-            <span className="cf-mono">{profile?.monthly_income ? formatMoney(profile.monthly_income, 'RD$ ', 0) : '—'}</span> ·{' '}
+            <span className="cf-mono">{profile?.monthly_income ? formatMoney(profile.monthly_income, `${simboloMoneda(profile.monthly_income_currency ?? 'DOP')} `, 0) : '—'}</span> ·{' '}
             <span className="cf-mono">{profile?.credit_score ?? '—'}</span>
           </dd>
         </div>
@@ -91,7 +93,7 @@ export function Revision({ draft, set, errors, policy, disabled, profile, calc, 
         <div>
           <dt>Tipo · monto</dt>
           <dd>
-            {tipo} · <span className="cf-mono">{formatMoney(monto, 'RD$ ')}</span>
+            {tipo} · <span className="cf-mono">{formatMoney(monto, `${simbolo} `)}</span>
           </dd>
         </div>
         <div>
@@ -109,12 +111,12 @@ export function Revision({ draft, set, errors, policy, disabled, profile, calc, 
         <div>
           <dt>Cuota</dt>
           <dd className="cf-mono font-medium">
-            {calc ? `${formatMoney(calc.payment_amount, 'RD$ ')}${metodo?.fixed ? '' : ' (1ra)'}` : '—'}
+            {calc ? `${formatMoney(calc.payment_amount, `${simbolo} `)}${metodo?.fixed ? '' : ' (1ra)'}` : '—'}
           </dd>
         </div>
         <div>
           <dt>Interés total · total a pagar</dt>
-          <dd className="cf-mono">{calc ? `${formatMoney(calc.total_interest, 'RD$ ')} · ${formatMoney(calc.total_loan, 'RD$ ')}` : '—'}</dd>
+          <dd className="cf-mono">{calc ? `${formatMoney(calc.total_interest, `${simbolo} `)} · ${formatMoney(calc.total_loan, `${simbolo} `)}` : '—'}</dd>
         </div>
         <div>
           <dt>Desembolso · primer pago</dt>
@@ -139,7 +141,7 @@ export function Revision({ draft, set, errors, policy, disabled, profile, calc, 
           <dt>Garantía</dt>
           <dd className="break-words">
             {draft.collaterals.length
-              ? draft.collaterals.map((c) => `${describeCollateral(c)} · tasado ${formatMoney(parseMoney(c.estimated_value) ?? 0, 'RD$ ', 0)}`).join('; ')
+              ? draft.collaterals.map((c) => `${describeCollateral(c)} · tasado ${formatMoney(parseMoney(c.estimated_value) ?? 0, `${simbolo} `, 0)}`).join('; ')
               : 'Sin garantía'}
           </dd>
         </div>

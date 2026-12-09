@@ -278,6 +278,7 @@ export default function LoanDetailPage() {
         loanId={loan.id}
         loanNumber={loan.loan_number}
         cuotas={conMora}
+        currency={loan.currency}
         onDone={async (r) => {
           const total = r.waivers.reduce((sum, w) => sum + Number(w.amount || 0), 0);
           toast.success(`Mora condonada · ${money(total)}`);
@@ -289,6 +290,7 @@ export default function LoanDetailPage() {
         onOpenChange={(open) => !open && setAnular(null)}
         loanId={loan.id}
         waiver={anular}
+        currency={loan.currency}
         onDone={async () => {
           toast.success('Condonación anulada');
           await refrescar();

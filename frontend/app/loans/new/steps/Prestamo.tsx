@@ -1,4 +1,4 @@
-import { LOAN_TYPES, montoPolitica } from '../schema';
+import { LOAN_TYPES, montoPolitica, simboloPolitica } from '../schema';
 import { Field, GroupError, Prefixed, SecHead, fieldA11y, type LoanStepProps } from './ui';
 
 export function Prestamo({ draft, set, errors, policy, disabled, officer }: LoanStepProps & { officer: string }) {
@@ -35,7 +35,7 @@ export function Prestamo({ draft, set, errors, policy, disabled, officer }: Loan
 
       <div className="grid sm:grid-cols-2 gap-8 mt-8">
         <Field id="principal_amount" label="Monto" error={errors.principal_amount} hint={montoPolitica(policy)}>
-          <Prefixed prefix="RD$">
+          <Prefixed prefix={simboloPolitica(policy)}>
             <input
               {...fieldA11y('principal_amount', errors.principal_amount, montoPolitica(policy))}
               className="cf-input cf-input--large"

@@ -94,6 +94,7 @@ export interface CustomerListItem {
   city?: string;
   state?: string;
   monthly_income?: number | null;
+  monthly_income_currency?: string;
   status: 'active' | 'inactive' | 'blacklisted';
   total_loans: number;
   active_loans: number;

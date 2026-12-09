@@ -27,6 +27,8 @@ export interface LoanListItem {
   customer_id_type?: string | null;
   loan_type: string;
   principal_amount: number;
+  /** Moneda del préstamo (código ISO). */
+  currency?: string;
   interest_rate: number | string;
   interest_type: string;
   term_months: number;

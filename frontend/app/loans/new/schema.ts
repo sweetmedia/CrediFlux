@@ -342,7 +342,7 @@ export interface LoanPolicy {
 }
 
 /** Símbolo de la moneda de los montos de la política (la por defecto de la financiera). */
-function simboloPolitica(policy: LoanPolicy | null): string {
+export function simboloPolitica(policy: LoanPolicy | null): string {
   return simboloMoneda(policy?.default_currency || 'DOP');
 }
 

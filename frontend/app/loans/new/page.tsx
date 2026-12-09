@@ -33,6 +33,7 @@ import {
   perMonthOf,
   plazoPolitica,
   prefillFromParams,
+  simboloPolitica,
   validateStep,
   type GuarantorDraft,
   type LoanDraft,
@@ -304,6 +305,7 @@ export default function NewLoanPage() {
   const ingreso = profile?.monthly_income ? Number(profile.monthly_income) : 0;
   const cuotaMensual = elegido ? elegido.payment_amount * perMonthOf(form.payment_frequency) : 0;
   const pct = Math.round(((step + 1) / STEPS.length) * 100);
+  const simbolo = simboloPolitica(policy);
   const maxMonto = num(policy?.max_loan_amount);
   const maxTasa = num(policy?.max_interest_rate);
   const minPlazo = num(policy?.min_loan_term_months);
@@ -487,11 +489,11 @@ export default function NewLoanPage() {
                 </div>
                 <div>
                   <dt>Monto</dt>
-                  <dd className="cf-mono">{monto ? formatMoney(monto, 'RD$ ') : '—'}</dd>
+                  <dd className="cf-mono">{monto ? formatMoney(monto, `${simbolo} `) : '—'}</dd>
                 </div>
                 <div>
                   <dt>Cuota estimada</dt>
-                  <dd className="cf-mono font-medium">{elegido ? formatMoney(elegido.payment_amount, 'RD$ ') : '—'}</dd>
+                  <dd className="cf-mono font-medium">{elegido ? formatMoney(elegido.payment_amount, `${simbolo} `) : '—'}</dd>
                 </div>
                 <div>
                   <dt>Plazo</dt>
@@ -527,7 +529,7 @@ export default function NewLoanPage() {
                   <li className="flex justify-between gap-3">
                     <span className="text-sage-600">Monto máx.</span>
                     <span className="cf-mono text-right">
-                      {maxMonto === null ? 'Sin tope' : check(monto ? monto <= maxMonto : null, formatMoney(maxMonto, 'RD$ ', 0))}
+                      {maxMonto === null ? 'Sin tope' : check(monto ? monto <= maxMonto : null, formatMoney(maxMonto, `${simbolo} `, 0))}
                     </span>
                   </li>
                   <li className="flex justify-between gap-3">
