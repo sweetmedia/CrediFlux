@@ -1,6 +1,6 @@
 ---
 id: moneda-por-objeto
-tipo: corregido
+tipo: mejora
 area: Préstamos
 ---
 
@@ -25,3 +25,5 @@ Los pagos, las cuotas, las garantías, las condonaciones, las gestiones de cobro
 - `POST /api/loans/calculate/` y `/calculate/pdf/` aceptan `currency` (por defecto la de la financiera; 400 si no está admitida). `LoanPolicy` (frontend) tipa `allow_multiple_currencies`, `supported_currencies` y `currency_limits`, y `monedasAdmitidas(policy)` calcula la lista.
 - `POST /api/loans/` respeta `principal_amount_currency` (400 si la financiera no la admite); una cuota sin moneda toma la del préstamo y una en otra moneda da 400. El asistente manda la moneda en el préstamo y en `/calculate/`; `/loans/new` lee `?currency=`.
 - **Asistente de IA** — Las herramientas del asistente dan el ingreso, los préstamos y las cuotas de un cliente en su moneda, y la calculadora usa la moneda por defecto de la financiera.
+- Comando `revisar_monedas` (`python manage.py revisar_monedas [--schema <nombre>] [--corregir]`): lista los pagos, líneas de reparto, cuotas, condonaciones y promesas cuya moneda no es la de su préstamo; con `--corregir` reescribe el código de moneda sin convertir cifras.
+- Despliegue: tras desplegar, correr `revisar_monedas` en producción primero sin `--corregir`, revisar el listado y sólo entonces repetirlo con `--corregir`.
