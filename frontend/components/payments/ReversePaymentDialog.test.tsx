@@ -31,6 +31,7 @@ function renderDialog(overrides: Partial<React.ComponentProps<typeof ReversePaym
     open: true,
     onOpenChange: vi.fn(),
     paymentId: 'pago-1',
+    currency: 'DOP',
     onReversed: vi.fn(),
     ...overrides,
   };

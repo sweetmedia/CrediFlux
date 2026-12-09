@@ -6,7 +6,7 @@ import { resumenCartera } from './resumen';
 import type { CustomerLoan } from './tabs';
 
 const prestamo: CustomerLoan = {
-  id: 'l-1', loan_number: 'LN-2025-0118', loan_type: 'personal', principal_amount: 60000, interest_rate: 2.5, interest_type: 'flat',
+  id: 'l-1', currency: 'DOP', loan_number: 'LN-2025-0118', loan_type: 'personal', principal_amount: 60000, interest_rate: 2.5, interest_type: 'flat',
   term_months: 12, payment_frequency: 'monthly', payment_amount: 5000, outstanding_balance: 50000, total_paid: 10000, status: 'active',
   next_payment_date: '2099-05-15', is_overdue: false, days_overdue: 0, late_fees: 0, total_installments: 12, paid_installments: 2,
   in_arrears: false, created_at: '2025-01-10',

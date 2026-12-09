@@ -8,6 +8,7 @@ import { DataTable } from '@/components/ui/data-table';
 import type { AuditLog } from '@/lib/api/audit';
 import type { LoanGuarantor } from '@/lib/api/loans';
 import { formatDisplayIDNumber } from '@/lib/utils/id-formatter';
+import { simboloMoneda } from '@/lib/utils/currency';
 import type { Collateral, LateFeeWaiver, LoanPayment, LoanSchedule } from '@/types';
 import { PAYMENT_METHOD } from '../../customers/format';
 import { Empty } from '../../customers/[id]/tabs';
@@ -55,7 +56,7 @@ const CUOTA_COLUMNS: ColumnDef<FilaCuota, any>[] = [
   },
   { id: 'capital', header: 'Capital', accessorKey: 'principal_amount', meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-mono">{amount(getValue(), 2)}</span> },
   { id: 'interes', header: 'Interés', accessorKey: 'interest_amount', meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-mono">{amount(getValue(), 2)}</span> },
-  { id: 'cuota', header: 'Cuota RD$', accessorKey: 'total_amount', meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-amount">{amount(getValue(), 2)}</span> },
+  { id: 'cuota', header: 'Cuota', accessorKey: 'total_amount', meta: { type: 'num' }, cell: ({ row, getValue }) => <span className="cf-amount">{money(getValue(), row.original.currency, 2)}</span> },
   {
     id: 'pagada',
     header: 'Pagada',
@@ -70,7 +71,7 @@ const CUOTA_COLUMNS: ColumnDef<FilaCuota, any>[] = [
       );
     },
   },
-  { id: 'saldo', header: 'Saldo RD$', accessorKey: 'saldo', meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-mono">{amount(getValue(), 2)}</span> },
+  { id: 'saldo', header: 'Saldo', accessorKey: 'saldo', meta: { type: 'num' }, cell: ({ row, getValue }) => <span className="cf-mono">{money(getValue(), row.original.currency, 2)}</span> },
   {
     id: 'estado',
     header: 'Estado',
@@ -87,7 +88,7 @@ const CUOTA_COLUMNS: ColumnDef<FilaCuota, any>[] = [
           {/* Sin columna nueva (la tabla densa cabe a 1440 px): segunda línea bajo el estado. */}
           {condonada > 0 ? (
             <span className="cf-pay-waived whitespace-nowrap">
-              Mora condonada <span className="cf-mono">{amount(condonada, 2)}</span>
+              Mora condonada <span className="cf-mono">{money(condonada, row.original.currency, 2)}</span>
             </span>
           ) : null}
         </>
@@ -103,6 +104,7 @@ export function AmortizationPanel({
   totalAmount,
   interestType,
   status,
+  currency,
 }: {
   schedules: LoanSchedule[];
   principal: number;
@@ -110,6 +112,7 @@ export function AmortizationPanel({
   totalAmount: number;
   interestType: string;
   status: string;
+  currency: string;
 }) {
   const [filtro, setFiltro] = useState<Filtro>('all');
   const filas = useMemo<FilaCuota[]>(() => {
@@ -166,9 +169,9 @@ export function AmortizationPanel({
               <td colSpan={2} className="font-medium">
                 Totales
               </td>
-              <td className="cf-num cf-amount">{amount(principal, 2)}</td>
-              <td className="cf-num cf-amount">{amount(totalInterest, 2)}</td>
-              <td className="cf-num cf-amount">{amount(totalAmount, 2)}</td>
+              <td className="cf-num cf-amount">{money(principal, currency, 2)}</td>
+              <td className="cf-num cf-amount">{money(totalInterest, currency, 2)}</td>
+              <td className="cf-num cf-amount">{money(totalAmount, currency, 2)}</td>
               <td colSpan={3} />
             </tr>
           }
@@ -212,7 +215,7 @@ export function CuotasFilas({ schedules, metodoDe, status }: { schedules: LoanSc
               inicio={<span className="m-cuota__n">{s.installment_number}</span>}
               titulo={<span className="font-mono">{fechaCelda(s.due_date)}</span>}
               detalle={condonada > 0 ? `${detalle} · mora condonada ${amount(condonada)}` : detalle}
-              fin={<>{!pagada && <small>RD$</small>}{amount(s.total_amount)}</>}
+              fin={<>{!pagada && <small>{simboloMoneda(s.currency)}</small>}{amount(s.total_amount)}</>}
               finDetalle={fin}
             />
           </li>
@@ -266,7 +269,7 @@ export function PaymentsPanel({ payments, cuotaDe }: { payments: LoanPayment[]; 
         accessorFn: (p) => PAYMENT_STATUS[p.status]?.label ?? p.status,
         cell: ({ row, getValue }) => <span className={`cf-badge ${PAYMENT_STATUS[row.original.status]?.cls ?? 'cf-badge--inactivo'}`}>{getValue()}</span>,
       },
-      { id: 'monto', header: 'Monto RD$', accessorKey: 'amount', meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-amount">{amount(getValue(), 2)}</span> },
+      { id: 'monto', header: 'Monto', accessorKey: 'amount', meta: { type: 'num' }, cell: ({ row, getValue }) => <span className="cf-amount">{money(getValue(), row.original.currency, 2)}</span> },
     ],
     [cuotaDe],
   );
@@ -293,7 +296,7 @@ export function PagosFilas({ payments, cuotaDe }: { payments: LoanPayment[]; cuo
               href={`/payments/${p.id}`}
               titulo={<span className="font-mono">{p.payment_number}</span>}
               detalle={[fechaCelda(p.payment_date), PAYMENT_METHOD[p.payment_method] ?? p.payment_method, cuota ? `cuota ${cuota}` : null].filter(Boolean).join(' · ')}
-              fin={<><small>RD$</small>{amount(p.amount, 2)}</>}
+              fin={<><small>{simboloMoneda(p.currency)}</small>{amount(p.amount, 2)}</>}
               finDetalle={<MEstado tono={p.status === 'completed' ? 'ok' : p.status === 'pending' ? 'info' : 'neutro'}>{st}</MEstado>}
             />
           </li>
@@ -325,7 +328,7 @@ export function WaiversPanel({ waivers, canVoid, onVoid }: { waivers: LateFeeWai
             <li key={w.id} className={`cf-waiver${anulada ? ' cf-waiver--voided' : ''}`}>
               <div className="cf-waiver__main">
                 <div className="cf-waiver__title">
-                  Cuota {w.installment_number} · <span className="cf-mono">{money(w.amount)}</span>
+                  Cuota {w.installment_number} · <span className="cf-mono">{money(w.amount, w.currency)}</span>
                 </div>
                 <div className="cf-waiver__meta">{meta.join(' · ')}</div>
                 {anulada ? (
@@ -393,7 +396,7 @@ export function GuaranteesPanel({
                     {COLLATERAL_LABEL[c.collateral_type] ?? c.collateral_type}
                     {c.description ? ` · ${c.description}` : ''}
                   </div>
-                  <div className="font-mono text-[11px] text-sage-600">tasado en {money(c.appraisal_value ?? c.estimated_value)}</div>
+                  <div className="font-mono text-[11px] text-sage-600">tasado en {money(c.appraisal_value ?? c.estimated_value, c.currency)}</div>
                 </div>
                 <span className={`cf-badge ${st.cls}`}>{st.label}</span>
               </li>
@@ -555,14 +558,14 @@ const CONDONACION: Record<string, string> = {
   late_fee_waive_auth_failed: 'Código de autorización rechazado',
 };
 
-/** «Cuota 3 · RD$ 200.00 · autorizó Ana» del `extra_data` de una condonación o su anulación. */
+/** «Cuota 3 · RD$ 200.00 · autorizó Ana» (moneda de `extra_data.currency`) del `extra_data` de una condonación o su anulación. */
 function detalleCondonacion(l: AuditLog): string | null {
   if (!(l.action in CONDONACION)) return null;
   const x = (l.extra_data ?? {}) as Record<string, any>;
   if (l.action === 'late_fee_waive_auth_failed') return x.authorizer_name ? `autorizador ${x.authorizer_name}` : null;
   return [
     x.installment_number != null ? `Cuota ${x.installment_number}` : null,
-    x.amount ? money(x.amount) : null,
+    x.amount ? money(x.amount, x.currency ?? 'DOP') : null,
     x.authorized_by?.name ? `autorizó ${x.authorized_by.name}` : null,
     x.reason ? String(x.reason) : null,
   ]

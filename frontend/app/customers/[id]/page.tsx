@@ -11,6 +11,7 @@ import { paymentsAPI, schedulesAPI } from '@/lib/api/loans';
 import { contractsAPI, type Contract } from '@/lib/api/contracts';
 import { auditAPI, type AuditLog } from '@/lib/api/audit';
 import { apiFieldErrors } from '@/lib/api/errors';
+import { useConfig } from '@/lib/contexts/ConfigContext';
 import { useCan } from '@/lib/permissions';
 import { formatDisplayIDNumber } from '@/lib/utils/id-formatter';
 import type { Customer, LoanPayment, LoanSchedule } from '@/types';
@@ -76,6 +77,7 @@ function scoreKpi(score: number | null | undefined): KpiItem {
 }
 
 export default function CustomerDetailPage() {
+  const monedaDefecto = useConfig().config.currency;
   const params = useParams();
   const id = params.id as string;
   const can = useCan();
@@ -463,7 +465,7 @@ export default function CustomerDetailPage() {
                 {customer.supervisor_name ? <Fila label="Supervisor">{customer.supervisor_name}</Fila> : null}
                 {customer.housing_type ? <Fila label="Vivienda">{labelOf(HOUSING_OPTIONS, customer.housing_type)}</Fila> : null}
                 <Fila label="Ingreso mensual" mono>
-                  {ingreso > 0 ? money(ingreso, 0) : '—'}
+                  {ingreso > 0 ? money(ingreso, customer.monthly_income_currency ?? 'DOP', 0) : '—'}
                 </Fila>
               </dl>
               {ratio !== null ? (
@@ -476,7 +478,8 @@ export default function CustomerDetailPage() {
                     <span style={{ width: `${Math.min(100, ratio)}%` }} />
                   </div>
                   <p className="mt-1.5 text-[11px] text-sage-600">
-                    Cuotas de préstamos activos: <span className="font-mono tabular-nums">{money(cuotaMensual, 0)}</span>
+                    Cuotas de préstamos activos: {/* parte 2: total por moneda */}
+                    <span className="font-mono tabular-nums">{money(cuotaMensual, monedaDefecto, 0)}</span>
                   </p>
                 </div>
               ) : null}

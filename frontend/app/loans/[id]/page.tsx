@@ -14,6 +14,7 @@ import { auditAPI, type AuditLog } from '@/lib/api/audit';
 import { apiFieldErrors } from '@/lib/api/errors';
 import { useCan } from '@/lib/permissions';
 import { useIsMobile } from '@/components/layout/useIsMobile';
+import { simboloMoneda } from '@/lib/utils/currency';
 import { formatDisplayIDNumber } from '@/lib/utils/id-formatter';
 import type { LateFeeWaiver, Loan, LoanPayment } from '@/types';
 import { useSource } from '../../customers/[id]/use-source';
@@ -184,7 +185,7 @@ export default function LoanDetailPage() {
   const kpis: KpiItem[] = [
     {
       label: 'Balance pendiente',
-      currency: 'RD$',
+      currency: simboloMoneda(loan.currency),
       value: desembolsado ? amount(loan.outstanding_balance) : '—',
       hint: desembolsado ? (
         <>
@@ -196,14 +197,14 @@ export default function LoanDetailPage() {
     },
     {
       label: 'Pagado',
-      currency: 'RD$',
+      currency: simboloMoneda(loan.currency),
       value: amount(loan.total_paid),
       hint: total ? `${pagadas} de ${total} cuotas pagadas` : 'sin pagos',
     },
     proxima
       ? {
           label: 'Próxima cuota',
-          currency: 'RD$',
+          currency: simboloMoneda(loan.currency),
           value: amount(proxima.balance ?? proxima.total_amount),
           tone: diasHasta(proxima.due_date) < 0 ? 'overdue' : undefined,
           hint: (
@@ -218,7 +219,7 @@ export default function LoanDetailPage() {
       : { label: 'Próxima cuota', value: '—', hint: total ? 'sin cuotas pendientes' : 'las cuotas se generan al desembolsar' },
     {
       label: 'Mora y recargos',
-      currency: 'RD$',
+      currency: simboloMoneda(loan.currency),
       value: amount(loan.late_fees),
       tone: loan.in_arrears ? 'overdue' : undefined,
       hint: loan.in_arrears
@@ -281,7 +282,7 @@ export default function LoanDetailPage() {
         currency={loan.currency}
         onDone={async (r) => {
           const total = r.waivers.reduce((sum, w) => sum + Number(w.amount || 0), 0);
-          toast.success(`Mora condonada · ${money(total)}`);
+          toast.success(`Mora condonada · ${money(total, loan.currency)}`);
           await refrescar();
         }}
       />
@@ -487,6 +488,7 @@ export default function LoanDetailPage() {
                   totalAmount={Number(loan.total_amount ?? 0)}
                   interestType={loan.interest_type}
                   status={loan.status}
+                  currency={loan.currency}
                 />
               ) : null}
               {tab === 'amort' && waiversSrc.status === 'ok' && waiversSrc.data.length ? (
@@ -555,19 +557,19 @@ export default function LoanDetailPage() {
             <Rail title="Totales del préstamo">
               <dl className="cf-dl">
                 <Fila label="Capital" mono>
-                  {money(loan.principal_amount)}
+                  {money(loan.principal_amount, loan.currency)}
                 </Fila>
                 <Fila label="Interés" mono>
-                  {money(loan.total_interest)}
+                  {money(loan.total_interest, loan.currency)}
                 </Fila>
                 <Fila label="Total a pagar" mono>
-                  <span className="font-medium">{money(loan.total_amount)}</span>
+                  <span className="font-medium">{money(loan.total_amount, loan.currency)}</span>
                 </Fila>
                 <Fila label="Cuota" mono>
-                  {money(loan.payment_amount)}
+                  {money(loan.payment_amount, loan.currency)}
                 </Fila>
                 <Fila label="Mora acumulada" mono>
-                  {money(loan.late_fees)}
+                  {money(loan.late_fees, loan.currency)}
                 </Fila>
               </dl>
             </Rail>

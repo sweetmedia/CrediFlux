@@ -85,6 +85,7 @@ const fila = (over: Record<string, unknown>) => ({
   customer_id_type: 'cedula',
   loan_type: 'personal',
   principal_amount: 75000,
+  currency: 'DOP',
   interest_rate: '2.50',
   interest_type: 'flat',
   term_months: 24,
@@ -117,6 +118,7 @@ const cuota = (n: number, over: Record<string, unknown> = {}) => ({
   loan_number: 'LN-2025-0118',
   customer_name: 'Ana Ramírez',
   installment_number: n,
+  currency: 'DOP',
   due_date: `2026-${String(n).padStart(2, '0')}-15`,
   total_amount: 5000,
   principal_amount: 3125,
@@ -398,7 +400,7 @@ describe('expediente del préstamo', () => {
     const tabla = await screen.findByRole('table');
     const pie = tabla.querySelector('tfoot')!;
     expect(within(pie).getByText('Totales')).toBeInTheDocument();
-    expect(within(pie).getByText('15,000.00')).toBeInTheDocument();
+    expect(within(pie).getByText('RD$ 15,000.00')).toBeInTheDocument();
     await usuario.click(screen.getByRole('tab', { name: /documentos/i }));
     expect(await screen.findByText(/CT-2025-0118/)).toBeInTheDocument();
     expect(screen.getByText(/2 de 2 firmas/i)).toBeInTheDocument();
@@ -419,6 +421,38 @@ describe('expediente del préstamo', () => {
     montar('/loans/l-1');
     await screen.findByRole('button', { name: /^aprobar/i });
     expect(document.body.textContent).not.toMatch(/1969|1970|Invalid Date|NaN/);
+  });
+});
+
+describe('préstamo en otra moneda', () => {
+  it('el detalle de un préstamo en USD muestra «US$» en KPIs, cronograma y nunca «RD$»', async () => {
+    getLoan.mockResolvedValue({
+      ...PRESTAMO,
+      currency: 'USD',
+      payment_schedules: PRESTAMO.payment_schedules.map((c) => ({ ...c, currency: 'USD' })),
+    });
+    montar('/loans/l-1');
+    await screen.findAllByText('LN-2025-0118');
+    await waitFor(() => expect(document.body.textContent).toMatch(/US\$/));
+    expect(document.body.textContent).not.toMatch(/RD\$/);
+  });
+
+  it('la lista de préstamos muestra el símbolo de cada fila', async () => {
+    getLoans.mockResolvedValue({
+      count: 2,
+      next: null,
+      previous: null,
+      results: [
+        fila({ id: 'l-1', loan_number: 'LN-USD', currency: 'USD' }),
+        fila({ id: 'l-2', loan_number: 'LN-DOP', currency: 'DOP' }),
+      ],
+    });
+    montar('/loans');
+    const usd = (await screen.findByRole('link', { name: 'LN-USD' })).closest('tr')!;
+    const dop = screen.getByRole('link', { name: 'LN-DOP' }).closest('tr')!;
+    expect(usd.textContent).toMatch(/US\$/);
+    expect(usd.textContent).not.toMatch(/RD\$/);
+    expect(dop.textContent).toMatch(/RD\$/);
   });
 });
 

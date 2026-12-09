@@ -11,6 +11,7 @@ import { DataTable, type DataTableSort } from '@/components/ui/data-table';
 import { paymentsAPI, type PaymentFilters, type PaymentStats } from '@/lib/api/loans';
 import { usersAPI } from '@/lib/api/users';
 import { apiFieldErrors } from '@/lib/api/errors';
+import { useConfig } from '@/lib/contexts/ConfigContext';
 import { useCan } from '@/lib/permissions';
 import type { LoanPayment } from '@/types';
 import { PAYMENT_METHOD_LABEL, PAYMENT_STATUS, PayBar, SIN_EFECTO, amount, fechaHora, money } from './format';
@@ -104,7 +105,12 @@ const COLUMNAS: ColumnDef<LoanPayment, any>[] = [
     header: 'Aplicación',
     accessorKey: 'principal_paid',
     cell: ({ row }) => (
-      <PayBar mora={row.original.late_fee_paid} interes={row.original.interest_paid} capital={row.original.principal_paid} />
+      <PayBar
+        mora={row.original.late_fee_paid}
+        interes={row.original.interest_paid}
+        capital={row.original.principal_paid}
+        moneda={row.original.currency}
+      />
     ),
   },
   {
@@ -114,11 +120,11 @@ const COLUMNAS: ColumnDef<LoanPayment, any>[] = [
   },
   {
     id: 'monto',
-    header: 'Monto RD$',
+    header: 'Monto',
     accessorKey: 'amount',
     meta: { type: 'num' },
     cell: ({ row }) => {
-      const texto = amount(row.original.amount, 2);
+      const texto = money(row.original.amount, row.original.currency, 2);
       // Revertido o anulado: el dinero salió del préstamo, el monto queda tachado.
       return row.original.status === 'reversed' || row.original.status === 'cancelled' ? (
         <s className="cf-amount pay-struck">{texto}</s>
@@ -145,6 +151,7 @@ interface Cobrador {
 
 export default function PaymentsListPage() {
   const can = useCan();
+  const monedaDefecto = useConfig().config.currency;
   const searchParams = useSearchParams();
   const prestamo = searchParams.get('loan') ?? '';
   const [tab, setTab] = useState<Tab>('todos');
@@ -324,10 +331,11 @@ export default function PaymentsListPage() {
         label: labels[4],
         value: stats.reversed_month.count.toLocaleString('es-DO'),
         tone: stats.reversed_month.count > 0 ? 'overdue' : undefined,
-        hint: stats.reversed_month.count > 0 ? `${money(stats.reversed_month.amount)} · con motivo` : 'ninguno',
+        // parte 2: total por moneda
+        hint: stats.reversed_month.count > 0 ? `${money(stats.reversed_month.amount, monedaDefecto)} · con motivo` : 'ninguno',
       },
     ];
-  }, [stats, statsError, nMes]);
+  }, [stats, statsError, nMes, monedaDefecto]);
 
   const pages = Math.max(1, Math.ceil(count / PAGE_SIZE));
   const desde = count === 0 ? 0 : (page - 1) * PAGE_SIZE + 1;
@@ -345,7 +353,8 @@ export default function PaymentsListPage() {
             stats ? (
               <>
                 Hoy {stats.today.count === 1 ? 'entró' : 'entraron'} <span className="cf-mono">{stats.today.count.toLocaleString('es-DO')}</span>{' '}
-                {stats.today.count === 1 ? 'pago' : 'pagos'} por <span className="cf-mono">{money(stats.today.amount, 0)}</span>. Cada pago se
+                {/* parte 2: total por moneda */}
+                {stats.today.count === 1 ? 'pago' : 'pagos'} por <span className="cf-mono">{money(stats.today.amount, monedaDefecto, 0)}</span>. Cada pago se
                 reparte entre mora, interés y capital según el orden que tiene configurado la financiera.
               </>
             ) : undefined

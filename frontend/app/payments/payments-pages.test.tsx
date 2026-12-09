@@ -52,6 +52,7 @@ const STATS = {
 const pago = (over: Record<string, unknown>) => ({
   id: 'p-x',
   payment_number: 'RC-04418',
+  currency: 'DOP',
   loan: 'l-1',
   loan_number: 'LN-2025-0089',
   customer_name: 'Carlos Díaz',
@@ -165,11 +166,11 @@ describe('lista de pagos', () => {
     );
   });
 
-  it('ordenar por «Monto RD$» pide el orden al servidor', async () => {
+  it('ordenar por «Monto» pide el orden al servidor', async () => {
     const usuario = userEvent.setup();
     montar();
     await screen.findByRole('link', { name: 'RC-04418' });
-    const boton = within(screen.getByRole('table')).getByRole('button', { name: /monto rd\$/i });
+    const boton = within(screen.getByRole('table')).getByRole('button', { name: /^monto/i });
     await usuario.click(boton);
     await waitFor(() => expect(getPayments).toHaveBeenLastCalledWith(expect.objectContaining({ ordering: 'amount' })));
     await usuario.click(boton);
@@ -237,9 +238,9 @@ describe('lista de pagos', () => {
     montar();
     const fila = (await screen.findByRole('link', { name: 'RC-04398' })).closest('tr')!;
     expect(within(fila).getByText('Revertido')).toHaveClass('cf-badge--inactivo');
-    expect(within(fila).getByText('6,200.00').closest('s')).not.toBeNull();
+    expect(within(fila).getByText('RD$ 6,200.00').closest('s')).not.toBeNull();
     const normal = screen.getByRole('link', { name: 'RC-04418' }).closest('tr')!;
-    expect(within(normal).getByText('8,000.00').closest('s')).toBeNull();
+    expect(within(normal).getByText('RD$ 8,000.00').closest('s')).toBeNull();
   });
 
   it('pagina de 20 en 20', async () => {

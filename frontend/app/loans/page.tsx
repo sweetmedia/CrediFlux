@@ -14,7 +14,7 @@ import { formatDisplayIDNumber } from '@/lib/utils/id-formatter';
 import { useIsMobile } from '@/components/layout/useIsMobile';
 import PrestamosMovil from './PrestamosMovil';
 import { LOAN_TYPES } from './new/schema';
-import { LOAN_TYPE_LABEL, METHOD_LABEL, amount, diasHasta, fecha, loanBadge, tasa } from './format';
+import { LOAN_TYPE_LABEL, METHOD_LABEL, amount, diasHasta, fecha, loanBadge, money, tasa } from './format';
 
 const PAGE_SIZE = 20;
 
@@ -97,10 +97,10 @@ const COLUMNAS: ColumnDef<LoanListItem, any>[] = [
   },
   {
     id: 'monto',
-    header: 'Monto RD$',
+    header: 'Monto',
     accessorKey: 'principal_amount',
     meta: { type: 'num' },
-    cell: ({ getValue }) => <span className="cf-amount">{amount(getValue() as number, 2)}</span>,
+    cell: ({ row, getValue }) => <span className="cf-amount">{money(getValue() as number, row.original.currency, 2)}</span>,
   },
   {
     id: 'cuotas',
@@ -131,11 +131,11 @@ const COLUMNAS: ColumnDef<LoanListItem, any>[] = [
   },
   {
     id: 'balance',
-    header: 'Balance RD$',
+    header: 'Balance',
     accessorKey: 'outstanding_balance',
     meta: { type: 'num' },
     cell: ({ row, getValue }) => (
-      <span className="cf-amount">{SIN_DESEMBOLSO.includes(row.original.status) ? '—' : amount(getValue() as number, 2)}</span>
+      <span className="cf-amount">{SIN_DESEMBOLSO.includes(row.original.status) ? '—' : money(getValue() as number, row.original.currency, 2)}</span>
     ),
   },
   {

@@ -5,7 +5,7 @@ import PrestamoMovil, { type PrestamoDetalle, type PrestamoMovilProps } from './
 import type { Source } from '../../customers/[id]/use-source';
 
 const cuota = (n: number, over: Record<string, unknown> = {}) => ({
-  id: `s-${n}`, loan: 'l-1', installment_number: n, due_date: `2099-0${n}-15`, total_amount: '5000.00', principal_amount: '4000.00',
+  id: `s-${n}`, currency: 'DOP', loan: 'l-1', installment_number: n, due_date: `2099-0${n}-15`, total_amount: '5000.00', principal_amount: '4000.00',
   interest_amount: '1000.00', paid_amount: '0.00', paid_date: null, status: 'pending', balance: '5000.00', days_overdue: 0,
   late_fee_amount: '0.00', late_fee_paid: '0.00', late_fee_waived: '0.00', ...over,
 });
@@ -17,7 +17,7 @@ const schedules = [
 ] as unknown as PrestamoMovilProps['schedules'];
 
 const activo = {
-  id: 'l-1', loan_number: 'LN-2025-0118', customer: 'c-1', customer_name: 'Ana María Ramírez', loan_type: 'personal',
+  currency: 'DOP', id: 'l-1', loan_number: 'LN-2025-0118', customer: 'c-1', customer_name: 'Ana María Ramírez', loan_type: 'personal',
   principal_amount: '12000.00', interest_rate: '2.50', interest_type: 'flat', term_months: 3, payment_frequency: 'monthly',
   payment_amount: '5000.00', outstanding_balance: '10000.00', total_paid: '5000.00', total_amount: '15000.00', total_interest: '3000.00',
   late_fees: '0.00', in_arrears: false, days_overdue: 0, status: 'active', application_date: '2099-01-01', disbursement_date: '2099-01-02',
@@ -61,7 +61,7 @@ describe('Préstamo móvil', () => {
   });
 
   it('balance de capital = principal - principal_paid de pagos completados (parcial y abono a capital)', () => {
-    const mk = (id: string, principal_paid: number, status = 'completed') => ({ id, payment_number: id, payment_date: '2099-01-14', amount: principal_paid, principal_paid, payment_method: 'cash', status });
+    const mk = (id: string, principal_paid: number, status = 'completed') => ({ id, currency: 'DOP', payment_number: id, payment_date: '2099-01-14', amount: principal_paid, principal_paid, payment_method: 'cash', status });
     montar({ payments: ok([mk('a', 1500), mk('b', 3000), mk('c', 999, 'reversed')] as never) });
     expect(screen.getByText('7,500')).toBeInTheDocument(); // 12,000 - 1,500 - 3,000; el revertido no cuenta
   });

@@ -41,10 +41,12 @@ export function PayBar({
   mora,
   interes,
   capital,
+  moneda,
 }: {
   mora: number | string | null | undefined;
   interes: number | string | null | undefined;
   capital: number | string | null | undefined;
+  moneda: string;
 }) {
   const partes = [
     { cls: 'pay-bar__mora', v: num(mora) },
@@ -54,7 +56,7 @@ export function PayBar({
   const total = partes.reduce((s, p) => s + p.v, 0);
   const label =
     total > 0
-      ? `Mora ${money(mora)}, interés ${money(interes)}, capital ${money(capital)}`
+      ? `Mora ${money(mora, moneda)}, interés ${money(interes, moneda)}, capital ${money(capital, moneda)}`
       : 'Sin reparto registrado';
   return createElement(
     'span',

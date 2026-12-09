@@ -7,6 +7,8 @@ import Link from '@/lib/navigation/link';
 import { PageHeader } from '@/components/cf/PageHeader';
 import { DataTable } from '@/components/ui/data-table';
 import { WaiveLateFeeDialog, type CuotaConMora } from '@/components/loans/WaiveLateFeeDialog';
+import { useConfig } from '@/lib/contexts/ConfigContext';
+import { simboloMoneda } from '@/lib/utils/currency';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { useCan } from '@/lib/permissions';
 import { loansAPI, paymentsAPI, schedulesAPI, type LoanListItem, type PaymentPreview, type PaymentPreviewCuota } from '@/lib/api/loans';
@@ -115,11 +117,11 @@ export function descripcionPolitica(p: PaymentPreview['politica'] | undefined): 
   return base + sobra;
 }
 
-function descripcionMora(m: PaymentPreview['mora_regla'] | undefined): string {
+function descripcionMora(m: PaymentPreview['mora_regla'] | undefined, moneda: string): string {
   if (!m) return 'Cuotas vencidas y la siguiente por vencer.';
   if (m.tipo === 'none') return 'La financiera no cobra mora.';
   const cada = m.frecuencia === 'daily' ? ' por día' : m.frecuencia === 'monthly' ? ' por mes' : '';
-  const cuanto = m.tipo === 'fixed' ? `Mora de ${money(m.monto)}${cada}` : `Mora del ${num(m.porcentaje)}%${cada}`;
+  const cuanto = m.tipo === 'fixed' ? `Mora de ${money(m.monto, moneda)}${cada}` : `Mora del ${num(m.porcentaje)}%${cada}`;
   const gracia = m.dias_gracia > 0 ? ` después de ${m.dias_gracia} ${m.dias_gracia === 1 ? 'día' : 'días'} de gracia` : '';
   return `${cuanto} por cuota vencida${gracia}.`;
 }
@@ -136,7 +138,7 @@ function aCubrir(cuotas: PaymentPreviewCuota[]): PaymentPreviewCuota[] {
 
 // --------------------------------------------------------------------------- tabla
 
-function columnas(fechaPago: string): ColumnDef<PaymentPreviewCuota, any>[] {
+function columnas(fechaPago: string, moneda: string): ColumnDef<PaymentPreviewCuota, any>[] {
   const ref = /^\d{4}-\d{2}-\d{2}$/.test(fechaPago) ? new Date(`${fechaPago}T12:00:00`) : new Date();
   return [
     { id: 'cuota', header: 'Cuota', accessorKey: 'numero', meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-mono">{getValue()}</span> },
@@ -155,13 +157,13 @@ function columnas(fechaPago: string): ColumnDef<PaymentPreviewCuota, any>[] {
     },
     {
       id: 'cuota_monto',
-      header: 'Cuota RD$',
+      header: 'Cuota',
       accessorFn: (c) => num(c.interes) + num(c.capital),
       meta: { type: 'num' },
-      cell: ({ getValue }) => <span className="cf-mono">{amount(getValue(), 2)}</span>,
+      cell: ({ getValue }) => <span className="cf-mono">{money(getValue(), moneda, 2)}</span>,
     },
-    { id: 'mora', header: 'Mora RD$', accessorFn: (c) => num(c.mora), meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-mono">{amount(getValue(), 2)}</span> },
-    { id: 'debe', header: 'Debe RD$', accessorFn: (c) => num(c.debe), meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-amount">{amount(getValue(), 2)}</span> },
+    { id: 'mora', header: 'Mora', accessorFn: (c) => num(c.mora), meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-mono">{money(getValue(), moneda, 2)}</span> },
+    { id: 'debe', header: 'Debe', accessorFn: (c) => num(c.debe), meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-amount">{money(getValue(), moneda, 2)}</span> },
     {
       id: 'estado',
       header: 'Estado',
@@ -232,6 +234,9 @@ export default function NewPaymentPage() {
   const scheduleParam = params.get('schedule');
 
   const [loan, setLoan] = useState<Elegido | null>(null);
+  const monedaDefecto = useConfig().config.currency;
+  // La moneda del pago es la de su préstamo; sin préstamo elegido, la de la financiera.
+  const moneda = loan?.currency ?? monedaDefecto;
   const [loanStatus, setLoanStatus] = useState<'idle' | 'loading' | 'error'>(loanParam || scheduleParam ? 'loading' : 'idle');
   const [intentoLoan, setIntentoLoan] = useState(0);
   const [datos, setDatos] = useState<Datos>({
@@ -339,7 +344,7 @@ export default function NewPaymentPage() {
   const restantes = (p?.cuotas.length ?? 0) - cubrir.length;
   // Cuotas restantes que «Saldar» cobra completas por la cláusula de saldo anticipado del pagaré.
   const saldarMinimo = p?.saldar_minimo_cuotas ?? 0;
-  const cols = useMemo(() => columnas(datos.payment_date), [datos.payment_date]);
+  const cols = useMemo(() => columnas(datos.payment_date, moneda), [datos.payment_date, moneda]);
   const lineas = p && !pv.error ? lineasDe(p) : [];
   const balanceAntes = p ? p.cuotas.reduce((s, c) => s + num(c.capital), 0) : num(loan?.outstanding_balance);
   const conReparto = !!p?.reparto && montoValido;
@@ -428,7 +433,7 @@ export default function NewPaymentPage() {
   };
 
   const listo = !!loan && montoValido && !bloqueo && !pv.loading && !saving;
-  const textoBoton = saving ? 'Registrando…' : montoValido ? `Registrar ${money(montoN)}` : 'Registrar pago';
+  const textoBoton = saving ? 'Registrando…' : montoValido ? `Registrar ${money(montoN, moneda)}` : 'Registrar pago';
   const metodo = METODOS.find((m) => m.value === datos.payment_method)!;
   const fieldA11y = (id: string, extra?: string) => {
     const ids = [errores[id] ? `${id}-error` : null, extra].filter(Boolean).join(' ');
@@ -441,7 +446,7 @@ export default function NewPaymentPage() {
     <section aria-label="Cómo se aplica">
       <div className="rail-h">
         <span>Cómo se aplica</span>
-        <span className="cf-mono">{montoValido ? money(montoN) : ''}</span>
+        <span className="cf-mono">{montoValido ? money(montoN, moneda) : ''}</span>
       </div>
       {lineas.length && conReparto ? (
         <ol className="mt-1" aria-busy={pv.loading || undefined}>
@@ -490,7 +495,7 @@ export default function NewPaymentPage() {
         </div>
         <div>
           <dt>Vencido pendiente</dt>
-          <dd className="cf-mono">{p ? money(p.despues.vencido_pendiente) : '—'}</dd>
+          <dd className="cf-mono">{p ? money(p.despues.vencido_pendiente, moneda) : '—'}</dd>
         </div>
         <div>
           <dt>Estado</dt>
@@ -600,7 +605,7 @@ export default function NewPaymentPage() {
           <div className="flex-1 min-w-0">
             <div className="opt__title truncate">{l.customer_name}</div>
             <div className="opt__desc cf-mono truncate">
-              {[l.loan_number, l.customer_id_number, money(l.outstanding_balance)].filter(Boolean).join(' · ')}
+              {[l.loan_number, l.customer_id_number, money(l.outstanding_balance, l.currency)].filter(Boolean).join(' · ')}
             </div>
           </div>
           {l.in_arrears ? <span className="cf-badge cf-badge--mora">Mora</span> : null}
@@ -632,7 +637,7 @@ export default function NewPaymentPage() {
     <>
 {moraPendiente > 0 && can('late_fees.waive') ? (
   <p className="mt-2 text-[12px] text-sage-600">
-    Mora pendiente <span className="cf-mono">{money(moraPendiente)}</span> ·{' '}
+    Mora pendiente <span className="cf-mono">{money(moraPendiente, moneda)}</span> ·{' '}
     <button type="button" className="cf-link-btn" disabled={saving || pv.loading} onClick={() => setCondonar(true)}>
       Condonar mora
     </button>
@@ -648,7 +653,7 @@ export default function NewPaymentPage() {
   </label>
   <div className="cf-input-group">
     <span className="cf-prefix" aria-hidden="true">
-      RD$
+      {simboloMoneda(moneda)}
     </span>
     <input
       {...fieldA11y('amount', avisoMonto ?? (conReparto ? 'amount-hint' : undefined))}
@@ -673,7 +678,7 @@ export default function NewPaymentPage() {
     </p>
   ) : conReparto && p ? (
     <p id="amount-hint" className="cf-hint">
-      {p.despues.al_dia ? 'Queda al día' : `Faltan ${money(p.despues.vencido_pendiente)} para quedar al día`}
+      {p.despues.al_dia ? 'Queda al día' : `Faltan ${money(p.despues.vencido_pendiente, moneda)} para quedar al día`}
     </p>
   ) : null}
 </div>
@@ -766,7 +771,7 @@ export default function NewPaymentPage() {
   if (mobile) {
     const vencidas = cubrir.filter((c) => c.vencida).length;
     const subtitulo = loan
-      ? [loan.customer_name, vencidas > 0 ? `${vencidas} ${vencidas === 1 ? 'cuota vencida' : 'cuotas vencidas'}` : null, moraPendiente > 0 ? `mora ${money(moraPendiente)}` : null]
+      ? [loan.customer_name, vencidas > 0 ? `${vencidas} ${vencidas === 1 ? 'cuota vencida' : 'cuotas vencidas'}` : null, moraPendiente > 0 ? `mora ${money(moraPendiente, moneda)}` : null]
           .filter(Boolean)
           .join(' · ')
       : 'Elige el préstamo para registrar el cobro.';
@@ -915,7 +920,7 @@ export default function NewPaymentPage() {
                       {[
                         loan.loan_number,
                         loan.interest_rate ? `${num(loan.interest_rate)}%` : null,
-                        loan.payment_amount ? `${loan.total_installments ? `${loan.total_installments} × ` : ''}${money(loan.payment_amount)}` : null,
+                        loan.payment_amount ? `${loan.total_installments ? `${loan.total_installments} × ` : ''}${money(loan.payment_amount, moneda)}` : null,
                         loan.id_number || null,
                         loan.phone ? telRD(loan.phone) : null,
                       ]
@@ -925,7 +930,7 @@ export default function NewPaymentPage() {
                   </div>
                   <div className="text-right">
                     <div className="cf-eyebrow">Balance de capital</div>
-                    <div className="font-mono text-[20px] font-medium">{money(balanceAntes)}</div>
+                    <div className="font-mono text-[20px] font-medium">{money(balanceAntes, moneda)}</div>
                   </div>
                   <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" onClick={cambiar} disabled={saving}>
                     Cambiar
@@ -943,7 +948,7 @@ export default function NewPaymentPage() {
                 <div className="cf-sec__head" style={{ marginBottom: 20 }}>
                   <div className="cf-sec__eyebrow">02</div>
                   <h2 className="cf-sec__title">Qué está pagando</h2>
-                  <p className="cf-sec__desc">{descripcionMora(p?.mora_regla)}</p>
+                  <p className="cf-sec__desc">{descripcionMora(p?.mora_regla, moneda)}</p>
                 </div>
                 {p && p.cuotas.length > 0 ? (
                   <>

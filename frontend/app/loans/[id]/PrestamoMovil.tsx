@@ -4,6 +4,7 @@ import { MBar, MChip, MChips, MEstado, MSection, MSticky } from '@/components/mo
 import type { AuditLog } from '@/lib/api/audit';
 import type { LoanGuarantor } from '@/lib/api/loans';
 import type { LateFeeWaiver, Loan, LoanPayment, LoanSchedule } from '@/types';
+import { simboloMoneda } from '@/lib/utils/currency';
 import { PAYMENT_METHOD } from '../../customers/format';
 import { SourceGate } from '../../customers/[id]/tabs';
 import type { Source } from '../../customers/[id]/use-source';
@@ -50,10 +51,10 @@ export interface PrestamoMovilProps {
 
 const ABIERTO = ['active', 'defaulted'];
 
-function Rd({ n }: { n: number | string }) {
+function Rd({ n, moneda }: { n: number | string; moneda: string }) {
   return (
     <>
-      <span className="m-kpi__c">RD$</span>
+      <span className="m-kpi__c">{simboloMoneda(moneda)}</span>
       {amount(n)}
     </>
   );
@@ -153,11 +154,11 @@ export default function PrestamoMovil({
 
       <div className="m-balance">
         <div className="m-eyebrow">Balance de capital</div>
-        <div className="m-balance__v">{desembolsado && capital !== null ? <Rd n={capital} /> : '—'}</div>
+        <div className="m-balance__v">{desembolsado && capital !== null ? <Rd n={capital} moneda={loan.currency} /> : '—'}</div>
         <div className="m-balance__d">
           {desembolsado && capital !== null
-            ? `de RD$ ${amount(principal)} prestados${total ? ` · ${pagadas} de ${total} cuotas` : ''}`
-            : `de RD$ ${amount(principal)} solicitados · se fija al desembolsar`}
+            ? `de ${money(principal, loan.currency, 0)} prestados${total ? ` · ${pagadas} de ${total} cuotas` : ''}`
+            : `de ${money(principal, loan.currency, 0)} solicitados · se fija al desembolsar`}
         </div>
         {desembolsado && capital !== null && total ? <MBar pct={avance} /> : null}
       </div>
@@ -238,11 +239,11 @@ export default function PrestamoMovil({
       </MSection>
 
       <MSection titulo="Totales del préstamo">
-        <Dato label="Capital" mono>{money(loan.principal_amount)}</Dato>
-        <Dato label="Interés" mono>{money(loan.total_interest)}</Dato>
-        <Dato label="Total a pagar" mono>{money(loan.total_amount)}</Dato>
-        <Dato label="Cuota" mono>{money(loan.payment_amount)}</Dato>
-        <Dato label="Mora acumulada" mono>{money(loan.late_fees)}</Dato>
+        <Dato label="Capital" mono>{money(loan.principal_amount, loan.currency)}</Dato>
+        <Dato label="Interés" mono>{money(loan.total_interest, loan.currency)}</Dato>
+        <Dato label="Total a pagar" mono>{money(loan.total_amount, loan.currency)}</Dato>
+        <Dato label="Cuota" mono>{money(loan.payment_amount, loan.currency)}</Dato>
+        <Dato label="Mora acumulada" mono>{money(loan.late_fees, loan.currency)}</Dato>
       </MSection>
 
       {loan.purpose ? (

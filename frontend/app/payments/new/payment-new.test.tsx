@@ -144,6 +144,20 @@ describe('Registrar pago', () => {
     expect(screen.getByText(/Mora de RD\$ 500\.00 por cuota vencida después de 5 días de gracia/)).toBeInTheDocument();
   });
 
+  it('un préstamo en USD pone «US$» en el prefijo del monto y en el botón', async () => {
+    getLoan.mockImplementation(async (id: string) => ({ ...LOAN, id, currency: 'USD' }));
+    const { user } = await conPrestamo();
+    expect(document.querySelector('.cf-prefix')).toHaveTextContent('US$');
+    await user.type(montoInput(), '8000');
+    expect(await screen.findByRole('button', { name: 'Registrar US$ 8,000.00' })).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/RD\$/);
+  });
+
+  it('sin préstamo elegido el prefijo es el de la moneda por defecto de la financiera', async () => {
+    montar('/payments/new');
+    expect(montoInput().closest('.cf-input-group')!.querySelector('.cf-prefix')).toHaveTextContent('RD$');
+  });
+
   it('?schedule=<id> precarga el préstamo de esa cuota', async () => {
     getSchedule.mockResolvedValue({ id: 's-3', loan: 'l-1' });
     montar('/payments/new?schedule=s-3');

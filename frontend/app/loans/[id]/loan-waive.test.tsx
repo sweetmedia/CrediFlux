@@ -48,6 +48,7 @@ const cuota = (n: number, over: Record<string, unknown> = {}) => ({
   due_date: `2026-${String(n).padStart(2, '0')}-15`,
   total_amount: '5000.00',
   principal_amount: '3125.00',
+  currency: 'DOP',
   interest_amount: '1875.00',
   paid_amount: '0.00',
   paid_date: null,
@@ -68,6 +69,7 @@ const PRESTAMO = {
   customer_details: { id: 'c-1', customer_id: 'C-1', full_name: 'Carlos Díaz', id_number: '00198765432', id_type: 'cedula' },
   loan_type: 'personal',
   principal_amount: '15000.00',
+  currency: 'DOP',
   interest_rate: '2.50',
   interest_type: 'flat',
   term_months: 3,
@@ -100,6 +102,7 @@ const WAIVER = {
   schedule: 's-1',
   installment_number: 1,
   amount: '200.00',
+  currency: 'DOP',
   reason: 'Cliente con buen historial',
   authorized_by: { id: 7, name: 'Ana Dueña' },
   created_by: { id: 8, name: 'Luis Almonte' },
@@ -202,7 +205,7 @@ describe('condonar mora desde el préstamo', () => {
     const tabla = await screen.findByRole('table');
     const fila1 = within(tabla).getAllByRole('row').find((r) => within(r).queryByText('1'))!;
     expect(await within(fila1).findByText(/mora condonada/i)).toBeInTheDocument();
-    expect(within(fila1).getByText('200.00')).toBeInTheDocument();
+    expect(within(fila1).getByText('RD$ 200.00')).toBeInTheDocument();
     // Y la lista de condonaciones.
     const lista = await screen.findByRole('region', { name: /condonaciones de mora/i });
     expect(within(lista).getByText(/cuota 1/i)).toBeInTheDocument();

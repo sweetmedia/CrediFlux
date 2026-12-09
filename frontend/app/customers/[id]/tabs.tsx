@@ -20,6 +20,8 @@ export interface CustomerLoan {
   loan_number: string;
   loan_type: string;
   principal_amount: number;
+  /** Moneda del préstamo (código ISO). */
+  currency: string;
   interest_rate: number | string;
   interest_type: string;
   term_months: number;
@@ -291,10 +293,10 @@ export function LoansPanel({
               ) : null}
             </div>
             <div className="cf-loan__facts">
-              <Dato label="Monto">{money(l.principal_amount, 0)}</Dato>
-              <Dato label="Balance">{money(l.outstanding_balance, 0)}</Dato>
-              <Dato label="Cuota">{money(l.payment_amount, 0)}</Dato>
-              <Dato label="Mora">{money(l.late_fees, 0)}</Dato>
+              <Dato label="Monto">{money(l.principal_amount, l.currency, 0)}</Dato>
+              <Dato label="Balance">{money(l.outstanding_balance, l.currency, 0)}</Dato>
+              <Dato label="Cuota">{money(l.payment_amount, l.currency, 0)}</Dato>
+              <Dato label="Mora">{money(l.late_fees, l.currency, 0)}</Dato>
             </div>
             <Cuotas paid={l.paid_installments} total={l.total_installments} />
             {schedulesStatus !== 'ok' ? (
@@ -329,8 +331,8 @@ export function LoansPanel({
                 </div>
               </div>
               <div className="text-right">
-                <div className="font-mono text-[15px] font-medium tabular-nums text-sage-700">{money(l.principal_amount, 0)}</div>
-                <div className="font-mono text-[10px] uppercase tracking-widest text-sage-600 mt-0.5">pagado {money(l.total_paid, 0)}</div>
+                <div className="font-mono text-[15px] font-medium tabular-nums text-sage-700">{money(l.principal_amount, l.currency, 0)}</div>
+                <div className="font-mono text-[10px] uppercase tracking-widest text-sage-600 mt-0.5">pagado {money(l.total_paid, l.currency, 0)}</div>
               </div>
             </div>
           </article>

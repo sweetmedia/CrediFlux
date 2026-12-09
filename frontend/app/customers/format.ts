@@ -1,5 +1,5 @@
 /** Formatos compartidos por la lista, la ficha y la edición del cliente. */
-import { formatMoney } from '@/lib/utils/currency';
+import { formatMoney, simboloMoneda } from '@/lib/utils/currency';
 import { fechaCorta, fechaTabla } from './new/schema';
 
 export const CUSTOMER_STATUS: Record<string, { label: string; badge: string }> = {
@@ -26,9 +26,9 @@ export const PAYMENT_METHOD: Record<string, string> = {
   mobile_payment: 'Pago móvil',
 };
 
-/** «RD$ 12,345.00»; sin decimales con `decimals = 0`. */
-export function money(n: number | string | null | undefined, decimals = 2): string {
-  return formatMoney(n, 'RD$ ', decimals);
+/** «RD$ 12,345.00» / «US$ 12,345.00» según la moneda; sin decimales con `decimals = 0`. */
+export function money(n: number | string | null | undefined, moneda: string, decimals = 2): string {
+  return formatMoney(n, simboloMoneda(moneda) + ' ', decimals);
 }
 
 /** Monto sin símbolo (para KpiStrip con `currency`). */

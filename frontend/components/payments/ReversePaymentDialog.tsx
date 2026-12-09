@@ -3,7 +3,7 @@ import * as AlertDialog from '@radix-ui/react-alert-dialog';
 
 import { AutorizacionTotp, authError, useAutorizacionTotp } from '@/components/payments/AutorizacionTotp';
 import { paymentsAPI } from '@/lib/api/loans';
-import { formatMoney } from '@/lib/utils/currency';
+import { formatMoney, simboloMoneda } from '@/lib/utils/currency';
 
 interface ReversePaymentDialogProps {
   open: boolean;
@@ -11,6 +11,8 @@ interface ReversePaymentDialogProps {
   paymentId: string;
   customer?: string | null;
   amount?: number | string | null;
+  /** Moneda del pago (la de su préstamo). */
+  currency: string;
   /** Tras un reverso correcto (el diálogo ya se cierra solo). */
   onReversed: () => void | Promise<void>;
   /** Recibo del pago, para el título («¿Revertir RC-04418?»). */
@@ -46,6 +48,7 @@ export function ReversePaymentDialog({
   paymentId,
   customer,
   amount,
+  currency,
   onReversed,
   paymentNumber,
   balanceAntes,
@@ -116,7 +119,7 @@ export function ReversePaymentDialog({
                 <dl className="cf-dl cf-pay-modal__rows">
                   {hayMonto ? (
                     <Fila label={customer ? `Pago de ${customer}` : 'Monto del pago'}>
-                      <span className="cf-mono">{formatMoney(amount, 'RD$ ')}</span>
+                      <span className="cf-mono">{formatMoney(amount, `${simboloMoneda(currency)} `)}</span>
                     </Fila>
                   ) : null}
                   {hayBalance ? (

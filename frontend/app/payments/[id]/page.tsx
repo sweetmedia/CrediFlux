@@ -14,6 +14,7 @@ import { useCan } from '@/lib/permissions';
 import type { LoanPayment, PaymentAllocation } from '@/types';
 import { useSource } from '../../customers/[id]/use-source';
 import { SourceGate } from '../../customers/[id]/tabs';
+import { simboloMoneda } from '@/lib/utils/currency';
 import { PAYMENT_METHOD_LABEL, PAYMENT_STATUS, amount, fecha, fechaCelda, hora, money } from '../format';
 
 function num(v: number | string | null | undefined): number {
@@ -73,10 +74,10 @@ const ALLOCATION_COLUMNS = (fechaPago: string): ColumnDef<PaymentAllocation, any
   },
   {
     id: 'total',
-    header: 'Total RD$',
+    header: 'Total',
     accessorFn: totalLinea,
     meta: { type: 'num' },
-    cell: ({ getValue }) => <span className="cf-amount">{amount(getValue(), 2)}</span>,
+    cell: ({ row, getValue }) => <span className="cf-amount">{money(getValue(), row.original.currency, 2)}</span>,
   },
   {
     id: 'queda',
@@ -93,9 +94,9 @@ const ALLOCATION_COLUMNS = (fechaPago: string): ColumnDef<PaymentAllocation, any
           {a.completa ? (
             <span className="cf-badge cf-badge--activo">Pagada</span>
           ) : (
-            <span className={`cf-badge ${vencida ? 'cf-badge--vencido' : 'cf-badge--pendiente'}`}>Faltan {money(a.falta)}</span>
+            <span className={`cf-badge ${vencida ? 'cf-badge--vencido' : 'cf-badge--pendiente'}`}>Faltan {money(a.falta, a.currency)}</span>
           )}
-          {condonado > 0 ? <span className="cf-pay-waived">interés condonado {money(condonado)}</span> : null}
+          {condonado > 0 ? <span className="cf-pay-waived">interés condonado {money(condonado, a.currency)}</span> : null}
         </span>
       );
     },
@@ -282,22 +283,22 @@ export default function PaymentDetailPage() {
   const kpis: KpiItem[] = [
     {
       label: 'Monto recibido',
-      currency: 'RD$',
+      currency: simboloMoneda(payment.currency),
       value: amount(payment.amount, 2),
       hint: `${metodo} · ${payment.reference_number ? `ref. ${payment.reference_number}` : 'sin referencia'}`,
     },
-    { label: 'A capital', currency: 'RD$', value: amount(payment.principal_paid, 2), hint: 'baja el balance del préstamo' },
+    { label: 'A capital', currency: simboloMoneda(payment.currency), value: amount(payment.principal_paid, 2), hint: 'baja el balance del préstamo' },
     {
       label: 'A interés',
-      currency: 'RD$',
+      currency: simboloMoneda(payment.currency),
       value: amount(payment.interest_paid, 2),
-      hint: [conInteres ? plural(conInteres, 'cuota', 'cuotas') : null, condonado > 0 ? `condonado ${money(condonado)}` : null]
+      hint: [conInteres ? plural(conInteres, 'cuota', 'cuotas') : null, condonado > 0 ? `condonado ${money(condonado, payment.currency)}` : null]
         .filter(Boolean)
         .join(' · ') || '—',
     },
     {
       label: 'A mora',
-      currency: 'RD$',
+      currency: simboloMoneda(payment.currency),
       value: amount(mora, 2),
       tone: mora > 0 ? 'overdue' : 'default',
       hint: conMora ? `${plural(conMora, 'cuota', 'cuotas')} con mora` : 'sin mora',
@@ -313,6 +314,7 @@ export default function PaymentDetailPage() {
         paymentNumber={payment.payment_number}
         customer={payment.customer_name}
         amount={payment.amount}
+        currency={payment.currency}
         balanceAntes={efecto?.balance_antes}
         balanceDespues={efecto?.balance_despues}
         cuotasLabel={payment.cuotas_label}
@@ -345,7 +347,7 @@ export default function PaymentDetailPage() {
               ) : (
                 payment.customer_name
               )}{' '}
-              pagó <span className="cf-mono">{money(payment.amount)}</span> en {metodo.toLowerCase()}
+              pagó <span className="cf-mono">{money(payment.amount, payment.currency)}</span> en {metodo.toLowerCase()}
               {payment.cuotas_label ? `: ${payment.cuotas_label} de ` : ' al préstamo '}
               <Link
                 href={`/loans/${payment.loan}`}
@@ -435,11 +437,11 @@ export default function PaymentDetailPage() {
                 </div>
                 <dl className="cf-dl cf-pay-effect">
                   <Fila label="Balance de capital" mono>
-                    <s className="pay-struck mr-2">{money(efecto.balance_antes)}</s>
-                    <span>{money(efecto.balance_despues)}</span>
+                    <s className="pay-struck mr-2">{money(efecto.balance_antes, payment.currency)}</s>
+                    <span>{money(efecto.balance_despues, payment.currency)}</span>
                   </Fila>
                   <Fila label="Vencido pendiente" mono>
-                    {money(efecto.vencido_pendiente)}
+                    {money(efecto.vencido_pendiente, payment.currency)}
                   </Fila>
                   <Fila label="Cuotas" mono>
                     {`${efecto.pagadas} ${efecto.pagadas === 1 ? 'pagada' : 'pagadas'}${efecto.parcial != null ? ` · ${efecto.parcial} parcial` : ''}`}

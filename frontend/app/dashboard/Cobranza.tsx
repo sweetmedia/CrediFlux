@@ -15,6 +15,7 @@ import { ErrorState } from '@/components/ui/error-state';
 import { dashboardAPI } from '@/lib/api/loans';
 import { getApiErrorMessage } from '@/lib/api/client';
 import { useAuth } from '@/lib/contexts/AuthContext';
+import { useConfig } from '@/lib/contexts/ConfigContext';
 import { useCan } from '@/lib/permissions';
 import type { CollectionsDashboard, CollectionsPeriod, DashboardAlertaFila, DashboardColaFila } from '@/types';
 import { amount, money } from '../customers/format';
@@ -334,6 +335,7 @@ export default function Cobranza({ alternar }: { alternar?: { label: string; hre
 // --- 01 Cartera de cobro --------------------------------------------------------------
 
 function CarteraCobro({ data, horaDatos }: { data: CollectionsDashboard; horaDatos: string }) {
+  const monedaDefecto = useConfig().config.currency; // parte 2: total por moneda
   const gestion = data.prestamos_en_gestion;
   const vencido = data.vencido;
   const ef = data.eficiencia;
@@ -411,7 +413,7 @@ function CarteraCobro({ data, horaDatos }: { data: CollectionsDashboard; horaDat
           <span>Sin cuotas exigibles en el periodo</span>
         ) : (
           <span>
-            {money(ef.cobrado)} de {amount(ef.exigible, 2)} exigible
+            {money(ef.cobrado, monedaDefecto)} de {amount(ef.exigible, 2)} exigible
           </span>
         ),
       how: (
@@ -448,7 +450,7 @@ function conMontos(filas: DashboardAlertaFila[], cantidad: number): ReactNode {
   return lista(items);
 }
 
-function itemsAtencion(data: CollectionsDashboard, hoy: string, can: Puede): AlertItem[] {
+function itemsAtencion(data: CollectionsDashboard, hoy: string, can: Puede, monedaDefecto: string): AlertItem[] {
   const items: AlertItem[] = [];
   const { sin_gestion, escalados, promesas_hoy, rotas_ayer } = data.alertas;
 
@@ -457,7 +459,7 @@ function itemsAtencion(data: CollectionsDashboard, hoy: string, can: Puede): Ale
     if (sin_gestion.cantidad > sin_gestion.filas.length) nombres.push(`${sin_gestion.cantidad - sin_gestion.filas.length} más`);
     items.push({
       severity: 'urgente',
-      title: `${cuenta(sin_gestion.cantidad, 'préstamo', 'préstamos')} +30 días sin gestión en 7 días · ${money(sin_gestion.vencido)} vencido`,
+      title: `${cuenta(sin_gestion.cantidad, 'préstamo', 'préstamos')} +30 días sin gestión en 7 días · ${money(sin_gestion.vencido, monedaDefecto)} vencido`,
       href: can('collections.view') ? '/loans/overdue' : undefined,
       text: <>{lista(nombres)}. Están en la cola de hoy.</>,
       actions: can('collections.view')
@@ -477,7 +479,7 @@ function itemsAtencion(data: CollectionsDashboard, hoy: string, can: Puede): Ale
       text: (
         <>
           <span className="db-mono">{f.numero}</span> · {cuenta(f.dias_atraso, 'día', 'días')} de atraso ·{' '}
-          <span className="db-mono">{money(f.vencido)}</span> vencido · escalado {cuando(f.fecha, hoy) === 'hoy' || cuando(f.fecha, hoy) === 'ayer' ? cuando(f.fecha, hoy) : `el ${cuando(f.fecha, hoy)}`}
+          <span className="db-mono">{money(f.vencido, monedaDefecto)}</span> vencido · escalado {cuando(f.fecha, hoy) === 'hoy' || cuando(f.fecha, hoy) === 'ayer' ? cuando(f.fecha, hoy) : `el ${cuando(f.fecha, hoy)}`}
           {vf && RESULTADO_VISITA[vf.resultado] ? ` · en la visita: ${RESULTADO_VISITA[vf.resultado]}` : ''}.
         </>
       ),
@@ -491,7 +493,7 @@ function itemsAtencion(data: CollectionsDashboard, hoy: string, can: Puede): Ale
     if (escalados.cantidad > escalados.filas.length) nombres.push(`${escalados.cantidad - escalados.filas.length} más`);
     items.push({
       severity: 'urgente',
-      title: `${cuenta(escalados.cantidad, 'préstamo escalado', 'préstamos escalados')} sin resolver · ${money(escalados.vencido)} vencido`,
+      title: `${cuenta(escalados.cantidad, 'préstamo escalado', 'préstamos escalados')} sin resolver · ${money(escalados.vencido, monedaDefecto)} vencido`,
       href: '/collections/contacts',
       text: escalados.filas.length > 0 ? <>{lista(nombres)}.</> : escalados.cantidad === 1 ? 'Revísalo en Gestiones.' : 'Revísalos en Gestiones.',
       actions: [{ label: 'Gestiones', href: '/collections/contacts' }],
@@ -503,7 +505,7 @@ function itemsAtencion(data: CollectionsDashboard, hoy: string, can: Puede): Ale
       severity: 'hoy',
       title: `${
         promesas_hoy.cantidad === 1 ? '1 promesa de pago vence hoy' : `${promesas_hoy.cantidad} promesas de pago vencen hoy`
-      } · ${money(promesas_hoy.vencido)} vencido`,
+      } · ${money(promesas_hoy.vencido, monedaDefecto)} vencido`,
       href: '/collections',
       text: <>Vencido de cada préstamo: {conMontos(promesas_hoy.filas, promesas_hoy.cantidad)}.</>,
       actions: [{ label: 'Ver promesas', href: '/collections' }],
@@ -523,7 +525,8 @@ function itemsAtencion(data: CollectionsDashboard, hoy: string, can: Puede): Ale
 }
 
 function Atencion({ data, hoy, can }: { data: CollectionsDashboard; hoy: string; can: Puede }) {
-  const items = itemsAtencion(data, hoy, can);
+  const monedaDefecto = useConfig().config.currency; // parte 2: total por moneda
+  const items = itemsAtencion(data, hoy, can, monedaDefecto);
   return (
     <Seccion
       id="s02"
@@ -540,6 +543,7 @@ function Atencion({ data, hoy, can }: { data: CollectionsDashboard; hoy: string;
 // --- 03 Qué hago ahora ----------------------------------------------------------------
 
 function QueHago({ data, can }: { data: CollectionsDashboard; can: Puede }) {
+  const monedaDefecto = useConfig().config.currency; // parte 2: total por moneda
   const columnas = useMemo(() => columnasCola(can), [can]);
   const cola = data.cola;
   return (
@@ -557,7 +561,7 @@ function QueHago({ data, can }: { data: CollectionsDashboard; can: Puede }) {
               Cola de gestiones
             </h3>
             <span className="db-panel__s">
-              {cuenta(cola.total, 'pendiente', 'pendientes')} · <span className="db-mono db-strong">{money(cola.en_juego)}</span> en juego
+              {cuenta(cola.total, 'pendiente', 'pendientes')} · <span className="db-mono db-strong">{money(cola.en_juego, monedaDefecto)}</span> en juego
             </span>
           </div>
           {cola.filas.length > 0 ? (
@@ -588,6 +592,7 @@ function QueHago({ data, can }: { data: CollectionsDashboard; can: Puede }) {
 // --- 04 Análisis ----------------------------------------------------------------------
 
 function Analisis({ data, hoy }: { data: CollectionsDashboard; hoy: string }) {
+  const monedaDefecto = useConfig().config.currency; // parte 2: total por moneda
   const tramos = data.mora_por_tramo;
   const cuotasMora = tramos.reduce((s, t) => s + t.cuotas, 0);
   const montoMora = tramos.reduce((s, t) => s + aNumero(t.monto), 0);
@@ -629,7 +634,7 @@ function Analisis({ data, hoy }: { data: CollectionsDashboard; hoy: string }) {
                   <small>días</small>
                 </>
               ),
-              value: money(t.monto),
+              value: money(t.monto, monedaDefecto),
               sub: (
                 <>
                   {cuenta(t.cuotas, 'cuota', 'cuotas')} · {pct(t.pct)}

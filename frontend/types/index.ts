@@ -204,7 +204,7 @@ export interface Loan {
   loan_type: 'personal' | 'auto' | 'mortgage' | 'business' | 'student' | 'payday';
   principal_amount: number;
   /** Moneda del préstamo (código ISO). */
-  currency?: string;
+  currency: string;
   interest_rate: number;
   interest_type: 'fixed' | 'variable' | 'variable_rd' | 'flat' | 'saldo_insoluto' | 'french' | 'german';
   term_months: number;

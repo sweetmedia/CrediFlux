@@ -33,6 +33,7 @@ import PaymentDetailPage from '@/app/payments/[id]/page';
 const PAGO = {
   id: 'p-1',
   payment_number: 'RC-04418',
+  currency: 'DOP',
   loan: 'l-1',
   loan_number: 'LN-2025-0089',
   customer_name: 'Carlos Díaz',
@@ -56,12 +57,12 @@ const PAGO = {
   reversal_reason: null,
   allocations: [
     {
-      schedule: 's-3', numero: 3, vence: '2026-02-15', kind: 'cuota',
+      currency: 'DOP', schedule: 's-3', numero: 3, vence: '2026-02-15', kind: 'cuota',
       late_fee_paid: '500.00', interest_paid: '1350.00', principal_paid: '3750.00',
       interest_waived: '0.00', completa: true, falta: '0.00',
     },
     {
-      schedule: 's-4', numero: 4, vence: '2026-03-15', kind: 'cuota',
+      currency: 'DOP', schedule: 's-4', numero: 4, vence: '2026-03-15', kind: 'cuota',
       late_fee_paid: '500.00', interest_paid: '1350.00', principal_paid: '550.00',
       interest_waived: '0.00', completa: false, falta: '3200.00',
     },

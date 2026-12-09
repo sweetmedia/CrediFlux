@@ -3,6 +3,7 @@ import { MChip, MChips, MEstado, MBuscar, MMas, MOrden, MRow } from '@/component
 import type { DataTableSort } from '@/components/ui/data-table';
 import type { LoanListItem } from '@/lib/api/loans';
 import { useCan } from '@/lib/permissions';
+import { simboloMoneda } from '@/lib/utils/currency';
 import { LOAN_TYPE_LABEL, amount, loanBadge } from './format';
 
 export type FiltroPrestamosMovil = 'todos' | 'pending' | 'approved' | 'active' | 'mora' | 'paid' | 'rejected';
@@ -81,7 +82,7 @@ export default function PrestamosMovil(p: PrestamosMovilProps) {
                 href={`/loans/${l.id}`}
                 titulo={<><span className="font-mono">{l.loan_number}</span> {l.customer_name}</>}
                 detalle={l.total_installments ? `${tipo} · ${l.paid_installments}/${l.total_installments} cuotas` : tipo}
-                fin={SIN_DESEMBOLSO.includes(l.status) ? '—' : <><small>RD$</small><span>{amount(l.outstanding_balance, 2)}</span></>}
+                fin={SIN_DESEMBOLSO.includes(l.status) ? '—' : <><small>{simboloMoneda(l.currency)}</small><span>{amount(l.outstanding_balance, 2)}</span></>}
                 finDetalle={estado(l)}
               />
             );
