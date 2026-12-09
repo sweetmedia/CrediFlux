@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { LogOut, ShieldCheck, UserRound } from 'lucide-react';
+import { LogOut, ShieldCheck, Sparkles, UserRound } from 'lucide-react';
 import { useRouter } from '@/lib/navigation';
 import Link from '@/lib/navigation/link';
 import { useAuth } from '@/lib/contexts/AuthContext';
@@ -88,6 +88,15 @@ export function UserMenu({ withTheme = false, compact = false }: UserMenuProps) 
             >
               <ShieldCheck className="h-3.5 w-3.5 text-sage-600" aria-hidden="true" />
               Seguridad
+            </Link>
+            {/* Lo que cambió en CrediFlux: es de todos, sin permiso. */}
+            <Link
+              href="/novedades"
+              onClick={() => setOpen(false)}
+              className="flex items-center gap-2 rounded px-1 py-1.5 text-[13px] text-forest-900 hover:bg-forest-900/[0.04]"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-sage-600" aria-hidden="true" />
+              Novedades
             </Link>
           </nav>
           {withTheme && (
