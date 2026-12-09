@@ -120,6 +120,7 @@
 - Modify: `backend/apps/loans/reports.py` (`CustomerStatementReport` 1017-1020: los 4 totales por moneda, una línea por moneda)
 - Modify: `backend/apps/billing/reports_dgii.py` (230-245): sólo pagos en DOP; los de otra moneda se cuentan y la respuesta añade `excluidos_otra_moneda: {cantidad, montos: Montos}`; `frontend/app/billing/dgii-reports/page.tsx` muestra el aviso «N pagos en otra moneda no se incluyen; requieren conversión a DOP»
 - Modify: `backend/apps/ai/tools.py` (`dashboard_resumen` ~249-301, `resumen_cliente` sumatorios 135/153, `proyeccion_cobros` ~403-440: totales y `by_day` por moneda, texto «RD$ … · US$ …»)
+- Modify: `backend/apps/ai/tools.py` (`analizar_riesgo_cliente`: `debt_ratio` y obligaciones sólo con préstamos en la moneda del ingreso del cliente; los de otra moneda se listan aparte sin entrar en la razón; test de la rama `obligaciones`)
 - Decide: `LoanViewSet.dashboard_statistics` (~1161) y `CustomerViewSet.statistics` (~210) no tienen consumidor en el frontend: `grep` en `frontend/` y `backend/apps/ai`; si nadie los usa, pasar sus montos a Montos igual (mismo helper) en vez de borrarlos.
 - Test: `backend/apps/cashbox/tests/test_cierre_monedas.py`, `backend/apps/loans/tests/test_estado_cuenta_monedas.py`, `backend/apps/billing/tests/test_dgii_monedas.py`, `backend/apps/ai/tests/test_totales_ia.py`
 
