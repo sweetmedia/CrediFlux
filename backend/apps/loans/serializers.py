@@ -663,7 +663,7 @@ class LoanPaymentCreateSerializer(SignedFilesModelSerializer):
         politica = politica_del_prestamo(loan, self.context.get('request'))
         cuotas = open_installments(loan, validated_data['payment_date'])
         try:
-            reparto = allocate(cuotas, amount.amount, politica)
+            reparto = allocate(cuotas, amount.amount, politica, currency.code)
         except MontoExcedido as exc:
             raise serializers.ValidationError({'amount': [str(exc)]})
 

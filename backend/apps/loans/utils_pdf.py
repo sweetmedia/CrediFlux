@@ -7,6 +7,8 @@ import os
 from decimal import Decimal
 
 from django.conf import settings
+
+from apps.tenants.currency import simbolo_moneda
 # La configuración de reportlab (trustedSchemes/trustedHosts vacíos) se fija en
 # `LoansConfig.ready()` (apps/loans/apps.py). El control real es escapar todo texto de
 # usuario con `_esc` antes de `Paragraph`.
@@ -185,7 +187,7 @@ def generate_contract_pdf(contract, tenant=None):
     )
 
     company_name = tenant.business_name if tenant and tenant.business_name else (tenant.name if tenant else "CrediFlux")
-    currency_symbol = getattr(tenant, "currency_symbol", "RD$") if tenant else "RD$"
+    currency_symbol = simbolo_moneda(contract.loan.principal_amount.currency.code) if contract.loan else "RD$"
 
     # Header / letterhead
     if tenant and getattr(tenant, "logo", None):

@@ -31,6 +31,7 @@ from .services.arrears import (
 from .services.contracts import (
     create_contract_for_loan, fijar_minimo_del_contrato, render_contract_content,
 )
+from apps.tenants.currency import formato_monto
 from apps.users.authz import has_perm
 from .utils_ids import normalize_id_number
 from apps.core.ordering import StableOrderingFilter
@@ -897,7 +898,8 @@ class LoanViewSet(viewsets.ModelViewSet):
                 disponible = pendiente.get(cuota.id, ZERO)
                 if item['amount'] > disponible:
                     error['amount'] = [
-                        f'La mora pendiente de la cuota {cuota.installment_number} es RD$ {disponible:,.2f}.'
+                        f'La mora pendiente de la cuota {cuota.installment_number} es '
+                        f'{formato_monto(disponible, cuota.total_amount.currency.code)}.'
                     ]
                 else:
                     lista.append((cuota, item['amount']))
@@ -1465,7 +1467,7 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
             error = 'Este préstamo no tiene cuotas: el pago se aplica a interés y capital al registrarlo.'
         elif amount is not None:
             try:
-                reparto = allocate(cuotas, amount, politica)
+                reparto = allocate(cuotas, amount, politica, loan.principal_amount.currency.code)
             except MontoExcedido as exc:
                 error = str(exc)
 

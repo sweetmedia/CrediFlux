@@ -35,6 +35,8 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, Literal
 
+from apps.tenants.currency import formato_monto
+
 CENT = Decimal('0.01')
 ZERO = Decimal('0.00')
 
@@ -54,9 +56,9 @@ def _q(valor) -> Decimal:
 class MontoExcedido(ValueError):
     """El monto supera lo que se debe para saldar el préstamo."""
 
-    def __init__(self, saldar: Decimal):
+    def __init__(self, saldar: Decimal, moneda: str = 'DOP'):
         self.saldar = saldar
-        super().__init__(f'El monto supera lo que se debe para saldar: RD$ {saldar:,.2f}.')
+        super().__init__(f'El monto supera lo que se debe para saldar: {formato_monto(saldar, moneda)}.')
 
 
 @dataclass(frozen=True)
@@ -208,14 +210,18 @@ def allocate(
     cuotas: list[CuotaAbierta],
     amount: Decimal,
     politica: PoliticaReparto = POLITICA_POR_DEFECTO,
+    moneda: str = 'DOP',
 ) -> Reparto:
-    """Reparte `amount` entre `cuotas` (ordenadas por vencimiento) según `politica`."""
+    """Reparte `amount` entre `cuotas` (ordenadas por vencimiento) según `politica`.
+
+    `moneda` sólo da el símbolo del mensaje de `MontoExcedido`; los montos son los de las cuotas.
+    """
     amount = _q(amount)
     if amount < ZERO:
         raise ValueError('El monto no puede ser negativo.')
     saldar = atajos(cuotas, politica)['saldar']
     if amount > saldar:
-        raise MontoExcedido(saldar)
+        raise MontoExcedido(saldar, moneda)
 
     pendiente = [{k: _q(getattr(c, _ATRIBUTO[k])) for k in CONCEPTOS} for c in cuotas]
     pagado = [{k: ZERO for k in CONCEPTOS} for _ in cuotas]
@@ -429,6 +435,6 @@ def repartir_pago(payment, politica: PoliticaReparto = POLITICA_POR_DEFECTO) -> 
     no repartan sobre el mismo pendiente.
     """
     cuotas = open_installments(payment.loan, payment.payment_date)
-    reparto = allocate(cuotas, payment.amount.amount, politica)
+    reparto = allocate(cuotas, payment.amount.amount, politica, payment.amount.currency.code)
     guardar_reparto(payment, reparto)
     return reparto

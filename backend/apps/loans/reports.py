@@ -19,6 +19,8 @@ from django.conf import settings
 from constance import config
 import os
 
+from apps.tenants.currency import formato_monto, simbolo_moneda
+
 from .models import Loan, LoanPayment, Customer
 from .services.payment_allocation import politica_actual
 from .services.payment_summary import balance_de_capital
@@ -177,7 +179,8 @@ class LoanBalanceReport:
 
         # Left side
         pdf.drawString(left_x, y_position, f"Monto Préstamo :")
-        pdf.drawString(left_x + 90, y_position, f"{float(self.loan.principal_amount.amount):,.2f}")
+        simbolo = simbolo_moneda(self.loan.principal_amount.currency.code)
+        pdf.drawString(left_x + 90, y_position, f"{simbolo} {float(self.loan.principal_amount.amount):,.2f}")
 
         # Right side - Interest rate per period
         interest_per_period = self._get_interest_per_period()
@@ -196,7 +199,7 @@ class LoanBalanceReport:
         # Balance/Capital
         outstanding = float(self.loan.outstanding_balance.amount)
         pdf.drawString(left_x, y_position, f"Balance/Capital:")
-        pdf.drawString(left_x + 90, y_position, f"{outstanding:,.2f}")
+        pdf.drawString(left_x + 90, y_position, f"{simbolo} {outstanding:,.2f}")
 
         # Mora rate (assuming 0 for now)
         pdf.drawRightString(width - 150, y_position, f"Mora    : 0.00%{period_letter}")
@@ -204,7 +207,7 @@ class LoanBalanceReport:
 
         # Balance Real
         pdf.drawString(left_x, y_position, f"Balance Real   :")
-        pdf.drawString(left_x + 90, y_position, f"{outstanding:,.2f}")
+        pdf.drawString(left_x + 90, y_position, f"{simbolo} {outstanding:,.2f}")
 
         # Tiempo (period description)
         tiempo = self._get_period_description()
@@ -439,12 +442,12 @@ class PaymentReceiptReport:
         return cedula
 
     def _fmt_money(self, value) -> str:
-        """Format a Decimal/Money value as RD$ X,XXX.XX"""
+        """Format a Decimal/Money value como `RD$ X,XXX.XX` / `US$ X,XXX.XX` (moneda del pago)."""
         try:
             amount = float(value.amount) if hasattr(value, 'amount') else float(value)
         except (AttributeError, TypeError, ValueError):
             amount = 0.0
-        return f"RD$ {amount:,.2f}"
+        return f"{simbolo_moneda(self.payment.amount.currency.code)} {amount:,.2f}"
 
     def _draw_footer(self, pdf, width):
         """Draw footer on current page"""
@@ -725,13 +728,15 @@ class CustomerStatementReport:
         self.customer = customer
         self.buffer = BytesIO()
 
-    def _fmt_money(self, value) -> str:
-        """Format a Decimal/Money value as RD$ X,XXX.XX"""
+    def _fmt_money(self, value, moneda=None) -> str:
+        """Format a Decimal/Money value como `RD$ X,XXX.XX`; sin `moneda`, la del propio Money."""
         try:
             amount = float(value.amount) if hasattr(value, 'amount') else float(value)
         except (AttributeError, TypeError, ValueError):
             amount = 0.0
-        return f"RD$ {amount:,.2f}"
+        if moneda is None and hasattr(value, 'currency'):
+            moneda = value.currency.code
+        return f"{simbolo_moneda(moneda or 'DOP')} {amount:,.2f}"
 
     def _fmt_num(self, value) -> str:
         """Format a number as X,XXX.XX (no currency prefix)"""
@@ -1058,6 +1063,7 @@ class SimulationReport:
 
         self.data = data
         self.result = result
+        self.moneda = data.get('currency') or getattr(connection.tenant, 'default_currency', None) or 'DOP'
         self.issued_on = issued_on or timezone.localdate()
         self.buffer = BytesIO()
 
@@ -1066,7 +1072,7 @@ class SimulationReport:
         return f"{Decimal(str(value)):,.2f}"
 
     def _money(self, value) -> str:
-        return f"RD$ {self._num(value)}"
+        return f"{simbolo_moneda(self.moneda)} {self._num(value)}"
 
     @staticmethod
     def _fecha(value) -> str:

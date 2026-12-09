@@ -112,10 +112,10 @@ class Command(BaseCommand):
             antes = pago.principal_paid.amount
             cuotas = open_installments(loan, pago.payment_date)
             try:
-                reparto = allocate(cuotas, pago.amount.amount, politica)
+                reparto = allocate(cuotas, pago.amount.amount, politica, pago.amount.currency.code)
             except MontoExcedido as exc:
                 # Pagó más de lo que se debía en su momento: se reparte hasta saldar.
-                reparto = allocate(cuotas, exc.saldar, politica)
+                reparto = allocate(cuotas, exc.saldar, politica, pago.amount.currency.code)
                 if not reparto.lineas:
                     # Ya no quedaba nada abierto (préstamo saldado): sus montos y su
                     # cuota se quedan como estaban, nunca en cero.

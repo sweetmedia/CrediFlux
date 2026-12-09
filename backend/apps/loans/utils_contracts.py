@@ -5,6 +5,8 @@ from decimal import Decimal
 from django.utils import timezone
 import re
 
+from apps.tenants.currency import nombre_moneda_letras, simbolo_moneda
+
 from .amortization import normalize_method, number_of_payments, schedule_due_dates
 
 
@@ -156,7 +158,7 @@ def _days_to_words(days):
     return f"{_apocopar(number_to_words_es(days))} ({days})"
 
 
-def late_fee_clause(tenant):
+def late_fee_clause(tenant, moneda=None):
     """Cláusula de mora según la política de la financiera, para `{{mora_clausula}}`.
 
     Va después de «se obligan a pagar» y antes de «todas las costas y gastos…», así que cierra
@@ -168,15 +170,15 @@ def late_fee_clause(tenant):
         return BLANK
     from .late_fees import policy_for
 
-    policy = policy_for(tenant)  # la misma que usa el cálculo (monto fijo 0 -> Constance)
+    policy = policy_for(tenant, moneda)  # la misma que usa el cálculo (monto fijo 0 -> Constance)
     if policy.fee_type == 'none':
         return ', sin recargo alguno por concepto de interés indemnizatorio o mora,'
     grace = policy.grace_days
     if policy.fee_type == 'fixed':
         amount = policy.fixed_amount
-        currency_symbol = getattr(tenant, 'currency_symbol', 'RD$')
-        clause = (f"una suma adicional de {amount_to_words_es(amount, 'PESOS DOMINICANOS')} "
-                  f"({_money_str(amount, currency_symbol)})")
+        moneda = moneda or tenant.default_currency
+        clause = (f"una suma adicional de {amount_to_words_es(amount, nombre_moneda_letras(moneda))} "
+                  f"({_money_str(amount, simbolo_moneda(moneda))})")
     else:
         clause = (f"una suma adicional equivalente al {percentage_to_words_es(policy.percentage)} "
                   f"del saldo pendiente de dicha cuota")
@@ -215,13 +217,13 @@ def early_payoff_clause(tenant):
             f"{_femenino(number_to_words_es(n))} ({n}) {cuotas} a título de indemnización")
 
 
-def _late_fee_label(tenant):
+def _late_fee_label(tenant, moneda=None):
     """`{{mora_porcentaje}}`: el porcentaje, o el monto si la mora es fija (nunca «0%» con mora fija)."""
     from .late_fees import policy_for
 
-    policy = policy_for(tenant)
+    policy = policy_for(tenant, moneda)
     if policy.fee_type == 'fixed':
-        return _money_str(policy.fixed_amount, getattr(tenant, 'currency_symbol', 'RD$'))
+        return _money_str(policy.fixed_amount, simbolo_moneda(moneda or tenant.default_currency))
     if policy.fee_type == 'none':
         return '0%'
     return f"{policy.percentage}%"
@@ -276,7 +278,9 @@ def replace_contract_variables(template_content, loan, tenant=None):
     now = timezone.now()
 
     company_name = (tenant.business_name or tenant.name) if tenant else 'N/A'
-    currency_symbol = getattr(tenant, 'currency_symbol', 'RD$') if tenant else 'RD$'
+    moneda = loan.principal_amount.currency.code
+    currency_symbol = simbolo_moneda(moneda)
+    moneda_letras = nombre_moneda_letras(moneda)
     customer_name = customer.get_full_name()
     customer_address = f"{customer.address_line1 or ''}{', ' + customer.address_line2 if customer.address_line2 else ''}, {customer.city or ''}, {customer.state or ''}".strip(', ')
     customer_id_number = customer.id_number or 'N/A'
@@ -322,7 +326,7 @@ def replace_contract_variables(template_content, loan, tenant=None):
         '{{loan_number}}': loan.loan_number,
         '{{numero_prestamo}}': loan.loan_number,
         '{{loan_amount}}': _money_str(loan.principal_amount, currency_symbol),
-        '{{loan_amount_words}}': amount_to_words_es(loan.principal_amount),
+        '{{loan_amount_words}}': amount_to_words_es(loan.principal_amount, moneda_letras),
         '{{interest_rate}}': f"{loan.interest_rate}%",
         '{{loan_term}}': str(loan.term_months),
         '{{plazo_prestamo}}': str(loan.term_months),
@@ -336,9 +340,9 @@ def replace_contract_variables(template_content, loan, tenant=None):
         '{{monthly_payment}}': _money_str(loan.payment_amount, currency_symbol) if loan.payment_amount else 'N/A',
         '{{total_amount}}': _money_str(loan.outstanding_balance, currency_symbol) if loan.outstanding_balance else 'N/A',
         '{{monto_cuota}}': _money_str(loan.payment_amount, currency_symbol) if loan.payment_amount else 'N/A',
-        '{{monto_cuota_letras}}': amount_to_words_es(loan.payment_amount) if loan.payment_amount else 'N/A',
+        '{{monto_cuota_letras}}': amount_to_words_es(loan.payment_amount, moneda_letras) if loan.payment_amount else 'N/A',
         '{{total_con_interes}}': _money_str(total_with_interest, currency_symbol),
-        '{{total_con_interes_letras}}': amount_to_words_es(total_with_interest),
+        '{{total_con_interes_letras}}': amount_to_words_es(total_with_interest, moneda_letras),
         '{{cantidad_cuotas}}': str(installments) if installments else 'N/A',
         '{{cantidad_cuotas_letras}}': number_to_words_es(installments) if installments else 'N/A',
 
@@ -368,9 +372,9 @@ def replace_contract_variables(template_content, loan, tenant=None):
             '{{company_email}}': tenant.email or 'N/A',
             '{{company_tax_id}}': tenant.tax_id or BLANK,
             '{{company_rnc}}': tenant.tax_id or BLANK,
-            '{{mora_porcentaje}}': _late_fee_label(tenant),
+            '{{mora_porcentaje}}': _late_fee_label(tenant, moneda),
             '{{mora_frecuencia}}': LATE_FEE_FREQUENCY_ES.get(tenant.late_fee_frequency, ''),
-            '{{mora_clausula}}': late_fee_clause(tenant),
+            '{{mora_clausula}}': late_fee_clause(tenant, moneda),
             '{{clausula_saldo_anticipado}}': early_payoff_clause(tenant),
             '{{ciudad}}': tenant.city or BLANK,
             '{{municipio}}': tenant.city or BLANK,  # Using city as municipality
@@ -422,7 +426,7 @@ def replace_contract_variables(template_content, loan, tenant=None):
     collaterals = loan.collaterals.all()
     if collaterals.exists():
         collateral_desc = ', '.join([
-            f"{c.get_collateral_type_display()}: {c.description} ({_money_str(c.estimated_value, currency_symbol)})"
+            f"{c.get_collateral_type_display()}: {c.description} ({_money_str(c.estimated_value, simbolo_moneda(c.estimated_value.currency.code))})"
             for c in collaterals
         ])
         replacements['{{collateral_description}}'] = collateral_desc

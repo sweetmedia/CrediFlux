@@ -28,6 +28,19 @@ def simbolo_moneda(codigo):
     return SIMBOLOS_MONEDA.get(codigo, codigo)
 
 
+NOMBRES_MONEDA_LETRAS = {
+    'DOP': 'PESOS DOMINICANOS',
+    'USD': 'DÓLARES ESTADOUNIDENSES',
+    'EUR': 'EUROS',
+    'GBP': 'LIBRAS ESTERLINAS',
+}
+
+
+def nombre_moneda_letras(codigo):
+    """Nombre de la moneda en mayúsculas para el monto en letras; otra moneda: su código."""
+    return NOMBRES_MONEDA_LETRAS.get(codigo, codigo)
+
+
 def formato_monto(valor, moneda):
     """`US$ 1,000.00`: el monto con 2 decimales y el símbolo de SU moneda."""
     return f'{simbolo_moneda(moneda)} {Decimal(str(valor)):,.2f}'

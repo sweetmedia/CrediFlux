@@ -82,10 +82,10 @@ def test_variables_de_pagare(loan, tenant):
         "|{{payment_frequency}}|{{guarantor_name}}|{{final_payment_date}}|{{company_tax_id}}"
     )
     rendered = replace_contract_variables(content, loan, tenant).split("|")
-    assert rendered[0] == "OCHENTA Y DOS MIL OCHOCIENTOS PESOS CON 00/100 (RD$ 82,800.00)"
+    assert rendered[0] == "OCHENTA Y DOS MIL OCHOCIENTOS PESOS DOMINICANOS CON 00/100 (RD$ 82,800.00)"
     assert rendered[1] == "VEINTICUATRO (24)"
     assert rendered[2] == "quincenales"
-    assert rendered[3] == "TRES MIL CUATROCIENTOS CINCUENTA PESOS CON 00/100"
+    assert rendered[3] == "TRES MIL CUATROCIENTOS CINCUENTA PESOS DOMINICANOS CON 00/100"
     assert rendered[4] == "2.50% por cada día de retraso"
     assert rendered[5] == "Quincenal"
     assert rendered[6] == "Pedro Pérez Arocha"

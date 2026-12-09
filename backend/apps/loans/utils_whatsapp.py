@@ -16,6 +16,7 @@ from pywa import WhatsApp
 from django.utils import timezone
 
 from apps.communications.whatsapp_template_service import format_whatsapp_phone, send_template
+from apps.tenants.currency import simbolo_moneda
 from apps.tenants.models import Tenant
 from .models import Loan, LoanPayment
 from .models_contracts import Contract
@@ -68,10 +69,13 @@ class WhatsAppService:
         """Format phone number for WhatsApp (digits only, DR numbers get the leading 1)."""
         return format_whatsapp_phone(phone)
 
-    def _format_currency(self, amount: Decimal) -> str:
-        """RD$4,500.00 (VOICE.md: «RD$» y el monto, sin el código ISO)."""
-        symbol = self.tenant.currency_symbol or 'RD$'
-        return f"{symbol}{Decimal(str(amount)):,.2f}"
+    def _format_currency(self, amount: Decimal, currency: str) -> str:
+        """RD$4,500.00 / US$4,500.00: el símbolo de la moneda del objeto descrito (sin el código ISO)."""
+        return f"{simbolo_moneda(currency)}{Decimal(str(amount)):,.2f}"
+
+    @staticmethod
+    def _loan_currency(loan) -> str:
+        return loan.principal_amount.currency.code
 
     def _format_date(self, date_obj: date) -> str:
         """Format date for Spanish locale"""
@@ -113,7 +117,7 @@ class WhatsAppService:
         if days_until_due >= 0:
             values = [
                 customer.first_name, self.tenant.business_name, loan.loan_number,
-                self._format_date(due_date), self._format_currency(amount_due),
+                self._format_date(due_date), self._format_currency(amount_due, self._loan_currency(loan)),
             ]
             return self._send('recordatorio_cuota', phone, values, customer=customer)
         return self.send_overdue_notice(
@@ -133,7 +137,8 @@ class WhatsAppService:
         customer = loan.customer
         values = [
             customer.first_name, self.tenant.business_name, loan.loan_number,
-            self._format_date(due_date), str(days_overdue), self._format_currency(amount_due),
+            self._format_date(due_date), str(days_overdue),
+            self._format_currency(amount_due, self._loan_currency(loan)),
         ]
         return self._send('cuota_vencida', phone, values, customer=customer)
 
@@ -160,7 +165,7 @@ class WhatsAppService:
         """Recibo de pago (`recibo_pago`), con el número del pago como recibo."""
         customer = payment.loan.customer
         values = [
-            customer.first_name, self.tenant.business_name, self._format_currency(payment.amount.amount),
+            customer.first_name, self.tenant.business_name, self._format_currency(payment.amount.amount, payment.amount.currency.code),
             self._format_date(payment.payment_date), payment.loan.loan_number, payment.payment_number,
         ]
         return self._send('recibo_pago', phone, values, customer=customer)
@@ -174,7 +179,7 @@ class WhatsAppService:
         customer = loan.customer
         values = [
             customer.first_name, self.tenant.business_name, loan.loan_number,
-            self._format_currency(loan.principal_amount.amount),
+            self._format_currency(loan.principal_amount.amount, self._loan_currency(loan)),
         ]
         return self._send('prestamo_aprobado', phone, values, customer=customer)
 
