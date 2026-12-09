@@ -304,3 +304,36 @@ def test_migracion_moneda_curso_solo_toca_copias_con_la_frase(tenant_schema, cap
     assert migracion.quitar_moneda_curso(django_apps, None) == 1
     con_frase.refresh_from_db()
     assert con_frase.content == 'la suma de X (Y), moneda de curso legal.\nCuotas Z, moneda de curso legal, fin.'
+
+
+def test_mora_fija_sin_monto_en_la_moneda_del_prestamo_dice_sin_recargo(financiera, prestamo_usd):
+    from apps.loans.utils_contracts import replace_contract_variables
+
+    financiera.currency_limits = {'USD': {'late_fee_fixed_amount': None}}
+    financiera.save()
+    texto = replace_contract_variables('pagar {{mora_clausula}} costas|{{mora_porcentaje}}', prestamo_usd, financiera)
+    clausula, etiqueta = texto.split('|')
+    assert clausula == 'pagar, sin recargo alguno por concepto de interés indemnizatorio o mora, costas'
+    assert 'CERO' not in texto and 'US$ 0.00' not in texto
+    assert etiqueta == '0%'
+
+
+@pytest.mark.parametrize('monto, esperado', [
+    (D('21'), 'VEINTIUNA LIBRAS ESTERLINAS CON 00/100'),
+    (D('200'), 'DOSCIENTAS LIBRAS ESTERLINAS CON 00/100'),
+    (D('21000'), 'VEINTIÚN MIL LIBRAS ESTERLINAS CON 00/100'),
+    (D('251'), 'DOSCIENTAS CINCUENTA Y UNA LIBRAS ESTERLINAS CON 00/100'),
+    (D('500300'), 'QUINIENTAS MIL TRESCIENTAS LIBRAS ESTERLINAS CON 00/100'),
+    (D('2000000'), 'DOS MILLONES DE LIBRAS ESTERLINAS CON 00/100'),
+])
+def test_libras_en_femenino(monto, esperado):
+    from apps.loans.utils_contracts import amount_to_words_es
+
+    assert amount_to_words_es(monto, nombre_moneda_letras('GBP')) == esperado
+
+
+def test_pesos_y_dolares_siguen_en_masculino():
+    from apps.loans.utils_contracts import amount_to_words_es
+
+    assert amount_to_words_es(D('21'), nombre_moneda_letras('USD')) == 'VEINTIÚN DÓLARES ESTADOUNIDENSES CON 00/100'
+    assert amount_to_words_es(D('200'), nombre_moneda_letras('DOP')) == 'DOSCIENTOS PESOS DOMINICANOS CON 00/100'

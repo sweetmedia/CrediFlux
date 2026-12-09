@@ -6,7 +6,8 @@ from django.utils import timezone
 import re
 
 from apps.tenants.currency import (
-    NOMBRES_MONEDA_LETRAS, nombre_moneda_letras, simbolo_moneda, singular_moneda_letras,
+    NOMBRES_MONEDA_LETRAS, moneda_femenina, nombre_moneda_letras, simbolo_moneda,
+    singular_moneda_letras,
 )
 
 from .amortization import normalize_method, number_of_payments, schedule_due_dates
@@ -67,8 +68,18 @@ def _apocopar(words):
     return words
 
 
-def number_to_words_es(number):
-    """Convierte un entero no negativo a letras en español (mayúsculas): 82800 -> 'OCHENTA Y DOS MIL OCHOCIENTOS'."""
+def _centenas_femeninas(words):
+    """DOSCIENTOS -> DOSCIENTAS (… QUINIENTAS, NOVECIENTAS) delante de un sustantivo femenino."""
+    return words.replace('IENTOS', 'IENTAS')
+
+
+def number_to_words_es(number, femenino=False):
+    """Convierte un entero no negativo a letras en español (mayúsculas): 82800 -> 'OCHENTA Y DOS MIL OCHOCIENTOS'.
+
+    `femenino` concuerda con un sustantivo femenino (libras): las centenas de los miles y de las
+    unidades (DOSCIENTAS MIL TRESCIENTAS) y el UNO final (VEINTIUNA). Los millones no cambian
+    (MILLÓN es masculino) y delante de MIL queda la apócope (VEINTIÚN MIL).
+    """
     n = int(number)
     if n == 0:
         return 'CERO'
@@ -79,9 +90,11 @@ def number_to_words_es(number):
     if millones:
         parts.append('UN MILLÓN' if millones == 1 else f'{_apocopar(number_to_words_es(millones))} MILLONES')
     if miles:
-        parts.append('MIL' if miles == 1 else f'{_apocopar(_hasta_999(miles))} MIL')
+        grupo = _apocopar(_hasta_999(miles))
+        parts.append('MIL' if miles == 1 else f'{_centenas_femeninas(grupo) if femenino else grupo} MIL')
     if unidades:
-        parts.append(_hasta_999(unidades))
+        grupo = _hasta_999(unidades)
+        parts.append(_femenino(_centenas_femeninas(grupo)) if femenino else grupo)
     return ' '.join(parts)
 
 
@@ -95,7 +108,7 @@ def amount_to_words_es(amount, currency_name='PESOS'):
     if integer_part == 1:
         articulo, singular = singular_moneda_letras(currency_name)
         return f"{articulo} {singular} CON {cents:02d}/100"
-    words = number_to_words_es(integer_part)
+    words = number_to_words_es(integer_part, femenino=moneda_femenina(currency_name))
     if words.endswith('MILLÓN') or words.endswith('MILLONES'):
         words += ' DE'
     return f"{_apocopar(words)} {currency_name} CON {cents:02d}/100"
@@ -173,6 +186,11 @@ def _days_to_words(days):
     return f"{_apocopar(number_to_words_es(days))} ({days})"
 
 
+def _sin_mora(policy):
+    """Sin mora, o mora fija sin monto en la moneda del préstamo (el cálculo cobra 0): no hay recargo."""
+    return policy.fee_type == 'none' or (policy.fee_type == 'fixed' and policy.fixed_amount <= 0)
+
+
 def late_fee_clause(tenant, moneda=None):
     """Cláusula de mora según la política de la financiera, para `{{mora_clausula}}`.
 
@@ -186,7 +204,7 @@ def late_fee_clause(tenant, moneda=None):
     from .late_fees import policy_for
 
     policy = policy_for(tenant, moneda)  # la misma que usa el cálculo (monto fijo 0 -> Constance)
-    if policy.fee_type == 'none':
+    if _sin_mora(policy):
         return ', sin recargo alguno por concepto de interés indemnizatorio o mora,'
     grace = policy.grace_days
     if policy.fee_type == 'fixed':
@@ -233,14 +251,14 @@ def early_payoff_clause(tenant):
 
 
 def _late_fee_label(tenant, moneda=None):
-    """`{{mora_porcentaje}}`: el porcentaje, o el monto si la mora es fija (nunca «0%» con mora fija)."""
+    """`{{mora_porcentaje}}`: el porcentaje, o el monto si la mora es fija (sin monto: «0%», como sin mora)."""
     from .late_fees import policy_for
 
     policy = policy_for(tenant, moneda)
+    if _sin_mora(policy):
+        return '0%'
     if policy.fee_type == 'fixed':
         return _money_str(policy.fixed_amount, simbolo_moneda(moneda or tenant.default_currency))
-    if policy.fee_type == 'none':
-        return '0%'
     return f"{policy.percentage}%"
 
 

@@ -51,6 +51,11 @@ def singular_moneda_letras(nombre):
     return SINGULAR_MONEDA_LETRAS.get(nombre, ('UN', nombre))
 
 
+def moneda_femenina(nombre):
+    """¿El nombre en plural es femenino (LIBRAS ESTERLINAS)? Sale del artículo de su singular."""
+    return singular_moneda_letras(nombre)[0] == 'UNA'
+
+
 def nombre_moneda_letras(codigo):
     """Nombre de la moneda en mayúsculas para el monto en letras; otra moneda: su código."""
     return NOMBRES_MONEDA_LETRAS.get(codigo, codigo)
