@@ -198,6 +198,8 @@ export interface SimulationBody {
   legal_fees?: string;
   legal_fees_condition?: string;
   start_date: string;
+  /** Moneda de la simulación; sin ella, la por defecto de la financiera. */
+  currency?: string;
 }
 
 /** Topes de la política tal como se escriben (vacío = sin tope); GET /api/loans/policy-impact/. */

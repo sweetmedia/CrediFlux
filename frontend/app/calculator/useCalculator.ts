@@ -39,6 +39,8 @@ export interface CalculatorInput {
   feesCondition: FeesCondition;
   /** ISO `aaaa-mm-dd`; la primera cuota vence un periodo después. */
   startDate: string;
+  /** Moneda de la simulación; sin ella el servidor usa la por defecto. */
+  currency?: string;
 }
 
 export interface CalculatorState {
@@ -70,6 +72,7 @@ export function calcBody(input: CalculatorInput, method: CalcMethod): Simulation
     legal_fees: (input.legalFees as number).toFixed(2),
     legal_fees_condition: input.feesCondition,
     start_date: input.startDate,
+    ...(input.currency ? { currency: input.currency } : {}),
   };
 }
 
@@ -80,7 +83,7 @@ export function useCalculator(input: CalculatorInput): CalculatorState {
 
   const valid = isValidInput(input);
   const key = valid
-    ? [input.principal, input.rate, input.payments, input.frequency, input.legalFees, input.feesCondition, input.startDate].join('|')
+    ? [input.principal, input.rate, input.payments, input.frequency, input.legalFees, input.feesCondition, input.startDate, input.currency].join('|')
     : '';
 
   useEffect(() => {

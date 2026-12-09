@@ -10,6 +10,7 @@ area: Préstamos
 - **Préstamos** — La lista y el detalle de préstamos, los pagos, el registro de pago y el diálogo de reverso muestran cada monto con el símbolo de su préstamo o su pago.
 - **Préstamos** — Los recordatorios de WhatsApp, los contratos (con el monto en letras y la mora fija), los recibos y estados de cuenta en PDF, los errores de monto y la búsqueda global nombran la moneda del préstamo, el pago o la cuota.
 - **Clientes y cobranza** — La ficha del cliente, las gestiones y recordatorios de cobro, el cobrador y la caja muestran cada monto con la moneda de su préstamo o su sesión; el ingreso del cliente se muestra y se edita en la moneda en que se guardó, y los movimientos manuales de caja se registran en la moneda de la sesión.
+- **Calculadora** — Si la financiera presta en más de una moneda, la calculadora deja elegir en cuál simular; los montos, la tabla, el texto de WhatsApp y el PDF salen con el símbolo de esa moneda.
 
 ## Novedad
 
@@ -20,3 +21,4 @@ Los pagos, las cuotas, las garantías, las condonaciones, las gestiones de cobro
 - Los serializers exponen `currency` en cuota, pago (y cada línea de su reparto), garantía, condonación, gestión de cobro, movimiento y sesión de caja.
 - `money()` exige la moneda como segundo argumento; los totales de dashboard y cliente usan la moneda por defecto con la marca `parte 2: total por moneda`.
 - Los textos del backend usan `formato_monto`, `simbolo_moneda` y `nombre_moneda_letras` con la moneda del objeto; el monto en letras de un contrato en pesos dice «PESOS DOMINICANOS».
+- `POST /api/loans/calculate/` y `/calculate/pdf/` aceptan `currency` (por defecto la de la financiera; 400 si no está admitida). `LoanPolicy` (frontend) tipa `allow_multiple_currencies`, `supported_currencies` y `currency_limits`, y `monedasAdmitidas(policy)` calcula la lista.

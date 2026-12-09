@@ -1,10 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Download, FilePlus, MessageCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import type { ColumnDef } from '@tanstack/react-table';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { useCan } from '@/lib/permissions';
-import { formatMoney } from '@/lib/utils/currency';
+import { formatMoney, simboloMoneda } from '@/lib/utils/currency';
+import { useConfig } from '@/lib/contexts/ConfigContext';
+import { tenantsAPI } from '@/lib/api/tenants';
 import { PageHeader } from '@/components/cf/PageHeader';
 import { KpiStrip, type KpiItem } from '@/components/cf/KpiStrip';
 import { BarChart } from '@/components/cf/charts/BarChart';
@@ -12,7 +14,7 @@ import { DataTable } from '@/components/ui/data-table';
 import Link from '@/lib/navigation/link';
 import { loansAPI } from '@/lib/api/loans';
 import { fechaTabla, parseMoney } from '@/app/customers/new/schema';
-import { FREQUENCIES, MAX_PAYMENTS, todayISO, type Frequency } from '@/app/loans/new/schema';
+import { FREQUENCIES, MAX_PAYMENTS, monedasAdmitidas, todayISO, type Frequency, type LoanPolicy } from '@/app/loans/new/schema';
 import type { CalcRow } from '@/app/loans/calc';
 import {
   CALC_METHODS,
@@ -25,7 +27,8 @@ import {
 } from './useCalculator';
 
 const dinero = (v: number) => formatMoney(v, '');
-const rd = (v: number) => formatMoney(v, 'RD$ ');
+/** Monto con el símbolo de la moneda de la simulación («RD$ 1,234.00»). */
+const conSimbolo = (simbolo: string) => (v: number) => formatMoney(v, `${simbolo} `);
 const etiqueta = (m: CalcMethod) => CALC_METHODS.find((x) => x.value === m)?.label ?? m;
 
 const CUOTAS_POR_FRECUENCIA: Record<Frequency, string> = {
@@ -36,7 +39,7 @@ const CUOTAS_POR_FRECUENCIA: Record<Frequency, string> = {
 };
 
 /** Texto de la simulación para WhatsApp. */
-function textoWhatsApp(input: CalculatorInput, metodo: CalcMethod, r: MethodResult): string {
+function textoWhatsApp(input: CalculatorInput, metodo: CalcMethod, r: MethodResult, rd: (v: number) => string): string {
   const info = CALC_METHODS.find((m) => m.value === metodo)!;
   const n = r.schedule.length;
   const primera = r.schedule[0]?.payment ?? 0;
@@ -91,13 +94,13 @@ const COLUMNAS_METODOS = (elegir: (m: CalcMethod) => void): ColumnDef<Comparacio
   { id: 'interes', header: 'Interés', accessorKey: 'interest', meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-amount">{dinero(getValue())}</span> },
 ];
 
-const COLUMNAS_AMORTIZACION: ColumnDef<CalcRow, any>[] = [
+const columnasAmortizacion = (simbolo: string): ColumnDef<CalcRow, any>[] => [
   { id: 'n', header: '#', accessorKey: 'installment_number', meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-mono">{getValue()}</span> },
   { id: 'fecha', header: 'Fecha', accessorKey: 'due_date', meta: { type: 'date' }, cell: ({ getValue }) => <span className="cf-mono">{getValue() ? fechaTabla(getValue()) : '—'}</span> },
-  { id: 'cuota', header: 'Cuota RD$', accessorKey: 'payment', meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-amount">{dinero(getValue())}</span> },
+  { id: 'cuota', header: `Cuota ${simbolo}`, accessorKey: 'payment', meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-amount">{dinero(getValue())}</span> },
   { id: 'capital', header: 'Capital', accessorKey: 'principal', meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-mono">{dinero(getValue())}</span> },
   { id: 'interes', header: 'Interés', accessorKey: 'interest', meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-mono">{dinero(getValue())}</span> },
-  { id: 'balance', header: 'Balance RD$', accessorKey: 'balance', meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-mono">{dinero(getValue())}</span> },
+  { id: 'balance', header: `Balance ${simbolo}`, accessorKey: 'balance', meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-mono">{dinero(getValue())}</span> },
 ];
 
 /** Paso «redondo» del eje: 1, 2, 5 × 10^k (2 → 2, 7 → 10, 100 → 100). */
@@ -112,7 +115,8 @@ const formatear = (raw: string) => {
   return v === undefined ? raw : dinero(v);
 };
 
-function kpis(r: MethodResult | undefined, fixed: boolean, fees: number, financed: boolean): KpiItem[] {
+function kpis(r: MethodResult | undefined, fixed: boolean, fees: number, financed: boolean, simbolo: string): KpiItem[] {
+  const rd = conSimbolo(simbolo);
   const vacio = '—';
   const n = r?.schedule.length ?? 0;
   const first = r?.schedule[0]?.payment ?? 0;
@@ -122,25 +126,25 @@ function kpis(r: MethodResult | undefined, fixed: boolean, fees: number, finance
   return [
     {
       label: fixed ? 'Cuota' : 'Primera cuota',
-      currency: 'RD$',
+      currency: simbolo,
       value: r ? dinero(first) : vacio,
       hint: r ? (fixed ? `${n} cuotas iguales` : <>baja hasta <span className="cf-mono">{rd(last)}</span></>) : undefined,
     },
     {
       label: 'Total a pagar',
-      currency: 'RD$',
+      currency: simbolo,
       value: r ? dinero(r.total_loan) : vacio,
       hint: r ? (financed && gastos ? `incluye ${gastos} de gastos` : `${n} cuotas`) : undefined,
     },
     {
       label: 'Total interés',
-      currency: 'RD$',
+      currency: simbolo,
       value: r ? dinero(r.total_interest) : vacio,
       hint: r && capital > 0 ? `${((r.total_interest / capital) * 100).toFixed(1)} % del capital` : undefined,
     },
     {
       label: 'Desembolso neto',
-      currency: 'RD$',
+      currency: simbolo,
       value: r ? dinero(r.total_disbursed) : vacio,
       hint: r ? (!gastos ? 'sin gastos legales' : financed ? 'gastos financiados' : `menos ${gastos} de gastos`) : undefined,
     },
@@ -150,7 +154,27 @@ function kpis(r: MethodResult | undefined, fixed: boolean, fees: number, finance
 export default function CalculatorPage() {
   const { user } = useAuth();
   const can = useCan();
+  const { config } = useConfig();
   const permitido = !!user && can('loans.calculator');
+
+  // Monedas en que presta la financiera (la misma política que lee el préstamo nuevo).
+  const [politica, setPolitica] = useState<LoanPolicy | null>(null);
+  useEffect(() => {
+    if (!permitido) return;
+    let vivo = true;
+    tenantsAPI.getSettings().then(
+      (t) => { if (vivo) setPolitica(t as LoanPolicy); },
+      () => {},
+    );
+    return () => { vivo = false; };
+  }, [permitido]);
+  const porDefecto = politica?.default_currency || config.currency || 'DOP';
+  const monedas = monedasAdmitidas(politica ? { ...politica, default_currency: porDefecto } : { default_currency: porDefecto });
+  const [monedaElegida, setMonedaElegida] = useState<string | null>(null);
+  const moneda = monedaElegida && monedas.includes(monedaElegida) ? monedaElegida : porDefecto;
+  const simbolo = simboloMoneda(moneda);
+  const rd = conSimbolo(simbolo);
+  const columnasAmort = useMemo(() => columnasAmortizacion(simbolo), [simbolo]);
 
   const [monto, setMonto] = useState('100,000.00');
   const [tasa, setTasa] = useState('3.5');
@@ -198,6 +222,8 @@ export default function CalculatorPage() {
     legalFees,
     feesCondition: condicion,
     startDate: inicio,
+    // Sólo viaja si se eligió otra distinta de la por defecto: el servidor ya la usa sin ella.
+    currency: moneda !== porDefecto ? moneda : undefined,
   };
   // Sin permiso o con algún error no se llama al servidor: el cálculo queda inválido.
   const calc = useCalculator({ ...entrada, principal: permitido && !hayError ? principal : undefined });
@@ -270,7 +296,7 @@ export default function CalculatorPage() {
 
   const enviarWhatsApp = () => {
     if (!elegido) return;
-    window.open(`https://wa.me/?text=${encodeURIComponent(textoWhatsApp(entrada, metodo, elegido))}`, '_blank', 'noopener,noreferrer');
+    window.open(`https://wa.me/?text=${encodeURIComponent(textoWhatsApp(entrada, metodo, elegido, rd))}`, '_blank', 'noopener,noreferrer');
   };
 
   return (
@@ -307,10 +333,26 @@ export default function CalculatorPage() {
 
         <div className="calc-layout">
           <form className="calc-inputs" aria-label="Datos del préstamo" onSubmit={(e) => e.preventDefault()} noValidate>
+            {monedas.length > 1 ? (
+              <div className="cf-field">
+                <label className="cf-label" htmlFor="calc-moneda">Moneda</label>
+                <select
+                  id="calc-moneda"
+                  className="cf-select-line"
+                  value={moneda}
+                  onChange={(e) => setMonedaElegida(e.target.value)}
+                >
+                  {monedas.map((c) => (
+                    <option key={c} value={c}>{`${simboloMoneda(c)} · ${c}`}</option>
+                  ))}
+                </select>
+              </div>
+            ) : null}
+
             <div className="cf-field">
               <label className="cf-label" htmlFor="calc-monto">Monto del préstamo</label>
               <div className="cf-input-group">
-                <span className="cf-prefix" aria-hidden="true">RD$</span>
+                <span className="cf-prefix" aria-hidden="true">{simbolo}</span>
                 <input
                   id="calc-monto"
                   className="cf-input cf-input--large"
@@ -398,7 +440,7 @@ export default function CalculatorPage() {
               <div className="cf-field">
                 <label className="cf-label" htmlFor="calc-gastos">Gastos legales</label>
                 <div className="cf-input-group">
-                  <span className="cf-prefix" aria-hidden="true">RD$</span>
+                  <span className="cf-prefix" aria-hidden="true">{simbolo}</span>
                   <input
                     id="calc-gastos"
                     className="cf-input cf-input--mono"
@@ -464,7 +506,7 @@ export default function CalculatorPage() {
             ) : null}
 
             <div className={ocupado ? 'calc-stale' : undefined}>
-              <KpiStrip className="db-kpis calc-kpis" items={kpis(hayError ? undefined : elegido, info.fixed, legalFees ?? 0, financiado)} />
+              <KpiStrip className="db-kpis calc-kpis" items={kpis(hayError ? undefined : elegido, info.fixed, legalFees ?? 0, financiado, simbolo)} />
 
               {!hayError && elegido ? (
                 <>
@@ -516,7 +558,7 @@ export default function CalculatorPage() {
                     </div>
                     <div className="cf-table-scroll">
                       <DataTable
-                        columns={COLUMNAS_AMORTIZACION}
+                        columns={columnasAmort}
                         data={elegido.schedule}
                         className="cf-table--dense"
                         initialSort={{ id: 'n', desc: false }}

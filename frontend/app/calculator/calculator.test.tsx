@@ -12,6 +12,11 @@ vi.mock('@/lib/api/loans', () => ({
   },
 }));
 
+const getSettings = vi.fn();
+vi.mock('@/lib/api/tenants', () => ({
+  tenantsAPI: { getSettings: (...a: unknown[]) => getSettings(...a) },
+}));
+
 vi.mock('@/lib/contexts/AuthContext', () => ({
   useAuth: () => ({ isAuthenticated: true, isLoading: false, user: { id: 7, first_name: 'Ramón' }, tenant: { id: 3 } }),
 }));
@@ -82,6 +87,8 @@ async function listo() {
 beforeEach(() => {
   calculateLoan.mockReset();
   calculateLoan.mockImplementation(responder);
+  getSettings.mockReset();
+  getSettings.mockResolvedValue({ default_currency: 'DOP', allow_multiple_currencies: false, supported_currencies: [] });
   downloadSimulationPdf.mockReset();
   downloadSimulationPdf.mockResolvedValue(undefined);
   permisos.negar.clear();
@@ -381,6 +388,57 @@ describe('Calculadora', () => {
       expect(screen.getByRole('button', { name: 'Descargar PDF' })).toBeDisabled();
       expect(screen.getByRole('button', { name: 'Enviar por WhatsApp' })).toBeDisabled();
       expect(screen.queryByRole('link', { name: 'Crear préstamo con estos términos' })).not.toBeInTheDocument();
+    });
+  });
+
+  describe('moneda', () => {
+    it('con una sola moneda admitida no hay selector y todo dice RD$', async () => {
+      renderPage();
+      await listo();
+      expect(screen.queryByLabelText('Moneda')).not.toBeInTheDocument();
+      for (const [a] of calculateLoan.mock.calls) expect(a).not.toHaveProperty('currency');
+    });
+
+    it('con DOP y USD ofrece el selector; al elegir USD prefijos, resultados y petición usan US$', async () => {
+      getSettings.mockResolvedValue({
+        default_currency: 'DOP',
+        allow_multiple_currencies: true,
+        supported_currencies: ['USD'],
+      });
+      renderPage();
+      const selector = await screen.findByLabelText('Moneda');
+      expect(within(selector).getAllByRole('option').map((o) => o.textContent)).toEqual(['RD$ · DOP', 'US$ · USD']);
+      await listo();
+
+      calculateLoan.mockClear();
+      await userEvent.selectOptions(selector, 'USD');
+
+      await waitFor(() => expect(calculateLoan).toHaveBeenCalledTimes(3));
+      for (const [a] of calculateLoan.mock.calls) expect(a).toMatchObject({ currency: 'USD' });
+      await waitFor(() => expect(kpi('Primera cuota')).toHaveTextContent('baja hasta US$ 8,625.04'));
+      expect(kpi('Desembolso neto')).toHaveTextContent('menos US$ 3,000.00 de gastos');
+      expect(screen.getByLabelText('Monto del préstamo').closest('.cf-input-group')).toHaveTextContent('US$');
+      expect(screen.getByRole('columnheader', { name: /Cuota US\$/ })).toBeInTheDocument();
+      expect(screen.getByRole('region', { name: 'Resultado' })).not.toHaveTextContent('RD$');
+    });
+
+    it('el PDF lleva la moneda elegida', async () => {
+      getSettings.mockResolvedValue({
+        default_currency: 'DOP',
+        allow_multiple_currencies: true,
+        supported_currencies: ['USD'],
+      });
+      renderPage();
+      await userEvent.selectOptions(await screen.findByLabelText('Moneda'), 'USD');
+      await listo();
+      await userEvent.click(screen.getByRole('button', { name: /Descargar PDF/ }));
+      expect(downloadSimulationPdf.mock.calls[0][0]).toMatchObject({ currency: 'USD' });
+    });
+
+    it('si la moneda por defecto es USD, todo dice US$ sin elegir nada', async () => {
+      getSettings.mockResolvedValue({ default_currency: 'USD', allow_multiple_currencies: false, supported_currencies: [] });
+      renderPage();
+      await waitFor(() => expect(screen.getByLabelText('Monto del préstamo').closest('.cf-input-group')).toHaveTextContent('US$'));
     });
   });
 });

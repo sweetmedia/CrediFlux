@@ -1378,6 +1378,21 @@ class LoanCalculatorInputSerializer(serializers.Serializer):
         choices=['financed', 'deducted'], required=False, default='deducted'
     )
     start_date = serializers.DateField()
+    currency = serializers.CharField(
+        required=False, max_length=3,
+        help_text="Moneda de la simulación; por defecto la de la financiera. Debe estar admitida.",
+    )
+
+    def validate_currency(self, value):
+        from django.db import connection
+
+        from apps.tenants.currency import monedas_admitidas, simbolo_moneda
+
+        codigo = value.strip().upper()
+        tenant = connection.tenant
+        if codigo not in monedas_admitidas(tenant):
+            raise serializers.ValidationError(f"La financiera no presta en {simbolo_moneda(codigo)}.")
+        return codigo
 
     def validate_principal_amount(self, value):
         if value <= 0:

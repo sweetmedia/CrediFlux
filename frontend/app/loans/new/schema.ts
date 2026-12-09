@@ -339,6 +339,21 @@ export interface LoanPolicy {
   default_grace_period_days?: number | string | null;
   /** Moneda por defecto de la financiera (DOP si no viene). */
   default_currency?: string | null;
+  /** La financiera presta también en `supported_currencies` (si no, sólo en la por defecto). */
+  allow_multiple_currencies?: boolean;
+  supported_currencies?: string[] | null;
+  /** Montos de la política de cada moneda que no es la de por defecto. */
+  currency_limits?: Record<string, Partial<Record<string, string | null>>> | null;
+}
+
+/** Monedas en que presta la financiera: la por defecto primero, más las admitidas si se admiten varias. */
+export function monedasAdmitidas(policy: LoanPolicy | null): string[] {
+  const porDefecto = policy?.default_currency || 'DOP';
+  const monedas = [porDefecto];
+  if (policy?.allow_multiple_currencies) {
+    for (const c of policy.supported_currencies ?? []) if (!monedas.includes(c)) monedas.push(c);
+  }
+  return monedas;
 }
 
 /** Símbolo de la moneda de los montos de la política (la por defecto de la financiera). */
