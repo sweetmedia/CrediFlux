@@ -14,6 +14,7 @@ import { apiFieldErrors } from '@/lib/api/errors';
 import { useConfig } from '@/lib/contexts/ConfigContext';
 import { useCan } from '@/lib/permissions';
 import { formatDisplayIDNumber } from '@/lib/utils/id-formatter';
+import { simboloMoneda } from '@/lib/utils/currency';
 import type { Customer, LoanPayment, LoanSchedule } from '@/types';
 import { CUSTOMER_LABELS, EMPLOYMENT_OPTIONS, HOUSING_OPTIONS, MARITAL_OPTIONS, RELATIONSHIP_OPTIONS, labelOf } from '../new/schema';
 import { CUSTOMER_STATUS, LOAN_STATUS, amount, diasHasta, edad, fecha, iniciales, money, telRD, waNumber } from '../format';
@@ -200,20 +201,20 @@ export default function CustomerDetailPage() {
     return [
       {
         label: 'Exposición actual',
-        currency: 'RD$',
+        currency: simboloMoneda(monedaDefecto), // parte 2: total por moneda
         value: amount(exposicion),
         hint: abiertos.length ? `${abiertos.length} ${abiertos.length === 1 ? 'préstamo activo' : 'préstamos activos'}` : 'sin préstamos activos',
       },
       {
         label: 'Pagado acumulado',
-        currency: 'RD$',
+        currency: simboloMoneda(monedaDefecto), // parte 2: total por moneda
         value: amount(pagado),
         hint: paymentsSrc.status === 'ok' && paymentsTotal ? `en ${paymentsTotal} pagos · ${conPagos} ${conPagos === 1 ? 'préstamo' : 'préstamos'}` : undefined,
       },
       proxima
         ? {
             label: 'Próxima cuota',
-            currency: 'RD$',
+            currency: simboloMoneda(proxima.currency),
             value: amount(proxima.payment_amount),
             tone: dias < 0 ? 'overdue' : undefined,
             hint: `${fecha(proxima.next_payment_date)} · ${dias < 0 ? `vencida hace ${-dias} ${-dias === 1 ? 'día' : 'días'}` : dias === 0 ? 'hoy' : `en ${dias} ${dias === 1 ? 'día' : 'días'}`}`,
@@ -222,7 +223,7 @@ export default function CustomerDetailPage() {
       { label: 'Puntualidad', value: '—', hint: 'todavía no se mide en CrediFlux' },
       scoreKpi(score),
     ];
-  }, [abiertos, resumen, loans, loansSrc.status, customer?.credit_score, verPagos, paymentsTotal]);
+  }, [abiertos, resumen, loans, loansSrc.status, customer?.credit_score, verPagos, paymentsTotal, monedaDefecto]);
 
   if (error && !customer) {
     return (

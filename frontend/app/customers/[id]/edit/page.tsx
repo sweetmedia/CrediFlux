@@ -9,6 +9,8 @@ import { customersAPI } from '@/lib/api/customers';
 import { cedulaAPI } from '@/lib/api/cedula';
 import { apiFieldErrors } from '@/lib/api/errors';
 import { formatDisplayIDNumber } from '@/lib/utils/id-formatter';
+import { simboloMoneda } from '@/lib/utils/currency';
+import { useConfig } from '@/lib/contexts/ConfigContext';
 import type { Customer } from '@/types';
 import {
   CUSTOMER_LABELS,
@@ -63,6 +65,7 @@ export default function EditCustomerPage() {
   const params = useParams();
   const id = params.id as string;
 
+  const monedaDefecto = useConfig().config.currency;
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [original, setOriginal] = useState<EditForm | null>(null);
   const [form, setForm] = useState<EditForm | null>(null);
@@ -167,13 +170,15 @@ export default function EditCustomerPage() {
   const nombre = customer.full_name || `${customer.first_name} ${customer.last_name}`.trim();
   const idLabel = ID_TYPE_OPTIONS.find((o) => o.value === customer.id_type)?.label ?? 'Documento';
   const esCedula = customer.id_type === 'cedula';
+  // El ingreso se edita en la moneda en que quedó guardado; el PATCH no la cambia.
+  const monedaIngreso = customer.monthly_income_currency ?? monedaDefecto;
 
   /** Props comunes de un campo: error, marca de cambio y «Antes: …». */
   const meta = (f: EditField) => ({
     id: f,
     label: EDIT_LABELS[f],
     error: errors[f],
-    hint: changedSet.has(f) ? `Antes: ${previousText(f, original[f])}` : undefined,
+    hint: changedSet.has(f) ? `Antes: ${previousText(f, original[f], monedaIngreso)}` : undefined,
     className: changedSet.has(f) ? 'cf-changed' : undefined,
   });
 
@@ -425,7 +430,7 @@ export default function EditCustomerPage() {
                 {text('occupation')}
                 {text('employment_start_date', { type: 'date', mono: true })}
                 <Field {...meta('monthly_income')}>
-                  <Prefixed prefix="RD$">
+                  <Prefixed prefix={simboloMoneda(monedaIngreso)}>
                     <input
                       {...fieldA11y('monthly_income', errors.monthly_income, meta('monthly_income').hint)}
                       inputMode="decimal"

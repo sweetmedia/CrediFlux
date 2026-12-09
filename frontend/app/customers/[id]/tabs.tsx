@@ -178,14 +178,14 @@ const SCHEDULE_COLUMNS: ColumnDef<LoanSchedule, any>[] = [
     cell: ({ getValue }) => <span className="cf-mono">{getValue()}</span>,
   },
   { id: 'vence', header: 'Vence', accessorKey: 'due_date', meta: { type: 'date' }, cell: ({ getValue }) => <span className="cf-mono">{fechaCelda(getValue())}</span> },
-  { id: 'capital', header: 'Capital', accessorKey: 'principal_amount', meta: { type: 'num' }, cell: ({ getValue }) => amount(getValue(), 2) },
-  { id: 'interes', header: 'Interés', accessorKey: 'interest_amount', meta: { type: 'num' }, cell: ({ getValue }) => amount(getValue(), 2) },
+  { id: 'capital', header: 'Capital', accessorKey: 'principal_amount', meta: { type: 'num' }, cell: ({ row, getValue }) => money(getValue(), row.original.currency) },
+  { id: 'interes', header: 'Interés', accessorKey: 'interest_amount', meta: { type: 'num' }, cell: ({ row, getValue }) => money(getValue(), row.original.currency) },
   {
     id: 'total',
-    header: 'Total RD$',
+    header: 'Total',
     accessorKey: 'total_amount',
     meta: { type: 'num' },
-    cell: ({ getValue }) => <span className="cf-amount">{amount(getValue(), 2)}</span>,
+    cell: ({ row, getValue }) => <span className="cf-amount">{money(getValue(), row.original.currency)}</span>,
   },
   {
     id: 'estado',
@@ -368,10 +368,10 @@ const PAYMENT_COLUMNS: ColumnDef<LoanPayment, any>[] = [
   },
   {
     id: 'monto',
-    header: 'Monto RD$',
+    header: 'Monto',
     accessorKey: 'amount',
     meta: { type: 'num' },
-    cell: ({ getValue }) => <span className="cf-amount">{amount(getValue(), 2)}</span>,
+    cell: ({ row, getValue }) => <span className="cf-amount">{money(getValue(), row.original.currency)}</span>,
   },
 ];
 

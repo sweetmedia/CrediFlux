@@ -3,6 +3,9 @@ import Link from '@/lib/navigation/link';
 import { useRouter, useSearchParams } from '@/lib/navigation';
 import { toast } from 'sonner';
 import { useAuth } from '@/lib/contexts/AuthContext';
+import { useConfig } from '@/lib/contexts/ConfigContext';
+import { money } from '@/app/customers/format';
+import { simboloMoneda } from '@/lib/utils/currency';
 import { collectionsAPI, loansAPI } from '@/lib/api/loans';
 import { Button } from '@/components/ui/button';
 import {
@@ -147,13 +150,10 @@ export default function NewCollectionContactPage() {
     }
   }, [requiresPromise]);
 
-  const formatCurrency = (amount: number | string | undefined | null) => {
-    const value = Number(amount || 0);
-    return new Intl.NumberFormat('es-DO', {
-      style: 'currency',
-      currency: 'DOP',
-    }).format(value);
-  };
+  // Todo lo de la gestión cuelga del préstamo elegido: sus montos van en la moneda de ese préstamo.
+  const monedaDefecto = useConfig().config.currency;
+  const moneda = selectedLoan?.currency ?? monedaDefecto;
+  const formatCurrency = (amount: number | string | undefined | null, code = moneda) => money(amount, code);
 
   const handleSubmit = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -311,7 +311,7 @@ export default function NewCollectionContactPage() {
                             </div>
                             <div className="text-right text-sm text-slate-500">
                               <p>Balance</p>
-                              <p className="font-medium text-slate-900">{formatCurrency(loan.outstanding_balance)}</p>
+                              <p className="font-medium text-slate-900">{formatCurrency(loan.outstanding_balance, loan.currency)}</p>
                             </div>
                           </button>
                         ))
@@ -414,16 +414,21 @@ export default function NewCollectionContactPage() {
 
                     <div className="space-y-2">
                       <Label htmlFor="promise-amount">Monto prometido</Label>
-                      <Input
-                        id="promise-amount"
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        placeholder="0.00"
-                        value={promiseAmount}
-                        onChange={(e) => setPromiseAmount(e.target.value)}
-                        className="bg-white"
-                      />
+                      <div className="relative">
+                        <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center font-mono text-sm text-slate-500">
+                          {simboloMoneda(moneda)}
+                        </span>
+                        <Input
+                          id="promise-amount"
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          placeholder="0.00"
+                          value={promiseAmount}
+                          onChange={(e) => setPromiseAmount(e.target.value)}
+                          className="bg-white pl-12"
+                        />
+                      </div>
                     </div>
                   </div>
                 )}

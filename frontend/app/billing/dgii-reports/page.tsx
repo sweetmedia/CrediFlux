@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react';
 import { useRouter } from '@/lib/navigation';
 import Link from '@/lib/navigation/link';
 import { useAuth } from '@/lib/contexts/AuthContext';
-import { useConfig } from '@/lib/contexts/ConfigContext';
 import { apiClient } from '@/lib/api/client';
 import { Button } from '@/components/ui/button';
 import {
@@ -82,7 +81,6 @@ const MONTHS = [
 export default function DGIIReportsPage() {
   const router = useRouter();
   const { isAuthenticated, isLoading: authLoading } = useAuth();
-  const { config } = useConfig();
 
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear().toString());
@@ -96,7 +94,8 @@ export default function DGIIReportsPage() {
   const [summary606, setSummary606] = useState<Report606Summary | null>(null);
   const [error, setError] = useState('');
 
-  const currencySymbol = config?.currency_symbol || 'RD$';
+  // Cifras fiscales: por ley van en pesos dominicanos, sea cual sea la moneda por defecto de la financiera.
+  const currencySymbol = 'RD$';
   const formatCurrency = (amount: number | string | undefined) => {
     if (amount === undefined || amount === null) return `${currencySymbol}0.00`;
     const num = typeof amount === 'string' ? parseFloat(amount) : amount;

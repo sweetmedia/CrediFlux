@@ -3,7 +3,9 @@ import { MBar, MEstado, MIniciales, MKpi, MKpis, MRow, MSection } from '@/compon
 import type { Customer } from '@/types';
 import { formatDisplayIDNumber } from '@/lib/utils/id-formatter';
 import { LOAN_TYPE_LABEL, loanBadge } from '@/app/loans/format';
-import { amount, fecha, telRD } from '../format';
+import { amount, fecha, money, telRD } from '../format';
+import { useConfig } from '@/lib/contexts/ConfigContext';
+import { simboloMoneda } from '@/lib/utils/currency';
 import type { ResumenCartera } from './resumen';
 import type { SourceStatus } from './use-source';
 import { INTEREST_TYPE, type CustomerLoan } from './tabs';
@@ -36,8 +38,8 @@ function mesAnio(iso: string | null | undefined): string {
 
 const dias = (n: number) => `${n} ${n === 1 ? 'día' : 'días'}`;
 
-function Rd({ n }: { n: number | string }) {
-  return <><span className="m-kpi__c">RD$</span>{amount(n)}</>;
+function Rd({ n, moneda }: { n: number | string; moneda: string }) {
+  return <><span className="m-kpi__c">{simboloMoneda(moneda)}</span>{amount(n)}</>;
 }
 
 function Dato({ label, children, mono }: { label: string; children: React.ReactNode; mono?: boolean }) {
@@ -62,6 +64,7 @@ export default function ClienteMovil({ customer, loans, loansStatus, onRetryLoan
   const digitos = (telefono ?? '').replace(/\D/g, '');
   const wa = digitos.length === 10 ? `1${digitos}` : digitos;
   const desde = mesAnio(customer.created_at);
+  const monedaDefecto = useConfig().config.currency; // parte 2: total por moneda
   const { exposicion, proxima, dias: diasProx } = resumen;
   const score = customer.credit_score;
   const ok = loansStatus === 'ok';
@@ -94,11 +97,11 @@ export default function ClienteMovil({ customer, loans, loansStatus, onRetryLoan
 
       <div className="mt-6">
         <MKpis>
-          <MKpi etiqueta="Debe" valor={ok ? <Rd n={exposicion} /> : '—'} nota={ok ? undefined : nota} />
+          <MKpi etiqueta="Debe" valor={ok ? <Rd n={exposicion} moneda={monedaDefecto} /> : '—'} nota={ok ? undefined : nota} />
           {ok && proxima ? (
             <MKpi
               etiqueta="Próxima cuota"
-              valor={<Rd n={proxima.payment_amount} />}
+              valor={<Rd n={proxima.payment_amount} moneda={proxima.currency} />}
               tono={diasProx < 0 ? 'alerta' : 'normal'}
               nota={`${fecha(proxima.next_payment_date)} · ${diasProx < 0 ? `vencida hace ${dias(-diasProx)}` : diasProx === 0 ? 'hoy' : `en ${dias(diasProx)}`}`}
             />
@@ -136,7 +139,7 @@ export default function ClienteMovil({ customer, loans, loansStatus, onRetryLoan
                   {estadoPrestamo(l)}
                 </span>
                 <span className="m-prest__d">
-                  {tipo}{total ? ` · ${total} × RD$ ${amount(l.payment_amount)}` : ''} · {tasa}
+                  {tipo}{total ? ` · ${total} × ${money(l.payment_amount, l.currency)}` : ''} · {tasa}
                 </span>
                 {total ? (
                   <>

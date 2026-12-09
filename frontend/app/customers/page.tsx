@@ -74,7 +74,7 @@ const COLUMNAS: ColumnDef<CustomerListItem, any>[] = [
   },
   {
     id: 'balance',
-    header: 'Balance RD$',
+    header: 'Balance',
     accessorKey: 'total_balance',
     meta: { type: 'num' },
     cell: ({ getValue }) => <span className="cf-amount">{amount(getValue() as number, 2)}</span>,

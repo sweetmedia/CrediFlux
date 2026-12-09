@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Check, Loader2 } from 'lucide-react';
-import { formatMoney } from '@/lib/utils/currency';
+import { formatMoney, simboloMoneda } from '@/lib/utils/currency';
+import { useConfig } from '@/lib/contexts/ConfigContext';
 import { formatIDNumber } from '@/lib/utils/id-formatter';
 import {
   EMPLOYMENT_OPTIONS,
@@ -57,6 +58,7 @@ function Bloque({ title, step, onEdit, children }: { title: string; step: number
 }
 
 export function Confirmar({ draft, saving, onEdit, onBack, onCreate }: ConfirmarProps) {
+  const moneda = useConfig().config.currency;
   const nombre = [draft.first_name, draft.apellido1, draft.apellido2].map((s) => s.trim()).filter(Boolean).join(' ');
   const idLabel = ID_TYPE_OPTIONS.find((o) => o.value === draft.id_type)?.label ?? 'Identificación';
   const ingreso = parseMoney(draft.monthly_income);
@@ -93,7 +95,7 @@ export function Confirmar({ draft, saving, onEdit, onBack, onCreate }: Confirmar
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-3">
             <Item label="Ocupación" value={draft.occupation.trim() || labelOf(EMPLOYMENT_OPTIONS, draft.employment_status)} />
             <Item label="Empleador" value={draft.employer_name.trim()} />
-            <Item label="Ingresos" value={ingreso !== undefined ? formatMoney(ingreso, 'RD$ ') : ''} mono />
+            <Item label="Ingresos" value={ingreso !== undefined ? formatMoney(ingreso, `${simboloMoneda(moneda)} `) : ''} mono />
             <Item label="Supervisor" value={draft.supervisor_name.trim()} />
             <Item label="Vivienda" value={labelOf(HOUSING_OPTIONS, draft.housing_type)} />
           </div>

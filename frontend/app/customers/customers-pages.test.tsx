@@ -230,6 +230,33 @@ describe('ficha del cliente', () => {
   });
 });
 
+describe('ficha: monedas', () => {
+  it('la próxima cuota de un préstamo en US$ se ve en US$ y el ingreso en la moneda guardada', async () => {
+    getCustomer.mockResolvedValue({ ...CLIENTE, monthly_income_currency: 'USD' });
+    getCustomerLoans.mockResolvedValue([
+      {
+        id: 'l-1', currency: 'USD', loan_number: 'LN-USD', loan_type: 'personal', principal_amount: 10000, interest_rate: 5,
+        interest_type: 'flat', term_months: 6, payment_frequency: 'monthly', payment_amount: 2000,
+        outstanding_balance: 8000, total_paid: 2000, status: 'active', is_overdue: false, in_arrears: false,
+        days_overdue: 0, late_fees: 0, total_installments: 6, paid_installments: 1, created_at: '2026-01-01',
+        next_payment_date: '2099-05-15',
+      },
+    ]);
+    montar('/customers/c-1');
+    const kpi = (await screen.findByText('Próxima cuota')).closest('.cf-kpi')!;
+    await waitFor(() => expect(kpi).toHaveTextContent('US$'));
+    expect(kpi).not.toHaveTextContent('RD$');
+    expect(await screen.findByText(/US\$ 65,000/)).toBeInTheDocument();
+  });
+
+  it('editar: el ingreso mensual lleva la moneda con que se guardó', async () => {
+    getCustomer.mockResolvedValue({ ...CLIENTE, monthly_income_currency: 'USD' });
+    montar('/customers/c-1/edit');
+    const campo = await screen.findByLabelText(/ingresos? mensual/i);
+    expect(campo.parentElement).toHaveTextContent('US$');
+  });
+});
+
 describe('ficha: carga, errores y mora', () => {
   it('si fallan los préstamos muestra el error con Reintentar, no «Sin préstamos»', async () => {
     const usuario = userEvent.setup();

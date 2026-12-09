@@ -3,6 +3,8 @@ import { MChip, MChips, MEstado, MBuscar, MIniciales, MMas, MOrden, MRow } from 
 import type { DataTableSort } from '@/components/ui/data-table';
 import type { CustomerListItem } from '@/lib/api/customers';
 import { formatDisplayIDNumber } from '@/lib/utils/id-formatter';
+import { useConfig } from '@/lib/contexts/ConfigContext';
+import { simboloMoneda } from '@/lib/utils/currency';
 import { amount } from './format';
 
 export type FiltroClientesMovil = 'todos' | 'active' | 'mora';
@@ -38,6 +40,7 @@ function estado(c: CustomerListItem) {
 
 /** Lista de clientes en teléfono: filas tocables con el mismo estado (búsqueda, filtro, orden, página) que la tabla. */
 export default function ClientesMovil(p: ClientesMovilProps) {
+  const simbolo = simboloMoneda(useConfig().config.currency); // parte 2: total por moneda
   return (
     <main className="cf-root cf-screen px-4 pb-8 pt-4">
       <div className="m-lista-h">
@@ -76,7 +79,7 @@ export default function ClientesMovil(p: ClientesMovilProps) {
                 inicio={<MIniciales nombre={nombre} />}
                 titulo={titulo}
                 detalle={`${cedula} · ${c.total_loans} ${c.total_loans === 1 ? 'préstamo' : 'préstamos'}`}
-                fin={<><small>RD$</small><span>{amount(c.total_balance, 2)}</span></>}
+                fin={<><small>{simbolo}</small><span>{amount(c.total_balance, 2)}</span></>}
                 finDetalle={estado(c)}
               />
             );

@@ -1,3 +1,5 @@
+import { useConfig } from '@/lib/contexts/ConfigContext';
+import { simboloMoneda } from '@/lib/utils/currency';
 import { EMPLOYMENT_OPTIONS, HOUSING_OPTIONS } from '../schema';
 import { Divider, Field, Prefixed, StepActions, StepHeading, fieldA11y, type StepProps } from './ui';
 
@@ -9,6 +11,7 @@ interface LaboralProps extends StepProps {
 type Key = 'occupation' | 'employer_name' | 'work_phone' | 'employment_start_date' | 'supervisor_name' | 'supervisor_phone';
 
 export function Laboral({ draft, set, errors, disabled, onBack, onNext }: LaboralProps) {
+  const moneda = useConfig().config.currency;
   const text = (key: Key, label: string, opts: { placeholder?: string; type?: string; mono?: boolean; prefix?: string; hint?: string } = {}) => {
     const input = (
       <input
@@ -51,7 +54,7 @@ export function Laboral({ draft, set, errors, disabled, onBack, onNext }: Labora
           </select>
         </Field>
         <Field id="monthly_income" label="Ingresos mensuales" error={errors.monthly_income}>
-          <Prefixed prefix="RD$">
+          <Prefixed prefix={simboloMoneda(moneda)}>
             <input
               {...fieldA11y('monthly_income', errors.monthly_income)}
               inputMode="decimal"

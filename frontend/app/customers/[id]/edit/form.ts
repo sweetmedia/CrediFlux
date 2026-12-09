@@ -8,6 +8,7 @@ import type { CedulaLookupResult } from '@/lib/api/cedula';
 import { cleanPayload } from '@/lib/forms/clean-payload';
 import { CUSTOMER_LABELS, GENDER_OPTIONS, MARITAL_OPTIONS, fechaCorta, labelOf, parseMoney, toE164 } from '../../new/schema';
 import { telRD } from '../../format';
+import { simboloMoneda } from '@/lib/utils/currency';
 
 export const EDIT_FIELDS = [
   'id_expiry_date',
@@ -172,11 +173,11 @@ export function buildPatch(original: EditForm, current: EditForm): Partial<Custo
 }
 
 /** Texto de «Antes: …» para un campo cambiado. */
-export function previousText(f: EditField, v: string): string {
+export function previousText(f: EditField, v: string, moneda = 'DOP'): string {
   if (!v.trim()) return 'vacío';
   if (f === 'gender') return labelOf(GENDER_OPTIONS, v) || v;
   if (f === 'marital_status') return labelOf(MARITAL_OPTIONS, v) || v;
-  if (f === 'monthly_income') return `RD$ ${v}`;
+  if (f === 'monthly_income') return `${simboloMoneda(moneda)} ${v}`;
   if (f.endsWith('_date') || f === 'date_of_birth') return fechaCorta(v);
   return v;
 }

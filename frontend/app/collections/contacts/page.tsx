@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from '@/lib/navigation/link';
 import { useRouter } from '@/lib/navigation';
 import { useAuth } from '@/lib/contexts/AuthContext';
+import { money } from '@/app/customers/format';
 import { collectionsAPI } from '@/lib/api/loans';
 import { Button } from '@/components/ui/button';
 import {
@@ -166,13 +167,7 @@ export default function CollectionContactsPage() {
     });
   };
 
-  const formatCurrency = (amount?: number) => {
-    const value = Number(amount || 0);
-    return new Intl.NumberFormat('es-DO', {
-      style: 'currency',
-      currency: 'DOP',
-    }).format(value);
-  };
+  const formatCurrency = (amount: number | undefined, moneda: string) => money(amount, moneda);
 
   const getContactIcon = (type: string) => {
     switch (type) {
@@ -456,7 +451,7 @@ export default function CollectionContactsPage() {
                               {contact.promise_date ? (
                                 <div className="space-y-1 text-sm">
                                   <p className="text-slate-900">{formatDateTime(contact.promise_date)}</p>
-                                  <p className="font-medium text-slate-700">{formatCurrency(contact.promise_amount)}</p>
+                                  <p className="font-medium text-slate-700">{formatCurrency(contact.promise_amount, contact.currency)}</p>
                                   {contact.promise_kept === true && <p className="text-emerald-600">Cumplida</p>}
                                   {contact.promise_kept === false && <p className="text-orange-600">Incumplida</p>}
                                   {contact.promise_kept == null && <p className="text-slate-500">Pendiente</p>}

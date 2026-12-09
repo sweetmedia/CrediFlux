@@ -18,6 +18,8 @@ import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { ErrorState } from '@/components/ui/error-state';
 import { getApiErrorMessage } from '@/lib/api/client';
+import { money } from '@/app/customers/format';
+import { simboloMoneda } from '@/lib/utils/currency';
 import {
   Loader2,
   DollarSign,
@@ -90,12 +92,10 @@ export default function CashboxPage() {
   const [movCustomerName, setMovCustomerName] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const currencySymbol = config?.currency_symbol || 'RD$';
-  const fmt = (n: number | null | undefined) => {
-    if (n === null || n === undefined) return `${currencySymbol}0.00`;
-    const num = typeof n === 'string' ? parseFloat(n) : n;
-    return `${currencySymbol}${num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  };
+  // La sesión abierta manda: sus resúmenes y movimientos van en su moneda; la apertura nueva, en la de la financiera.
+  const monedaDefecto = config?.currency || 'DOP';
+  const monedaSesion = activeSession?.currency ?? monedaDefecto;
+  const fmt = (n: number | string | null | undefined, moneda: string = monedaSesion) => money(n, moneda);
 
   useEffect(() => {
     if (!authLoading && !isAuthenticated) router.push('/login');
@@ -192,7 +192,7 @@ export default function CashboxPage() {
         movement_type: movementType,
         category: movCategory,
         amount: movAmount,
-        amount_currency: 'DOP',
+        amount_currency: activeSession.currency,
         description: movDescription,
         reference: movReference,
         customer_name: movCustomerName,
@@ -452,7 +452,7 @@ export default function CashboxPage() {
                           <td className="py-2 px-3 text-gray-900">{mov.description}</td>
                           <td className="py-2 px-3 text-gray-500">{mov.customer_name || '—'}</td>
                           <td className={`py-2 px-3 text-right font-medium ${mov.movement_type === 'inflow' ? 'text-green-700' : 'text-red-700'}`}>
-                            {mov.movement_type === 'inflow' ? '+' : '-'}{fmt(mov.amount)}
+                            {mov.movement_type === 'inflow' ? '+' : '-'}{fmt(mov.amount, mov.currency)}
                           </td>
                         </tr>
                       ))}
@@ -500,7 +500,7 @@ export default function CashboxPage() {
                     </div>
                   </div>
                   <div className="text-right">
-                    <p className="text-sm font-medium">{fmt(sess.opening_balance)}</p>
+                    <p className="text-sm font-medium">{fmt(sess.opening_balance, sess.currency)}</p>
                     <Badge variant="outline" className="text-[10px]">{sess.status_display}</Badge>
                   </div>
                 </div>
@@ -534,7 +534,7 @@ export default function CashboxPage() {
                 </NativeSelect>
               </div>
               <div>
-                <Label>Balance de Apertura ({currencySymbol})</Label>
+                <Label>Balance de Apertura ({simboloMoneda(monedaDefecto)})</Label>
                 <Input type="number" step="0.01" placeholder="0.00" value={openingBalance} onChange={e => setOpeningBalance(e.target.value)} />
               </div>
               <div>
@@ -566,7 +566,7 @@ export default function CashboxPage() {
             </CardHeader>
             <CardContent className="space-y-4">
               <div>
-                <Label>Balance de Cierre ({currencySymbol})</Label>
+                <Label>Balance de Cierre ({simboloMoneda(monedaSesion)})</Label>
                 <Input type="number" step="0.01" placeholder="0.00" value={closingBalance} onChange={e => setClosingBalance(e.target.value)} />
                 {closingBalance && summary && (
                   <p className={`text-xs mt-1 ${parseFloat(closingBalance) - summary.expected_balance === 0 ? 'text-green-600' : parseFloat(closingBalance) - summary.expected_balance > 0 ? 'text-blue-600' : 'text-red-600'}`}>
@@ -610,7 +610,7 @@ export default function CashboxPage() {
                 </NativeSelect>
               </div>
               <div>
-                <Label>Monto ({currencySymbol})</Label>
+                <Label>Monto ({simboloMoneda(monedaSesion)})</Label>
                 <Input type="number" step="0.01" placeholder="0.00" value={movAmount} onChange={e => setMovAmount(e.target.value)} />
               </div>
               <div>

@@ -6,6 +6,8 @@ import { customersAPI } from '@/lib/api/customers';
 import { collectionsAPI } from '@/lib/api/loans';
 import { CollectionContact, PaginatedResponse } from '@/types';
 import type { CustomerListItem } from '@/lib/api/customers';
+import { useConfig } from '@/lib/contexts/ConfigContext';
+import { money } from '@/app/customers/format';
 import { formatDisplayIDNumber } from '@/lib/utils/id-formatter';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -14,6 +16,7 @@ import { ArrowLeft, ArrowRight, Loader2, Search, ShieldAlert, Users, Wallet } fr
 export default function ClientesReportPage() {
   const router = useRouter();
   const { isAuthenticated, isLoading: authLoading } = useAuth();
+  const monedaDefecto = useConfig().config.currency;
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -51,8 +54,7 @@ export default function ClientesReportPage() {
     }
   };
 
-  const formatCurrency = (amount: number | string | null | undefined) =>
-    new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' }).format(Number(amount || 0));
+  const formatCurrency = (amount: number | string | null | undefined, moneda: string) => money(amount, moneda);
 
   const filteredCustomers = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -196,7 +198,7 @@ export default function ClientesReportPage() {
                   </div>
                   <div className="text-right">
                     <p className="text-sm text-slate-500">Ingreso mensual</p>
-                    <p className="text-lg font-semibold text-slate-900">{formatCurrency(customer.monthly_income)}</p>
+                    <p className="text-lg font-semibold text-slate-900">{formatCurrency(customer.monthly_income, customer.monthly_income_currency ?? monedaDefecto)}</p>
                     <div className="mt-3 flex flex-wrap justify-end gap-2">
                       <Button variant="outline" className="bg-white" onClick={() => router.push(`/customers/${customer.id}`)}>Ver cliente</Button>
                     </div>

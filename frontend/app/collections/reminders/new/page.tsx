@@ -2,6 +2,8 @@ import { useState, useEffect, useMemo } from 'react';
 import { useRouter } from '@/lib/navigation';
 import Link from '@/lib/navigation/link';
 import { useAuth } from '@/lib/contexts/AuthContext';
+import { useConfig } from '@/lib/contexts/ConfigContext';
+import { money } from '@/app/customers/format';
 import { collectionsAPI, loansAPI } from '@/lib/api/loans';
 import { Button } from '@/components/ui/button';
 import {
@@ -61,6 +63,7 @@ const CHANNEL_OPTIONS = [
 ];
 
 export default function NewReminderPage() {
+  const monedaDefecto = useConfig().config.currency;
   const router = useRouter();
   const { isAuthenticated, isLoading: authLoading } = useAuth();
   const [isLoading, setIsLoading] = useState(false);
@@ -121,10 +124,7 @@ export default function NewReminderPage() {
   const generateDefaultMessage = (loan: Loan, type: string) => {
     const customerName = loan.customer_name;
     const loanNumber = loan.loan_number;
-    const balance = new Intl.NumberFormat('es-DO', {
-      style: 'currency',
-      currency: 'DOP',
-    }).format(Number(loan.outstanding_balance || 0));
+    const balance = money(loan.outstanding_balance, loan.currency);
 
     const messages: Record<string, string> = {
       upcoming_3: `Estimado/a ${customerName}, le recordamos que su pago del préstamo ${loanNumber} vence en 3 días. Monto pendiente: ${balance}.`,
@@ -140,13 +140,8 @@ export default function NewReminderPage() {
     setMessageContent(messages[type] || messages.due_today);
   };
 
-  const formatCurrency = (amount: number | string | undefined | null) => {
-    const value = Number(amount || 0);
-    return new Intl.NumberFormat('es-DO', {
-      style: 'currency',
-      currency: 'DOP',
-    }).format(value);
-  };
+  // El recordatorio cuelga del préstamo elegido: su balance va en la moneda de ese préstamo.
+  const formatCurrency = (amount: number | string | undefined | null, code = selectedLoan?.currency ?? monedaDefecto) => money(amount, code);
 
   const selectedReminderType = useMemo(
     () => REMINDER_TYPE_OPTIONS.find((item) => item.value === reminderType)?.label || 'Vence hoy',
@@ -313,7 +308,7 @@ export default function NewReminderPage() {
                             </div>
                             <div className="text-right text-sm text-slate-500">
                               <p>Balance</p>
-                              <p className="font-medium text-slate-900">{formatCurrency(loan.outstanding_balance)}</p>
+                              <p className="font-medium text-slate-900">{formatCurrency(loan.outstanding_balance, loan.currency)}</p>
                             </div>
                           </button>
                         ))
