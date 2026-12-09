@@ -253,6 +253,8 @@ export interface LoanSchedule {
   customer_phone?: string;
   installment_number: number;
   due_date: string;
+  /** Código ISO de la moneda del objeto (USD, DOP…). */
+  currency: string;
   total_amount: number;
   principal_amount: number;
   interest_amount: number;
@@ -277,6 +279,8 @@ export interface LateFeeWaiver {
   schedule: string;
   installment_number: number;
   amount: string;
+  /** Código ISO de la moneda del objeto (USD, DOP…). */
+  currency: string;
   reason: string;
   authorized_by: { id: number; name: string } | null;
   created_by: { id: number; name: string } | null;
@@ -295,6 +299,8 @@ export interface LoanPayment {
   customer_name: string;
   schedule?: string;
   payment_date: string;
+  /** Código ISO de la moneda del objeto (USD, DOP…). */
+  currency: string;
   amount: number;
   principal_paid: number;
   interest_paid: number;
@@ -335,6 +341,8 @@ export interface PaymentAllocation {
   interest_paid: string;
   principal_paid: string;
   interest_waived: string;
+  /** Moneda del pago (la del préstamo). */
+  currency: string;
   completa: boolean;
   falta: string;
 }
@@ -382,6 +390,8 @@ export interface Collateral {
   loan: string;
   collateral_type: CollateralType;
   description: string;
+  /** Código ISO de la moneda del objeto (USD, DOP…). */
+  currency: string;
   estimated_value: number;
   appraisal_value?: number;
   appraisal_date?: string;
@@ -665,6 +675,8 @@ export interface CollectionContact {
   contacted_by_name?: string;
   outcome: CollectionContactOutcome;
   outcome_display: string;
+  /** Código ISO de la moneda del objeto (USD, DOP…). */
+  currency: string;
   promise_date?: string;
   promise_amount?: number;
   promise_kept?: boolean;

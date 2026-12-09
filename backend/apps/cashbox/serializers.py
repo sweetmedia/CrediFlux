@@ -45,18 +45,22 @@ class CashMovementSerializer(serializers.ModelSerializer):
     type_display = serializers.CharField(
         source='get_movement_type_display', read_only=True
     )
+    currency = serializers.SerializerMethodField()
 
     class Meta:
         model = CashMovement
         fields = [
             'id', 'session', 'movement_type', 'type_display',
             'category', 'category_display',
-            'amount', 'description', 'reference',
+            'amount', 'currency', 'description', 'reference',
             'loan_payment', 'loan', 'customer_name',
             'recorded_by', 'recorded_by_name',
             'created_at',
         ]
         read_only_fields = ['id', 'recorded_by', 'recorded_by_name', 'created_at']
+
+    def get_currency(self, obj):
+        return obj.amount.currency.code
 
 
 class CashMovementCreateSerializer(serializers.ModelSerializer):
@@ -107,11 +111,12 @@ class CashSessionSerializer(serializers.ModelSerializer):
     total_inflows = serializers.ReadOnlyField()
     total_outflows = serializers.ReadOnlyField()
     status_display = serializers.CharField(source='get_status_display', read_only=True)
+    currency = serializers.SerializerMethodField()
 
     class Meta:
         model = CashSession
         fields = [
-            'id', 'register', 'register_name',
+            'id', 'register', 'register_name', 'currency',
             'cashier', 'cashier_name',
             'opened_at', 'opening_balance', 'opening_notes',
             'closed_at', 'closing_balance', 'expected_balance', 'difference',
@@ -125,6 +130,9 @@ class CashSessionSerializer(serializers.ModelSerializer):
             'expected_balance', 'difference', 'closed_by',
             'created_at', 'updated_at',
         ]
+
+    def get_currency(self, obj):
+        return obj.opening_balance.currency.code
 
 
 class CashSessionOpenSerializer(serializers.Serializer):

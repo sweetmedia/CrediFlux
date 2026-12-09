@@ -216,6 +216,7 @@ describe('anular una condonación', () => {
     schedule: 's-3',
     installment_number: 3,
     amount: '200.00',
+    currency: 'DOP',
     reason: 'Cliente con buen historial',
     authorized_by: { id: 7, name: 'Ana Dueña' },
     created_by: { id: 8, name: 'Luis Almonte' },

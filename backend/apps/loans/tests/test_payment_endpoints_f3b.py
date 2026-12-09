@@ -183,12 +183,12 @@ def test_detalle_trae_lineas_y_efecto(auth_client, prototipo):  # noqa: F811
         {
             'schedule': str(tres.id), 'numero': 3, 'vence': str(tres.due_date), 'kind': 'cuota',
             'late_fee_paid': '500.00', 'interest_paid': '1350.00', 'principal_paid': '3750.00',
-            'interest_waived': '0.00', 'completa': True, 'falta': '0.00',
+            'interest_waived': '0.00', 'currency': 'DOP', 'completa': True, 'falta': '0.00',
         },
         {
             'schedule': str(cuatro.id), 'numero': 4, 'vence': str(cuatro.due_date), 'kind': 'cuota',
             'late_fee_paid': '500.00', 'interest_paid': '900.00', 'principal_paid': '0.00',
-            'interest_waived': '0.00', 'completa': False, 'falta': '4200.00',
+            'interest_waived': '0.00', 'currency': 'DOP', 'completa': False, 'falta': '4200.00',
         },
     ]
     assert data['efecto'] == {

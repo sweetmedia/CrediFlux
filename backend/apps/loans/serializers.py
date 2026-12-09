@@ -319,16 +319,20 @@ class CollateralSerializer(SignedFilesModelSerializer):
     estimated_value = MoneyAmountField(max_digits=14, decimal_places=2)
     appraisal_value = MoneyAmountField(max_digits=14, decimal_places=2, allow_null=True, required=False)
     description = serializers.CharField(required=False, allow_blank=True, default='')
+    currency = serializers.SerializerMethodField()
 
     class Meta:
         model = Collateral
         fields = [
             'id', 'loan', 'collateral_type', 'description',
-            'estimated_value', 'appraisal_value', 'appraisal_date',
+            'estimated_value', 'appraisal_value', 'appraisal_date', 'currency',
             'documents', 'photos', 'status', 'notes', 'metadata',
             'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def get_currency(self, obj):
+        return obj.estimated_value.currency.code
 
     def to_representation(self, instance):
         """Convert Money fields to decimal for reading"""
@@ -417,10 +421,12 @@ class LoanScheduleSerializer(SignedFilesModelSerializer):
     late_fee_amount = serializers.DecimalField(source='late_fee_amount.amount', max_digits=14, decimal_places=2, read_only=True)
     late_fee_paid = serializers.DecimalField(source='late_fee_paid.amount', max_digits=14, decimal_places=2, read_only=True)
     late_fee_waived = serializers.DecimalField(source='late_fee_waived.amount', max_digits=14, decimal_places=2, read_only=True)
+    currency = serializers.SerializerMethodField()
 
     class Meta:
         model = LoanSchedule
         fields = [
+            'currency',
             'id', 'loan', 'loan_number', 'customer_name', 'customer_phone', 'customer_address', 'customer_id',
             'installment_number', 'due_date',
             'total_amount', 'principal_amount', 'interest_amount',
@@ -429,6 +435,9 @@ class LoanScheduleSerializer(SignedFilesModelSerializer):
             'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'loan_number', 'customer_name', 'customer_phone', 'customer_address', 'customer_id', 'days_overdue', 'created_at', 'updated_at']
+
+    def get_currency(self, obj):
+        return obj.total_amount.currency.code
 
 
 class LoanPaymentSerializer(SignedFilesModelSerializer):
@@ -455,11 +464,12 @@ class LoanPaymentSerializer(SignedFilesModelSerializer):
     customer_id_number = serializers.CharField(source='loan.customer.id_number', read_only=True)
     created_by_name = serializers.SerializerMethodField()
     cuotas_label = serializers.SerializerMethodField()
+    currency = serializers.SerializerMethodField()
 
     class Meta:
         model = LoanPayment
         fields = [
-            'id', 'payment_number', 'loan', 'loan_number', 'customer_name',
+            'id', 'payment_number', 'currency', 'loan', 'loan_number', 'customer_name',
             'customer_id', 'customer_id_number',
             'schedule', 'payment_date', 'amount', 'principal_paid',
             'interest_paid', 'late_fee_paid', 'payment_method',
@@ -473,6 +483,9 @@ class LoanPaymentSerializer(SignedFilesModelSerializer):
             'id', 'payment_number', 'reversed_at', 'reversed_by', 'reversal_reason',
             'created_at', 'updated_at',
         ]
+
+    def get_currency(self, obj):
+        return obj.amount.currency.code
 
     def get_loan(self, obj):
         """Return loan UUID as string"""
@@ -522,7 +535,8 @@ class LoanPaymentDetailSerializer(LoanPaymentSerializer):
         return obj._detalle_f3b
 
     def get_allocations(self, obj):
-        return self._detalle(obj)[0]
+        moneda = obj.amount.currency.code
+        return [{**linea, 'currency': moneda} for linea in self._detalle(obj)[0]]
 
     def get_efecto(self, obj):
         return self._detalle(obj)[1]
@@ -1201,10 +1215,12 @@ class CollectionContactSerializer(SignedFilesModelSerializer):
     outcome_display = serializers.CharField(source='get_outcome_display', read_only=True)
     contacted_by_name = serializers.CharField(source='contacted_by.get_full_name', read_only=True, allow_null=True)
     promise_amount = serializers.DecimalField(source='promise_amount.amount', max_digits=12, decimal_places=2, read_only=True, allow_null=True)
+    currency = serializers.SerializerMethodField()
 
     class Meta:
         model = CollectionContact
         fields = [
+            'currency',
             'id', 'loan', 'loan_number', 'customer', 'customer_name',
             'contact_date', 'contact_type', 'contact_type_display',
             'contacted_by', 'contacted_by_name', 'outcome', 'outcome_display',
@@ -1213,6 +1229,12 @@ class CollectionContactSerializer(SignedFilesModelSerializer):
             'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'contacted_by', 'created_at', 'updated_at']
+
+    def get_currency(self, obj):
+        # Sin promesa, la del préstamo (todo lo que cuelga de un préstamo va en su moneda).
+        if obj.promise_amount is not None:
+            return obj.promise_amount.currency.code
+        return _moneda_del_prestamo(obj.loan)
 
 
 class CollectionContactCreateSerializer(SignedFilesModelSerializer):
@@ -1587,14 +1609,18 @@ class LateFeeWaiverSerializer(serializers.ModelSerializer):
     authorized_by = serializers.SerializerMethodField()
     created_by = serializers.SerializerMethodField()
     voided_by = serializers.SerializerMethodField()
+    currency = serializers.SerializerMethodField()
 
     class Meta:
         model = LateFeeWaiver
         fields = [
-            'id', 'loan', 'schedule', 'installment_number', 'amount', 'reason', 'authorized_by',
+            'id', 'loan', 'schedule', 'installment_number', 'amount', 'currency', 'reason', 'authorized_by',
             'created_by', 'created_at', 'voided_at', 'voided_by', 'void_reason',
         ]
         read_only_fields = fields
+
+    def get_currency(self, obj):
+        return obj.amount.currency.code
 
     def get_authorized_by(self, obj):
         return _persona(obj.authorized_by)

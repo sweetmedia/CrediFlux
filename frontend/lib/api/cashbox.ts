@@ -20,6 +20,8 @@ export interface CashSession {
   cashier: string;
   cashier_name: string;
   opened_at: string;
+  /** Código ISO de la moneda del objeto (USD, DOP…). */
+  currency: string;
   opening_balance: number;
   opening_notes: string;
   closed_at: string | null;
@@ -40,6 +42,8 @@ export interface CashMovement {
   type_display: string;
   category: string;
   category_display: string;
+  /** Código ISO de la moneda del objeto (USD, DOP…). */
+  currency: string;
   amount: number;
   description: string;
   reference: string;

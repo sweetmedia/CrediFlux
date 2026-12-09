@@ -595,7 +595,7 @@ def test_lista_de_condonaciones(cliente, admin_user, prototipo, reloj, user_fact
     assert filas[vigente]['amount'] == '50.00' and filas[vigente]['voided_at'] is None
     assert filas[anulada]['voided_at'] is not None
     assert set(filas[vigente]) == {
-        'id', 'loan', 'schedule', 'installment_number', 'amount', 'reason', 'authorized_by',
+        'id', 'loan', 'schedule', 'installment_number', 'amount', 'currency', 'reason', 'authorized_by',
         'created_by', 'created_at', 'voided_at', 'voided_by', 'void_reason',
     }
 
