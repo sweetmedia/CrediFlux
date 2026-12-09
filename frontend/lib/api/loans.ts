@@ -431,7 +431,7 @@ export interface PaymentFilters {
 export interface PaymentStats {
   today: { amount: Montos; count: number; field_count: number };
   month: { amount: Montos; count: number; late_fee_amount: Montos; late_fee_installments: number };
-  /** Completados del mes por método, de mayor a menor monto en la moneda por defecto. */
+  /** Completados del mes por método, de mayor a menor monto en la moneda por defecto; los pagados sólo en otra moneda van al final (pct 0). */
   methods: { method: string; amount: Montos; pct: string }[];
   reversed_month: { amount: Montos; count: number };
   by_status: { completed: number; pending: number; failed: number; reversed: number; cancelled: number };
