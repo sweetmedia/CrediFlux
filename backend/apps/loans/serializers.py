@@ -130,6 +130,7 @@ class CustomerSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
         max_digits=14, decimal_places=2, min_value=Decimal('0'), coerce_to_string=False,
         allow_null=True, required=False,
     )
+    monthly_income_currency = serializers.CharField(read_only=True)
 
     class Meta:
         model = Customer
@@ -141,7 +142,7 @@ class CustomerSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
             'address_line1', 'address_line2', 'city', 'state', 'country', 'postal_code',
             'id_type', 'id_number', 'id_expiry_date', 'id_document',
             'employment_status', 'employer_name', 'occupation', 'employment_start_date', 'monthly_income',
-            'credit_score', 'status', 'notes', 'photo',
+            'monthly_income_currency', 'credit_score', 'status', 'notes', 'photo',
             'total_loans', 'active_loans', 'documents', 'guarantor_of', 'in_arrears', 'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'customer_id', 'created_at', 'updated_at']
@@ -239,13 +240,14 @@ class CustomerListSerializer(SignedFilesModelSerializer):
     monthly_income = MoneyAmountField(
         max_digits=14, decimal_places=2, coerce_to_string=False, allow_null=True, read_only=True,
     )
+    monthly_income_currency = serializers.CharField(read_only=True)
 
     class Meta:
         model = Customer
         fields = [
             'id', 'customer_id', 'first_name', 'last_name', 'full_name', 'nickname',
             'email', 'phone', 'id_type', 'id_number', 'address_line1', 'address_line2',
-            'city', 'state', 'country', 'postal_code', 'monthly_income',
+            'city', 'state', 'country', 'postal_code', 'monthly_income', 'monthly_income_currency',
             'status', 'total_loans', 'active_loans',
             'total_balance', 'last_payment_date', 'in_arrears', 'days_in_arrears', 'created_at'
         ]
@@ -676,6 +678,11 @@ def _primary_contract(loan):
     return loan._primary_contract_cache
 
 
+def _moneda_del_prestamo(obj):
+    """Código ISO de la moneda del préstamo (la de su monto principal)."""
+    return obj.principal_amount.currency.code
+
+
 class LoanSerializer(SignedFilesModelSerializer):
     """Full serializer for Loan model"""
     customer_name = serializers.CharField(source='customer.get_full_name', read_only=True)
@@ -688,6 +695,7 @@ class LoanSerializer(SignedFilesModelSerializer):
     approved_by_name = serializers.CharField(source='approved_by.get_full_name', read_only=True, allow_null=True)
     rejected_by_name = serializers.CharField(source='rejected_by.get_full_name', read_only=True, allow_null=True)
 
+    currency = serializers.SerializerMethodField()
     # Convert Money fields to decimal for frontend
     principal_amount = serializers.DecimalField(source='principal_amount.amount', max_digits=14, decimal_places=2, read_only=True)
     payment_amount = serializers.DecimalField(source='payment_amount.amount', max_digits=14, decimal_places=2, read_only=True)
@@ -714,7 +722,7 @@ class LoanSerializer(SignedFilesModelSerializer):
         model = Loan
         fields = [
             'id', 'loan_number', 'customer', 'customer_name', 'customer_details',
-            'loan_type', 'principal_amount', 'interest_rate', 'interest_type', 'term_months',
+            'loan_type', 'principal_amount', 'currency', 'interest_rate', 'interest_type', 'term_months',
             'payment_frequency', 'payment_amount', 'application_date',
             'approval_date', 'rejection_date', 'disbursement_date', 'first_payment_date',
             'maturity_date', 'status', 'outstanding_balance', 'total_paid',
@@ -797,6 +805,9 @@ class LoanSerializer(SignedFilesModelSerializer):
         from .services.arrears import loan_is_in_arrears
         return loan_is_in_arrears(obj)
 
+    def get_currency(self, obj):
+        return _moneda_del_prestamo(obj)
+
     def get_late_fees(self, obj):
         from .services.arrears import loan_pending_late_fees
         return f'{loan_pending_late_fees(obj) or 0:.2f}'
@@ -865,6 +876,7 @@ class LoanListSerializer(SignedFilesModelSerializer):
     customer_id_number = serializers.CharField(source='customer.id_number', read_only=True)
     customer_id_type = serializers.CharField(source='customer.id_type', read_only=True)
 
+    currency = serializers.SerializerMethodField()
     # Use SerializerMethodField to convert Money to decimal
     principal_amount = serializers.SerializerMethodField()
     outstanding_balance = serializers.SerializerMethodField()
@@ -875,7 +887,7 @@ class LoanListSerializer(SignedFilesModelSerializer):
         model = Loan
         fields = [
             'id', 'loan_number', 'customer', 'customer_name', 'customer_id_number', 'customer_id_type', 'loan_type',
-            'principal_amount', 'interest_rate', 'interest_type', 'term_months',
+            'principal_amount', 'currency', 'interest_rate', 'interest_type', 'term_months',
             'payment_frequency', 'payment_amount', 'outstanding_balance', 'total_paid',
             'status', 'disbursement_date', 'first_payment_date', 'maturity_date',
             'next_payment_date', 'is_overdue', 'days_overdue', 'late_fees',
@@ -910,6 +922,9 @@ class LoanListSerializer(SignedFilesModelSerializer):
 
     def get_payment_amount(self, obj):
         return float(obj.payment_amount.amount) if obj.payment_amount else 0
+
+    def get_currency(self, obj):
+        return _moneda_del_prestamo(obj)
 
     def get_late_fees(self, obj):
         # Mora pendiente de las cuotas (services/arrears.py), no el campo guardado Loan.late_fees.
@@ -1366,6 +1381,7 @@ class GuarantorSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
         max_digits=14, decimal_places=2, min_value=Decimal('0'), coerce_to_string=False,
         allow_null=True, required=False,
     )
+    monthly_income_currency = serializers.CharField(read_only=True)
     relationship_display = serializers.CharField(source='get_relationship_display', read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     id_type_display = serializers.CharField(source='get_id_type_display', read_only=True)
@@ -1378,7 +1394,7 @@ class GuarantorSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
             'id_type', 'id_type_display', 'id_number', 'date_of_birth', 'gender',
             'phone', 'alternate_phone', 'email',
             'address', 'city', 'province',
-            'employer_name', 'occupation', 'monthly_income',
+            'employer_name', 'occupation', 'monthly_income', 'monthly_income_currency',
             'relationship', 'relationship_display',
             'id_document', 'proof_of_income',
             'status', 'status_display', 'notes',
@@ -1416,6 +1432,13 @@ class GuarantorSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
         return attrs
 
     def create(self, validated_data):
+        # El ingreso se guarda en la moneda por defecto de la financiera (como el valor de las garantías).
+        request = self.context.get('request')
+        tenant = getattr(request, 'tenant', None) if request else None
+        moneda = getattr(tenant, 'default_currency', None)
+        if moneda and validated_data.get('monthly_income') is not None:
+            from djmoney.money import Money
+            validated_data['monthly_income'] = Money(validated_data['monthly_income'], moneda)
         guarantor = super().create(validated_data)
         # Sin silenciar errores: corre dentro de la transacción de la vista y un fallo al
         # rehacer el contrato debe deshacer también la escritura del garante.
