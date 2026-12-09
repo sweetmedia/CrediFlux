@@ -42,6 +42,79 @@ export const TIPO_LABEL: Record<Tipo, string> = {
 
 /** Más reciente primero. Dentro de una versión, el orden es el de lectura. */
 export const NOVEDADES: Novedad[] = [
+  // ── 2026-12-09 · v1.1.0 ───────────────────────────────────────────────────
+  {
+    id: 'f3a-clientes-prestamos',
+    fecha: '2026-12-09',
+    version: '1.1.0',
+    area: 'Clientes y préstamos',
+    tipo: 'nuevo',
+    texto:
+      'Registrar clientes y préstamos es ahora más rápido y no se traba. El alta del cliente va en cinco pasos, busca la cédula en el padrón de la JCE y pide los datos que de verdad usan las financieras (estado civil, sector, referencias, ingreso, tipo de vivienda). La solicitud del préstamo va en seis pasos y enseña el contrato antes de crearla. Las listas de clientes y préstamos dicen de un vistazo el balance, el último pago y la mora, y la pestaña «Por desembolsar» reúne lo aprobado que falta entregar. Ya no falla crear un cliente o un préstamo con un campo opcional vacío, y los totales del préstamo cuadran con la calculadora.',
+  },
+  {
+    id: 'f3b-pagos',
+    fecha: '2026-12-09',
+    version: '1.1.0',
+    area: 'Pagos',
+    tipo: 'nuevo',
+    texto:
+      'Registrar un pago ahora enseña antes de guardar cómo se reparte: cuánto va a mora, a interés y a capital de cada cuota, según el orden que fije su financiera en Configuración. El recibo lleva ese reparto y se puede mandar por WhatsApp. La lista de pagos tiene filtros por mes, cobrador y cédula, se ordena por cualquier columna y se exporta. Si hace falta perdonar la mora de un cliente, el dueño o un administrador la condona, toda o una parte, con su código y un motivo, y queda en la bitácora.',
+  },
+  {
+    id: 'f3b2-calculadora-dashboard',
+    fecha: '2026-12-09',
+    version: '1.1.0',
+    area: 'Dashboard y calculadora',
+    tipo: 'nuevo',
+    texto:
+      'El inicio de CrediFlux cambia según quién entra. Gerencia ve la salud de la cartera (cuánto está al día y cuánto en mora por tramos, la eficiencia de cobro y lo cobrado contra lo programado) y lo que pide atención hoy. Cobranza ve su cola de gestiones ordenada por prioridad, las promesas de pago y la mora por tramo. La calculadora compara los métodos de cálculo en vivo, enseña la tabla de amortización y con un toque saca el PDF, lo manda por WhatsApp o crea el préstamo. Y si un cliente salda antes de tiempo, se cobran completas las cuotas mínimas que dice su contrato.',
+  },
+  {
+    id: 'f3c-movil',
+    fecha: '2026-12-09',
+    version: '1.1.0',
+    area: 'Móvil',
+    tipo: 'nuevo',
+    texto:
+      'CrediFlux se usa cómodo en el teléfono. El inicio dice lo que hay que cobrar hoy y lo que pide atención; clientes y préstamos van en filas grandes; la ficha del cliente lo llama o le escribe por WhatsApp con un toque, y el préstamo enseña su balance y sus cuotas. Cobrar es rápido: el monto con atajos, el método con un toque y el botón siempre a mano. También en tema oscuro.',
+  },
+  {
+    id: 'f4a-equipo-mora',
+    fecha: '2026-12-09',
+    version: '1.1.0',
+    area: 'Equipo, roles y mora',
+    tipo: 'nuevo',
+    texto:
+      'Ahora cada préstamo en mora puede tener su cobrador. La pantalla de mora reúne toda la cartera vencida por tramos, con lo vencido, la mora, la última gestión y la promesa de cada préstamo, y el supervisor reparte los préstamos entre los cobradores en lote. En Equipo se busca y filtra a los usuarios, se ve quién tiene la verificación en dos pasos, se dan de alta con su rol y, si alguien olvida su contraseña, el administrador le pone una temporal. En Roles se crea o duplica un rol, se ajustan sus permisos por módulo y se devuelve un rol del sistema a como venía.',
+  },
+  {
+    id: 'f4b-configuracion',
+    fecha: '2026-12-09',
+    version: '1.1.0',
+    area: 'Configuración',
+    tipo: 'nuevo',
+    texto:
+      'Configuración se rehízo. El índice dice de un vistazo cómo está cada parte y avisa lo que requiere atención, como un administrador sin verificación en dos pasos o comprobantes por agotarse. En Políticas de préstamos cada cambio enseña cómo estaba antes, se guarda de una vez y, al lado, se ve el préstamo típico y cuántos préstamos vivos quedarían fuera de los topes nuevos. La financiera puede prestar en varias monedas, cada una con sus propios montos, y fijar los días de gracia antes del primer pago. Facturación electrónica, Organización, Apariencia y Canales tienen su propia página, y Mi perfil y Seguridad se abren desde su menú de usuario.',
+  },
+  {
+    id: 'arreglos-sesion-movil',
+    fecha: '2026-12-09',
+    version: '1.1.0',
+    area: 'Sesión',
+    tipo: 'corregido',
+    texto:
+      'Si al abrir CrediFlux el servidor tardaba o la conexión fallaba un momento, la app cerraba la sesión y había que entrar otra vez. Ya no: sólo pide entrar de nuevo cuando la sesión de verdad venció. En el teléfono, la última fila de las listas ya no queda debajo del botón del asistente.',
+  },
+  {
+    id: 'moneda-prestamo-nuevo',
+    fecha: '2026-12-09',
+    version: '1.1.0',
+    area: 'Préstamos',
+    tipo: 'corregido',
+    texto:
+      'Si tu financiera trabaja con una moneda por defecto distinta del peso dominicano, el asistente de nuevo préstamo ya no muestra RD$ fijo: el monto, la cuota, el cronograma, los totales y las garantías salen con el símbolo de esa moneda. El ingreso mensual del cliente o del garante se muestra con la moneda en que está guardado, y al condonar mora los montos usan la moneda del préstamo.',
+  },
   // ── 2026-10-29 · v1.0.0 ─────────────────────────────────────────────────
   {
     id: 'v1-acceso',
