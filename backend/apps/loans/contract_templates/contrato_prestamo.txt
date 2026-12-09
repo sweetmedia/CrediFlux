@@ -12,7 +12,7 @@ DE LA OTRA PARTE, {{customer_name}}, mayor de edad, portador(a) de la cédula de
 
 SE HA CONVENIDO Y PACTADO LO SIGUIENTE:
 
-PRIMERO (Objeto): LA ACREEDORA entrega en calidad de préstamo a EL DEUDOR, quien lo recibe a su entera satisfacción, la suma de {{loan_amount_words}} ({{loan_amount}}), moneda de curso legal.
+PRIMERO (Objeto): LA ACREEDORA entrega en calidad de préstamo a EL DEUDOR, quien lo recibe a su entera satisfacción, la suma de {{loan_amount_words}} ({{loan_amount}}), {{moneda_curso}}.
 
 SEGUNDO (Intereses): El capital prestado devengará intereses a la tasa de {{interest_rate}} mensual, calculados según el método de amortización {{amortization_method}} convenido entre las partes y conforme a la tabla de amortización que se anexa al presente contrato y forma parte integral del mismo.
 

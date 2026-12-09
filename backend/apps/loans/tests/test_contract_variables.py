@@ -410,7 +410,9 @@ def test_migracion_saldo_anticipado_solo_copias_sin_editar(tenant_schema, capsys
 
     intacta.refresh_from_db()
     editada.refresh_from_db()
-    assert intacta.content == (TEMPLATES_DIR / "pagare_notarial_codeudor.txt").read_text(encoding="utf-8")
+    # El archivo de hoy lleva además `{{moneda_curso}}` (0037) donde 0034 dejaba la frase.
+    assert intacta.content == (TEMPLATES_DIR / "pagare_notarial_codeudor.txt").read_text(
+        encoding="utf-8").replace("{{moneda_curso}}", "moneda de curso legal")
     assert editada.content == anterior + "\nPropia."
 
     assert migracion.volver_a_la_anterior(django_apps, None) == (1, 1)

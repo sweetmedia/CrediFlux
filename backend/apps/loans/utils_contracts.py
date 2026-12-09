@@ -5,7 +5,9 @@ from decimal import Decimal
 from django.utils import timezone
 import re
 
-from apps.tenants.currency import nombre_moneda_letras, simbolo_moneda, singular_moneda_letras
+from apps.tenants.currency import (
+    NOMBRES_MONEDA_LETRAS, nombre_moneda_letras, simbolo_moneda, singular_moneda_letras,
+)
 
 from .amortization import normalize_method, number_of_payments, schedule_due_dates
 
@@ -121,6 +123,18 @@ LATE_FEE_FREQUENCY_ES = {
     'monthly': 'por cada mes de retraso',
     'one_time': 'por única vez al vencer la cuota',
 }
+
+
+def moneda_curso(moneda):
+    """`{{moneda_curso}}`: el peso es la moneda de curso legal; otra moneda se dice por su nombre.
+
+    «moneda de curso legal» para DOP; «pagaderos en dólares estadounidenses» (el nombre en
+    minúsculas) para las demás; un código sin nombre conocido va tal cual («pagaderos en CHF»).
+    """
+    if moneda == 'DOP':
+        return 'moneda de curso legal'
+    nombre = NOMBRES_MONEDA_LETRAS[moneda].lower() if moneda in NOMBRES_MONEDA_LETRAS else moneda
+    return f'pagaderos en {nombre}'
 
 
 # Línea para completar a mano cuando falta un dato del tenant (documentos legales)
@@ -244,6 +258,7 @@ def replace_contract_variables(template_content, loan, tenant=None):
     - {{loan_number}}: Loan number
     - {{loan_amount}}: Principal loan amount
     - {{loan_amount_words}}: Loan amount in words
+    - {{moneda_curso}}: «moneda de curso legal» (pesos) o «pagaderos en dólares estadounidenses»…
     - {{interest_rate}}: Monthly interest rate (the app stores rates as % per month)
     - {{loan_term}}: Loan term in months
     - {{payment_frequency}}: Payment frequency
@@ -328,6 +343,7 @@ def replace_contract_variables(template_content, loan, tenant=None):
         '{{numero_prestamo}}': loan.loan_number,
         '{{loan_amount}}': _money_str(loan.principal_amount, currency_symbol),
         '{{loan_amount_words}}': amount_to_words_es(loan.principal_amount, moneda_letras),
+        '{{moneda_curso}}': moneda_curso(moneda),
         '{{interest_rate}}': f"{loan.interest_rate}%",
         '{{loan_term}}': str(loan.term_months),
         '{{plazo_prestamo}}': str(loan.term_months),

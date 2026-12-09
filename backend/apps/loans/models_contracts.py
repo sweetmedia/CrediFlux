@@ -26,6 +26,7 @@ class ContractTemplate(models.Model):
     - {{loan_number}}: Loan number (e.g., LN-2025-ABC123)
     - {{loan_amount}}: Principal loan amount
     - {{loan_amount_words}}: Loan amount in words
+    - {{moneda_curso}}: «moneda de curso legal» (pesos) o «pagaderos en dólares estadounidenses»…
     - {{interest_rate}}: Monthly interest rate (% mensual)
     - {{loan_term}}: Loan term in months
     - {{payment_frequency}}: Payment frequency (weekly, biweekly, monthly)
