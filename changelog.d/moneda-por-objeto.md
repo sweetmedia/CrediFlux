@@ -13,7 +13,7 @@ area: Préstamos
 - **Calculadora** — Si la financiera presta en más de una moneda, la calculadora deja elegir en cuál simular; los montos, la tabla, el texto de WhatsApp y el PDF salen con el símbolo de esa moneda.
 - **Préstamos** — Si la financiera presta en más de una moneda, el préstamo nuevo deja elegir en cuál prestar; el monto se valida con los topes de esa moneda, las cuotas y la revisión salen con su símbolo, y «Crear préstamo con estos términos» de la calculadora trae la moneda elegida.
 - **Asistente de IA** — Las herramientas del asistente dan el ingreso, los préstamos y las cuotas de un cliente en su moneda, y la calculadora usa la moneda por defecto de la financiera.
-- **Contratos** — Un contrato en US$ o € ya no dice «moneda de curso legal»: dice «pagaderos en dólares estadounidenses» (o en euros); en pesos sigue diciendo «moneda de curso legal». Las libras se escriben en femenino («VEINTIUNA LIBRAS ESTERLINAS») y una mora fija sin monto en la moneda del préstamo sale como «sin recargo».
+- **Contratos** — Un contrato en US$ o € ya no dice «moneda de curso legal»: dice «en dólares estadounidenses» (o en euros); en pesos sigue diciendo «moneda de curso legal». Las libras se escriben en femenino («VEINTIUNA LIBRAS ESTERLINAS») y una mora fija sin monto en la moneda del préstamo sale como «sin recargo».
 - **Caja** — La caja abre en la moneda por defecto de la financiera (la que muestra la pantalla), y el cierre con lo contado, lo esperado y la diferencia queda en esa misma moneda.
 - **Préstamos** — Editar el valor de una garantía conserva la moneda en que se registró.
 

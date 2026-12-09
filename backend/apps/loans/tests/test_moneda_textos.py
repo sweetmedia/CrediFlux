@@ -259,7 +259,7 @@ def test_contrato_dop_dice_moneda_de_curso_legal(financiera, loan_factory, plant
     fuente = (TEMPLATES_DIR / plantilla).read_text(encoding='utf-8')
     texto = replace_contract_variables(fuente, loan_factory(), financiera)
     assert 'moneda de curso legal' in texto
-    assert 'pagaderos en' not in texto
+    assert 'en dólares' not in texto
 
 
 @pytest.mark.parametrize('plantilla', ['contrato_prestamo.txt', 'pagare_notarial_codeudor.txt'])
@@ -269,7 +269,7 @@ def test_contrato_usd_no_dice_curso_legal(financiera, prestamo_usd, plantilla):
 
     fuente = (TEMPLATES_DIR / plantilla).read_text(encoding='utf-8')
     texto = replace_contract_variables(fuente, prestamo_usd, financiera)
-    assert 'pagaderos en dólares estadounidenses' in texto
+    assert 'en dólares estadounidenses' in texto
     assert 'curso legal' not in texto
 
 
@@ -277,10 +277,10 @@ def test_moneda_curso_por_moneda():
     from apps.loans.utils_contracts import moneda_curso
 
     assert moneda_curso('DOP') == 'moneda de curso legal'
-    assert moneda_curso('USD') == 'pagaderos en dólares estadounidenses'
-    assert moneda_curso('EUR') == 'pagaderos en euros'
-    assert moneda_curso('GBP') == 'pagaderos en libras esterlinas'
-    assert moneda_curso('CHF') == 'pagaderos en CHF'
+    assert moneda_curso('USD') == 'en dólares estadounidenses'
+    assert moneda_curso('EUR') == 'en euros'
+    assert moneda_curso('GBP') == 'en libras esterlinas'
+    assert moneda_curso('CHF') == 'en CHF'
 
 
 def test_migracion_moneda_curso_solo_toca_copias_con_la_frase(tenant_schema, capsys):

@@ -141,13 +141,14 @@ LATE_FEE_FREQUENCY_ES = {
 def moneda_curso(moneda):
     """`{{moneda_curso}}`: el peso es la moneda de curso legal; otra moneda se dice por su nombre.
 
-    «moneda de curso legal» para DOP; «pagaderos en dólares estadounidenses» (el nombre en
-    minúsculas) para las demás; un código sin nombre conocido va tal cual («pagaderos en CHF»).
+    «moneda de curso legal» para DOP; «en dólares estadounidenses» (el nombre en
+    minúsculas, que concuerda tras «la suma» y «cuotas») para las demás; un código sin nombre
+    conocido va tal cual («en CHF»).
     """
     if moneda == 'DOP':
         return 'moneda de curso legal'
     nombre = NOMBRES_MONEDA_LETRAS[moneda].lower() if moneda in NOMBRES_MONEDA_LETRAS else moneda
-    return f'pagaderos en {nombre}'
+    return f'en {nombre}'
 
 
 # Línea para completar a mano cuando falta un dato del tenant (documentos legales)
@@ -276,7 +277,7 @@ def replace_contract_variables(template_content, loan, tenant=None):
     - {{loan_number}}: Loan number
     - {{loan_amount}}: Principal loan amount
     - {{loan_amount_words}}: Loan amount in words
-    - {{moneda_curso}}: «moneda de curso legal» (pesos) o «pagaderos en dólares estadounidenses»…
+    - {{moneda_curso}}: «moneda de curso legal» (pesos) o «en dólares estadounidenses»…
     - {{interest_rate}}: Monthly interest rate (the app stores rates as % per month)
     - {{loan_term}}: Loan term in months
     - {{payment_frequency}}: Payment frequency

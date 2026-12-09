@@ -2,7 +2,7 @@
 
 Un préstamo en US$ decía «(US$ 5,000.00), moneda de curso legal», y el dólar no es moneda de
 curso legal en la República Dominicana. Las plantillas usan ahora `{{moneda_curso}}`: «moneda de
-curso legal» en pesos, «pagaderos en dólares estadounidenses» (o la moneda que sea) en las demás.
+curso legal» en pesos, «en dólares estadounidenses» (o la moneda que sea) en las demás.
 
 En las copias de las financieras se cambia la frase exacta por la variable, y sólo en las que
 todavía la tienen; una copia editada sin la frase no se toca. Imprime los conteos por schema.
