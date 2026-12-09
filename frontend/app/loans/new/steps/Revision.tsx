@@ -12,6 +12,8 @@ import {
   describeCollateral,
   firstPaymentDate,
   graciaPolitica,
+  monedaDe,
+  NO_SE_COMPARA,
   simboloDe,
   simboloPorDefecto,
 } from '../schema';
@@ -52,6 +54,8 @@ export function Revision({ draft, set, errors, policy, disabled, profile, calc, 
   const frecuencia = FREQUENCIES.find((f) => f.value === draft.payment_frequency)?.label.toLowerCase() ?? '';
   const monto = parseMoney(draft.principal_amount) ?? 0;
   const primer = firstPaymentDate(draft.disbursement_date, draft.payment_frequency, draft.payday, graciaPolitica(policy));
+  // Las garantías se tasan en la moneda por defecto: con otra, el LTV no tiene sentido.
+  const ltvComparable = monedaDe(draft, policy) === (policy?.default_currency || 'DOP');
   const totalTasado = draft.collaterals.reduce((s, c) => s + (parseMoney(c.estimated_value) ?? 0), 0);
   const sinPlantilla = sinPlantillaServidor || (templates.status === 'ok' && templates.applicable.length === 0);
   const contratoError = errors.contract_template;
@@ -149,7 +153,13 @@ export function Revision({ draft, set, errors, policy, disabled, profile, calc, 
         {totalTasado > 0 && monto > 0 ? (
           <div>
             <dt>LTV</dt>
-            <dd className="cf-mono">{((monto / totalTasado) * 100).toFixed(1)}%</dd>
+            {ltvComparable ? (
+              <dd className="cf-mono">{((monto / totalTasado) * 100).toFixed(1)}%</dd>
+            ) : (
+              <dd className="cf-mono" title={NO_SE_COMPARA}>
+                —<span className="block font-sans text-[11px] text-sage-600">{NO_SE_COMPARA}</span>
+              </dd>
+            )}
           </div>
         ) : null}
         <div>

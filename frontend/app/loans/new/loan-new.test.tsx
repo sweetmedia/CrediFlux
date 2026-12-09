@@ -658,3 +658,76 @@ describe('préstamo en otra moneda admitida', () => {
     expect(await screen.findByLabelText('Moneda')).toHaveValue('USD');
   });
 });
+
+describe('LTV y cuota / ingreso sólo en la misma moneda', () => {
+  const DOP_USD = {
+    ...POLITICA,
+    default_currency: 'DOP',
+    allow_multiple_currencies: true,
+    supported_currencies: ['USD'],
+    currency_limits: { USD: { min_loan_amount: null, max_loan_amount: '5000.00' } },
+  };
+  const NOTA = 'No se compara: el préstamo está en otra moneda';
+  const valorDe = (dt: string) => screen.getByText(dt, { selector: 'dt' }).nextElementSibling as HTMLElement;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    getCustomer.mockResolvedValue(CLIENTE); // ingreso RD$ 95,000 (sin moneda: la por defecto)
+    getCustomers.mockResolvedValue({ count: 1, next: null, previous: null, results: [CLIENTE] });
+    guarantorCheck.mockResolvedValue({ is_customer: false, customer_id: null, guarantor_of: [] });
+    getSettings.mockResolvedValue(DOP_USD);
+    getTemplates.mockResolvedValue({ count: 3, next: null, previous: null, results: PLANTILLAS });
+    calculateLoan.mockImplementation(calculo);
+  });
+
+  /** Hasta Revisión con una garantía tasada en RD$ 200,000. */
+  async function revisionConGarantia(u: Usuario, moneda: string, monto: string) {
+    await screen.findByText(/perfil de crédito/i);
+    await continuar(u);
+    await screen.findByRole('heading', { name: 'Préstamo' });
+    await u.click(screen.getByRole('radio', { name: /^Personal/ }));
+    await u.selectOptions(await screen.findByLabelText('Moneda'), moneda);
+    await u.type(screen.getByLabelText('Monto'), monto);
+    await continuar(u);
+    await screen.findByRole('heading', { name: 'Términos' });
+    await u.type(screen.getByLabelText('Plazo'), '12');
+    await waitFor(() => expect(screen.getByText(/^(RD|US)\$ 5,641\.54$/, { selector: '[data-pay="french"]' })).toBeInTheDocument());
+    await continuar(u);
+    await screen.findByRole('heading', { name: 'Garantías' });
+    await u.click(screen.getByRole('radio', { name: /^Equipo/ }));
+    await u.type(screen.getByLabelText('Valor tasado'), '200000');
+    await continuar(u);
+    await screen.findByRole('heading', { name: 'Garantes' });
+    await continuar(u);
+    await screen.findByRole('heading', { name: 'Revisión' });
+  }
+
+  it('en la moneda por defecto calcula LTV y cuota / ingreso', async () => {
+    montar('/loans/new?customer=c-1');
+    const u = userEvent.setup();
+    await revisionConGarantia(u, 'DOP', '50000');
+    expect(valorDe('LTV')).toHaveTextContent('25.0%');
+    expect(valorDe('Cuota / ingreso')).toHaveTextContent('5.9%');
+    expect(screen.queryByText(NOTA)).toBeNull();
+  });
+
+  it('un préstamo en US$ no compara con la garantía ni con el ingreso en RD$', async () => {
+    montar('/loans/new?customer=c-1');
+    const u = userEvent.setup();
+    await revisionConGarantia(u, 'USD', '4000');
+    expect(valorDe('LTV')).toHaveTextContent('—');
+    expect(valorDe('LTV')).toHaveAttribute('title', NOTA);
+    expect(valorDe('Cuota / ingreso')).toHaveTextContent('—');
+    expect(valorDe('Cuota / ingreso')).toHaveAttribute('title', NOTA);
+    expect(screen.getAllByText(NOTA).length).toBeGreaterThan(0);
+  });
+
+  it('un ingreso guardado en US$ sí se compara con un préstamo en US$', async () => {
+    getCustomer.mockResolvedValue({ ...CLIENTE, monthly_income: 9500, monthly_income_currency: 'USD' });
+    montar('/loans/new?customer=c-1');
+    const u = userEvent.setup();
+    await revisionConGarantia(u, 'USD', '4000');
+    expect(valorDe('Cuota / ingreso')).toHaveTextContent('59.4%');
+  });
+});

@@ -33,6 +33,7 @@ import {
   perMonthOf,
   plazoPolitica,
   monedaDe,
+  NO_SE_COMPARA,
   politicaEn,
   prefillFromParams,
   validateStep,
@@ -313,6 +314,8 @@ export default function NewLoanPage() {
   // -------------------------------------------------------------------- rail
   const monto = parseMoney(form.principal_amount);
   const ingreso = profile?.monthly_income ? Number(profile.monthly_income) : 0;
+  // El ingreso va en su propia moneda (sin ella, la por defecto): con otra, no se divide.
+  const ingresoComparable = (profile?.monthly_income_currency || policy?.default_currency || 'DOP') === moneda;
   const cuotaMensual = elegido ? elegido.payment_amount * perMonthOf(form.payment_frequency) : 0;
   const pct = Math.round(((step + 1) / STEPS.length) * 100);
   const simbolo = simboloMoneda(moneda);
@@ -511,7 +514,13 @@ export default function NewLoanPage() {
                 </div>
                 <div>
                   <dt>Cuota / ingreso</dt>
-                  <dd className="cf-mono">{ingreso && cuotaMensual ? `${((cuotaMensual / ingreso) * 100).toFixed(1)}%` : '—'}</dd>
+                  {ingresoComparable ? (
+                    <dd className="cf-mono">{ingreso && cuotaMensual ? `${((cuotaMensual / ingreso) * 100).toFixed(1)}%` : '—'}</dd>
+                  ) : (
+                    <dd className="cf-mono" title={NO_SE_COMPARA}>
+                      —<span className="block font-sans text-[11px] text-sage-600">{NO_SE_COMPARA}</span>
+                    </dd>
+                  )}
                 </div>
                 <div>
                   <dt>Garantía</dt>

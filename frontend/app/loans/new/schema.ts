@@ -379,6 +379,9 @@ export function simboloPorDefecto(policy: LoanPolicy | null): string {
   return simboloMoneda(policy?.default_currency || 'DOP');
 }
 
+/** Por qué no hay LTV ni cuota / ingreso: no se dividen montos de monedas distintas. */
+export const NO_SE_COMPARA = 'No se compara: el préstamo está en otra moneda';
+
 /** Campos de monto que cambian por moneda (como `CAMPOS_MONTO_POR_MONEDA` del backend). */
 const MONTOS_POR_MONEDA = ['min_loan_amount', 'max_loan_amount'] as const;
 
