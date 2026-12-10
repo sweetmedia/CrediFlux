@@ -276,31 +276,23 @@ class CustomerViewSet(viewsets.ModelViewSet):
 
         return Response(stats)
 
-    @action(detail=True, methods=['get'], url_path='statement-pdf')
-    def statement_pdf(self, request, pk=None):
-        """Generate and download customer statement PDF (attachment)."""
-        from .reports import CustomerStatementReport
+    def _statement_response(self, inline: bool):
+        from apps.core.printing.render import pdf_response
+
+        from .printing.statement import render_statement
 
         customer = self.get_object()
-        report = CustomerStatementReport(customer)
-        pdf_data = report.generate()
+        return pdf_response(render_statement(customer), f'estado_cuenta_{customer.customer_id}.pdf', inline=inline)
 
-        response = HttpResponse(pdf_data, content_type='application/pdf')
-        response['Content-Disposition'] = f'attachment; filename="estado_cuenta_{customer.customer_id}.pdf"'
-        return response
+    @action(detail=True, methods=['get'], url_path='statement-pdf')
+    def statement_pdf(self, request, pk=None):
+        """Estado de cuenta del cliente en PDF (descarga)."""
+        return self._statement_response(inline=False)
 
     @action(detail=True, methods=['get'], url_path='statement-preview')
     def statement_preview(self, request, pk=None):
-        """Generate and preview customer statement PDF inline in browser."""
-        from .reports import CustomerStatementReport
-
-        customer = self.get_object()
-        report = CustomerStatementReport(customer)
-        pdf_data = report.generate()
-
-        response = HttpResponse(pdf_data, content_type='application/pdf')
-        response['Content-Disposition'] = f'inline; filename="estado_cuenta_{customer.customer_id}.pdf"'
-        return response
+        """Estado de cuenta del cliente en PDF (vista en el navegador)."""
+        return self._statement_response(inline=True)
 
 
 class CustomerDocumentViewSet(viewsets.ModelViewSet):
@@ -531,6 +523,10 @@ class LoanViewSet(viewsets.ModelViewSet):
         'schedule': 'loans.view',
         'payments': 'payments.view',
         'balance_report': 'loans.view',
+        'amortization_pdf': 'loans.view',
+        'disbursement_ticket': 'loans.view',
+        # Un acto legal que se redacta a partir del préstamo: el mismo permiso que generar contratos.
+        'intimacion_pdf': 'contracts.create',
         'statistics': 'loans.view',
         'stats': 'loans.view',
         'dashboard_statistics': 'loans.view',
@@ -856,22 +852,49 @@ class LoanViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['get'])
     def balance_report(self, request, pk=None):
-        """
-        Generate and download Balance de Cuotas PDF report for a loan
-        """
-        from .reports import LoanBalanceReport
+        """Balance de cuotas en PDF (descarga). ``?formato=carta|ticket``."""
+        from apps.core.printing.render import pdf_response
+
+        from .printing import parse_formato
+        from .printing.balance import render_balance
 
         loan = self.get_object()
+        formato = parse_formato(request, 'carta', {'carta', 'ticket'})
+        return pdf_response(render_balance(loan, formato), f'balance_cuotas_{loan.loan_number}.pdf', inline=False)
 
-        # Generate PDF
-        report = LoanBalanceReport(loan)
-        pdf_data = report.generate()
+    @action(detail=True, methods=['get'], url_path='amortization-pdf')
+    def amortization_pdf(self, request, pk=None):
+        """Tabla de amortización en PDF (se entrega al desembolsar). ``?inline=1`` la abre en el navegador."""
+        from apps.core.printing.render import pdf_response
 
-        # Create HTTP response with PDF
-        response = HttpResponse(pdf_data, content_type='application/pdf')
-        response['Content-Disposition'] = f'attachment; filename="balance_cuotas_{loan.loan_number}.pdf"'
+        from .printing.amortization import render_amortization
 
-        return response
+        loan = self.get_object()
+        inline = request.query_params.get('inline') == '1'
+        return pdf_response(render_amortization(loan), f'amortizacion_{loan.loan_number}.pdf', inline=inline)
+
+    @action(detail=True, methods=['get'], url_path='disbursement-ticket')
+    def disbursement_ticket(self, request, pk=None):
+        """Comprobante de desembolso en ticket de 80 mm (sólo préstamos ya desembolsados)."""
+        from apps.core.printing.render import pdf_response
+
+        from .printing.disbursement import render_disbursement
+
+        loan = self.get_object()
+        if not loan.disbursement_date:
+            return Response({'error': 'El préstamo aún no se ha desembolsado'}, status=status.HTTP_400_BAD_REQUEST)
+        return pdf_response(render_disbursement(loan), f'desembolso_{loan.loan_number}.pdf', inline=False)
+
+    @action(detail=True, methods=['get'], url_path='intimacion-pdf')
+    def intimacion_pdf(self, request, pk=None):
+        """Acto de intimación de pago en PDF (por el saldo para saldar hoy). ``?inline=1`` lo abre en el navegador."""
+        from apps.core.printing.render import pdf_response
+
+        from .printing.intimacion import render_intimacion
+
+        loan = self.get_object()
+        inline = request.query_params.get('inline') == '1'
+        return pdf_response(render_intimacion(loan, request.tenant), f'intimacion_{loan.loan_number}.pdf', inline=inline)
 
     # --- Condonación de mora (F3b-1b) --------------------------------------------------
     # Condonar y anular exigen `late_fees.waive`, motivo y el TOTP de un dueño o administrador
@@ -1727,31 +1750,27 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
             record_payment_inflow(payment, self.request.user)
         self._pago_creado = payment
 
-    @action(detail=True, methods=['get'], url_path='receipt-pdf')
-    def receipt_pdf(self, request, pk=None):
-        """Generate and download payment receipt PDF (attachment)."""
-        from .reports import PaymentReceiptReport
+    def _receipt_response(self, request, inline: bool):
+        from apps.core.printing.render import pdf_response
+
+        from .printing import parse_formato
+        from .printing.receipt import render_receipt
 
         payment = self.get_object()
-        report = PaymentReceiptReport(payment)
-        pdf_data = report.generate()
+        formato = parse_formato(request, 'media-carta', {'media-carta', 'ticket'})
+        return pdf_response(
+            render_receipt(payment, formato), f'recibo-{payment.payment_number}.pdf', inline=inline
+        )
 
-        response = HttpResponse(pdf_data, content_type='application/pdf')
-        response['Content-Disposition'] = f'attachment; filename="recibo-{payment.payment_number}.pdf"'
-        return response
+    @action(detail=True, methods=['get'], url_path='receipt-pdf')
+    def receipt_pdf(self, request, pk=None):
+        """Recibo de pago en PDF (descarga). ``?formato=media-carta|ticket``."""
+        return self._receipt_response(request, inline=False)
 
     @action(detail=True, methods=['get'], url_path='receipt-preview')
     def receipt_preview(self, request, pk=None):
-        """Generate and preview payment receipt PDF inline in browser."""
-        from .reports import PaymentReceiptReport
-
-        payment = self.get_object()
-        report = PaymentReceiptReport(payment)
-        pdf_data = report.generate()
-
-        response = HttpResponse(pdf_data, content_type='application/pdf')
-        response['Content-Disposition'] = f'inline; filename="recibo-{payment.payment_number}.pdf"'
-        return response
+        """Recibo de pago en PDF (vista en el navegador). ``?formato=media-carta|ticket``."""
+        return self._receipt_response(request, inline=True)
 
     @action(detail=True, methods=['post'])
     def confirm(self, request, pk=None):
@@ -2274,6 +2293,7 @@ class CollectionContactViewSet(viewsets.ModelViewSet):
         'promises_due_today': 'collections.view',
         'broken_promises': 'collections.view',
         'by_collector': 'collections.view',
+        'promise_ticket': 'collections.view',
         'create': 'collections.contacts',
         'update': 'collections.contacts',
         'partial_update': 'collections.contacts',
@@ -2368,6 +2388,18 @@ class CollectionContactViewSet(viewsets.ModelViewSet):
         contacts = self.get_queryset().filter(promise_kept=False)
         serializer = self.get_serializer(contacts, many=True)
         return Response(serializer.data)
+
+    @action(detail=True, methods=['get'], url_path='promise-ticket')
+    def promise_ticket(self, request, pk=None):
+        """Compromiso de pago en ticket de 80 mm (sólo contactos con promesa de monto y fecha)."""
+        from apps.core.printing.render import pdf_response
+
+        from .printing.promise import render_promise
+
+        contact = self.get_object()
+        if not contact.promise_date or not contact.promise_amount:
+            return Response({'error': 'El contacto no tiene una promesa de pago'}, status=status.HTTP_400_BAD_REQUEST)
+        return pdf_response(render_promise(contact), f'compromiso_{contact.loan.loan_number}.pdf', inline=False)
 
     @action(detail=False, methods=['get'])
     def by_collector(self, request):
@@ -3057,49 +3089,24 @@ Saludos,
 
         return Response(response_data)
 
-    @action(detail=True, methods=['get'])
-    def download_pdf(self, request, pk=None):
-        """Download contract as PDF"""
-        from django.http import FileResponse
-        from .utils_pdf import generate_contract_pdf
+    def _contract_pdf_response(self, inline: bool):
+        from apps.core.printing.render import pdf_response
+
+        from .printing.contract import render_contract
 
         contract = self.get_object()
-        tenant = getattr(request, 'tenant', None)
+        pdf = render_contract(contract, getattr(self.request, 'tenant', None))
+        return pdf_response(pdf, f'{contract.contract_number}.pdf', inline=inline)
 
-        # Generate PDF with tenant information
-        pdf_buffer = generate_contract_pdf(contract, tenant)
-
-        # Create the FileResponse
-        response = FileResponse(
-            pdf_buffer,
-            content_type='application/pdf',
-            as_attachment=True,
-            filename=f'{contract.contract_number}.pdf'
-        )
-
-        return response
+    @action(detail=True, methods=['get'])
+    def download_pdf(self, request, pk=None):
+        """Contrato en PDF (descarga)."""
+        return self._contract_pdf_response(inline=False)
 
     @action(detail=True, methods=['get'])
     def view_pdf(self, request, pk=None):
-        """View contract PDF in browser"""
-        from django.http import FileResponse
-        from .utils_pdf import generate_contract_pdf
-
-        contract = self.get_object()
-        tenant = getattr(request, 'tenant', None)
-
-        # Generate PDF with tenant information
-        pdf_buffer = generate_contract_pdf(contract, tenant)
-
-        # Create the FileResponse (for viewing, not download)
-        response = FileResponse(
-            pdf_buffer,
-            content_type='application/pdf',
-            as_attachment=False,
-            filename=f'{contract.contract_number}.pdf'
-        )
-
-        return response
+        """Contrato en PDF para ver en el navegador."""
+        return self._contract_pdf_response(inline=True)
 
 
 # Public API views (no authentication required)
@@ -3376,18 +3383,18 @@ class LoanCalculatorPdfView(LoanCalculatorView):
     POST /api/loans/calculate/pdf/
 
     Mismo cuerpo, la misma validación y el mismo cálculo que `/calculate/`; devuelve la
-    «Simulación de préstamo» en PDF (`SimulationReport`). No guarda nada.
+    «Simulación de préstamo» en PDF (`apps.loans.printing.simulation`). No guarda nada.
     """
 
     def post(self, request, *args, **kwargs):
-        from .reports import SimulationReport
+        from .printing.simulation import render_simulation
 
         serializer = LoanCalculatorInputSerializer(data=request.data)
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
         data = serializer.validated_data
-        pdf_data = SimulationReport(data, self._calculate(data)).generate()
+        pdf_data = render_simulation(data, self._calculate(data))
         filename = f"simulacion-{data['principal_amount']:.2f}-{data['start_date'].isoformat()}.pdf"
         response = HttpResponse(pdf_data, content_type='application/pdf')
         response['Content-Disposition'] = f'attachment; filename="{filename}"'

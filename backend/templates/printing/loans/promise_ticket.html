@@ -1,0 +1,21 @@
+{% extends "printing/base_ticket.html" %}
+{% load printing %}
+{% block title %}Compromiso de pago {{ doc_number }}{% endblock %}
+{% block content %}
+<div class="th-row"><span>Gestión</span><span>{{ contact_type }}</span></div>
+<div class="th-row"><span>Contacto</span><span>{{ contact_date|date:"d/m/Y H:i" }}</span></div>
+{% if collector_name %}<div class="th-row"><span>Gestor</span><span>{{ collector_name }}</span></div>{% endif %}
+<div class="th-rule"></div>
+<div>{{ customer_name }}</div>
+<div class="mono" style="font-size:10.5px">{{ loan.loan_number }}</div>
+<div class="th-rule"></div>
+<div class="th-row"><span>Vencido</span><span>{{ overdue_balance|rd }}</span></div>
+<div class="th-row"><span>Mora</span><span>{{ pending_late_fee|rd }}</span></div>
+<div class="th-rule"></div>
+<div class="th-c">ME COMPROMETO A PAGAR</div>
+<div class="th-c" style="font-family:var(--font-display);font-weight:900;font-size:16px">{{ promise_amount|rd }}</div>
+<div class="th-c" style="font-weight:700">EL {{ promise_date|date:"d/m/Y" }}</div>
+<div class="th-rule"></div>
+<div style="margin-top:14px">_______________________</div>
+<div>Firma del cliente</div>
+{% endblock %}

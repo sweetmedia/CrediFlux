@@ -1,0 +1,12 @@
+{# Pie de página en el margen inferior: «Generado por CrediFlux — fecha · Página X de Y». #}
+<style>
+  @page {
+    @bottom-center {
+      content: "Generado por CrediFlux — {{ generated_at }} · Página " counter(page) " de " counter(pages);
+      font-family: var(--font-mono);
+      font-size: 7.5px;
+      letter-spacing: .06em;
+      color: var(--ink-3);
+    }
+  }
+</style>

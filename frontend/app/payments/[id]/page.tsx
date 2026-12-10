@@ -4,6 +4,7 @@ import { ArrowLeft, Download, Printer, RotateCcw } from 'lucide-react';
 import { toast } from 'sonner';
 import { useParams } from '@/lib/navigation';
 import Link from '@/lib/navigation/link';
+import { SplitButton } from '@/components/cf/SplitButton';
 import { KpiStrip, type KpiItem } from '@/components/cf/KpiStrip';
 import { DataTable } from '@/components/ui/data-table';
 import { ReversePaymentDialog } from '@/components/payments/ReversePaymentDialog';
@@ -231,9 +232,9 @@ export default function PaymentDetailPage() {
     }
   };
 
-  const descargar = async () => {
+  const descargar = async (formato?: 'media-carta' | 'ticket') => {
     try {
-      await paymentsAPI.downloadReceipt(id);
+      await (formato ? paymentsAPI.downloadReceipt(id, formato) : paymentsAPI.downloadReceipt(id));
     } catch {
       toast.error('No se pudo descargar el recibo.');
     }
@@ -365,10 +366,17 @@ export default function PaymentDetailPage() {
                   <Printer aria-hidden="true" />
                   Imprimir
                 </button>
-                <button type="button" className="cf-btn cf-btn--secondary" onClick={() => void descargar()}>
+                <SplitButton
+                  onClick={() => void descargar()}
+                  menuLabel="Formato del recibo"
+                  options={[
+                    { label: 'Media carta', onSelect: () => void descargar('media-carta') },
+                    { label: 'Ticket 80 mm', onSelect: () => void descargar('ticket') },
+                  ]}
+                >
                   <Download aria-hidden="true" />
                   Descargar recibo
-                </button>
+                </SplitButton>
               </>
             ) : null}
             {puedeRevertir ? (

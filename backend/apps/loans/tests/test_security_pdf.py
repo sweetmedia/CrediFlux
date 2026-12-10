@@ -1,15 +1,17 @@
 """PDF de contratos sin markup inyectable y validación de `id_number` del cliente.
 
-Cubre: el contenido del contrato y los datos del cliente/préstamo llegan escapados a
-`Paragraph` (ninguna etiqueta `<img>`/`<font>`/`<a>` del usuario se interpreta),
-reportlab no confía en ningún esquema/host para recursos remotos, y el alta de un
-cliente rechaza un `id_number` con caracteres de fórmula o con longitud inválida.
+Cubre: el contenido del contrato y los datos del cliente/préstamo llegan escapados a la
+plantilla de WeasyPrint (ninguna etiqueta `<img>`/`<font>`/`<a>` del usuario se interpreta:
+sale como texto en el PDF), el cargador de recursos nunca recibe la ruta inyectada,
+y el alta de un cliente rechaza un `id_number` con caracteres de fórmula o con longitud inválida.
 """
 
+import io
 from itertools import count
 from unittest import mock
 
 import pytest
+from pypdf import PdfReader
 from rest_framework.test import APIClient
 
 TENANT_HOST = "tenant.test.localhost"
@@ -32,32 +34,27 @@ def contract(loan_factory, customer_factory):
 
 
 def test_contract_pdf_escapes_user_markup(contract):
-    from apps.loans import utils_pdf
+    from django.db import connection
 
-    with mock.patch.object(utils_pdf, "Paragraph", wraps=utils_pdf.Paragraph) as paragraph:
-        buffer = utils_pdf.generate_contract_pdf(contract, tenant=None)
+    from apps.core.printing.render import SafeFetcher
+    from apps.core.tests.printing_utils import pdf_text
+    from apps.loans.printing.contract import render_contract
 
-    data = buffer.getvalue()
-    assert data.startswith(b"%PDF") and len(data) > 1000
+    with mock.patch.object(SafeFetcher, "fetch", autospec=True, side_effect=SafeFetcher.fetch) as fetch:
+        pdf = render_contract(contract, connection.tenant)
 
-    texts = [call.args[0] for call in paragraph.call_args_list]
-    body = [t for t in texts if "Cláusula primera" in t]
-    assert body == [
-        'Cláusula primera<br/>&lt;img src="file:///etc/passwd" width="10" height="10"/&gt; '
-        '&lt;font color="red"&gt;x&lt;/font&gt;'
-    ]
-    assert "Cláusula segunda &amp; final" in texts
-    # Ningún texto de usuario llega con etiquetas crudas.
-    assert not any("<img" in t or "<font" in t or "<a " in t for t in texts)
-    assert any("&lt;a href=" in t for t in texts)  # nombre del cliente escapado
-
-
-def test_reportlab_trusts_no_remote_schemes():
-    """Fijado en `LoansConfig.ready()`: vale tras `django.setup()`, sin importar utils_pdf."""
-    from reportlab import rl_config
-
-    assert rl_config.trustedSchemes == []
-    assert rl_config.trustedHosts == []
+    assert pdf.startswith(b"%PDF") and len(pdf) > 1000
+    text = pdf_text(pdf)
+    # El markup del usuario sale literal, como texto, no interpretado.
+    assert 'Cláusula primera' in text
+    assert '<img src="file:///etc/passwd" width="10" height="10"/>' in text
+    assert '<font color="red">x</font>' in text
+    assert "Cláusula segunda & final" in text
+    assert '<a href="http://evil.test">Ana</a>' in text  # nombre del cliente escapado
+    # Ningún recurso inyectado llegó al cargador ni se incrustó una imagen.
+    urls = [call.args[1] for call in fetch.call_args_list]
+    assert not any("passwd" in u or "evil.test" in u for u in urls)
+    assert all(len(page.images) == 0 for page in PdfReader(io.BytesIO(pdf)).pages)
 
 
 def _customer_payload(id_type, id_number):

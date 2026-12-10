@@ -40,7 +40,10 @@ import {
   RefreshCw,
   User,
   Building,
+  Printer,
 } from 'lucide-react';
+import { toast } from 'sonner';
+import { SplitButton } from '@/components/cf/SplitButton';
 
 const INFLOW_CATEGORIES = [
   { value: 'loan_payment', label: 'Pago de préstamo' },
@@ -106,6 +109,14 @@ export default function CashboxPage() {
   useEffect(() => {
     setFormError('');
   }, [showOpenModal, showCloseModal, showMovementModal]);
+
+  const imprimirCierre = async (sessionId: string, formato?: 'carta' | 'ticket') => {
+    try {
+      await cashboxAPI.downloadClosePdf(sessionId, formato);
+    } catch {
+      toast.error('No se pudo descargar el cierre de caja.');
+    }
+  };
 
   const fetchData = async () => {
     try {
@@ -501,9 +512,24 @@ export default function CashboxPage() {
                       </p>
                     </div>
                   </div>
-                  <div className="text-right">
-                    <p className="text-sm font-medium">{fmt(sess.opening_balance, sess.currency)}</p>
-                    <Badge variant="outline" className="text-[10px]">{sess.status_display}</Badge>
+                  <div className="flex items-center gap-3">
+                    {(sess.status === 'closed' || sess.status === 'reconciled') && (
+                      <SplitButton
+                        onClick={() => void imprimirCierre(sess.id)}
+                        menuLabel={`Formato del cierre de ${sess.register_name}`}
+                        options={[
+                          { label: 'Carta', onSelect: () => void imprimirCierre(sess.id, 'carta') },
+                          { label: 'Ticket 80 mm', onSelect: () => void imprimirCierre(sess.id, 'ticket') },
+                        ]}
+                      >
+                        <Printer aria-hidden="true" className="h-3.5 w-3.5" />
+                        Cierre de caja
+                      </SplitButton>
+                    )}
+                    <div className="text-right">
+                      <p className="text-sm font-medium">{fmt(sess.opening_balance, sess.currency)}</p>
+                      <Badge variant="outline" className="text-[10px]">{sess.status_display}</Badge>
+                    </div>
                   </div>
                 </div>
               ))}

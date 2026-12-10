@@ -418,3 +418,32 @@ def test_migracion_saldo_anticipado_solo_copias_sin_editar(tenant_schema, capsys
     assert migracion.volver_a_la_anterior(django_apps, None) == (1, 1)
     intacta.refresh_from_db()
     assert intacta.content == anterior
+
+
+def test_total_amount_se_puede_pisar_para_un_documento(loan, tenant):
+    contenido = "{{total_amount}}|{{ total_amount }}"
+
+    assert replace_contract_variables(contenido, loan, tenant, overrides={"total_amount": "RD$ 15,488.89"}) \
+        == "RD$ 15,488.89|RD$ 15,488.89"
+    # Sin `overrides` la variable conserva su valor de siempre (saldo pendiente del préstamo).
+    assert replace_contract_variables(contenido, loan, tenant) != "RD$ 15,488.89|RD$ 15,488.89"
+
+
+def test_fecha_del_acto_es_la_de_hoy_en_la_zona_del_tenant(loan, tenant):
+    from datetime import datetime, timezone as dt_timezone
+    from unittest import mock
+
+    from django.utils import timezone as tz
+
+    # 02:30 UTC del 6-dic es todavía el 5-dic en Santo Domingo (UTC-4).
+    instante = datetime(2026, 12, 6, 2, 30, tzinfo=dt_timezone.utc)
+    with mock.patch.object(tz, "now", return_value=instante), tz.override("America/Santo_Domingo"):
+        rendered = replace_contract_variables("{{dia}}|{{mes}}|{{año}}", loan, tenant)
+
+    assert rendered == "5|diciembre|2026"
+
+
+def test_ciudad_del_tenant_sin_ciudad_deja_linea_en_blanco(loan, tenant):
+    tenant.city = None
+
+    assert replace_contract_variables("{{ciudad}}", loan, tenant) == "________________"

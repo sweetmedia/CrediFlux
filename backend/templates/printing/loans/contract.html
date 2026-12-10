@@ -1,0 +1,56 @@
+{% extends "printing/base.html" %}
+{% load printing %}
+{% block title %}Contrato {{ doc_number }}{% endblock %}
+{% block extra_css %}
+<style>
+  .legal { margin-top: 18px; }
+  .legal .cl, .legal .clw { break-inside: avoid; page-break-inside: avoid; }
+  .legal .clw > b:first-child { font-weight: 700; }
+  .legal h2 { break-after: avoid; page-break-after: avoid; }
+  .cdata { display: grid; grid-template-columns: 1.1fr 1fr 2fr .9fr; gap: 4px 16px; }
+  .cdata .v { font-size: 11px; margin-top: 3px; }
+  .sigs { align-items: end; margin-top: 40px; }
+  .sig { break-inside: avoid; page-break-inside: avoid; }
+  .sig__when { font-family: var(--font-mono); font-size: 8px; color: var(--ink-3); margin-top: 2px; }
+  .sig__blank { height: 30px; }
+  .esigs { break-inside: avoid; page-break-inside: avoid; margin-top: 28px; }
+  .esigs .sigs { margin-top: 14px; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="doc-title">{{ title }}</div>
+{% if template_name %}<div class="doc-sub">Plantilla «{{ template_name }}»</div>{% endif %}
+
+<div class="box blk cdata">
+  <div><div class="eb">Expediente</div><div class="v mono">{{ loan.loan_number }}</div></div>
+  <div><div class="eb">Monto</div><div class="v mono">{{ loan.principal_amount|rd }}</div></div>
+  <div><div class="eb">Cliente</div><div class="v">{{ customer.get_full_name }}{% if customer.id_number %} · <span class="mono">{{ customer.id_number|cedula }}</span>{% endif %}</div></div>
+  <div><div class="eb">Fecha</div><div class="v mono">{{ contract.generated_at|date:"d/m/Y" }}</div></div>
+</div>
+
+<div class="legal">
+{% for b in blocks %}
+  {% if b.kind == "heading" %}<h2>{{ b.text }}</h2>
+  {% elif b.kind == "clause" %}{% if b.ordinal|slice:"-1:" == "." %}<div class="cl"><b>{{ b.ordinal }}</b><span>{{ b.text|legal_text }}</span></div>{% else %}<p class="clw"><b>{{ b.ordinal }}</b> {{ b.text|legal_text }}</p>{% endif %}
+  {% else %}<p>{{ b.text|legal_text }}</p>{% endif %}
+{% endfor %}
+{% if not has_content %}<p class="note">Este contrato no tiene contenido generado.</p>{% endif %}
+</div>
+
+{% if signers %}{% include "printing/loans/_signatures.html" %}{% endif %}
+{% if e_signers %}
+<div class="esigs blk">
+  <div class="eb">Firmas electrónicas</div>
+  <div class="sigs sigs--3">
+    {% for s in e_signers %}
+    <div class="sig">
+      <img class="sig__img" src="{{ s.image|file_uri }}" alt="">
+      <div class="sig__line">{{ s.name|default:"—" }}</div>
+      <div class="sig__role">{{ s.role }}</div>
+      {% if s.signed_at %}<div class="sig__when">Firmado el {{ s.signed_at|date:"d/m/Y H:i" }}</div>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,7 @@
+{% extends "printing/base.html" %}
+{% load printing %}
+{% block title %}Prueba de impresión{% endblock %}
+{% block content %}
+<p>{{ texto }}</p>
+<p class="amt">{{ monto|rd }}</p>
+{% endblock %}

@@ -263,7 +263,7 @@ def _late_fee_label(tenant, moneda=None):
     return f"{policy.percentage}%"
 
 
-def replace_contract_variables(template_content, loan, tenant=None):
+def replace_contract_variables(template_content, loan, tenant=None, overrides=None):
     """
     Replace template variables with actual loan/customer data.
 
@@ -304,13 +304,16 @@ def replace_contract_variables(template_content, loan, tenant=None):
     - {{guarantor_name}}: Guarantor name (if applicable)
     - {{guarantor_id}}: Guarantor ID (if applicable)
     - {{collateral_description}}: Description of collaterals
+
+    `overrides` ({'total_amount': 'RD$ 1,000.00'}) pisa el valor de una variable para un documento
+    concreto (la intimación exige el saldo para saldar, no `outstanding_balance`).
     """
 
     customer = loan.customer
     content = template_content
 
-    # Get current date
-    now = timezone.now()
+    # Hoy en la zona del tenant (la activa de la petición): de noche no salta al día siguiente en UTC
+    now = timezone.localtime()
 
     company_name = (tenant.business_name or tenant.name) if tenant else 'N/A'
     moneda = loan.principal_amount.currency.code
@@ -468,6 +471,9 @@ def replace_contract_variables(template_content, loan, tenant=None):
         replacements['{{collateral_description}}'] = collateral_desc
     else:
         replacements['{{collateral_description}}'] = 'Sin garantías'
+
+    for name, value in (overrides or {}).items():
+        replacements['{{' + name + '}}'] = value
 
     # Replace all variables in content (supports {{ variable }} spacing variants)
     for variable, value in replacements.items():

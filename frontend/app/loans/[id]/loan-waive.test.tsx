@@ -9,6 +9,10 @@ const getLateFeeWaivers = vi.fn();
 const waiveLateFee = vi.fn();
 const voidLateFeeWaiver = vi.fn();
 const getReverseAuthorizers = vi.fn();
+const downloadBalanceReport = vi.fn();
+const downloadAmortization = vi.fn();
+const downloadIntimacion = vi.fn();
+const downloadDisbursementTicket = vi.fn();
 vi.mock('@/lib/api/loans', () => ({
   loansAPI: {
     getLoan: (...a: unknown[]) => getLoan(...a),
@@ -16,7 +20,10 @@ vi.mock('@/lib/api/loans', () => ({
     getLateFeeWaivers: (...a: unknown[]) => getLateFeeWaivers(...a),
     waiveLateFee: (...a: unknown[]) => waiveLateFee(...a),
     voidLateFeeWaiver: (...a: unknown[]) => voidLateFeeWaiver(...a),
-    downloadBalanceReport: vi.fn(),
+    downloadBalanceReport: (...a: unknown[]) => downloadBalanceReport(...a),
+    downloadAmortization: (...a: unknown[]) => downloadAmortization(...a),
+    downloadIntimacion: (...a: unknown[]) => downloadIntimacion(...a),
+    downloadDisbursementTicket: (...a: unknown[]) => downloadDisbursementTicket(...a),
   },
   guarantorsAPI: { list: async () => [] },
   paymentsAPI: { getReverseAuthorizers: () => getReverseAuthorizers() },
@@ -293,5 +300,69 @@ describe('condonar mora desde el préstamo', () => {
     expect(await screen.findByText('Mora condonada')).toBeInTheDocument();
     expect(screen.getByText('Condonación anulada')).toBeInTheDocument();
     expect(screen.getAllByText(/cuota 1 · RD\$ 200\.00 · autorizó Ana Dueña/i)).toHaveLength(2);
+  });
+});
+
+describe('impresos del préstamo', () => {
+  beforeEach(() => {
+    downloadBalanceReport.mockResolvedValue(undefined);
+    downloadAmortization.mockResolvedValue(undefined);
+    downloadIntimacion.mockResolvedValue(undefined);
+    downloadDisbursementTicket.mockResolvedValue(undefined);
+  });
+
+  it('«Tabla de amortización» baja la tabla del préstamo', async () => {
+    const usuario = userEvent.setup();
+    montar();
+    await usuario.click(await screen.findByRole('button', { name: 'Tabla de amortización' }));
+    expect(downloadAmortization).toHaveBeenCalledWith('l-1');
+  });
+
+  it('«Balance de cuotas» baja carta por defecto y ofrece ticket', async () => {
+    const usuario = userEvent.setup();
+    montar();
+    await usuario.click(await screen.findByRole('button', { name: 'Balance de cuotas' }));
+    expect(downloadBalanceReport).toHaveBeenLastCalledWith('l-1');
+    await usuario.click(screen.getByRole('button', { name: 'Formato del balance de cuotas' }));
+    await usuario.click(screen.getByRole('button', { name: 'Ticket 80 mm' }));
+    expect(downloadBalanceReport).toHaveBeenLastCalledWith('l-1', 'ticket');
+  });
+
+  it('«Intimación de pago» con contracts.create en un préstamo activo', async () => {
+    const usuario = userEvent.setup();
+    montar();
+    await usuario.click(await screen.findByRole('button', { name: 'Intimación de pago' }));
+    expect(downloadIntimacion).toHaveBeenCalledWith('l-1');
+  });
+
+  it('sin contracts.create no se ofrece la intimación', async () => {
+    permisos.negar.add('contracts.create');
+    montar();
+    await screen.findByRole('heading', { name: 'LN-2025-0089' });
+    expect(screen.queryByRole('button', { name: 'Intimación de pago' })).not.toBeInTheDocument();
+  });
+
+  it.each(['pending', 'approved', 'paid', 'written_off', 'rejected'])(
+    'con el préstamo en estado %s no se ofrece la intimación',
+    async (estado) => {
+      getLoan.mockResolvedValue({ ...PRESTAMO, status: estado });
+      montar();
+      await screen.findByRole('heading', { name: 'LN-2025-0089' });
+      expect(screen.queryByRole('button', { name: 'Intimación de pago' })).not.toBeInTheDocument();
+    },
+  );
+
+  it('«Comprobante de desembolso» sólo en préstamos desembolsados', async () => {
+    const usuario = userEvent.setup();
+    montar();
+    await usuario.click(await screen.findByRole('button', { name: 'Comprobante de desembolso' }));
+    expect(downloadDisbursementTicket).toHaveBeenCalledWith('l-1');
+  });
+
+  it('un préstamo aprobado sin desembolsar no ofrece el comprobante', async () => {
+    getLoan.mockResolvedValue({ ...PRESTAMO, status: 'approved' });
+    montar();
+    await screen.findByRole('heading', { name: 'LN-2025-0089' });
+    expect(screen.queryByRole('button', { name: 'Comprobante de desembolso' })).not.toBeInTheDocument();
   });
 });
