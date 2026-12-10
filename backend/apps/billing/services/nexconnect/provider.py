@@ -84,9 +84,8 @@ class NexConnectProvider(ECFProvider):
             motivo = ': '.join(
                 str(p) for p in (data.get('dgii_error_code'), data.get('dgii_error_message')) if p
             )
-            if motivo:
-                invoice.last_error = motivo
-                update_fields.append('last_error')
+            invoice.last_error = motivo or 'Rechazado por la DGII'
+            update_fields.append('last_error')
         invoice.save(update_fields=update_fields + ['updated_at'])
         if (str(invoice.ecf_type) == CREDIT_NOTE_TYPE and invoice.reference_invoice_id
                 and invoice.status in CANCELLABLE_STATUSES):

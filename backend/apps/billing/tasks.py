@@ -3,6 +3,7 @@ Celery tasks for the Billing app.
 """
 import logging
 from celery import shared_task
+from django.db.models import Q
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +18,9 @@ def emit_queued_invoice(schema_name: str, invoice_id: str):
 
     from .services.cola_ecf import emitir_pendiente
 
-    tenant = Tenant.objects.provisioned().filter(schema_name=schema_name).first()
+    tenant = Tenant.objects.provisioned().filter(
+        schema_name=schema_name, ecf_provider='nexconnect',
+    ).first()
     if tenant is None:
         return 'omitido'
     with schema_context(schema_name), use_tenant_timezone(tenant):
@@ -66,8 +69,9 @@ def _check_pending_nexconnect(tenant):
     from .services.nexconnect.provider import NexConnectProvider, nexconnect_invoice_id
 
     provider = NexConnectProvider(tenant)
+    # `status='submitted'` cubre un estado desconocido de NexConnect que dejó la factura sin estado final.
     pending = Invoice.objects.filter(
-        dgii_status__in=PENDING_STATUSES,
+        Q(dgii_status__in=PENDING_STATUSES) | Q(status='submitted'),
         dgii_response__provider='nexconnect',
     )
     results = {'checked': 0, 'accepted': 0, 'rejected': 0, 'errors': 0}

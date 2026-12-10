@@ -297,6 +297,106 @@ def test_emision_manual_de_factura_en_cola_funciona(nx, encolada):
     assert encolada.status == 'signed' and len(nx.session.calls) == 1
 
 
+# ---------------------------------------------------------------- ronda de revisión 1
+
+def test_caida_tras_aceptar_nexconnect_no_cambia_cuerpo_ni_clave_al_dia_siguiente(nx, encolada):
+    """create_invoice acepta, _apply revienta y se revierte: el reintento de otro día manda lo mismo."""
+    nx.responder(_ok(), _ok())
+    with freeze_time(T0), mock.patch.object(NexConnectProvider, '_apply', side_effect=RuntimeError('cae')):
+        assert emitir_pendiente(encolada.id, nx.tenant) == 'reintento'
+    encolada.refresh_from_db()
+    assert encolada.status == 'queued' and encolada.emit_attempts == 1
+    assert encolada.issue_date.isoformat() == '2026-12-09'
+    assert 'RuntimeError' in encolada.last_error and 'cae' in encolada.last_error
+    assert encolada.next_attempt_at == T0 + timedelta(minutes=5)
+
+    with freeze_time(T0 + timedelta(days=1)):
+        assert emitir_pendiente(encolada.id, nx.tenant) == 'enviado'
+
+    primera, segunda = nx.session.calls
+    assert primera['json'] == segunda['json']
+    assert primera['headers']['Idempotency-Key'] == segunda['headers']['Idempotency-Key']
+    encolada.refresh_from_db()
+    assert encolada.issue_date.isoformat() == '2026-12-09' and encolada.emit_attempts == 2
+    assert encolada.encf_number == 'E310000000007'
+
+
+def test_excepcion_inesperada_reprograma_y_deja_el_error_visible(nx, encolada):
+    nx.responder(*[_ok()] * 4)
+    ahora, deltas = T0, []
+    for _ in range(4):
+        with freeze_time(ahora), mock.patch.object(NexConnectProvider, '_apply', side_effect=ValueError('x')):
+            assert emitir_pendiente(encolada.id, nx.tenant) == 'reintento'
+        encolada.refresh_from_db()
+        deltas.append(encolada.next_attempt_at - ahora)
+        ahora = encolada.next_attempt_at
+    assert deltas == [timedelta(minutes=5), timedelta(minutes=15), timedelta(hours=1), timedelta(hours=6)]
+    assert encolada.emit_attempts == 4 and encolada.last_error == 'ValueError: x'
+
+
+@pytest.mark.parametrize('estado', ['weird_status', ''])
+def test_estado_desconocido_de_nexconnect_no_deja_la_factura_en_la_cola(nx, encolada, estado):
+    nx.responder(_ok(status=estado), _ok(status='accepted'))
+    with freeze_time(T0):
+        assert emitir_pendiente(encolada.id, nx.tenant) == 'enviado'
+
+    encolada.refresh_from_db()
+    assert encolada.status == 'submitted' and encolada.dgii_status == estado
+    assert encolada.encf_number and list(vencidos(T0 + timedelta(days=9))) == []
+
+    tasks._check_pending_nexconnect(nx.tenant)  # la consulta de estado lo recoge
+    encolada.refresh_from_db()
+    assert len(nx.session.calls) == 2 and encolada.status == 'accepted'
+
+
+def test_rechazo_inmediato_devuelve_rechazado_y_reemplaza_el_error_viejo(nx, encolada):
+    nx.responder(_error(500), _ok(status='rejected'))
+    with freeze_time(T0):
+        assert emitir_pendiente(encolada.id, nx.tenant) == 'reintento'
+    assert Invoice.objects.get(pk=encolada.pk).last_error
+    with freeze_time(T0 + timedelta(hours=1)):
+        assert emitir_pendiente(encolada.id, nx.tenant) == 'rechazado'
+
+    encolada.refresh_from_db()
+    assert encolada.status == 'rejected' and encolada.next_attempt_at is None
+    assert encolada.last_error == 'Rechazado por la DGII'
+
+
+def test_rechazo_inmediato_con_codigo_y_motivo(nx, encolada):
+    nx.responder(_ok(status='rejected', dgii_error_code='613', dgii_error_message='RNC inválido'))
+    with freeze_time(T0):
+        assert emitir_pendiente(encolada.id, nx.tenant) == 'rechazado'
+    assert Invoice.objects.get(pk=encolada.pk).last_error == '613: RNC inválido'
+
+
+def test_emision_manual_de_factura_en_cola_fija_fecha_e_intento(nx, encolada):
+    """Manual falla (502); la cola reintenta otro día con el mismo cuerpo y la misma clave."""
+    Invoice.objects.filter(pk=encolada.pk).update(next_attempt_at=T0 + timedelta(days=30))
+    nx.responder(_error(500), _ok())
+    with freeze_time(T0), mock.patch.object(views, 'current_tenant', return_value=nx.tenant), \
+            mock.patch.object(views.InvoiceViewSet, 'get_object', return_value=encolada):
+        response = call(views.InvoiceViewSet, {'post': 'emit'}, user=make_user(), pk=str(encolada.id))
+    assert response.status_code == 502
+    encolada.refresh_from_db()
+    assert encolada.emit_attempts == 1 and encolada.issue_date.isoformat() == '2026-12-09'
+
+    Invoice.objects.filter(pk=encolada.pk).update(next_attempt_at=T0)
+    with freeze_time(T0 + timedelta(days=1)):
+        assert emitir_pendiente(encolada.id, nx.tenant) == 'enviado'
+    primera, segunda = nx.session.calls
+    assert primera['json'] == segunda['json']
+    assert primera['headers']['Idempotency-Key'] == segunda['headers']['Idempotency-Key']
+
+
+def test_tarea_emit_queued_invoice_omite_tenant_con_otro_proveedor(nx, encolada):
+    nx.tenant.ecf_provider = 'dgmax'
+    nx.tenant.save(update_fields=['ecf_provider'])
+    session = nx.responder(_ok())
+    with freeze_time(T0):
+        assert tasks.emit_queued_invoice(nx.tenant.schema_name, str(encolada.id)) == 'omitido'
+    assert session.calls == []
+
+
 # ---------------------------------------------------------------- barrido
 
 def test_barrido_envia_lo_vencido(nx, encolada):

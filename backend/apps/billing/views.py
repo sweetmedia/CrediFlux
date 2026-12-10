@@ -23,7 +23,7 @@ from .serializers import (
     InvoiceListSerializer, InvoiceDetailSerializer, InvoiceCreateSerializer,
     ECFSubmissionSerializer, ECFProviderConfigSerializer,
 )
-from .services.cola_ecf import bloquear_factura
+from .services.cola_ecf import bloquear_factura, fijar_intento
 from .services.ecf_generator import ECFGenerator
 from .services.ecf_signer import ECFSigner, ECFSignerError
 from .services.dgii_client import DGIIClient, DGIIClientError
@@ -383,6 +383,10 @@ class InvoiceViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        if invoice.status == 'queued':
+            # Fija issue_date y cuenta el intento antes de enviar: un reintento posterior de la cola
+            # manda el mismo cuerpo bajo la misma Idempotency-Key.
+            fijar_intento(invoice.pk, tenant, forzar=True)
         # Mismo candado que la cola: el proveedor se llama a lo sumo una vez por factura.
         try:
             with bloquear_factura(invoice) as invoice:
