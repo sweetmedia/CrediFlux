@@ -176,3 +176,61 @@ def test_test_connection_expone_emitter_rnc_solo_digitos(ecf_tenant, me):
     assert NexConnectProvider(ecf_tenant).test_connection()['emitter_rnc'] == '131000002'
     me.respuesta = {'legal_name': 'F SRL'}
     assert NexConnectProvider(ecf_tenant).test_connection()['emitter_rnc'] is None
+
+
+def _con_auto_activo(client, ecf_tenant):
+    assert activar(client).status_code == 200
+    ecf_tenant.refresh_from_db()
+    return ecf_tenant.ecf_auto_desde
+
+
+def test_cambiar_proveedor_con_auto_activo_400(client, ecf_tenant, me):
+    _con_auto_activo(client, ecf_tenant)
+    resp = client.patch(URL, {'ecf_provider': 'direct'}, format='json')
+    assert resp.status_code == 400
+    assert 'emisión automática' in str(resp.json()['ecf_auto_emision'])
+    ecf_tenant.refresh_from_db()
+    assert ecf_tenant.ecf_provider == 'nexconnect' and ecf_tenant.ecf_auto_emision is True
+
+
+def test_borrar_la_clave_con_auto_activo_400(client, ecf_tenant, me):
+    _con_auto_activo(client, ecf_tenant)
+    resp = client.patch(URL, {'clear_api_key': True}, format='json')
+    assert resp.status_code == 400
+    assert 'emisión automática' in str(resp.json()['ecf_auto_emision'])
+    ecf_tenant.refresh_from_db()
+    assert ecf_tenant.ecf_provider_api_key
+
+
+def test_apagar_y_borrar_la_clave_en_el_mismo_patch_200(client, ecf_tenant, me):
+    _con_auto_activo(client, ecf_tenant)
+    resp = client.patch(URL, {'ecf_auto_emision': False, 'clear_api_key': True}, format='json')
+    assert resp.status_code == 200, resp.json()
+    ecf_tenant.refresh_from_db()
+    assert ecf_tenant.ecf_auto_emision is False and ecf_tenant.ecf_provider_api_key is None
+
+
+def test_patch_ajeno_con_auto_activo_200_sin_llamar_a_nexconnect(client, ecf_tenant, me):
+    _con_auto_activo(client, ecf_tenant)
+    llamadas = me.llamadas
+    resp = client.patch(URL, {'ecf_modo_emision': 'cierre_dia'}, format='json')
+    assert resp.status_code == 200
+    assert me.llamadas == llamadas
+
+
+@pytest.mark.parametrize('excepcion', [
+    __import__('requests').ConnectionError('sin red'),
+    __import__('requests').Timeout('lento'),
+])
+def test_error_de_transporte_al_activar_es_400_no_500(client, ecf_tenant, monkeypatch, excepcion):
+    import requests
+
+    def falla(*a, **k):
+        raise excepcion
+
+    monkeypatch.setattr(requests.Session, 'request', falla)
+    resp = activar(client)
+    assert resp.status_code == 400
+    assert 'ecf_auto_emision' in resp.json()
+    ecf_tenant.refresh_from_db()
+    assert ecf_tenant.ecf_auto_emision is False

@@ -262,11 +262,12 @@ class ECFProviderConfigSerializer(serializers.Serializer):
         if attrs.get('api_key') and attrs.get('clear_api_key'):
             raise serializers.ValidationError('Envíe api_key o clear_api_key, no ambos.')
         self._validar_produccion_con_key_de_prueba(attrs)
-        if attrs.get('ecf_auto_emision'):
-            self._validar_activacion_automatica(attrs)
+        efectivo = attrs.get('ecf_auto_emision', self.instance.ecf_auto_emision)
+        if efectivo:
+            self._validar_activacion_automatica(attrs, ya_activa=self.instance.ecf_auto_emision)
         return attrs
 
-    def _validar_activacion_automatica(self, attrs):
+    def _validar_activacion_automatica(self, attrs, ya_activa=False):
         """Resultado efectivo del PATCH: NexConnect + clave + RNC del tenant, y el RNC del
         emisor de la clave (si NexConnect lo devuelve) debe coincidir con el del tenant."""
         from apps.core.crypto import SecretDecryptionError
@@ -277,6 +278,8 @@ class ECFProviderConfigSerializer(serializers.Serializer):
         )
 
         def error(mensaje):
+            if ya_activa:
+                mensaje += ' Desactive primero la «emisión automática».'
             return serializers.ValidationError({'ecf_auto_emision': mensaje})
 
         tenant = self.instance
@@ -293,9 +296,11 @@ class ECFProviderConfigSerializer(serializers.Serializer):
         rnc_tenant = _solo_digitos(tenant.tax_id)
         if not rnc_tenant:
             raise error('Registre el RNC de la empresa antes de activar la emisión automática.')
+        if ya_activa and not attrs.get('api_key') and not attrs.get('ecf_provider'):
+            return  # ya estaba verificada y ni el proveedor ni la clave cambian
         try:
             rnc_emisor = _solo_digitos(NexConnectClient(credentials).me().get('rnc'))
-        except NexConnectError as e:
+        except (NexConnectError, ValueError) as e:
             raise error(f'No se pudo verificar la API key con NexConnect: {e}')
         if rnc_emisor and rnc_emisor != rnc_tenant:
             raise error(f'El RNC del emisor de la clave ({rnc_emisor}) no coincide con el RNC '
