@@ -15,6 +15,18 @@ export function ordenarMontos(m: Montos, defecto: string): Montos {
   return Object.fromEntries(claves.map((c) => [c, m[c]]));
 }
 
+/**
+ * La moneda de un KPI que es porcentaje (se calcula dentro de una sola moneda): la por defecto
+ * si tiene datos en alguno de `totales`; si no, la primera, por código, que los tenga; sin
+ * ninguna, la por defecto. Misma regla que los tableros del backend.
+ */
+export function monedaConDatos(totales: Montos[], defecto: string): string {
+  const con = new Set<string>();
+  for (const t of totales) for (const [c, v] of Object.entries(t)) if (num(v) !== 0) con.add(c);
+  if (!con.size || con.has(defecto)) return defecto;
+  return [...con].sort()[0];
+}
+
 /** Suma `monto` por moneda, en orden de primera aparición; se salta los vacíos. */
 export function sumarPorMoneda<T>(
   filas: T[],

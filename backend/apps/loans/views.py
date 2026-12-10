@@ -34,7 +34,13 @@ from .services.contracts import (
 from apps.tenants.currency import formato_monto
 from apps.users.authz import has_perm
 from .utils_ids import normalize_id_number
-from apps.core.montos import agregados_por_moneda, columna, moneda_de_request, sumar_por_moneda
+from apps.core.montos import (
+    agregados_por_moneda,
+    columna,
+    moneda_con_datos,
+    moneda_de_request,
+    sumar_por_moneda,
+)
 from apps.core.ordering import StableOrderingFilter
 from .serializers import (
     CustomerSerializer, CustomerListSerializer,
@@ -1325,7 +1331,10 @@ class LoanViewSet(viewsets.ModelViewSet):
             loans.filter(id__in=active_overdue_loan_ids), 'principal_amount_currency', 'outstanding_balance',
         )
 
-        # % de mora dentro de una sola moneda: su vencido sobre su cartera.
+        # % de mora dentro de una sola moneda: su vencido sobre su cartera. Sin `?moneda`, la por
+        # defecto sólo si tiene cartera; si no, la primera moneda con cartera (como los tableros).
+        if not request.query_params.get('moneda'):
+            moneda = moneda_con_datos(total_portfolio, defecto=defecto)
         cartera_moneda = Decimal(total_portfolio.get(moneda, '0'))
         vencido_moneda = Decimal(total_overdue.get(moneda, '0'))
         overdue_percentage = round(float(vencido_moneda / cartera_moneda * 100), 2) if cartera_moneda else 0
@@ -1573,8 +1582,10 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
         revertidos_qs = del_mes.filter(status='reversed')
         estados = dict(del_mes.order_by().values_list('status').annotate(n=Count('pk')))
 
-        # El % de cada método se mide dentro de la moneda por defecto (no se mezclan monedas).
-        total_defecto = mes_montos.get(defecto, {}).get('amount', Decimal('0'))
+        # El % de cada método se mide dentro de una moneda (no se mezclan): la por defecto si
+        # tiene cobros en el mes; si no, la primera que los tenga (como los tableros).
+        moneda_pct = moneda_con_datos(mes_montos, defecto=defecto)
+        total_moneda = mes_montos.get(moneda_pct, {}).get('amount', Decimal('0'))
         cien = Decimal('100')
 
         def por_moneda(valores):
@@ -1585,7 +1596,7 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
             {
                 'method': metodo,
                 'amount': por_moneda(valores),
-                'pct': dinero(valores.get(defecto, Decimal('0')) * cien / total_defecto if total_defecto else 0),
+                'pct': dinero(valores.get(moneda_pct, Decimal('0')) * cien / total_moneda if total_moneda else 0),
             }
             for metodo, valores in metodos.items()
         ]

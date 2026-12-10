@@ -70,3 +70,22 @@ def test_estadisticas_de_cliente_sin_prestamos(auth_client, customer_factory):
     cliente = customer_factory()
     data = auth_client.get(f'/api/loans/customers/{cliente.id}/statistics/').json()
     assert data['total_borrowed'] == {} and data['total_outstanding'] == {}
+
+
+def test_dashboard_statistics_solo_usd_el_pct_de_mora_va_sobre_us(auth_client, loan_factory, customer_factory):
+    # Financiera en RD$ con cartera sólo en US$: el % de mora se mide en US$, no da 0 %.
+    from apps.loans.models import LoanSchedule
+
+    hoy = timezone.localdate()
+    usd = loan_factory(customer=customer_factory(), status='active', disbursement_date=hoy - timedelta(days=10),
+                       principal_amount=Money(D('1000.00'), 'USD'), payment_amount=Money(D('1.00'), 'USD'))
+    LoanSchedule.objects.create(
+        loan=usd, installment_number=1, due_date=hoy - timedelta(days=3),
+        total_amount=Money(D('200.00'), 'USD'), principal_amount=Money(D('200.00'), 'USD'),
+        interest_amount=Money(D('0'), 'USD'), status='overdue',
+    )
+    fin = auth_client.get('/api/loans/dashboard_statistics/').json()['financial']
+    assert fin['moneda'] == 'USD'
+    assert fin['overdue_percentage'] == 100.0
+    # Con `?moneda=` explícito manda lo pedido, aunque no tenga datos.
+    assert auth_client.get('/api/loans/dashboard_statistics/?moneda=DOP').json()['financial']['overdue_percentage'] == 0

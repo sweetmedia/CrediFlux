@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { formatMontos, ordenarMontos, sumarPorMoneda } from './montos';
+import { formatMontos, monedaConDatos, ordenarMontos, sumarPorMoneda } from './montos';
 
 describe('formatMontos', () => {
   it('abrevia y une las monedas con «·», la por defecto primero', () => {
@@ -71,5 +71,14 @@ describe('montos negativos (neto de recaudado vs desembolsado)', () => {
 
   it('un negativo en una moneda no se mezcla con el positivo de otra', () => {
     expect(formatMontos({ DOP: '2500.00', USD: '-300.00' }, 'DOP')).toBe('RD$ 2,500 · −US$ 300');
+  });
+});
+
+describe('monedaConDatos', () => {
+  it('la por defecto si tiene datos; si no, la primera por código que los tenga; sin datos, la por defecto', () => {
+    expect(monedaConDatos([{ DOP: '1', USD: '2' }], 'DOP')).toBe('DOP');
+    expect(monedaConDatos([{ USD: '5' }, { EUR: '3' }], 'DOP')).toBe('EUR');
+    expect(monedaConDatos([{ DOP: '0', USD: '5' }], 'DOP')).toBe('USD');
+    expect(monedaConDatos([{}, {}], 'DOP')).toBe('DOP');
   });
 });

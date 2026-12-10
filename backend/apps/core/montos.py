@@ -51,6 +51,18 @@ def monedas_con_datos(qs, campo_moneda, *, defecto):
     return _ordenar(monedas, defecto)
 
 
+def moneda_con_datos(con_datos, *, defecto):
+    """La moneda de un KPI que es porcentaje: la por defecto si tiene datos en el ámbito (o si
+    ninguna los tiene); si no, la primera moneda, por código, que los tenga.
+
+    `con_datos` es cualquier iterable de códigos (un `Montos` sirve: se usan sus claves).
+    """
+    monedas = set(con_datos)
+    if not monedas or defecto in monedas:
+        return defecto
+    return sorted(monedas)[0]
+
+
 def moneda_de_request(request, *, defecto):
     """`?moneda=XXX` (código ISO de 3 letras mayúsculas); 400 si no lo es, `defecto` si falta."""
     valor = request.query_params.get('moneda')

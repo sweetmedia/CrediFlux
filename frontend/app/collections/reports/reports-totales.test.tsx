@@ -60,6 +60,20 @@ describe('reporte de cobranza', () => {
   });
 });
 
+describe('reporte de cobranza: sólo US$ en una financiera en RD$', () => {
+  it('la recuperación se mide en US$, no da 0.0 %', async () => {
+    getStatistics.mockResolvedValue({
+      ...CONTEOS,
+      total_disbursed: { USD: '5000.00' },
+      total_outstanding: { USD: '100.00' },
+      total_collected: { USD: '4900.00' },
+    });
+    montar('/collections/reports', <ReportesCobranzaPage />);
+    // 4,900 / (4,900 + 100) = 98.0 %.
+    expect(await screen.findByText('98.0%')).toBeInTheDocument();
+  });
+});
+
 describe('reporte de cobranza: sumas en el navegador', () => {
   const STATS = { ...CONTEOS, total_disbursed: {}, total_outstanding: {}, total_collected: {} };
 

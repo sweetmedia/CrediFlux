@@ -10,6 +10,7 @@ from rest_framework.test import APIRequestFactory
 
 from apps.core.montos import (
     agregados_por_moneda,
+    moneda_con_datos,
     moneda_de_request,
     monedas_con_datos,
     sumar_por_moneda,
@@ -133,3 +134,12 @@ def test_moneda_de_request_rechaza_codigos_invalidos(valor):
         return
     with pytest.raises(ValidationError):
         moneda_de_request(_request(f'?moneda={valor}'), defecto='DOP')
+
+
+def test_moneda_con_datos_prefiere_la_por_defecto_si_tiene_datos():
+    assert moneda_con_datos({'DOP', 'USD'}, defecto='DOP') == 'DOP'
+    # Sin datos en la por defecto, la primera moneda (por código) que los tenga.
+    assert moneda_con_datos({'USD', 'EUR'}, defecto='DOP') == 'EUR'
+    # Sin ninguna moneda con datos, la por defecto.
+    assert moneda_con_datos(set(), defecto='DOP') == 'DOP'
+    assert moneda_con_datos({'USD': '5.00'}, defecto='DOP') == 'USD'

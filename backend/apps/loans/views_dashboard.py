@@ -92,7 +92,13 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.core.montos import agregados_por_moneda, columna, moneda_de_request, monedas_con_datos
+from apps.core.montos import (
+    agregados_por_moneda,
+    columna,
+    moneda_con_datos,
+    moneda_de_request,
+    monedas_con_datos,
+)
 from apps.core.permissions import TenantMatches
 from apps.users.authz import ViewPermissionRequired, user_permissions
 
@@ -189,10 +195,10 @@ def _alerta(filas: list[dict], defecto: str) -> dict:
 def _moneda_del_tablero(request, leidos, defecto: str) -> tuple[str, list[str]]:
     """`(moneda, monedas)` de un tablero que lee los préstamos `leidos`. Sin `?moneda`, la por
     defecto sólo manda si tiene datos; si no, la primera moneda que los tenga."""
-    con_datos = set(leidos.order_by().values_list('principal_amount_currency', flat=True).distinct())
     moneda = moneda_de_request(request, defecto=defecto)
-    if not request.query_params.get('moneda') and con_datos and defecto not in con_datos:
-        moneda = sorted(con_datos)[0]
+    if not request.query_params.get('moneda'):
+        con_datos = leidos.order_by().values_list('principal_amount_currency', flat=True).distinct()
+        moneda = moneda_con_datos(con_datos, defecto=defecto)
     return moneda, monedas_con_datos(leidos, 'principal_amount_currency', defecto=defecto)
 
 

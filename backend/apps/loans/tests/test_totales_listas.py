@@ -111,3 +111,15 @@ def test_orden_por_balance_usa_solo_la_moneda_por_defecto(auth_client, customer_
     _prestamo(loan_factory, grande_usd, 'USD', '9000.00')
     ids = [f['id'] for f in auth_client.get('/api/loans/customers/', {'ordering': '-_total_balance'}).json()['results']]
     assert ids.index(str(chico.id)) < ids.index(str(grande_usd.id))
+
+
+def test_stats_de_pagos_solo_usd_el_pct_va_sobre_us(auth_client, customer_factory, loan_factory):
+    # Financiera en RD$ sin cobros en RD$ este mes: el % del método se mide en US$, no da 0 %.
+    usd = _prestamo(loan_factory, customer_factory(), 'USD', '500.00', disbursement_date=timezone.localdate())
+    _pagar(auth_client, usd, '30.00')
+    _pagar(auth_client, usd, '10.00', payment_method='bank_transfer')
+    data = auth_client.get('/api/loans/payments/stats/').json()
+    por_metodo = {m['method']: m for m in data['methods']}
+    assert por_metodo['cash']['pct'] == '75.00'
+    assert por_metodo['bank_transfer']['pct'] == '25.00'
+    assert data['methods'][0]['method'] == 'cash'

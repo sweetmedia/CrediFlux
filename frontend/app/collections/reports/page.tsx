@@ -15,7 +15,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { moraPendiente } from '@/lib/utils/late-fee';
 import { MontosPorMoneda } from '@/components/cf/MontosPorMoneda';
 import { useConfig } from '@/lib/contexts/ConfigContext';
-import { totalPorMoneda, type Montos } from '@/lib/utils/montos';
+import { monedaConDatos, totalPorMoneda, type Montos } from '@/lib/utils/montos';
 import {
   Loader2,
   ArrowLeft,
@@ -132,9 +132,11 @@ export default function CollectionReportsPage() {
     const escalatedContacts = contacts.filter((c) => c.requires_escalation).length;
     const lateFeesPending = totalPorMoneda(overdueSchedules, (s) => s.currency, (s) => moraPendiente(s));
     const overdueExposure = totalPorMoneda(overdueSchedules, (s) => s.currency, (s) => Number(s.balance) || 0);
-    // El % se mide dentro de la moneda por defecto: no se mezclan monedas.
-    const cobrado = Number(loanStats.total_collected[monedaDefecto] ?? 0);
-    const recoveryRateBase = cobrado + Number(loanStats.total_outstanding[monedaDefecto] ?? 0);
+    // El % se mide dentro de una moneda (no se mezclan): la por defecto si tiene datos; si no,
+    // la primera que los tenga.
+    const monedaPct = monedaConDatos([loanStats.total_collected, loanStats.total_outstanding], monedaDefecto);
+    const cobrado = Number(loanStats.total_collected[monedaPct] ?? 0);
+    const recoveryRateBase = cobrado + Number(loanStats.total_outstanding[monedaPct] ?? 0);
     const recoveryRate = recoveryRateBase > 0
       ? ((cobrado / recoveryRateBase) * 100).toFixed(1)
       : '0.0';
