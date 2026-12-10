@@ -1,7 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useRouter } from '@/lib/navigation';
 import { useAuth } from '@/lib/contexts/AuthContext';
-import { useConfig } from '@/lib/contexts/ConfigContext';
 import { schedulesAPI, collectionsAPI } from '@/lib/api/loans';
 import { Button } from '@/components/ui/button';
 import {
@@ -13,6 +12,8 @@ import {
 } from '@/components/ui/card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { moraPendiente } from '@/lib/utils/late-fee';
+import { totalPorMoneda, type Montos } from '@/lib/utils/montos';
+import { MontosPorMoneda } from '@/components/cf/MontosPorMoneda';
 import {
   Loader2,
   AlertCircle,
@@ -36,8 +37,8 @@ import {
 
 interface DashboardStats {
   overdueSchedules: number;
-  totalOverdue: number;
-  totalLateFees: number;
+  totalOverdue: Montos;
+  totalLateFees: Montos;
   pendingReminders: number;
   promisesToday: number;
   brokenPromises: number;
@@ -47,11 +48,10 @@ interface DashboardStats {
 export default function CollectionsDashboardPage() {
   const router = useRouter();
   const { isAuthenticated, isLoading: authLoading, user } = useAuth();
-  const { config } = useConfig();
   const [stats, setStats] = useState<DashboardStats>({
     overdueSchedules: 0,
-    totalOverdue: 0,
-    totalLateFees: 0,
+    totalOverdue: {},
+    totalLateFees: {},
     pendingReminders: 0,
     promisesToday: 0,
     brokenPromises: 0,
@@ -94,10 +94,9 @@ export default function CollectionsDashboardPage() {
         collectionsAPI.getContactsByCollector({ user_id: user?.id }),
       ]);
 
-      const totalOverdue = overdueResponse.reduce((sum, s) => sum + (Number(s.balance) || 0), 0);
-      const totalLateFees = overdueResponse.reduce((sum, s) => {
-        return sum + moraPendiente(s);
-      }, 0);
+      // Por moneda: no se suman monedas distintas.
+      const totalOverdue = totalPorMoneda(overdueResponse, (s) => s.currency, (s) => Number(s.balance) || 0);
+      const totalLateFees = totalPorMoneda(overdueResponse, (s) => s.currency, (s) => moraPendiente(s));
 
       setStats({
         overdueSchedules: overdueResponse.length,
@@ -116,13 +115,6 @@ export default function CollectionsDashboardPage() {
     } finally {
       setIsLoading(false);
     }
-  };
-
-  const formatCurrency = (amount: number) => {
-    return `${config.currency_symbol}${amount.toLocaleString('en-US', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })}`;
   };
 
   const formatDateTime = (dateString: string) => {
@@ -223,7 +215,7 @@ export default function CollectionsDashboardPage() {
               <div className="flex flex-col gap-6 xl:flex-row xl:items-start xl:justify-between">
                 <div>
                   <p className="text-sm text-white/70">Exposición total en seguimiento</p>
-                  <h2 className="mt-1 text-3xl font-semibold">{formatCurrency(stats.totalOverdue)}</h2>
+                  <h2 className="mt-1 text-3xl font-semibold"><MontosPorMoneda montos={stats.totalOverdue} decimales={2} /></h2>
                   <p className="mt-3 max-w-2xl text-sm text-white/80">
                     Aquí deberías ver rápido dónde está el riesgo, qué cobranzas se pueden cerrar hoy y qué casos requieren gestión más dura.
                   </p>
@@ -236,7 +228,7 @@ export default function CollectionsDashboardPage() {
                   </div>
                   <div className="rounded-2xl border border-white/10 bg-white/10 p-4">
                     <p className="text-xs uppercase tracking-wide text-white/65">Mora acumulada</p>
-                    <p className="mt-2 text-2xl font-semibold">{formatCurrency(stats.totalLateFees)}</p>
+                    <p className="mt-2 text-2xl font-semibold"><MontosPorMoneda montos={stats.totalLateFees} decimales={2} /></p>
                   </div>
                   <div className="rounded-2xl border border-white/10 bg-white/10 p-4">
                     <p className="text-xs uppercase tracking-wide text-white/65">Promesas hoy</p>
@@ -253,7 +245,7 @@ export default function CollectionsDashboardPage() {
             <div className="grid gap-4 bg-white px-6 py-5 md:grid-cols-2 xl:grid-cols-4">
               <div className="rounded-2xl border border-[#e7ece8] bg-[#fbfcfb] p-4">
                 <p className="text-xs uppercase tracking-wide text-slate-500">Pendiente de recuperar</p>
-                <p className="mt-2 text-sm font-medium text-slate-900">{formatCurrency(stats.totalOverdue)}</p>
+                <p className="mt-2 text-sm font-medium text-slate-900"><MontosPorMoneda montos={stats.totalOverdue} decimales={2} /></p>
               </div>
               <div className="rounded-2xl border border-[#e7ece8] bg-[#fbfcfb] p-4">
                 <p className="text-xs uppercase tracking-wide text-slate-500">Carga de recordatorios</p>
@@ -440,7 +432,7 @@ export default function CollectionsDashboardPage() {
                   <div className="space-y-3">
                     <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
                       <span className="text-sm text-slate-600">Mora acumulada</span>
-                      <span className="font-medium text-slate-900">{formatCurrency(stats.totalLateFees)}</span>
+                      <span className="font-medium text-slate-900"><MontosPorMoneda montos={stats.totalLateFees} decimales={2} /></span>
                     </div>
                     <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
                       <span className="text-sm text-slate-600">Compromisos hoy</span>

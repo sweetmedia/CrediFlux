@@ -6,7 +6,8 @@ import { loansAPI, schedulesAPI } from '@/lib/api/loans';
 import { Loan, LoanSchedule } from '@/types';
 import { moraPendiente } from '@/lib/utils/late-fee';
 import { MontosPorMoneda } from '@/components/cf/MontosPorMoneda';
-import type { Montos } from '@/lib/utils/montos';
+import { totalPorMoneda, type Montos } from '@/lib/utils/montos';
+import { money } from '@/app/customers/format';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Loader2, ArrowLeft, ArrowRight, Wallet, TriangleAlert, BadgeDollarSign, FileText } from 'lucide-react';
@@ -57,14 +58,9 @@ export default function CarteraReportPage() {
     }
   };
 
-  const formatCurrency = (amount: number | string | undefined) =>
-    new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' }).format(Number(amount || 0));
-
   const metrics = useMemo(() => {
-    const overdueExposure = overdueSchedules.reduce((sum, item) => sum + Number(item.balance || 0), 0);
-    const lateFees = overdueSchedules.reduce((sum, item) => {
-      return sum + moraPendiente(item);
-    }, 0);
+    const overdueExposure = totalPorMoneda(overdueSchedules, (s) => s.currency, (s) => s.balance);
+    const lateFees = totalPorMoneda(overdueSchedules, (s) => s.currency, (s) => moraPendiente(s));
     const buckets = {
       recien: overdueSchedules.filter((s) => s.days_overdue <= 7),
       alerta: overdueSchedules.filter((s) => s.days_overdue >= 8 && s.days_overdue <= 30),
@@ -76,10 +72,10 @@ export default function CarteraReportPage() {
       overdueExposure,
       lateFees,
       buckets: [
-        { label: '0-7 días', count: buckets.recien.length, balance: buckets.recien.reduce((s, i) => s + Number(i.balance || 0), 0), tone: 'text-emerald-700 bg-emerald-50 border-emerald-200' },
-        { label: '8-30 días', count: buckets.alerta.length, balance: buckets.alerta.reduce((s, i) => s + Number(i.balance || 0), 0), tone: 'text-amber-700 bg-amber-50 border-amber-200' },
-        { label: '31-60 días', count: buckets.critica.length, balance: buckets.critica.reduce((s, i) => s + Number(i.balance || 0), 0), tone: 'text-orange-700 bg-orange-50 border-orange-200' },
-        { label: '+60 días', count: buckets.severa.length, balance: buckets.severa.reduce((s, i) => s + Number(i.balance || 0), 0), tone: 'text-red-700 bg-red-50 border-red-200' },
+        { label: '0-7 días', count: buckets.recien.length, balance: totalPorMoneda(buckets.recien, (s) => s.currency, (s) => s.balance), tone: 'text-emerald-700 bg-emerald-50 border-emerald-200' },
+        { label: '8-30 días', count: buckets.alerta.length, balance: totalPorMoneda(buckets.alerta, (s) => s.currency, (s) => s.balance), tone: 'text-amber-700 bg-amber-50 border-amber-200' },
+        { label: '31-60 días', count: buckets.critica.length, balance: totalPorMoneda(buckets.critica, (s) => s.currency, (s) => s.balance), tone: 'text-orange-700 bg-orange-50 border-orange-200' },
+        { label: '+60 días', count: buckets.severa.length, balance: totalPorMoneda(buckets.severa, (s) => s.currency, (s) => s.balance), tone: 'text-red-700 bg-red-50 border-red-200' },
       ],
       topExposure: [...activeLoans]
         .sort((a, b) => Number(b.outstanding_balance || 0) - Number(a.outstanding_balance || 0))
@@ -128,11 +124,11 @@ export default function CarteraReportPage() {
                 </div>
                 <div>
                   <p className="text-sm text-white/70">Exposición vencida</p>
-                  <p className="mt-2 text-2xl font-semibold">{formatCurrency(metrics.overdueExposure)}</p>
+                  <p className="mt-2 text-2xl font-semibold"><MontosPorMoneda montos={metrics.overdueExposure} decimales={2} /></p>
                 </div>
                 <div>
                   <p className="text-sm text-white/70">Mora acumulada</p>
-                  <p className="mt-2 text-2xl font-semibold">{formatCurrency(metrics.lateFees)}</p>
+                  <p className="mt-2 text-2xl font-semibold"><MontosPorMoneda montos={metrics.lateFees} decimales={2} /></p>
                 </div>
                 <div>
                   <p className="text-sm text-white/70">Préstamos activos / morosos</p>
@@ -145,7 +141,7 @@ export default function CarteraReportPage() {
                 <div key={bucket.label} className={`rounded-2xl border p-4 ${bucket.tone}`}>
                   <p className="text-xs uppercase tracking-wide">{bucket.label}</p>
                   <p className="mt-2 text-2xl font-semibold">{bucket.count}</p>
-                  <p className="mt-1 text-sm">{formatCurrency(bucket.balance)}</p>
+                  <p className="mt-1 text-sm"><MontosPorMoneda montos={bucket.balance} decimales={2} /></p>
                 </div>
               ))}
             </div>
@@ -168,7 +164,7 @@ export default function CarteraReportPage() {
                     <p className="text-sm text-slate-500">{loan.loan_number}</p>
                   </div>
                   <div className="text-right">
-                    <p className="font-semibold text-slate-900">{formatCurrency(loan.outstanding_balance)}</p>
+                    <p className="font-semibold text-slate-900">{money(loan.outstanding_balance, loan.currency)}</p>
                     <Button variant="outline" className="mt-2 h-8 bg-white" onClick={() => router.push(`/loans/${loan.id}`)}>Ver préstamo</Button>
                   </div>
                 </div>
@@ -191,7 +187,7 @@ export default function CarteraReportPage() {
                         <p className="text-sm text-slate-500">{item.loan_number} · cuota #{item.installment_number}</p>
                       </div>
                       <div className="text-right">
-                        <p className="font-semibold text-slate-900">{formatCurrency(item.balance)}</p>
+                        <p className="font-semibold text-slate-900">{money(item.balance, item.currency)}</p>
                         <p className="text-xs text-red-600">{item.days_overdue} días</p>
                       </div>
                     </div>

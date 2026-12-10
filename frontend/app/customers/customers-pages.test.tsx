@@ -289,6 +289,38 @@ describe('ficha: monedas', () => {
   });
 });
 
+describe('ficha: totales por moneda', () => {
+  const prestamo = (over: Record<string, unknown>) => ({
+    id: 'l-x', currency: 'DOP', loan_number: 'LN-X', loan_type: 'personal', principal_amount: 10000, interest_rate: 5,
+    interest_type: 'flat', term_months: 6, payment_frequency: 'monthly', payment_amount: 6500,
+    outstanding_balance: 50000, total_paid: 10000, status: 'active', is_overdue: false, in_arrears: false,
+    days_overdue: 0, late_fees: 0, total_installments: 6, paid_installments: 1, created_at: '2026-01-01',
+    next_payment_date: '2099-05-15', ...over,
+  });
+
+  it('con préstamos en RD$ y US$ la exposición va por moneda y la cuota/ingreso sólo cuenta la moneda del ingreso', async () => {
+    getCustomerLoans.mockResolvedValue([
+      prestamo({ id: 'l-1' }),
+      prestamo({ id: 'l-2', currency: 'USD', payment_amount: 2000, outstanding_balance: 8000, total_paid: 2000 }),
+    ]);
+    montar('/customers/c-1');
+    const kpi = (await screen.findByText('Exposición actual')).closest('.cf-kpi')!;
+    await waitFor(() => expect(kpi).toHaveTextContent('RD$ 50,000 · US$ 8,000'));
+    // 6,500 / 65,000 = 10 %: la cuota en US$ no entra a la razón.
+    expect(await screen.findByText('10%')).toBeInTheDocument();
+    expect(screen.getByText(/\+ US\$ 2,000 en otra moneda/)).toBeInTheDocument();
+  });
+
+  it('con una sola moneda no hay «·» ni «en otra moneda»', async () => {
+    getCustomerLoans.mockResolvedValue([prestamo({ id: 'l-1' })]);
+    montar('/customers/c-1');
+    const kpi = (await screen.findByText('Exposición actual')).closest('.cf-kpi')!;
+    await waitFor(() => expect(kpi).toHaveTextContent('RD$50,000'));
+    expect(kpi).not.toHaveTextContent('·');
+    expect(screen.queryByText(/en otra moneda/)).toBeNull();
+  });
+});
+
 describe('ficha: carga, errores y mora', () => {
   it('si fallan los préstamos muestra el error con Reintentar, no «Sin préstamos»', async () => {
     const usuario = userEvent.setup();

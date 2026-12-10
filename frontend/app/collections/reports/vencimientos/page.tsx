@@ -4,6 +4,9 @@ import { useRouter } from '@/lib/navigation';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { schedulesAPI } from '@/lib/api/loans';
 import { LoanSchedule } from '@/types';
+import { MontosPorMoneda } from '@/components/cf/MontosPorMoneda';
+import { money } from '@/app/customers/format';
+import { totalPorMoneda } from '@/lib/utils/montos';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Loader2, ArrowLeft, FileText, ArrowRight } from 'lucide-react';
@@ -37,9 +40,6 @@ export default function VencimientosReportPage() {
     }
   };
 
-  const formatCurrency = (amount: number | string | undefined) =>
-    new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' }).format(Number(amount || 0));
-
   const grouped = useMemo(() => {
     const groups = [
       { key: '0-7', label: 'Reciente · 0 a 7 días', color: 'border-emerald-200 bg-emerald-50 text-emerald-700', items: overdueSchedules.filter((s) => s.days_overdue <= 7) },
@@ -51,7 +51,7 @@ export default function VencimientosReportPage() {
     return groups.map((group) => ({
       ...group,
       count: group.items.length,
-      balance: group.items.reduce((sum, item) => sum + Number(item.balance || 0), 0),
+      balance: totalPorMoneda(group.items, (i) => i.currency, (i) => i.balance),
       items: [...group.items].sort((a, b) => b.days_overdue - a.days_overdue).slice(0, 12),
     }));
   }, [overdueSchedules]);
@@ -88,7 +88,7 @@ export default function VencimientosReportPage() {
                 <div className={`rounded-2xl border p-4 ${group.color}`}>
                   <p className="text-xs uppercase tracking-wide">{group.label}</p>
                   <p className="mt-2 text-2xl font-semibold">{group.count}</p>
-                  <p className="mt-1 text-sm">{formatCurrency(group.balance)}</p>
+                  <p className="mt-1 text-sm"><MontosPorMoneda montos={group.balance} decimales={2} /></p>
                 </div>
               </CardContent>
             </Card>
@@ -106,7 +106,7 @@ export default function VencimientosReportPage() {
                 <div className="mb-4 flex items-center justify-between">
                   <div>
                     <p className="font-medium text-slate-900">{group.label}</p>
-                    <p className="text-sm text-slate-500">{group.count} cuota(s) · {formatCurrency(group.balance)}</p>
+                    <p className="text-sm text-slate-500">{group.count} cuota(s) · <MontosPorMoneda montos={group.balance} decimales={2} /></p>
                   </div>
                 </div>
                 <div className="space-y-3">
@@ -120,7 +120,7 @@ export default function VencimientosReportPage() {
                           <p className="text-sm text-slate-500">{item.loan_number} · cuota #{item.installment_number}</p>
                         </div>
                         <div className="text-right">
-                          <p className="font-semibold text-slate-900">{formatCurrency(item.balance)}</p>
+                          <p className="font-semibold text-slate-900">{money(item.balance, item.currency)}</p>
                           <p className="text-xs text-slate-500">{item.days_overdue} día(s)</p>
                         </div>
                       </div>

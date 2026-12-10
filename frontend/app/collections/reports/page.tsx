@@ -15,7 +15,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { moraPendiente } from '@/lib/utils/late-fee';
 import { MontosPorMoneda } from '@/components/cf/MontosPorMoneda';
 import { useConfig } from '@/lib/contexts/ConfigContext';
-import type { Montos } from '@/lib/utils/montos';
+import { totalPorMoneda, type Montos } from '@/lib/utils/montos';
 import {
   Loader2,
   ArrowLeft,
@@ -123,13 +123,6 @@ export default function CollectionReportsPage() {
     }
   };
 
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('es-DO', {
-      style: 'currency',
-      currency: 'DOP',
-    }).format(Number(amount || 0));
-  };
-
   const computed = useMemo(() => {
     const pendingReminders = reminders.filter((r) => r.status === 'pending').length;
     const sentReminders = reminders.filter((r) => r.status === 'sent').length;
@@ -137,10 +130,8 @@ export default function CollectionReportsPage() {
     const promises = contacts.filter((c) => ['promise_to_pay', 'payment_plan'].includes(c.outcome)).length;
     const brokenPromises = contacts.filter((c) => c.promise_kept === false).length;
     const escalatedContacts = contacts.filter((c) => c.requires_escalation).length;
-    const lateFeesPending = overdueSchedules.reduce((sum, schedule) => {
-      return sum + moraPendiente(schedule);
-    }, 0);
-    const overdueExposure = overdueSchedules.reduce((sum, schedule) => sum + (Number(schedule.balance) || 0), 0);
+    const lateFeesPending = totalPorMoneda(overdueSchedules, (s) => s.currency, (s) => moraPendiente(s));
+    const overdueExposure = totalPorMoneda(overdueSchedules, (s) => s.currency, (s) => Number(s.balance) || 0);
     // El % se mide dentro de la moneda por defecto: no se mezclan monedas.
     const cobrado = Number(loanStats.total_collected[monedaDefecto] ?? 0);
     const recoveryRateBase = cobrado + Number(loanStats.total_outstanding[monedaDefecto] ?? 0);
@@ -336,11 +327,11 @@ export default function CollectionReportsPage() {
                   </div>
                   <div className="rounded-2xl border border-white/10 bg-white/10 p-4">
                     <p className="text-xs uppercase tracking-wide text-white/65">Exposición vencida</p>
-                    <p className="mt-2 text-lg font-semibold">{formatCurrency(computed.overdueExposure)}</p>
+                    <p className="mt-2 text-lg font-semibold"><MontosPorMoneda montos={computed.overdueExposure} decimales={2} /></p>
                   </div>
                   <div className="rounded-2xl border border-white/10 bg-white/10 p-4">
                     <p className="text-xs uppercase tracking-wide text-white/65">Mora pendiente</p>
-                    <p className="mt-2 text-lg font-semibold">{formatCurrency(computed.lateFeesPending)}</p>
+                    <p className="mt-2 text-lg font-semibold"><MontosPorMoneda montos={computed.lateFeesPending} decimales={2} /></p>
                   </div>
                 </div>
               </div>

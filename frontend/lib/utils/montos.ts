@@ -31,6 +31,20 @@ export function sumarPorMoneda<T>(
   return total;
 }
 
+/** `sumarPorMoneda` acumula floats: redondea cada total a centavos. */
+export function redondearMontos(m: Montos): Montos {
+  return Object.fromEntries(Object.entries(m).map(([c, v]) => [c, Math.round(num(v) * 100) / 100]));
+}
+
+/** Suma por moneda y redondea a centavos. */
+export function totalPorMoneda<T>(
+  filas: T[],
+  moneda: (f: T) => string,
+  monto: (f: T) => number | string | null | undefined,
+): Montos {
+  return redondearMontos(sumarPorMoneda(filas, moneda, monto));
+}
+
 /**
  * «RD$ 1.2M · US$ 15K»: una moneda por segmento, la por defecto primero. La por defecto sólo
  * sale si tiene datos; sin ninguna moneda con datos, «RD$ 0» en la por defecto.

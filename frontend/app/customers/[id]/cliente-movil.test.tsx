@@ -106,4 +106,10 @@ describe('Ficha del cliente móvil', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
     expect(p.onRetryLoans).toHaveBeenCalled();
   });
+
+  it('«Debe» va por moneda cuando hay préstamos en RD$ y US$', () => {
+    const loans = [prestamo, { ...prestamo, id: 'l-2', currency: 'USD', outstanding_balance: 800 }];
+    montar({ loans, resumen: resumenCartera(loans) });
+    expect(screen.getByText('Debe').parentElement).toHaveTextContent('RD$ 50,000 · US$ 800');
+  });
 });

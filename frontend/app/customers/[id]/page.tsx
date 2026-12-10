@@ -28,7 +28,8 @@ import {
   SourceGate,
   type CustomerLoan,
 } from './tabs';
-import { resumenCartera } from './resumen';
+import { resumenCartera, kpiMontos } from './resumen';
+import { totalPorMoneda, formatMontos } from '@/lib/utils/montos';
 import ClienteMovil from './ClienteMovil';
 import { useIsMobile } from '@/components/layout/useIsMobile';
 
@@ -201,14 +202,12 @@ export default function CustomerDetailPage() {
     return [
       {
         label: 'Exposición actual',
-        currency: simboloMoneda(monedaDefecto), // parte 2: total por moneda
-        value: amount(exposicion),
+        ...kpiMontos(exposicion, monedaDefecto),
         hint: abiertos.length ? `${abiertos.length} ${abiertos.length === 1 ? 'préstamo activo' : 'préstamos activos'}` : 'sin préstamos activos',
       },
       {
         label: 'Pagado acumulado',
-        currency: simboloMoneda(monedaDefecto), // parte 2: total por moneda
-        value: amount(pagado),
+        ...kpiMontos(pagado, monedaDefecto),
         hint: paymentsSrc.status === 'ok' && paymentsTotal ? `en ${paymentsTotal} pagos · ${conPagos} ${conPagos === 1 ? 'préstamo' : 'préstamos'}` : undefined,
       },
       proxima
@@ -274,7 +273,11 @@ export default function CustomerDetailPage() {
       : CUSTOMER_STATUS[customer.status] ?? { label: customer.status, badge: 'cf-badge--inactivo' };
   const oficial = abiertos.find((l) => l.loan_officer_name)?.loan_officer_name;
   const whatsapp = waNumber(customer.alternate_phone || customer.phone);
-  const cuotaMensual = abiertos.reduce((s, l) => s + Number(l.payment_amount || 0), 0);
+  // Cuota / ingreso: sólo con las cuotas en la moneda del ingreso (sin ese dato, la por defecto).
+  const monedaIngreso = customer.monthly_income_currency ?? monedaDefecto;
+  const cuotas = totalPorMoneda(abiertos, (l) => l.currency, (l) => l.payment_amount);
+  const cuotaMensual = Number(cuotas[monedaIngreso] ?? 0);
+  const cuotasOtraMoneda = Object.fromEntries(Object.entries(cuotas).filter(([c, v]) => c !== monedaIngreso && Number(v) !== 0));
   const ingreso = Number(customer.monthly_income || 0);
   const ratio = ingreso > 0 && cuotaMensual > 0 ? (cuotaMensual / ingreso) * 100 : null;
   const years = edad(customer.date_of_birth);
@@ -466,7 +469,7 @@ export default function CustomerDetailPage() {
                 {customer.supervisor_name ? <Fila label="Supervisor">{customer.supervisor_name}</Fila> : null}
                 {customer.housing_type ? <Fila label="Vivienda">{labelOf(HOUSING_OPTIONS, customer.housing_type)}</Fila> : null}
                 <Fila label="Ingreso mensual" mono>
-                  {ingreso > 0 ? money(ingreso, customer.monthly_income_currency ?? monedaDefecto, 0) : '—'}
+                  {ingreso > 0 ? money(ingreso, monedaIngreso, 0) : '—'}
                 </Fila>
               </dl>
               {ratio !== null ? (
@@ -479,8 +482,11 @@ export default function CustomerDetailPage() {
                     <span style={{ width: `${Math.min(100, ratio)}%` }} />
                   </div>
                   <p className="mt-1.5 text-[11px] text-sage-600">
-                    Cuotas de préstamos activos: {/* parte 2: total por moneda */}
-                    <span className="font-mono tabular-nums">{money(cuotaMensual, monedaDefecto, 0)}</span>
+                    Cuotas de préstamos activos:{' '}
+                    <span className="font-mono tabular-nums">{money(cuotaMensual, monedaIngreso, 0)}</span>
+                    {Object.keys(cuotasOtraMoneda).length ? (
+                      <span className="font-mono tabular-nums"> + {formatMontos(cuotasOtraMoneda, monedaDefecto)} en otra moneda</span>
+                    ) : null}
                   </p>
                 </div>
               ) : null}

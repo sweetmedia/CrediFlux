@@ -3,6 +3,9 @@ import { useRouter } from '@/lib/navigation';
 import Link from '@/lib/navigation/link';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { schedulesAPI } from '@/lib/api/loans';
+import { MontosPorMoneda } from '@/components/cf/MontosPorMoneda';
+import { money } from '@/app/customers/format';
+import { totalPorMoneda } from '@/lib/utils/montos';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -77,13 +80,6 @@ export default function OverdueSchedulesPage() {
     }
   };
 
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('es-DO', {
-      style: 'currency',
-      currency: 'DOP',
-    }).format(amount || 0);
-  };
-
   const formatDate = (dateString: string) => {
     return new Date(dateString).toLocaleDateString('es-DO', {
       year: 'numeric',
@@ -138,9 +134,10 @@ export default function OverdueSchedulesPage() {
   };
 
   const stats = useMemo(() => {
-    const totalOverdue = schedules.reduce((sum, s) => sum + (Number(s.balance) || 0), 0);
-    const totalLateFees = schedules.reduce((sum, s) => sum + getLateFeeDue(s), 0);
-    const totalExposure = totalOverdue + totalLateFees;
+    // Por moneda: no se suman cuotas de monedas distintas.
+    const totalOverdue = totalPorMoneda(schedules, (s) => s.currency, (s) => Number(s.balance) || 0);
+    const totalLateFees = totalPorMoneda(schedules, (s) => s.currency, (s) => getLateFeeDue(s));
+    const totalExposure = totalPorMoneda(schedules, (s) => s.currency, (s) => getTotalDue(s));
     const severeCount = schedules.filter((s) => Number(s.days_overdue) > 60).length;
     const criticalCount = schedules.filter((s) => Number(s.days_overdue) > 30 && Number(s.days_overdue) <= 60).length;
     const urgentCount = schedules.filter((s) => Number(s.days_overdue) > 7 && Number(s.days_overdue) <= 30).length;
@@ -212,7 +209,7 @@ export default function OverdueSchedulesPage() {
               <div className="flex flex-col gap-6 xl:flex-row xl:items-start xl:justify-between">
                 <div>
                   <p className="text-sm text-white/70">Exposición total en atraso</p>
-                  <h2 className="mt-1 text-3xl font-semibold">{formatCurrency(stats.totalExposure)}</h2>
+                  <h2 className="mt-1 text-3xl font-semibold"><MontosPorMoneda montos={stats.totalExposure} decimales={2} /></h2>
                   <p className="mt-3 max-w-2xl text-sm text-white/80">
                     Incluye saldo vencido y mora pendiente. La idea es que aquí puedas leer el tamaño del problema antes de empezar a gestionar.
                   </p>
@@ -225,11 +222,11 @@ export default function OverdueSchedulesPage() {
                   </div>
                   <div className="rounded-2xl border border-white/10 bg-white/10 p-4">
                     <p className="text-xs uppercase tracking-wide text-white/65">Saldo vencido</p>
-                    <p className="mt-2 text-lg font-semibold">{formatCurrency(stats.totalOverdue)}</p>
+                    <p className="mt-2 text-lg font-semibold"><MontosPorMoneda montos={stats.totalOverdue} decimales={2} /></p>
                   </div>
                   <div className="rounded-2xl border border-white/10 bg-white/10 p-4">
                     <p className="text-xs uppercase tracking-wide text-white/65">Mora pendiente</p>
-                    <p className="mt-2 text-lg font-semibold">{formatCurrency(stats.totalLateFees)}</p>
+                    <p className="mt-2 text-lg font-semibold"><MontosPorMoneda montos={stats.totalLateFees} decimales={2} /></p>
                   </div>
                   <div className="rounded-2xl border border-white/10 bg-white/10 p-4">
                     <p className="text-xs uppercase tracking-wide text-white/65">Casos severos</p>
@@ -312,15 +309,15 @@ export default function OverdueSchedulesPage() {
               <CardContent className="space-y-3">
                 <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
                   <span className="text-sm text-slate-600">Saldo vencido</span>
-                  <span className="font-medium text-slate-900">{formatCurrency(stats.totalOverdue)}</span>
+                  <span className="font-medium text-slate-900"><MontosPorMoneda montos={stats.totalOverdue} decimales={2} /></span>
                 </div>
                 <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
                   <span className="text-sm text-slate-600">Mora pendiente</span>
-                  <span className="font-medium text-orange-600">{formatCurrency(stats.totalLateFees)}</span>
+                  <span className="font-medium text-orange-600"><MontosPorMoneda montos={stats.totalLateFees} decimales={2} /></span>
                 </div>
                 <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
                   <span className="text-sm text-slate-600">Exposición total</span>
-                  <span className="font-semibold text-[#163300]">{formatCurrency(stats.totalExposure)}</span>
+                  <span className="font-semibold text-[#163300]"><MontosPorMoneda montos={stats.totalExposure} decimales={2} /></span>
                 </div>
                 <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-4 py-3">
                   <span className="text-sm text-slate-600">Cuotas a trabajar</span>
@@ -411,13 +408,13 @@ export default function OverdueSchedulesPage() {
                               </div>
                             </TableCell>
                             <TableCell className="text-right align-top font-medium text-slate-900">
-                              {formatCurrency(Number(schedule.balance) || 0)}
+                              {money(Number(schedule.balance) || 0, schedule.currency)}
                             </TableCell>
                             <TableCell className="text-right align-top font-medium text-orange-600">
-                              {formatCurrency(lateFeeDue)}
+                              {money(lateFeeDue, schedule.currency)}
                             </TableCell>
                             <TableCell className="text-right align-top font-semibold text-slate-900">
-                              {formatCurrency(totalDue)}
+                              {money(totalDue, schedule.currency)}
                             </TableCell>
                             <TableCell className="min-w-[220px] text-right align-top">
                               <div className="flex flex-col items-end gap-2">

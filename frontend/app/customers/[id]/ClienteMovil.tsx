@@ -6,7 +6,7 @@ import { LOAN_TYPE_LABEL, loanBadge } from '@/app/loans/format';
 import { amount, fecha, money, telRD } from '../format';
 import { useConfig } from '@/lib/contexts/ConfigContext';
 import { simboloMoneda } from '@/lib/utils/currency';
-import type { ResumenCartera } from './resumen';
+import { kpiMontos, type ResumenCartera } from './resumen';
 import type { SourceStatus } from './use-source';
 import { INTEREST_TYPE, type CustomerLoan } from './tabs';
 
@@ -64,8 +64,9 @@ export default function ClienteMovil({ customer, loans, loansStatus, onRetryLoan
   const digitos = (telefono ?? '').replace(/\D/g, '');
   const wa = digitos.length === 10 ? `1${digitos}` : digitos;
   const desde = mesAnio(customer.created_at);
-  const monedaDefecto = useConfig().config.currency; // parte 2: total por moneda
+  const monedaDefecto = useConfig().config.currency;
   const { exposicion, proxima, dias: diasProx } = resumen;
+  const debe = kpiMontos(exposicion, monedaDefecto);
   const score = customer.credit_score;
   const ok = loansStatus === 'ok';
   const nota = loansStatus === 'loading' ? 'Cargando…' : loansStatus === 'error' ? 'No se pudo cargar' : 'Sin permiso';
@@ -97,7 +98,7 @@ export default function ClienteMovil({ customer, loans, loansStatus, onRetryLoan
 
       <div className="mt-6">
         <MKpis>
-          <MKpi etiqueta="Debe" valor={ok ? <Rd n={exposicion} moneda={monedaDefecto} /> : '—'} nota={ok ? undefined : nota} />
+          <MKpi etiqueta="Debe" valor={ok ? <>{debe.currency ? <span className="m-kpi__c">{debe.currency}</span> : null}{debe.value}</> : '—'} nota={ok ? undefined : nota} />
           {ok && proxima ? (
             <MKpi
               etiqueta="Próxima cuota"
