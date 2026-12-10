@@ -339,3 +339,16 @@ def test_pesos_y_dolares_siguen_en_masculino():
 
     assert amount_to_words_es(D('21'), nombre_moneda_letras('USD')) == 'VEINTIÚN DÓLARES ESTADOUNIDENSES CON 00/100'
     assert amount_to_words_es(D('200'), nombre_moneda_letras('DOP')) == 'DOSCIENTOS PESOS DOMINICANOS CON 00/100'
+
+
+def test_ayuda_de_moneda_curso_dice_la_frase_real():
+    """La ayuda de `{{moneda_curso}}` repite lo que de verdad sale: «en dólares…», no «pagaderos…»."""
+    import importlib
+
+    from apps.loans.models_contracts import ContractTemplate
+
+    migracion = importlib.import_module('apps.loans.migrations.0037_moneda_curso_plantillas')
+    ayuda_migracion = next(op.field.help_text for op in migracion.Migration.operations if hasattr(op, 'field'))
+    for ayuda in (ContractTemplate._meta.get_field('content').help_text, ayuda_migracion):
+        assert '«en dólares estadounidenses»' in ayuda
+        assert 'pagaderos' not in ayuda
