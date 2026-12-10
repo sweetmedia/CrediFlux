@@ -25,15 +25,16 @@ const SESION = {
   id: 's-1', register: 'r-1', register_name: 'Caja 1', cashier: 'u-1', cashier_name: 'Ana', opened_at: '2026-12-09T10:00:00Z',
   currency: 'USD', opening_balance: 100, opening_notes: '', closed_at: null, closing_balance: null, expected_balance: null,
   difference: null, closing_notes: '', status: 'open', status_display: 'Abierta', total_inflows: 50, total_outflows: 0,
+  otras_monedas: {},
 };
 
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(cashboxAPI.getActiveSessions).mockResolvedValue([SESION]);
   vi.mocked(cashboxAPI.getSessionSummary).mockResolvedValue({
-    session_id: 's-1', register: 'Caja 1', status: 'open', opened_at: SESION.opened_at, closed_at: null, opening_balance: 100,
+    session_id: 's-1', register: 'Caja 1', status: 'open', currency: 'USD', opened_at: SESION.opened_at, closed_at: null, opening_balance: 100,
     total_inflows: 50, total_outflows: 0, expected_balance: 150, closing_balance: null, difference: null,
-    inflows_by_category: [], outflows_by_category: [], movement_count: 1,
+    inflows_by_category: [], outflows_by_category: [], otras_monedas: {}, movement_count: 1,
   });
   vi.mocked(cashboxAPI.getSessionMovements).mockResolvedValue([
     {

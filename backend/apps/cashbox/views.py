@@ -137,19 +137,13 @@ class CashSessionViewSet(viewsets.ReadOnlyModelViewSet):
 
         closing_balance = serializer.validated_data['closing_balance']
 
-        # Calculate expected balance
+        # Esperado y diferencia sólo en la moneda de la sesión: los movimientos en otra
+        # moneda salen aparte (`otras_monedas`) y no descuadran la caja.
         opening = Decimal(str(session.opening_balance.amount))
-        inflows = session.movements.filter(movement_type='inflow').aggregate(
-            total=Sum('amount')
-        )['total'] or Decimal('0')
-        outflows = session.movements.filter(movement_type='outflow').aggregate(
-            total=Sum('amount')
-        )['total'] or Decimal('0')
-
-        expected = opening + inflows - outflows
+        expected = opening + Decimal(session.total_inflows) - Decimal(session.total_outflows)
         difference = closing_balance - expected
 
-        moneda = session.opening_balance.currency.code
+        moneda = session.moneda
         session.closing_balance = Money(closing_balance, moneda)
         session.expected_balance = Money(expected, moneda)
         session.difference = Money(difference, moneda)
@@ -174,11 +168,13 @@ class CashSessionViewSet(viewsets.ReadOnlyModelViewSet):
         """Get session summary with category totals."""
         session = self.get_object()
         movements = session.movements.all()
+        # Totales y categorías en la moneda de la sesión; el resto va en `otras_monedas`.
+        en_su_moneda = movements.filter(amount_currency=session.moneda)
 
-        inflows_by_cat = movements.filter(movement_type='inflow').values('category').annotate(
+        inflows_by_cat = en_su_moneda.filter(movement_type='inflow').values('category').annotate(
             total=Sum('amount')
         )
-        outflows_by_cat = movements.filter(movement_type='outflow').values('category').annotate(
+        outflows_by_cat = en_su_moneda.filter(movement_type='outflow').values('category').annotate(
             total=Sum('amount')
         )
 
@@ -189,6 +185,7 @@ class CashSessionViewSet(viewsets.ReadOnlyModelViewSet):
             'session_id': str(session.id),
             'register': session.register.name,
             'status': session.status,
+            'currency': session.moneda,
             'opened_at': session.opened_at,
             'closed_at': session.closed_at,
             'opening_balance': float(session.opening_balance.amount),
@@ -203,6 +200,7 @@ class CashSessionViewSet(viewsets.ReadOnlyModelViewSet):
             'outflows_by_category': [
                 {'category': o['category'], 'total': float(o['total'])} for o in outflows_by_cat
             ],
+            'otras_monedas': session.otras_monedas,
             'movement_count': movements.count(),
         })
 

@@ -131,13 +131,36 @@ class DGIIReport607:
             return '0.00'
         return f"{float(amount):.2f}"
 
-    def generate_data(self) -> List[dict]:
-        """Generate 607 report data from payments in the period"""
-        # Get all completed payments in the period
-        payments = LoanPayment.objects.filter(
+    # El 607 se declara en pesos (por ley): sólo entran los pagos en DOP.
+    MONEDA = 'DOP'
+
+    def _pagos_del_periodo(self):
+        return LoanPayment.objects.filter(
             payment_date__year=self.year,
             payment_date__month=self.month,
             status='completed',
+        )
+
+    def excluidos_otra_moneda(self) -> dict:
+        """Pagos del período en otra moneda: no entran en el 607 (requieren conversión a DOP).
+
+        `{'cantidad': N, 'montos': {'USD': '150.00'}}`; sin ninguno, `{'cantidad': 0, 'montos': {}}`.
+        """
+        from django.db.models import Sum
+
+        from apps.core.montos import sumar_por_moneda
+
+        otros = self._pagos_del_periodo().exclude(amount_currency=self.MONEDA)
+        defecto = getattr(self.tenant, 'default_currency', None) or self.MONEDA
+        return {
+            'cantidad': otros.count(),
+            'montos': sumar_por_moneda(otros, 'amount_currency', Sum('amount'), defecto=defecto),
+        }
+
+    def generate_data(self) -> List[dict]:
+        """Generate 607 report data from payments in the period (sólo pagos en DOP)."""
+        payments = self._pagos_del_periodo().filter(
+            amount_currency=self.MONEDA,
         ).select_related(
             'loan', 'loan__customer', 'schedule'
         ).order_by('payment_date')

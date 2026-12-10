@@ -119,6 +119,8 @@ class CashSessionSerializer(serializers.ModelSerializer):
     )
     total_inflows = serializers.ReadOnlyField()
     total_outflows = serializers.ReadOnlyField()
+    # Montos de los movimientos en otra moneda: no cuentan en el cuadre de la sesión.
+    otras_monedas = serializers.ReadOnlyField()
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     currency = serializers.SerializerMethodField()
 
@@ -131,7 +133,7 @@ class CashSessionSerializer(serializers.ModelSerializer):
             'closed_at', 'closing_balance', 'expected_balance', 'difference',
             'closing_notes', 'closed_by',
             'status', 'status_display',
-            'total_inflows', 'total_outflows',
+            'total_inflows', 'total_outflows', 'otras_monedas',
             'created_at', 'updated_at',
         ]
         read_only_fields = [

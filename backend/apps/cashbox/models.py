@@ -110,22 +110,47 @@ class CashSession(UUIDModel, AuditModel):
         return f'{self.register.name} — {date_str} ({self.get_status_display()})'
 
     @property
-    def total_inflows(self):
-        """Sum of all cash inflows in this session."""
+    def moneda(self):
+        """La moneda de la sesión: la de su apertura. El cuadre sólo cuenta esa moneda."""
+        return self.opening_balance.currency.code
+
+    def _total(self, tipo):
         from django.db.models import Sum
         result = self.movements.filter(
-            movement_type='inflow'
+            movement_type=tipo, amount_currency=self.moneda,
         ).aggregate(total=Sum('amount'))
         return result['total'] or 0
 
     @property
+    def total_inflows(self):
+        """Entradas de la sesión en su moneda (las de otra moneda van en `otras_monedas`)."""
+        return self._total('inflow')
+
+    @property
     def total_outflows(self):
-        """Sum of all cash outflows in this session."""
-        from django.db.models import Sum
-        result = self.movements.filter(
-            movement_type='outflow'
-        ).aggregate(total=Sum('amount'))
-        return result['total'] or 0
+        """Salidas de la sesión en su moneda (las de otra moneda van en `otras_monedas`)."""
+        return self._total('outflow')
+
+    @property
+    def otras_monedas(self):
+        """Montos: entradas menos salidas de cada moneda distinta de la de la sesión.
+
+        No entran en el esperado ni en la diferencia del cierre (no se convierte entre monedas).
+        """
+        from django.db.models import Case, DecimalField, F, Sum, When
+
+        from apps.core.montos import sumar_por_moneda
+
+        neto = Sum(Case(
+            When(movement_type='outflow', then=-F('amount')),
+            default=F('amount'),
+            output_field=DecimalField(max_digits=14, decimal_places=2),
+        ))
+        # `sumar_por_moneda` ya descarta las monedas cuyo neto es 0.
+        return sumar_por_moneda(
+            self.movements.exclude(amount_currency=self.moneda), 'amount_currency', neto,
+            defecto=self.moneda,
+        )
 
 
 class CashMovement(UUIDModel, TimeStampedModel):

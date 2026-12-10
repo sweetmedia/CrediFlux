@@ -746,6 +746,50 @@ class CustomerStatementReport:
             amount = 0.0
         return f"{amount:,.2f}"
 
+    RESUMEN = (
+        ('cartera', 'Total cartera activa:'),
+        ('pagado', 'Total pagado:'),
+        ('pendiente', 'Total pendiente:'),
+        ('mora', 'Total mora:'),
+    )
+
+    def _totales_por_moneda(self, loans):
+        """`{moneda: {cartera, pagado, pendiente, mora}}` de los préstamos, sin mezclar monedas.
+
+        Pagado y mora salen de las cuotas (como los sub-totales de cada préstamo). La moneda
+        por defecto de la financiera va primero; una moneda sin préstamos no aparece.
+        """
+        from django.db.models import Sum
+
+        totales = {}
+        for loan in loans:
+            moneda = loan.principal_amount.currency.code
+            cuotas = loan.payment_schedules.aggregate(
+                pagado=Sum('paid_amount'), mora=Sum('late_fee_amount'),
+            )
+            t = totales.setdefault(moneda, dict.fromkeys(('cartera', 'pagado', 'pendiente', 'mora'), Decimal('0')))
+            t['cartera'] += loan.principal_amount.amount
+            t['pendiente'] += loan.outstanding_balance.amount
+            t['pagado'] += cuotas['pagado'] or Decimal('0')
+            t['mora'] += cuotas['mora'] or Decimal('0')
+        defecto = getattr(connection.tenant, 'default_currency', None) or 'DOP'
+        return {m: totales[m] for m in sorted(totales, key=lambda m: (m != defecto, m))}
+
+    def _lineas_resumen(self, loans):
+        """Líneas `(etiqueta, monto)` del resumen: cada total con una línea por moneda.
+
+        Sin préstamos, cada total en 0 con la moneda por defecto de la financiera.
+        """
+        totales = self._totales_por_moneda(loans)
+        if not totales:
+            defecto = getattr(connection.tenant, 'default_currency', None) or 'DOP'
+            totales = {defecto: dict.fromkeys(('cartera', 'pagado', 'pendiente', 'mora'), Decimal('0'))}
+        lineas = []
+        for clave, etiqueta in self.RESUMEN:
+            for i, (moneda, t) in enumerate(totales.items()):
+                lineas.append((etiqueta if i == 0 else '', formato_monto(t[clave], moneda)))
+        return lineas
+
     def _format_cedula(self, cedula: str) -> str:
         if not cedula:
             return ''
@@ -867,12 +911,6 @@ class CustomerStatementReport:
             status__in=['active', 'approved', 'disbursed']
         ).order_by('created_at')
 
-        # Summary accumulators
-        total_cartera = Decimal('0.00')
-        total_pagado = Decimal('0.00')
-        total_pendiente = Decimal('0.00')
-        total_mora = Decimal('0.00')
-
         for loan in active_loans:
             y = self._check_page(pdf, y, width, height, min_y=120)
 
@@ -992,12 +1030,6 @@ class CustomerStatementReport:
 
             y -= 16
 
-            # Accumulate global totals
-            total_cartera += loan.principal_amount.amount
-            total_pagado += sub_pagado
-            total_pendiente += loan.outstanding_balance.amount
-            total_mora += sub_mora
-
         # --- Summary block ---
         y = self._check_page(pdf, y, width, height, min_y=120)
         pdf.setLineWidth(1)
@@ -1019,10 +1051,9 @@ class CustomerStatementReport:
             pdf.drawRightString(left + sum_label_w + 120, y, value_str)
             y -= 12
 
-        draw_summary("Total cartera activa:", f"RD$ {float(total_cartera):,.2f}")
-        draw_summary("Total pagado:", f"RD$ {float(total_pagado):,.2f}")
-        draw_summary("Total pendiente:", f"RD$ {float(total_pendiente):,.2f}")
-        draw_summary("Total mora:", f"RD$ {float(total_mora):,.2f}")
+        for label, valor in self._lineas_resumen(active_loans):
+            y = self._check_page(pdf, y, width, height)
+            draw_summary(label, valor)
 
         # --- Footer ---
         self._draw_footer(pdf, width)

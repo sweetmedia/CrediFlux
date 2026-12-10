@@ -639,6 +639,8 @@ class DGIIReportViewSet(viewsets.ViewSet):
             'descripcion': 'Ventas de Bienes y Servicios',
             'resumen': summary,
             'detalle': detail_rows,
+            # Pagos del período en otra moneda: fuera del 607 hasta convertirlos a DOP.
+            'excluidos_otra_moneda': report.excluidos_otra_moneda(),
         })
 
     @action(detail=False, methods=['get'], url_path='607/csv')

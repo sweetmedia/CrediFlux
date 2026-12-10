@@ -587,8 +587,8 @@ export interface CustomerStatistics {
   active_loans: number;
   paid_loans: number;
   defaulted_loans: number;
-  total_borrowed: number;
-  total_outstanding: number;
+  total_borrowed: Montos;
+  total_outstanding: Montos;
 }
 
 // Collection Types

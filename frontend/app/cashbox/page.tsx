@@ -16,10 +16,12 @@ import { Label } from '@/components/ui/label';
 import { NativeSelect } from '@/components/ui/native-select';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { ErrorState } from '@/components/ui/error-state';
 import { getApiErrorMessage } from '@/lib/api/client';
 import { money } from '@/app/customers/format';
 import { simboloMoneda } from '@/lib/utils/currency';
+import { formatMontos } from '@/lib/utils/montos';
 import {
   Loader2,
   DollarSign,
@@ -565,6 +567,13 @@ export default function CashboxPage() {
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
+              {summary && Object.keys(summary.otras_monedas ?? {}).length > 0 && (
+                <Alert>
+                  <AlertDescription>
+                    {`Cobros en otras monedas: ${formatMontos(summary.otras_monedas, monedaSesion, { decimales: 2 })}, no cuentan en este cuadre`}
+                  </AlertDescription>
+                </Alert>
+              )}
               <div>
                 <Label>Balance de Cierre ({simboloMoneda(monedaSesion)})</Label>
                 <Input type="number" step="0.01" placeholder="0.00" value={closingBalance} onChange={e => setClosingBalance(e.target.value)} />

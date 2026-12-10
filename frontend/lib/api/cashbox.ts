@@ -2,6 +2,7 @@
  * Cash Management API client
  */
 import { apiClient } from './client';
+import type { Montos } from '@/lib/utils/montos';
 
 export interface CashRegister {
   id: string;
@@ -33,6 +34,8 @@ export interface CashSession {
   status_display: string;
   total_inflows: number;
   total_outflows: number;
+  /** Entradas menos salidas en cada moneda distinta de la de la sesión: no cuentan en el cuadre. */
+  otras_monedas: Montos;
 }
 
 export interface CashMovement {
@@ -56,6 +59,8 @@ export interface SessionSummary {
   session_id: string;
   register: string;
   status: string;
+  /** Moneda de la sesión: la única que cuentan los totales, el esperado y la diferencia. */
+  currency: string;
   opened_at: string;
   closed_at: string | null;
   opening_balance: number;
@@ -66,6 +71,8 @@ export interface SessionSummary {
   difference: number | null;
   inflows_by_category: { category: string; total: number }[];
   outflows_by_category: { category: string; total: number }[];
+  /** Movimientos en otra moneda, aparte del cuadre (`{}` si no hay). */
+  otras_monedas: Montos;
   movement_count: number;
 }
 

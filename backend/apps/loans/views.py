@@ -34,7 +34,7 @@ from .services.contracts import (
 from apps.tenants.currency import formato_monto
 from apps.users.authz import has_perm
 from .utils_ids import normalize_id_number
-from apps.core.montos import agregados_por_moneda, columna, sumar_por_moneda
+from apps.core.montos import agregados_por_moneda, columna, moneda_de_request, sumar_por_moneda
 from apps.core.ordering import StableOrderingFilter
 from .serializers import (
     CustomerSerializer, CustomerListSerializer,
@@ -251,18 +251,21 @@ class CustomerViewSet(viewsets.ModelViewSet):
         """Get customer statistics"""
         customer = self.get_object()
         loans = customer.loans.all()
+        defecto = _moneda_defecto(request)
 
         stats = {
             'total_loans': loans.count(),
             'active_loans': loans.filter(status='active').count(),
             'paid_loans': loans.filter(status='paid').count(),
             'defaulted_loans': loans.filter(status='defaulted').count(),
-            'total_borrowed': loans.aggregate(
-                total=Sum('principal_amount')
-            )['total'] or 0,
-            'total_outstanding': loans.filter(status='active').aggregate(
-                total=Sum('outstanding_balance')
-            )['total'] or 0,
+            # Montos por moneda (no se suman RD$ con US$).
+            'total_borrowed': sumar_por_moneda(
+                loans, 'principal_amount_currency', Sum('principal_amount'), defecto=defecto,
+            ),
+            'total_outstanding': sumar_por_moneda(
+                loans.filter(status='active'), 'principal_amount_currency',
+                Sum('outstanding_balance'), defecto=defecto,
+            ),
         }
 
         return Response(stats)
@@ -1213,6 +1216,31 @@ class LoanViewSet(viewsets.ModelViewSet):
         loans = self.get_queryset()
         today = timezone.localdate()
         six_months_ago = today - timedelta(days=180)
+        # Montos por moneda (Montos); el % de mora, dentro de la moneda pedida (`?moneda=`).
+        defecto = _moneda_defecto(request)
+        moneda = moneda_de_request(request, defecto=defecto)
+
+        def montos(qs, campo_moneda, campo):
+            return sumar_por_moneda(qs, campo_moneda, Sum(campo), defecto=defecto)
+
+        def por_mes(qs, campo_fecha, campo_moneda, campo):
+            """`[{'month': 'Jan 2026', 'amount': Montos}]` en orden de mes."""
+            filas = qs.order_by().annotate(month=TruncMonth(campo_fecha)).values('month', campo_moneda).annotate(
+                total=Sum(campo)
+            )
+            meses = {}
+            for f in filas:
+                if f['month'] and f['total']:
+                    meses.setdefault(f['month'], {})[f[campo_moneda]] = f['total']
+            return [
+                {
+                    'month': mes.strftime('%b %Y'),
+                    'amount': {
+                        m: f'{v[m]:.2f}' for m in sorted(v, key=lambda m: (m != defecto, m))
+                    },
+                }
+                for mes, v in sorted(meses.items())
+            ]
 
         overdue_loan_ids = LoanSchedule.objects.filter(
             loan__in=loans,
@@ -1239,42 +1267,15 @@ class LoanViewSet(viewsets.ModelViewSet):
             {'name': 'En mora', 'value': basic_stats['overdue_loans'], 'color': '#ef4444'},
         ]
 
-        # Monthly disbursements for bar chart
-        disbursements = loans.filter(
-            disbursement_date__gte=six_months_ago,
-            disbursement_date__isnull=False
-        ).annotate(
-            month=TruncMonth('disbursement_date')
-        ).values('month').annotate(
-            total=Sum('principal_amount')
-        ).order_by('month')
-
-        monthly_disbursements = []
-        for d in disbursements:
-            if d['month']:
-                monthly_disbursements.append({
-                    'month': d['month'].strftime('%b %Y'),
-                    'amount': float(d['total'].amount) if hasattr(d['total'], 'amount') else float(d['total'] or 0)
-                })
-
-        # Monthly collections for line chart
-        payments = LoanPayment.objects.filter(
-            loan__in=loans,
-            status='completed',
-            payment_date__gte=six_months_ago
-        ).annotate(
-            month=TruncMonth('payment_date')
-        ).values('month').annotate(
-            total=Sum('amount')
-        ).order_by('month')
-
-        monthly_collections = []
-        for p in payments:
-            if p['month']:
-                monthly_collections.append({
-                    'month': p['month'].strftime('%b %Y'),
-                    'amount': float(p['total'].amount) if hasattr(p['total'], 'amount') else float(p['total'] or 0)
-                })
+        # Monthly disbursements / collections (bar / line charts), por moneda
+        monthly_disbursements = por_mes(
+            loans.filter(disbursement_date__gte=six_months_ago, disbursement_date__isnull=False),
+            'disbursement_date', 'principal_amount_currency', 'principal_amount',
+        )
+        monthly_collections = por_mes(
+            LoanPayment.objects.filter(loan__in=loans, status='completed', payment_date__gte=six_months_ago),
+            'payment_date', 'amount_currency', 'amount',
+        )
 
         # Loan type distribution
         loan_types = loans.values('loan_type').annotate(
@@ -1302,23 +1303,16 @@ class LoanViewSet(viewsets.ModelViewSet):
             due_date__lt=today
         ).count()
 
-        # Financial totals
-        total_disbursed = loans.filter(
-            status__in=['active', 'paid', 'defaulted']
-        ).aggregate(total=Sum('principal_amount'))['total']
-
-        total_outstanding = loans.filter(status='active').aggregate(
-            total=Sum('outstanding_balance')
-        )['total']
-
-        total_collected = loans.aggregate(total=Sum('total_paid'))['total']
+        # Financial totals (Montos)
+        total_disbursed = montos(
+            loans.filter(status__in=['active', 'paid', 'defaulted']), 'principal_amount_currency', 'principal_amount',
+        )
+        total_outstanding = montos(loans.filter(status='active'), 'principal_amount_currency', 'outstanding_balance')
+        total_collected = montos(loans, 'principal_amount_currency', 'total_paid')
 
         # --- Enhanced stats ---
         # Portfolio totals
-        total_portfolio_amount = loans.filter(status='active').aggregate(
-            total=Sum('outstanding_balance')
-        )['total']
-        total_portfolio = float(total_portfolio_amount.amount) if hasattr(total_portfolio_amount, 'amount') else float(total_portfolio_amount or 0)
+        total_portfolio = total_outstanding
 
         # Overdue active loans: active loans with at least one overdue unpaid schedule item
         active_overdue_loan_ids = LoanSchedule.objects.filter(
@@ -1327,25 +1321,23 @@ class LoanViewSet(viewsets.ModelViewSet):
             due_date__lt=today
         ).values_list('loan_id', flat=True).distinct()
 
-        total_overdue_amount = loans.filter(id__in=active_overdue_loan_ids).aggregate(
-            total=Sum('outstanding_balance')
-        )['total']
-        total_overdue = float(total_overdue_amount.amount) if hasattr(total_overdue_amount, 'amount') else float(total_overdue_amount or 0)
+        total_overdue = montos(
+            loans.filter(id__in=active_overdue_loan_ids), 'principal_amount_currency', 'outstanding_balance',
+        )
 
-        overdue_percentage = round((total_overdue / total_portfolio * 100) if total_portfolio else 0, 2)
+        # % de mora dentro de una sola moneda: su vencido sobre su cartera.
+        cartera_moneda = Decimal(total_portfolio.get(moneda, '0'))
+        vencido_moneda = Decimal(total_overdue.get(moneda, '0'))
+        overdue_percentage = round(float(vencido_moneda / cartera_moneda * 100), 2) if cartera_moneda else 0
 
         # Collections (completed payments only)
         week_start = today - timedelta(days=today.weekday())
         month_start = today.replace(day=1)
 
-        def _sum_payments(qs):
-            v = qs.aggregate(total=Sum('amount'))['total']
-            return float(v.amount) if hasattr(v, 'amount') else float(v or 0)
-
         base_payments = LoanPayment.objects.filter(loan__in=loans, status='completed')
-        collections_today = _sum_payments(base_payments.filter(payment_date=today))
-        collections_this_week = _sum_payments(base_payments.filter(payment_date__gte=week_start))
-        collections_this_month = _sum_payments(base_payments.filter(payment_date__gte=month_start))
+        collections_today = montos(base_payments.filter(payment_date=today), 'amount_currency', 'amount')
+        collections_this_week = montos(base_payments.filter(payment_date__gte=week_start), 'amount_currency', 'amount')
+        collections_this_month = montos(base_payments.filter(payment_date__gte=month_start), 'amount_currency', 'amount')
 
         # Pending approvals
         pending_approvals = loans.filter(status='pending').count()
@@ -1376,6 +1368,7 @@ class LoanViewSet(viewsets.ModelViewSet):
                     'loan_number': loan_obj.loan_number,
                     'days_overdue': days,
                     'overdue_amount': float(outstanding.amount) if hasattr(outstanding, 'amount') else float(outstanding or 0),
+                    'currency': loan_obj.principal_amount.currency.code,
                 }
 
         top_overdue_customers = sorted(
@@ -1392,9 +1385,10 @@ class LoanViewSet(viewsets.ModelViewSet):
                 'loans_by_status': loans_by_status,
             },
             'financial': {
-                'total_disbursed': float(total_disbursed.amount) if hasattr(total_disbursed, 'amount') else float(total_disbursed or 0),
-                'total_outstanding': float(total_outstanding.amount) if hasattr(total_outstanding, 'amount') else float(total_outstanding or 0),
-                'total_collected': float(total_collected.amount) if hasattr(total_collected, 'amount') else float(total_collected or 0),
+                'moneda': moneda,
+                'total_disbursed': total_disbursed,
+                'total_outstanding': total_outstanding,
+                'total_collected': total_collected,
                 'total_portfolio_amount': total_portfolio,
                 'total_overdue_amount': total_overdue,
                 'overdue_percentage': overdue_percentage,
