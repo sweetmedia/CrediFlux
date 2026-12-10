@@ -26,7 +26,7 @@ Los totales de los tableros, las listas, la mora, la cobranza y la caja ahora se
 - Forma `Montos` de un total en la API: `{"DOP": "1200000.00", "USD": "15000.00"}`, con la moneda por defecto primero y luego por código; sin datos, `{}`.
 - Los tableros aceptan `?moneda=XXX` y responden `monedas` (las que tienen datos, la por defecto siempre) y `moneda` (la usada); sin parámetro, o si la moneda por defecto no tiene datos, cae en la primera moneda con datos.
 - Los montos negativos se escriben «−US$ …» (signo antes del símbolo).
-- El reporte DGII excluye los pagos en otra moneda; convertirlos queda pendiente de decisión de Juan.
+- El reporte DGII excluye los pagos en otra moneda; Juan decidió (10-dic) que cada empresa elija en su configuración entre excluirlos o convertirlos (ajuste aún sin construir).
 - `moneda_con_datos` (backend, `apps/core/montos.py`) y `monedaConDatos` (frontend, `lib/utils/montos.ts`) eligen la moneda de un KPI en porcentaje: la por defecto si tiene datos y, si no, la primera con datos.
 - «Cuotas de hoy» cuenta las cuotas y las cobradas de todas las monedas; los montos y las filas son de la moneda elegida. `eficiencia()` y `cuotas_hoy()` exigen la moneda.
 - Los dos endpoints de estadísticas (de préstamos y de clientes) devuelven totales con la forma `Montos`.
