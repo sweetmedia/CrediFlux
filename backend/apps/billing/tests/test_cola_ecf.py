@@ -415,6 +415,32 @@ def test_emision_manual_de_factura_en_cola_con_502_deja_error_y_reprograma(nx, e
     assert encolada.last_error and encolada.next_attempt_at == T0 + timedelta(minutes=5)
 
 
+def test_emision_manual_de_factura_en_cola_con_error_definitivo_la_rechaza_como_la_cola(nx, encolada):
+    nx.responder(_error(400, 'RNC inválido'))
+    with freeze_time(T0), mock.patch.object(views, 'current_tenant', return_value=nx.tenant), \
+            mock.patch.object(views.InvoiceViewSet, 'get_object', return_value=encolada):
+        response = call(views.InvoiceViewSet, {'post': 'emit'}, user=make_user(), pk=str(encolada.id))
+
+    assert response.status_code == 400
+    encolada.refresh_from_db()
+    assert encolada.status == 'rejected' and encolada.next_attempt_at is None
+    assert 'RNC inválido' in encolada.last_error and encolada.emit_attempts == 1
+    assert list(vencidos(T0 + timedelta(days=9))) == []
+
+
+def test_emision_manual_de_factura_en_cola_con_excepcion_inesperada_reprograma_y_responde_limpio(nx, encolada):
+    nx.responder(_ok())
+    with freeze_time(T0), mock.patch.object(views, 'current_tenant', return_value=nx.tenant), \
+            mock.patch.object(views.InvoiceViewSet, 'get_object', return_value=encolada), \
+            mock.patch.object(NexConnectProvider, '_apply', side_effect=ValueError('cae')):
+        response = call(views.InvoiceViewSet, {'post': 'emit'}, user=make_user(), pk=str(encolada.id))
+
+    assert response.status_code == 502 and 'reintentará' in response.data['error']
+    encolada.refresh_from_db()
+    assert encolada.status == 'queued' and encolada.emit_attempts == 1
+    assert encolada.last_error == 'ValueError: cae' and encolada.next_attempt_at == T0 + timedelta(minutes=5)
+
+
 def test_tarea_emit_queued_invoice_omite_tenant_con_otro_proveedor(nx, encolada):
     nx.tenant.ecf_provider = 'dgmax'
     nx.tenant.save(update_fields=['ecf_provider'])

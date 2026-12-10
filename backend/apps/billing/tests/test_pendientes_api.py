@@ -9,13 +9,18 @@ from moneyed import Money
 
 from apps.billing import tasks
 from apps.billing.models import Invoice
-from apps.billing.services.cobro_ecf import encolar_comprobante_de_cobro, reemitir, ReemisionNoAplica
+from freezegun import freeze_time
+
+from apps.billing.services.cobro_ecf import (
+    ReemisionNoAplica, anular_comprobante_de_cobro, encolar_comprobante_de_cobro, reemitir,
+)
 from apps.billing.services.cola_ecf import INTENTOS_AVISO, emitir_pendiente
 from apps.billing.services.conciliacion import cobros_sin_comprobante
 from apps.loans.models import LoanPayment
 from tests.authz_helpers import cambiar_rol
 
 from .test_cola_ecf import T0, _error, _ok, encolada, nx  # noqa: F401  (fixtures)
+from .test_nexconnect_invoice_flow import call
 
 pytestmark = pytest.mark.django_db
 D = Decimal
@@ -82,13 +87,78 @@ def test_conciliacion_incluye_cobro_en_usd_con_motivo(ecf_activo, auth_client, c
     assert fila['moneda'] == 'USD' and D(fila['facturable']) == D('120.00')
 
 
-def test_otro_tenant_no_ve_pendientes_ajenos(ecf_activo, cobro, other_tenant, tenant_schema):
+def test_conciliacion_cobro_con_fecha_previa_a_la_activacion_no_sale_aunque_se_guarde_despues(
+        ecf_activo, cobro_factory):
+    from apps.tenants.timezones import tenant_zone
+
+    desde_local = ecf_activo.ecf_auto_desde.astimezone(tenant_zone(ecf_activo)).date()
+    viejo = cobro_factory(payment_date=desde_local - timedelta(days=2))
+    viejo.notes = 'tocado después de la activación'
+    viejo.save()  # `updated_at` (auto_now) queda posterior a la activación
+    assert viejo.updated_at >= ecf_activo.ecf_auto_desde
+    del_dia = cobro_factory(payment_date=desde_local)
+
+    assert list(cobros_sin_comprobante(ecf_activo)) == [del_dia]
+
+
+def _factura_a_mano(client, pago, **extra):
+    cuerpo = {
+        'ecf_type': '32', 'customer': str(pago.loan.customer_id), 'loan': str(pago.loan_id), 'payment': str(pago.id),
+        'issue_date': str(timezone.localdate()), 'payment_method': '01',
+        'items': [{'line_number': 1, 'description': 'Intereses (USD) a mano', 'quantity': '1',
+                   'unit_price': '120.00', 'unit_price_currency': 'DOP', 'itbis_rate': '0'}],
+    }
+    cuerpo.update(extra)
+    return client.post(BASE, cuerpo, format='json')
+
+
+def test_cobro_en_usd_sale_de_la_lista_al_enlazarle_una_factura_a_mano(ecf_activo, auth_client, cobro_con_lineas):
+    usd = cobro_con_lineas('1000.00', '120.00', '0.00', currency='USD')
+    assert auth_client.get(f'{BASE}pendientes/contador/').json() == {'total': 1}
+
+    respuesta = _factura_a_mano(auth_client, usd)
+
+    assert respuesta.status_code == 201, respuesta.content
+    factura = Invoice.objects.get(payment=usd)
+    assert factura.origin == 'manual'
+    data = auth_client.get(f'{BASE}pendientes/').json()
+    assert data['sin_comprobante'] == [] and data['total'] == 0
+    assert auth_client.get(f'{BASE}pendientes/contador/').json() == {'total': 0}
+    # Anulada la factura a mano, el cobro vuelve a la lista.
+    Invoice.objects.filter(pk=factura.pk).update(status='cancelled')
+    assert auth_client.get(f'{BASE}pendientes/contador/').json() == {'total': 1}
+
+
+def test_factura_a_mano_con_cobro_de_otro_prestamo_da_400(ecf_activo, auth_client, cobro, cobro_factory, loan_factory):
+    ajeno = cobro_factory(loan=loan_factory())
+
+    respuesta = _factura_a_mano(auth_client, ajeno, loan=str(cobro.loan_id), customer=str(cobro.loan.customer_id))
+
+    assert respuesta.status_code == 400 and 'payment' in respuesta.json()
+    assert not Invoice.objects.filter(payment=ajeno).exists()
+
+
+def test_otro_schema_no_ve_pendientes_ajenos(ecf_activo, cobro, cobro_factory, tenant_schema, public_tenant):
+    """Con la emisión ACTIVA en el objeto tenant, lo que aparece depende del schema de la conexión."""
     from django.db import connection
 
-    connection.set_tenant(tenant_schema)  # `other_tenant` deja activo el schema public
-    assert list(cobros_sin_comprobante(ecf_activo)) == [cobro]
-    # El otro tenant tiene su propia configuración: sin emisión activa, su conciliación es vacía.
-    assert list(cobros_sin_comprobante(other_tenant)) == []
+    from apps.billing import views
+
+    con_problema = _rechazada(encolar_comprobante_de_cobro(cobro, ecf_activo))
+    sin_comprobante = cobro_factory()
+    assert list(cobros_sin_comprobante(ecf_activo)) == [sin_comprobante]
+    assert ecf_activo.ecf_auto_emision is True
+
+    connection.set_schema_to_public()
+    try:
+        assert list(cobros_sin_comprobante(ecf_activo)) == []
+        with mock.patch.object(views, 'current_tenant', return_value=ecf_activo):
+            respuesta = call(views.InvoiceViewSet, {'get': 'pendientes'}, method='get')
+        assert respuesta.status_code == 200
+        assert respuesta.data == {'por_emitir': [], 'con_problemas': [], 'sin_comprobante': [], 'total': 0}
+    finally:
+        connection.set_tenant(tenant_schema)
+    assert con_problema.status == 'rejected' and Invoice.objects.filter(pk=con_problema.pk).exists()
 
 
 # --- pendientes (API) ----------------------------------------------------------------------------
@@ -326,3 +396,102 @@ def test_generar_de_cobro_con_cobro_inexistente_da_404(ecf_activo, auth_client):
     for valor in ('00000000-0000-0000-0000-000000000000', 'no-es-uuid', None):
         respuesta = auth_client.post(f'{BASE}generar-de-cobro/', {'payment': valor}, format='json')
         assert respuesta.status_code == 404
+
+
+# --- ronda 1: carreras de generar-de-cobro, permisos y reverso rechazado --------------------------
+
+def test_generar_de_cobro_si_encolar_devuelve_none_da_400_con_motivo(ecf_activo, auth_client, cobro):
+    from apps.billing import views
+
+    with mock.patch.object(views, 'encolar_comprobante_de_cobro', return_value=None):
+        respuesta = auth_client.post(f'{BASE}generar-de-cobro/', {'payment': str(cobro.id)}, format='json')
+
+    assert respuesta.status_code == 400 and respuesta.json()['code'] == 'no_genera'
+
+
+def test_generar_de_cobro_carrera_devuelve_el_comprobante_vivo_con_200(ecf_activo, auth_client, cobro):
+    from django.db import IntegrityError
+
+    from apps.billing import views
+
+    encolar_comprobante_de_cobro(cobro, ecf_activo)  # la otra petición (ya confirmada) lo creó primero
+
+    with mock.patch.object(views, 'encolar_comprobante_de_cobro',
+                           side_effect=IntegrityError('billing_un_comprobante_vivo_por_cobro')):
+        respuesta = auth_client.post(f'{BASE}generar-de-cobro/', {'payment': str(cobro.id)}, format='json')
+
+    assert respuesta.status_code == 200, respuesta.content
+    assert respuesta.json()['id'] == str(Invoice.objects.get(payment=cobro, origin='cobro').id)
+
+
+@pytest.mark.parametrize('accion', ['reintentar', 'reemitir'])
+def test_reintentar_y_reemitir_sin_billing_submit_dan_403(
+        ecf_activo, api_client, user_factory, tenant_schema, cobro, accion):
+    invoice = encolar_comprobante_de_cobro(cobro)
+    cambiar_rol(tenant_schema, 'accountant', quitar=['billing.submit'])
+    api_client.force_authenticate(user=user_factory(role='accountant'))
+
+    respuesta = api_client.post(f'{BASE}{invoice.id}/{accion}/', {}, format='json')
+
+    assert respuesta.status_code == 403 and respuesta.json()['required_permission'] == 'billing.submit'
+    invoice.refresh_from_db()
+    assert invoice.status == 'queued'
+
+
+def _reverso_rechazado(nx, cobro):
+    """Original aceptado, su reverso encolado y luego rechazado por la DGII."""
+    from .test_cobro_ecf_reverso import _enviar_original
+
+    with freeze_time(T0):
+        original = _enviar_original(encolar_comprobante_de_cobro(cobro, nx.tenant))
+        nota = anular_comprobante_de_cobro(cobro, 'Pago duplicado', nx.tenant)
+    assert nota.origin == 'reverso' and nota.status == 'queued'
+    Invoice.objects.filter(pk=nota.pk).update(status='rejected', last_error='613: nota inválida', next_attempt_at=None)
+    return original, Invoice.objects.get(pk=nota.pk)
+
+
+def _notas_vivas(original):
+    return Invoice.objects.filter(reference_invoice=original, ecf_type='34').exclude(status__in=('cancelled', 'rejected'))
+
+
+def test_reemitir_un_reverso_rechazado_encola_otra_nota_del_mismo_original(nx, auth_client, cobro):
+    original, rechazada = _reverso_rechazado(nx, cobro)
+    assert rechazada in Invoice.objects.filter(status='rejected')
+    en_problemas = auth_client.get(f'{BASE}pendientes/').json()['con_problemas']
+    assert _ids(en_problemas) == {str(rechazada.id)}
+
+    respuesta = auth_client.post(f'{BASE}{rechazada.id}/reemitir/', {}, format='json')
+
+    assert respuesta.status_code == 201, respuesta.content
+    rechazada.refresh_from_db()
+    nueva = Invoice.objects.get(pk=respuesta.json()['id'])
+    assert rechazada.status == 'cancelled' and nueva.pk != rechazada.pk
+    assert nueva.origin == 'reverso' and nueva.status == 'queued' and nueva.reference_invoice_id == original.pk
+    assert nueva.ecf_type == '34' and nueva.emit_attempts == 0 and nueva.next_attempt_at <= timezone.now()
+    assert nueva.notes.endswith('Pago duplicado')
+    assert list(_notas_vivas(original)) == [nueva]
+    assert auth_client.get(f'{BASE}pendientes/').json()['con_problemas'] == []
+
+
+def test_reemitir_un_reverso_con_el_original_ya_anulado_da_400(nx, auth_client, cobro):
+    original, rechazada = _reverso_rechazado(nx, cobro)
+    Invoice.objects.filter(pk=original.pk).update(status='cancelled')
+
+    respuesta = auth_client.post(f'{BASE}{rechazada.id}/reemitir/', {}, format='json')
+
+    assert respuesta.status_code == 400
+    rechazada.refresh_from_db()
+    assert rechazada.status == 'rejected' and not _notas_vivas(original).exists()
+
+
+def test_reemitir_un_reverso_con_otra_nota_viva_da_400(nx, auth_client, cobro):
+    from apps.billing.services.nexconnect.provider import NexConnectProvider
+
+    original, rechazada = _reverso_rechazado(nx, cobro)
+    otra = NexConnectProvider._build_cancellation_note(original, 'Anulación manual')
+
+    respuesta = auth_client.post(f'{BASE}{rechazada.id}/reemitir/', {}, format='json')
+
+    assert respuesta.status_code == 400
+    rechazada.refresh_from_db()
+    assert rechazada.status == 'rejected' and list(_notas_vivas(original)) == [otra]

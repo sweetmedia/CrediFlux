@@ -3,7 +3,7 @@ API ViewSets for the Billing app.
 """
 import logging
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework import viewsets, status
@@ -29,7 +29,7 @@ from .services.cobro_ecf import (
     MOTIVOS, ReemisionNoAplica, agendar_envio, encolar_comprobante_de_cobro, motivo_sin_comprobante, reemitir,
 )
 from .services.cola_ecf import (
-    INTENTOS_AVISO, bloquear_factura, cerrar_envio_correcto, es_transitorio, fijar_intento, registrar_fallo,
+    INTENTOS_AVISO, bloquear_factura, cerrar_envio_correcto, fijar_intento, registrar_error_envio, registrar_fallo,
 )
 from .services.ecf_generator import ECFGenerator
 from .services.ecf_signer import ECFSigner, ECFSignerError
@@ -408,9 +408,16 @@ class InvoiceViewSet(viewsets.ModelViewSet):
                 if en_cola:
                     cerrar_envio_correcto(invoice)
         except ECFProviderError as e:
-            if era_cola and es_transitorio(e):
-                registrar_fallo(invoice.pk, str(e), timezone.now())
+            if era_cola:
+                registrar_error_envio(invoice.pk, e, timezone.now())
             return Response({'error': str(e)}, status=provider_error_status(e))
+        except Exception as e:
+            if not era_cola:
+                raise
+            logger.exception('Error inesperado en la emisión manual del e-CF en cola %s', invoice.pk)
+            registrar_fallo(invoice.pk, f'{type(e).__name__}: {e}', timezone.now())
+            return Response({'error': 'Error inesperado al emitir; el comprobante sigue en cola y se reintentará.'},
+                            status=status.HTTP_502_BAD_GATEWAY)
 
         return Response({
             'message': result.get('message'),
@@ -496,13 +503,19 @@ class InvoiceViewSet(viewsets.ModelViewSet):
         motivo = motivo_sin_comprobante(payment, tenant, ignorar_desde=True)
         if motivo is not None:
             return Response({'error': MOTIVOS[motivo], 'code': motivo}, status=status.HTTP_400_BAD_REQUEST)
-        existia = Invoice.objects.filter(payment=payment, origin='cobro').exclude(status='cancelled').exists()
-        with transaction.atomic():
-            invoice = encolar_comprobante_de_cobro(payment, tenant, ignorar_desde=True)
-        return Response(
-            pendiente_de_factura(invoice),
-            status=status.HTTP_200_OK if existia else status.HTTP_201_CREATED,
-        )
+        inicio = timezone.now()
+        try:
+            with transaction.atomic():  # savepoint: una carrera con otra petición no deja la transacción rota
+                invoice = encolar_comprobante_de_cobro(payment, tenant, ignorar_desde=True)
+        except IntegrityError:  # otra petición creó el comprobante vivo del cobro en paralelo
+            invoice = Invoice.objects.filter(payment=payment, origin='cobro').exclude(status='cancelled').first()
+            inicio = None
+        if invoice is None:
+            return Response({'error': 'El cobro ya no genera comprobante.', 'code': 'no_genera'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        nuevo = inicio is not None and invoice.created_at >= inicio
+        return Response(pendiente_de_factura(invoice),
+                        status=status.HTTP_201_CREATED if nuevo else status.HTTP_200_OK)
 
     @action(detail=True, methods=['post'], url_path='refresh-status')
     def refresh_status(self, request, pk=None):

@@ -100,6 +100,35 @@ def registrar_fallo(invoice_id, mensaje, ahora):
                            invoice.id, invoice.emit_attempts, mensaje)
 
 
+def aplicar_error_envio(invoice, error, ahora) -> str:
+    """Anota en la fila de la cola (con su candado) un error del proveedor al enviar.
+
+    Transitorio: deja `last_error` y reprograma ('reintento'). Definitivo: pasa a `rejected` con el motivo en
+    `last_error` y sale de la cola ('rechazado').
+    """
+    invoice.last_error = str(error)
+    if es_transitorio(error):
+        invoice.next_attempt_at = ahora + espera_tras(invoice.emit_attempts)
+        invoice.save(update_fields=['last_error', 'next_attempt_at', 'updated_at'])
+        if invoice.emit_attempts >= INTENTOS_AVISO:
+            logger.warning('e-CF en cola %s lleva %s intentos fallidos: %s',
+                           invoice.id, invoice.emit_attempts, error)
+        return 'reintento'
+    invoice.status = 'rejected'
+    invoice.next_attempt_at = None
+    invoice.save(update_fields=['status', 'last_error', 'next_attempt_at', 'updated_at'])
+    return 'rechazado'
+
+
+def registrar_error_envio(invoice_id, error, ahora) -> str:
+    """`aplicar_error_envio` en su propia transacción (tras revertir el envío fallido, p. ej. el manual)."""
+    with transaction.atomic():
+        invoice = Invoice.objects.select_for_update().filter(pk=invoice_id, status='queued').first()
+        if invoice is None:
+            return 'omitido'
+        return aplicar_error_envio(invoice, error, ahora)
+
+
 def cerrar_envio_correcto(invoice) -> str:
     """Deja la fila de la cola en orden tras un envío sin error del proveedor (con el candado de la fila).
 
@@ -139,18 +168,7 @@ def _enviar(invoice_id, tenant, intentos, ahora) -> str:
             else:
                 NexConnectProvider(tenant).submit_invoice(invoice)
         except ECFProviderError as error:
-            invoice.last_error = str(error)
-            if es_transitorio(error):
-                invoice.next_attempt_at = ahora + espera_tras(invoice.emit_attempts)
-                invoice.save(update_fields=['last_error', 'next_attempt_at', 'updated_at'])
-                if invoice.emit_attempts >= INTENTOS_AVISO:
-                    logger.warning('e-CF en cola %s lleva %s intentos fallidos: %s',
-                                   invoice.id, invoice.emit_attempts, error)
-                return 'reintento'
-            invoice.status = 'rejected'
-            invoice.next_attempt_at = None
-            invoice.save(update_fields=['status', 'last_error', 'next_attempt_at', 'updated_at'])
-            return 'rechazado'
+            return aplicar_error_envio(invoice, error, ahora)
 
         return cerrar_envio_correcto(invoice)
 

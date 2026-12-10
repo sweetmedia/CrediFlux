@@ -199,6 +199,18 @@ class InvoiceCreateSerializer(serializers.ModelSerializer):
             'reference_invoice', 'notes', 'items',
         ]
 
+    def validate(self, attrs):
+        """Una factura enlazada a un cobro: el cobro debe ser del préstamo y del cliente de la factura."""
+        payment = attrs.get('payment')
+        if payment is not None:
+            loan = attrs.get('loan')
+            if loan is not None and payment.loan_id != loan.id:
+                raise serializers.ValidationError({'payment': 'El cobro no pertenece al préstamo indicado.'})
+            customer = attrs.get('customer')
+            if customer is not None and payment.loan.customer_id != customer.id:
+                raise serializers.ValidationError({'payment': 'El cobro no pertenece al cliente indicado.'})
+        return attrs
+
     def create(self, validated_data):
         items_data = validated_data.pop('items')
         invoice = Invoice.objects.create(**validated_data)

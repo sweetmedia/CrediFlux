@@ -20,6 +20,7 @@ from decimal import Decimal
 from itertools import count
 
 import pytest
+from django.utils import timezone
 from moneyed import Money
 
 from apps.loans.tests.conftest import active_loan, customer_factory, loan_factory  # noqa: F401
@@ -38,7 +39,7 @@ def cobro_factory(active_loan):
             "payment_number": f"PAY-TEST-{n:06d}",
             "loan": loan,
             "schedule": loan.payment_schedules.order_by("installment_number").first(),
-            "payment_date": date(2026, 2, 1),
+            "payment_date": timezone.localdate(),
             "amount": Money(Decimal("1000.00"), "DOP"),
             "principal_paid": Money(Decimal("900.00"), "DOP"),
             "interest_paid": Money(Decimal("100.00"), "DOP"),
