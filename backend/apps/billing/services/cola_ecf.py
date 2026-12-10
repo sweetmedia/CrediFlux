@@ -86,7 +86,7 @@ def fijar_intento(invoice_id, tenant, *, forzar=False, ahora=None):
         return invoice.emit_attempts
 
 
-def _registrar_fallo(invoice_id, mensaje, ahora):
+def registrar_fallo(invoice_id, mensaje, ahora):
     """Deja el error visible y reprograma (transacción aparte, tras revertir el envío)."""
     with transaction.atomic():
         invoice = Invoice.objects.select_for_update().filter(pk=invoice_id, status='queued').first()
@@ -98,6 +98,30 @@ def _registrar_fallo(invoice_id, mensaje, ahora):
         if invoice.emit_attempts >= INTENTOS_AVISO:
             logger.warning('e-CF en cola %s lleva %s intentos fallidos: %s',
                            invoice.id, invoice.emit_attempts, mensaje)
+
+
+def cerrar_envio_correcto(invoice) -> str:
+    """Deja la fila de la cola en orden tras un envío sin error del proveedor (con el candado de la fila).
+
+    Sale de la cola (`next_attempt_at=None`); si el proveedor no movió el estado (estado desconocido o vacío de
+    NexConnect) queda como `submitted` y se sigue por la consulta de estado; un rechazo inmediato conserva el
+    motivo que dejó el proveedor; en los demás casos se limpia `last_error`. Devuelve 'enviado' | 'rechazado'.
+    """
+    invoice.next_attempt_at = None
+    fields = ['next_attempt_at', 'updated_at']
+    if invoice.status == 'queued':
+        # Estado desconocido o vacío de NexConnect: el documento existe, se sigue por la consulta de estado.
+        logger.warning('NexConnect devolvió el estado %r para el e-CF %s; queda como enviado',
+                       invoice.dgii_status, invoice.id)
+        invoice.status = 'submitted'
+        fields.append('status')
+    if invoice.status == 'rejected':  # rechazo inmediato: el proveedor dejó el motivo en last_error
+        invoice.save(update_fields=fields)
+        return 'rechazado'
+    invoice.last_error = ''
+    fields.append('last_error')
+    invoice.save(update_fields=fields)
+    return 'enviado'
 
 
 def _enviar(invoice_id, tenant, intentos, ahora) -> str:
@@ -128,21 +152,7 @@ def _enviar(invoice_id, tenant, intentos, ahora) -> str:
             invoice.save(update_fields=['status', 'last_error', 'next_attempt_at', 'updated_at'])
             return 'rechazado'
 
-        invoice.next_attempt_at = None
-        fields = ['next_attempt_at', 'updated_at']
-        if invoice.status == 'queued':
-            # Estado desconocido o vacío de NexConnect: el documento existe, se sigue por la consulta de estado.
-            logger.warning('NexConnect devolvió el estado %r para el e-CF %s; queda como enviado',
-                           invoice.dgii_status, invoice.id)
-            invoice.status = 'submitted'
-            fields.append('status')
-        if invoice.status == 'rejected':  # rechazo inmediato: el proveedor dejó el motivo en last_error
-            invoice.save(update_fields=fields)
-            return 'rechazado'
-        invoice.last_error = ''
-        fields.append('last_error')
-        invoice.save(update_fields=fields)
-        return 'enviado'
+        return cerrar_envio_correcto(invoice)
 
 
 ESPERA_ORIGINAL = timedelta(minutes=5)
@@ -212,5 +222,5 @@ def emitir_pendiente(invoice_id, tenant) -> str:
         return _enviar(invoice_id, tenant, intentos, ahora)
     except Exception as error:
         logger.exception('Error inesperado enviando el e-CF en cola %s', invoice_id)
-        _registrar_fallo(invoice_id, f'{type(error).__name__}: {error}', ahora)
+        registrar_fallo(invoice_id, f'{type(error).__name__}: {error}', ahora)
         return 'reintento'

@@ -1,0 +1,328 @@
+"""Tarea 6: pendientes, reemisión y conciliación de los e-CF por cobro (API y servicios)."""
+from datetime import datetime, timedelta, timezone as dt_tz
+from decimal import Decimal
+from unittest import mock
+
+import pytest
+from django.utils import timezone
+from moneyed import Money
+
+from apps.billing import tasks
+from apps.billing.models import Invoice
+from apps.billing.services.cobro_ecf import encolar_comprobante_de_cobro, reemitir, ReemisionNoAplica
+from apps.billing.services.cola_ecf import INTENTOS_AVISO, emitir_pendiente
+from apps.billing.services.conciliacion import cobros_sin_comprobante
+from apps.loans.models import LoanPayment
+from tests.authz_helpers import cambiar_rol
+
+from .test_cola_ecf import T0, _error, _ok, encolada, nx  # noqa: F401  (fixtures)
+
+pytestmark = pytest.mark.django_db
+D = Decimal
+BASE = '/api/billing/invoices/'
+
+
+def _ids(filas):
+    return {f['id'] for f in filas}
+
+
+def _rechazada(invoice, error='613: RNC inválido'):
+    Invoice.objects.filter(pk=invoice.pk).update(status='rejected', last_error=error, emit_attempts=1,
+                                                 next_attempt_at=None)
+    invoice.refresh_from_db()
+    return invoice
+
+
+# --- conciliación (servicio) ---------------------------------------------------------------------
+
+def test_conciliacion_vacia_con_todo_facturado(ecf_activo, cobro):
+    encolar_comprobante_de_cobro(cobro)
+
+    assert list(cobros_sin_comprobante(ecf_activo)) == []
+
+
+def test_conciliacion_detecta_cobro_sin_comprobante(ecf_activo, cobro):
+    invoice = encolar_comprobante_de_cobro(cobro)
+    invoice.delete()
+
+    assert list(cobros_sin_comprobante(ecf_activo)) == [cobro]
+
+
+def test_conciliacion_un_comprobante_cancelado_no_cuenta_como_vivo(ecf_activo, cobro):
+    Invoice.objects.filter(pk=encolar_comprobante_de_cobro(cobro).pk).update(status='cancelled')
+
+    assert list(cobros_sin_comprobante(ecf_activo)) == [cobro]
+
+
+def test_conciliacion_ignora_revertidos_capital_puro_y_previos_a_activacion(
+        ecf_activo, cobro_factory, cobro_con_lineas):
+    revertido = cobro_factory(status='reversed')
+    capital_puro = cobro_con_lineas('5000.00', '0.00', '0.00')
+    previo = cobro_factory()
+    LoanPayment.objects.filter(pk=previo.pk).update(updated_at=ecf_activo.ecf_auto_desde - timedelta(days=1))
+    valido = cobro_factory()
+    solo_mora = cobro_con_lineas('0.00', '0.00', '75.00')
+
+    assert set(cobros_sin_comprobante(ecf_activo)) == {valido, solo_mora}
+    assert not {revertido, capital_puro, previo} & set(cobros_sin_comprobante(ecf_activo))
+
+
+def test_conciliacion_vacia_con_la_emision_apagada(ecf_activo, cobro):
+    ecf_activo.ecf_auto_emision = False
+
+    assert list(cobros_sin_comprobante(ecf_activo)) == []
+
+
+def test_conciliacion_incluye_cobro_en_usd_con_motivo(ecf_activo, auth_client, cobro_con_lineas):
+    usd = cobro_con_lineas('1000.00', '120.00', '0.00', currency='USD')
+
+    assert list(cobros_sin_comprobante(ecf_activo)) == [usd]
+    fila = auth_client.get(f'{BASE}pendientes/').json()['sin_comprobante'][0]
+    assert fila['id'] == str(usd.id) and fila['motivo'] == 'otra_moneda'
+    assert fila['moneda'] == 'USD' and D(fila['facturable']) == D('120.00')
+
+
+def test_otro_tenant_no_ve_pendientes_ajenos(ecf_activo, cobro, other_tenant, tenant_schema):
+    from django.db import connection
+
+    connection.set_tenant(tenant_schema)  # `other_tenant` deja activo el schema public
+    assert list(cobros_sin_comprobante(ecf_activo)) == [cobro]
+    # El otro tenant tiene su propia configuración: sin emisión activa, su conciliación es vacía.
+    assert list(cobros_sin_comprobante(other_tenant)) == []
+
+
+# --- pendientes (API) ----------------------------------------------------------------------------
+
+def test_pendientes_separa_por_emitir_de_con_problemas(ecf_activo, auth_client, cobro_factory):
+    ecf_activo.ecf_modo_emision = 'cierre_dia'  # nadie se envía solo durante la prueba
+    por_emitir = encolar_comprobante_de_cobro(cobro_factory(), ecf_activo)
+    con_intentos = encolar_comprobante_de_cobro(cobro_factory(), ecf_activo)
+    Invoice.objects.filter(pk=con_intentos.pk).update(emit_attempts=INTENTOS_AVISO, last_error='fallo')
+    rechazado = _rechazada(encolar_comprobante_de_cobro(cobro_factory(), ecf_activo))
+    sin_comprobante = cobro_factory()
+
+    data = auth_client.get(f'{BASE}pendientes/').json()
+
+    assert _ids(data['por_emitir']) == {str(por_emitir.id)}
+    assert _ids(data['con_problemas']) == {str(con_intentos.id), str(rechazado.id)}
+    assert _ids(data['sin_comprobante']) == {str(sin_comprobante.id)}
+    assert data['total'] == 3
+    fila = next(f for f in data['con_problemas'] if f['id'] == str(rechazado.id))
+    assert fila['status'] == 'rejected' and fila['last_error'] == '613: RNC inválido'
+    assert fila['origin'] == 'cobro' and fila['ecf_type'] in ('31', '32') and D(fila['total']) == D('100.00')
+    pago = rechazado.payment
+    assert fila['payment'] == {'id': str(pago.id), 'payment_number': pago.payment_number}
+    assert fila['loan'] == {'id': str(pago.loan.id), 'numero': pago.loan.loan_number}
+    assert fila['customer'] == {'id': str(pago.loan.customer.id), 'nombre': pago.loan.customer.get_full_name()}
+    assert {'encf_number', 'emit_attempts', 'next_attempt_at'} <= set(fila)
+
+
+def test_pendientes_no_cuenta_los_aceptados_ni_los_rechazados_manuales(ecf_activo, auth_client, invoice_factory, cobro):
+    aceptado = encolar_comprobante_de_cobro(cobro)
+    Invoice.objects.filter(pk=aceptado.pk).update(status='accepted')
+    manual = invoice_factory(status='rejected')  # origin 'manual'
+
+    data = auth_client.get(f'{BASE}pendientes/').json()
+
+    assert data == {'por_emitir': [], 'con_problemas': [], 'sin_comprobante': [], 'total': 0}
+    assert manual.origin == 'manual'
+
+
+def test_contador_suma_problemas_y_sin_comprobante(ecf_activo, auth_client, cobro_factory):
+    ecf_activo.ecf_modo_emision = 'cierre_dia'
+    encolar_comprobante_de_cobro(cobro_factory(), ecf_activo)  # por emitir: no cuenta
+    _rechazada(encolar_comprobante_de_cobro(cobro_factory(), ecf_activo))
+    cobro_factory()
+    cobro_factory()
+
+    assert auth_client.get(f'{BASE}pendientes/contador/').json() == {'total': 3}
+
+
+def test_sin_permiso_de_facturacion_da_403(ecf_activo, api_client, user_factory, tenant_schema):
+    cambiar_rol(tenant_schema, 'viewer', quitar=['billing.view'])
+    api_client.force_authenticate(user=user_factory(role='viewer'))
+
+    for url in (f'{BASE}pendientes/', f'{BASE}pendientes/contador/'):
+        respuesta = api_client.get(url)
+        assert respuesta.status_code == 403 and respuesta.json()['required_permission'] == 'billing.view'
+    assert api_client.post(f'{BASE}generar-de-cobro/', {}, format='json').status_code == 403
+
+
+def test_apagar_emision_conserva_historial(ecf_activo, auth_client, cobro):
+    invoice = _rechazada(encolar_comprobante_de_cobro(cobro))
+    ecf_activo.ecf_auto_emision = False
+    ecf_activo.save(update_fields=['ecf_auto_emision'])
+
+    listado = auth_client.get(BASE, {'origin': 'cobro'}).json()
+    filas = listado['results'] if isinstance(listado, dict) else listado
+    assert _ids(filas) == {str(invoice.id)}
+    pendientes = auth_client.get(f'{BASE}pendientes/').json()
+    assert _ids(pendientes['con_problemas']) == {str(invoice.id)} and pendientes['sin_comprobante'] == []
+
+
+def test_filtros_status_ecf_type_y_loan_del_listado(ecf_activo, auth_client, cobro_factory, cobro):
+    a = encolar_comprobante_de_cobro(cobro)
+    otro = encolar_comprobante_de_cobro(cobro_factory(loan=None))
+    Invoice.objects.filter(pk=otro.pk).update(status='accepted', ecf_type='31', loan=None)
+
+    def ids(**filtros):
+        data = auth_client.get(BASE, filtros).json()
+        return _ids(data['results'] if isinstance(data, dict) else data)
+
+    assert ids(status='queued') == {str(a.id)}
+    assert ids(status='accepted') == {str(otro.id)}
+    assert ids(ecf_type='31') == {str(otro.id)}
+    assert ids(loan=str(cobro.loan.id)) == {str(a.id)}
+
+
+# --- reintentar ----------------------------------------------------------------------------------
+
+def test_reintentar_adelanta_el_envio(ecf_activo, auth_client, cobro, django_capture_on_commit_callbacks):
+    ecf_activo.ecf_modo_emision = 'cierre_dia'
+    invoice = encolar_comprobante_de_cobro(cobro, ecf_activo)
+    futuro = timezone.now() + timedelta(hours=6)
+    Invoice.objects.filter(pk=invoice.pk).update(next_attempt_at=futuro, emit_attempts=2)
+
+    with mock.patch.object(tasks.emit_queued_invoice, 'delay') as delay, \
+            django_capture_on_commit_callbacks(execute=True):
+        respuesta = auth_client.post(f'{BASE}{invoice.id}/reintentar/', {}, format='json')
+
+    assert respuesta.status_code == 200, respuesta.content
+    invoice.refresh_from_db()
+    assert invoice.next_attempt_at <= timezone.now() and invoice.emit_attempts == 2
+    delay.assert_called_once_with(ecf_activo.schema_name, str(invoice.id))
+
+
+def test_reintentar_solo_si_esta_en_cola(ecf_activo, auth_client, cobro):
+    invoice = _rechazada(encolar_comprobante_de_cobro(cobro))
+
+    respuesta = auth_client.post(f'{BASE}{invoice.id}/reintentar/', {}, format='json')
+
+    assert respuesta.status_code == 400
+    invoice.refresh_from_db()
+    assert invoice.status == 'rejected'
+
+
+def test_reintentar_toma_el_candado_de_la_cola(ecf_activo, auth_client, cobro):
+    from apps.billing import views
+
+    invoice = encolar_comprobante_de_cobro(cobro)
+    with mock.patch.object(views, 'bloquear_factura', wraps=views.bloquear_factura) as candado:
+        assert auth_client.post(f'{BASE}{invoice.id}/reintentar/', {}, format='json').status_code == 200
+    candado.assert_called_once()
+
+
+# --- reemitir ------------------------------------------------------------------------------------
+
+def test_reemitir_cancela_el_rechazado_y_encola_nuevo(ecf_activo, auth_client, cobro):
+    rechazado = _rechazada(encolar_comprobante_de_cobro(cobro))
+    cliente = cobro.loan.customer
+    cliente.id_type, cliente.id_number = 'cedula', '001-1234567-8'
+    cliente.save()
+
+    respuesta = auth_client.post(f'{BASE}{rechazado.id}/reemitir/', {}, format='json')
+
+    assert respuesta.status_code == 201, respuesta.content
+    rechazado.refresh_from_db()
+    nuevo = Invoice.objects.get(pk=respuesta.json()['id'])
+    assert rechazado.status == 'cancelled' and nuevo.pk != rechazado.pk
+    assert nuevo.status == 'queued' and nuevo.origin == 'cobro' and nuevo.payment == cobro
+    assert nuevo.comprador_rnc == '00112345678' and nuevo.emit_attempts == 0
+    assert nuevo.next_attempt_at <= timezone.now()
+    assert nuevo.total == rechazado.total
+
+
+def test_reemitir_un_aceptado_da_400(ecf_activo, auth_client, cobro):
+    invoice = encolar_comprobante_de_cobro(cobro)
+    Invoice.objects.filter(pk=invoice.pk).update(status='accepted')
+
+    respuesta = auth_client.post(f'{BASE}{invoice.id}/reemitir/', {}, format='json')
+
+    assert respuesta.status_code == 400
+    invoice.refresh_from_db()
+    assert invoice.status == 'accepted' and Invoice.objects.count() == 1
+
+
+def test_reemitir_sin_emision_activa_no_cancela_el_rechazado(ecf_activo, cobro):
+    rechazado = _rechazada(encolar_comprobante_de_cobro(cobro))
+    ecf_activo.ecf_auto_emision = False
+
+    with pytest.raises(ReemisionNoAplica):
+        reemitir(rechazado, ecf_activo)
+
+    rechazado.refresh_from_db()
+    assert rechazado.status == 'rejected' and Invoice.objects.count() == 1
+
+
+def test_pasaporte_sobre_250k_rechazado_y_reemitible(nx, auth_client, cobro_factory):  # noqa: F811
+    cliente_pago = cobro_factory(
+        amount=Money(D('300000.00'), 'DOP'), principal_paid=Money(D('0.00'), 'DOP'),
+        interest_paid=Money(D('300000.00'), 'DOP'),
+    )
+    cliente = cliente_pago.loan.customer
+    cliente.id_type, cliente.id_number = 'passport', 'XK1234567'
+    cliente.save()
+    with mock.patch('apps.billing.tasks.emit_queued_invoice.delay'):
+        invoice = encolar_comprobante_de_cobro(cliente_pago, nx.tenant)
+    assert invoice.comprador_rnc == ''
+    nx.responder(_error(400, 'Se exige RNC o cédula desde RD$250,000'), _ok())
+
+    assert emitir_pendiente(invoice.id, nx.tenant) == 'rechazado'
+    invoice.refresh_from_db()
+    assert invoice.status == 'rejected' and 'RD$250,000' in invoice.last_error
+
+    cliente.id_type, cliente.id_number = 'cedula', '001-7654321-0'
+    cliente.save()
+    respuesta = auth_client.post(f'{BASE}{invoice.id}/reemitir/', {}, format='json')
+
+    assert respuesta.status_code == 201, respuesta.content
+    nuevo = Invoice.objects.get(pk=respuesta.json()['id'])
+    assert nuevo.status == 'queued' and nuevo.comprador_rnc == '00176543210' and nuevo.ecf_type == '32'
+    assert nuevo.pk != invoice.pk
+
+
+# --- generar-de-cobro ----------------------------------------------------------------------------
+
+def test_generar_de_cobro_crea_el_que_faltaba(ecf_activo, auth_client, cobro):
+    LoanPayment.objects.filter(pk=cobro.pk).update(updated_at=ecf_activo.ecf_auto_desde - timedelta(days=3))
+    ecf_activo.ecf_auto_desde = timezone.now() + timedelta(days=1)  # el cobro es anterior a la activación
+    ecf_activo.save(update_fields=['ecf_auto_desde'])
+    assert encolar_comprobante_de_cobro(cobro, ecf_activo) is None
+
+    respuesta = auth_client.post(f'{BASE}generar-de-cobro/', {'payment': str(cobro.id)}, format='json')
+
+    assert respuesta.status_code == 201, respuesta.content
+    invoice = Invoice.objects.get(payment=cobro)
+    assert invoice.origin == 'cobro' and invoice.status == 'queued' and respuesta.json()['id'] == str(invoice.id)
+    # Idempotente: pedirlo otra vez devuelve el mismo.
+    otra = auth_client.post(f'{BASE}generar-de-cobro/', {'payment': str(cobro.id)}, format='json')
+    assert otra.status_code == 200 and otra.json()['id'] == str(invoice.id)
+    assert Invoice.objects.count() == 1
+
+
+def test_generar_de_cobro_en_usd_da_400_con_motivo(ecf_activo, auth_client, cobro_con_lineas):
+    usd = cobro_con_lineas('1000.00', '120.00', '0.00', currency='USD')
+
+    respuesta = auth_client.post(f'{BASE}generar-de-cobro/', {'payment': str(usd.id)}, format='json')
+
+    assert respuesta.status_code == 400
+    assert respuesta.json()['code'] == 'otra_moneda' and 'otra moneda' in respuesta.json()['error']
+    assert Invoice.objects.count() == 0
+
+
+@pytest.mark.parametrize('caso, codigo', [('capital', 'sin_interes_ni_mora'), ('apagada', 'emision_apagada')])
+def test_generar_de_cobro_otros_motivos_de_400(ecf_activo, auth_client, cobro_con_lineas, caso, codigo):
+    pago = cobro_con_lineas('500.00', '0.00', '0.00' if caso == 'capital' else '40.00')
+    if caso == 'apagada':
+        ecf_activo.ecf_auto_emision = False
+        ecf_activo.save(update_fields=['ecf_auto_emision'])
+
+    respuesta = auth_client.post(f'{BASE}generar-de-cobro/', {'payment': str(pago.id)}, format='json')
+
+    assert respuesta.status_code == 400 and respuesta.json()['code'] == codigo
+
+
+def test_generar_de_cobro_con_cobro_inexistente_da_404(ecf_activo, auth_client):
+    for valor in ('00000000-0000-0000-0000-000000000000', 'no-es-uuid', None):
+        respuesta = auth_client.post(f'{BASE}generar-de-cobro/', {'payment': valor}, format='json')
+        assert respuesta.status_code == 404

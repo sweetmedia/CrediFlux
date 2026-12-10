@@ -388,6 +388,33 @@ def test_emision_manual_de_factura_en_cola_fija_fecha_e_intento(nx, encolada):
     assert primera['headers']['Idempotency-Key'] == segunda['headers']['Idempotency-Key']
 
 
+@pytest.mark.parametrize('estado', ['weird_status', ''])
+def test_emision_manual_de_factura_en_cola_con_estado_desconocido_queda_enviada(nx, encolada, estado):
+    Invoice.objects.filter(pk=encolada.pk).update(last_error='error viejo', next_attempt_at=T0)
+    nx.responder(_ok(status=estado))
+    with freeze_time(T0), mock.patch.object(views, 'current_tenant', return_value=nx.tenant), \
+            mock.patch.object(views.InvoiceViewSet, 'get_object', return_value=encolada):
+        response = call(views.InvoiceViewSet, {'post': 'emit'}, user=make_user(), pk=str(encolada.id))
+
+    assert response.status_code == 200, response.data
+    encolada.refresh_from_db()
+    assert encolada.status == 'submitted' and encolada.encf_number
+    assert encolada.next_attempt_at is None and encolada.last_error == ''
+    assert list(vencidos(T0 + timedelta(days=9))) == []
+
+
+def test_emision_manual_de_factura_en_cola_con_502_deja_error_y_reprograma(nx, encolada):
+    nx.responder(_error(502, 'puerta de enlace'))
+    with freeze_time(T0), mock.patch.object(views, 'current_tenant', return_value=nx.tenant), \
+            mock.patch.object(views.InvoiceViewSet, 'get_object', return_value=encolada):
+        response = call(views.InvoiceViewSet, {'post': 'emit'}, user=make_user(), pk=str(encolada.id))
+
+    assert response.status_code == 502
+    encolada.refresh_from_db()
+    assert encolada.status == 'queued' and encolada.emit_attempts == 1
+    assert encolada.last_error and encolada.next_attempt_at == T0 + timedelta(minutes=5)
+
+
 def test_tarea_emit_queued_invoice_omite_tenant_con_otro_proveedor(nx, encolada):
     nx.tenant.ecf_provider = 'dgmax'
     nx.tenant.save(update_fields=['ecf_provider'])

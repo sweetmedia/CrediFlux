@@ -79,21 +79,49 @@ def agendar_envio(invoice, tenant) -> None:
     transaction.on_commit(lambda: emit_queued_invoice.delay(schema_name, invoice_id))
 
 
-def encolar_comprobante_de_cobro(payment, tenant=None):
-    """Crea el `Invoice` en cola del cobro `payment` (idempotente). `None` si no corresponde."""
+MOTIVOS = {
+    'emision_apagada': 'La emisión automática de comprobantes está apagada.',
+    'aun_no_activa': 'El cobro es anterior a la activación de la emisión automática.',
+    'no_completado': 'El cobro no está completado.',
+    'otra_moneda': 'El cobro es en otra moneda: el comprobante se emite a mano.',
+    'sin_interes_ni_mora': 'El cobro no tiene interés ni mora: el capital no se factura.',
+}
+
+
+def motivo_sin_comprobante(payment, tenant, *, ahora=None, ignorar_desde=False) -> str | None:
+    """Por qué el cobro no genera comprobante (clave de `MOTIVOS`), o `None` si genera.
+
+    Fuente única de los requisitos de `encolar_comprobante_de_cobro`. `ignorar_desde` salta solo la regla
+    de `ecf_auto_desde` (generación manual de un cobro anterior a la activación).
+    """
+    ahora = ahora or timezone.now()
+    if not tenant.ecf_auto_emision:
+        return 'emision_apagada'
+    if not ignorar_desde and (tenant.ecf_auto_desde is None or ahora < tenant.ecf_auto_desde):
+        return 'aun_no_activa'
+    if payment.status != 'completed':
+        return 'no_completado'
+    if payment.amount.currency.code != MONEDA_FACTURABLE:
+        return 'otra_moneda'
+    if not any(m > 0 for m in montos_facturables(payment).values()):
+        return 'sin_interes_ni_mora'
+    return None
+
+
+def encolar_comprobante_de_cobro(payment, tenant=None, *, ignorar_desde: bool = False):
+    """Crea el `Invoice` en cola del cobro `payment` (idempotente). `None` si no corresponde.
+
+    `ignorar_desde` salta solo la regla de `ecf_auto_desde`; el resto de los requisitos se mantiene.
+    """
     from apps.billing.models import Invoice, InvoiceItem
 
     if tenant is None:
         from django.db import connection
         tenant = connection.tenant
     ahora = timezone.now()
-    if not tenant.ecf_auto_emision or tenant.ecf_auto_desde is None or ahora < tenant.ecf_auto_desde:
-        return None
-    if payment.status != 'completed' or payment.amount.currency.code != MONEDA_FACTURABLE:
+    if motivo_sin_comprobante(payment, tenant, ahora=ahora, ignorar_desde=ignorar_desde) is not None:
         return None
     montos = montos_facturables(payment)
-    if not any(m > 0 for m in montos.values()):
-        return None
 
     vivo = Invoice.objects.filter(payment=payment, origin='cobro').exclude(status='cancelled').first()
     if vivo is not None:
@@ -197,3 +225,38 @@ def anular_comprobante_de_cobro(payment, motivo: str, tenant=None):
         if nota.next_attempt_at <= ahora:
             agendar_envio(nota, tenant)
         return nota
+
+
+class ReemisionNoAplica(Exception):
+    """El comprobante no se puede reemitir (no es un rechazado de cobro, o el cobro ya no genera)."""
+
+
+def reemitir(invoice, tenant=None):
+    """Reemite un comprobante de cobro rechazado: cancela el rechazado y encola uno nuevo desde el cobro.
+
+    El nuevo toma los datos frescos del cliente (p. ej. la cédula corregida) y se intenta enviar de inmediato
+    (`next_attempt_at = ahora`), sin esperar al cierre del día. Todo ocurre en una transacción: si el cobro
+    ya no genera comprobante, el rechazado queda como estaba y se lanza `ReemisionNoAplica`.
+    """
+    from apps.billing.models import Invoice
+
+    if tenant is None:
+        from django.db import connection
+        tenant = connection.tenant
+    with transaction.atomic():
+        actual = Invoice.objects.select_for_update().get(pk=invoice.pk)
+        if actual.origin != 'cobro' or actual.status != 'rejected' or actual.payment_id is None:
+            raise ReemisionNoAplica('Solo se puede reemitir un comprobante de cobro rechazado.')
+        actual.status = 'cancelled'
+        actual.next_attempt_at = None
+        actual.save(update_fields=['status', 'next_attempt_at', 'updated_at'])
+        nuevo = encolar_comprobante_de_cobro(actual.payment, tenant, ignorar_desde=True)
+        if nuevo is None:
+            motivo = motivo_sin_comprobante(actual.payment, tenant, ignorar_desde=True)
+            raise ReemisionNoAplica(MOTIVOS.get(motivo, 'El cobro ya no genera comprobante.'))
+        ahora = timezone.now()
+        if nuevo.next_attempt_at is None or nuevo.next_attempt_at > ahora:
+            nuevo.next_attempt_at = ahora
+            nuevo.save(update_fields=['next_attempt_at', 'updated_at'])
+            agendar_envio(nuevo, tenant)
+        return nuevo

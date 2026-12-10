@@ -402,3 +402,40 @@ class ECFProviderConfigSerializer(serializers.Serializer):
             ],
             'dgii_environment_choices': choices('dgii_environment'),
         }
+
+
+# --- Pendientes de e-CF por cobro (API de la vista de pendientes) -------------------------------------
+
+def pendiente_de_factura(invoice) -> dict:
+    """Fila de la vista de pendientes: un comprobante en cola, con problemas o rechazado."""
+    payment, loan, customer = invoice.payment, invoice.loan, invoice.customer
+    return {
+        'id': str(invoice.id),
+        'encf_number': invoice.encf_number,
+        'ecf_type': invoice.ecf_type,
+        'origin': invoice.origin,
+        'status': invoice.status,
+        'total': str(invoice.total.amount),
+        'total_currency': invoice.total.currency.code,
+        'emit_attempts': invoice.emit_attempts,
+        'next_attempt_at': invoice.next_attempt_at,
+        'last_error': invoice.last_error,
+        'payment': {'id': str(payment.id), 'payment_number': payment.payment_number} if payment else None,
+        'loan': {'id': str(loan.id), 'numero': loan.loan_number} if loan else None,
+        'customer': {'id': str(customer.id), 'nombre': customer.get_full_name()} if customer else None,
+    }
+
+
+def pendiente_de_cobro(payment) -> dict:
+    """Fila de la vista de pendientes: un cobro completado que debería tener comprobante y no lo tiene."""
+    from .services.cobro_ecf import MONEDA_FACTURABLE, montos_facturables
+
+    moneda = payment.amount.currency.code
+    return {
+        'id': str(payment.id),
+        'payment_number': payment.payment_number,
+        'payment_date': payment.payment_date,
+        'facturable': str(sum(montos_facturables(payment).values())),
+        'moneda': moneda,
+        'motivo': 'otra_moneda' if moneda != MONEDA_FACTURABLE else 'sin_comprobante',
+    }
