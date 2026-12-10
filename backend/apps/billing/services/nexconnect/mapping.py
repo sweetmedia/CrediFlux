@@ -103,6 +103,14 @@ def credit_note_indicator(items, reference_items) -> int:
     return INDICADOR_NC_DESCUENTO
 
 
+def _metadata(invoice) -> dict:
+    metadata = {'crediflux_invoice_id': str(invoice.id), 'origen': 'crediflux'}
+    if invoice.loan_id and invoice.payment_id:
+        metadata['prestamo'] = invoice.loan.loan_number
+        metadata['recibo'] = invoice.payment.payment_number
+    return metadata
+
+
 def build_invoice_payload(invoice, items=None, reference_items=None) -> dict:
     """Invoice de CrediFlux → cuerpo de ``POST /v1/invoices``.
 
@@ -127,7 +135,7 @@ def build_invoice_payload(invoice, items=None, reference_items=None) -> dict:
         'tipo_ingresos': TIPO_INGRESOS_FINANCIEROS,
         'tipo_pago': TIPO_PAGO_CREDITO if credito else TIPO_PAGO_CONTADO,
         'lines': lines,
-        'metadata': {'crediflux_invoice_id': str(invoice.id)},
+        'metadata': _metadata(invoice),
     }
     if credito and invoice.due_date:
         payload['fecha_limite_pago'] = invoice.due_date.isoformat()

@@ -231,7 +231,7 @@ class MappingTests(SimpleTestCase):
         self.assertEqual(payload['tipo_pago'], 1)
         self.assertNotIn('fecha_limite_pago', payload)
         self.assertEqual(payload['customer_rnc'], '101000001')
-        self.assertEqual(payload['metadata'], {'crediflux_invoice_id': str(invoice.id)})
+        self.assertEqual(payload['metadata'], {'crediflux_invoice_id': str(invoice.id), 'origen': 'crediflux'})
         self.assertNotIn('monto_total_cents', payload)  # NexConnect calcula totales
 
         exenta, gravada = payload['lines']

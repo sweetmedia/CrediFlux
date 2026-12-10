@@ -1,0 +1,125 @@
+"""Comprobante fiscal (e-CF) de cada cobro: se encola en la misma transacción del cobro.
+
+Solo se factura el interés y la mora efectivamente cobrados; nunca el capital ni lo condonado.
+Este módulo no envía nada ni agenda tareas: crea el `Invoice` en cola (`queued`).
+"""
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from datetime import timezone as dt_timezone
+from decimal import Decimal
+
+from django.utils import timezone
+
+from apps.tenants.timezones import tenant_zone
+
+ZERO = Decimal('0.00')
+MONEDA_FACTURABLE = 'DOP'
+
+
+@dataclass(frozen=True)
+class Concepto:
+    codigo: str          # 'interes' | 'mora'
+    campo: str           # atributo en PaymentAllocation y LoanPayment
+    descripcion: str     # plantilla con {numero}
+    itbis_rate: str      # '0' = exento
+    fundamento: str
+
+
+CONCEPTOS: tuple[Concepto, ...] = (
+    Concepto('interes', 'interest_paid', 'Intereses préstamo {numero}', '0', 'DGII CA4504 / CA3311'),
+    Concepto('mora', 'late_fee_paid', 'Mora préstamo {numero}', '0', 'DGII, hilo «capital, interés y mora»'),
+)
+
+FORMA_PAGO = {'cash': '01', 'check': '02', 'bank_transfer': '02', 'card': '03', 'mobile_payment': '08'}
+
+
+def montos_facturables(payment) -> dict[str, Decimal]:
+    """Monto a facturar por concepto: Σ de las líneas del reparto o, sin líneas, los totales del pago."""
+    lineas = list(payment.allocations.all())
+    montos = {}
+    for concepto in CONCEPTOS:
+        if lineas:
+            total = sum((getattr(ln, concepto.campo).amount for ln in lineas), ZERO)
+        else:
+            total = getattr(payment, concepto.campo).amount
+        montos[concepto.codigo] = total
+    return montos
+
+
+def tipo_ecf(customer) -> str:
+    return '31' if customer.id_type == 'rnc' else '32'
+
+
+def proximo_envio(tenant, ahora: datetime) -> datetime:
+    """Cuándo se intenta enviar: ya, o la próxima hora de cierre del tenant (estrictamente futura)."""
+    if tenant.ecf_modo_emision != 'cierre_dia':
+        return ahora
+    zona = tenant_zone(tenant)
+    local = ahora.astimezone(zona)
+    dia = local.date()
+    cierre = datetime.combine(dia, tenant.ecf_hora_cierre, tzinfo=zona)
+    if cierre <= local:
+        cierre = datetime.combine(dia + timedelta(days=1), tenant.ecf_hora_cierre, tzinfo=zona)
+    return cierre.astimezone(dt_timezone.utc)
+
+
+def _identificacion(customer) -> str:
+    if customer.id_type in ('rnc', 'cedula'):
+        return ''.join(ch for ch in (customer.id_number or '') if ch.isdigit())
+    return ''
+
+
+def encolar_comprobante_de_cobro(payment, tenant=None):
+    """Crea el `Invoice` en cola del cobro `payment` (idempotente). `None` si no corresponde."""
+    from apps.billing.models import Invoice, InvoiceItem
+
+    if tenant is None:
+        from django.db import connection
+        tenant = connection.tenant
+    ahora = timezone.now()
+    if not tenant.ecf_auto_emision or tenant.ecf_auto_desde is None or ahora < tenant.ecf_auto_desde:
+        return None
+    if payment.status != 'completed' or payment.amount.currency.code != MONEDA_FACTURABLE:
+        return None
+    montos = montos_facturables(payment)
+    if not any(m > 0 for m in montos.values()):
+        return None
+
+    vivo = Invoice.objects.filter(payment=payment, origin='cobro').exclude(status='cancelled').first()
+    if vivo is not None:
+        return vivo
+
+    loan = payment.loan
+    customer = loan.customer
+    hoy: date = ahora.astimezone(tenant_zone(tenant)).date()
+    invoice = Invoice.objects.create(
+        origin='cobro',
+        status='queued',
+        loan=loan,
+        payment=payment,
+        customer=customer,
+        ecf_type=tipo_ecf(customer),
+        issue_date=hoy,
+        payment_method=FORMA_PAGO.get(payment.payment_method, '01'),
+        emisor_rnc=tenant.tax_id or '',
+        emisor_razon_social=tenant.business_name or tenant.name,
+        comprador_rnc=_identificacion(customer),
+        comprador_razon_social=customer.get_full_name(),
+        next_attempt_at=proximo_envio(tenant, ahora),
+    )
+    numero = 0
+    for concepto in CONCEPTOS:
+        monto = montos[concepto.codigo]
+        if monto <= 0:
+            continue
+        numero += 1
+        InvoiceItem.objects.create(
+            invoice=invoice,
+            line_number=numero,
+            description=concepto.descripcion.format(numero=loan.loan_number),
+            quantity=1,
+            unit_price=monto,
+            itbis_rate=concepto.itbis_rate,
+        )
+    invoice.recalculate_totals()
+    return invoice
