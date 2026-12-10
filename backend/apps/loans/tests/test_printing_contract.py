@@ -272,3 +272,10 @@ def test_pdf_sin_sesion_rechazado(api_client, contract_factory):
     for action in ('download_pdf', 'view_pdf'):
         response = api_client.get(f'/api/loans/contracts/{contract.id}/{action}/')
         assert response.status_code in (401, 403), action
+
+
+def test_legal_text_resalta_montos_con_codigo_de_moneda():
+    from apps.core.templatetags.printing import legal_text
+
+    assert '<b>CAD 1,000.00</b>' in legal_text('Pagará CAD 1,000.00 hoy')
+    assert '<script>' not in legal_text('<script>CAD 5</script>')

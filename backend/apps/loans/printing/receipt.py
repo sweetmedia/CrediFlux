@@ -73,7 +73,7 @@ def _lines(payment) -> list[dict]:
     return lines
 
 
-def receipt_context(payment, copia_n: int = 0) -> dict:
+def receipt_context(payment, copia_n: int = 0, de_soporte: bool = False) -> dict:
     from django.db import connection
 
     loan = payment.loan
@@ -110,14 +110,15 @@ def receipt_context(payment, copia_n: int = 0) -> dict:
         'void_date': timezone.localtime(payment.reversed_at) if payment.reversed_at else None,
         'copia_n': copia_n,
         'copia_label': etiqueta_copia(copia_n),
+        'de_soporte': de_soporte,
     }
 
 
-def render_receipt(payment, formato: str = 'media-carta', copia_n: int = 0) -> bytes:
+def render_receipt(payment, formato: str = 'media-carta', copia_n: int = 0, de_soporte: bool = False) -> bytes:
     """`copia_n` >= 1: reimpresión (marca «COPIA N»); 0, el original. Sin registrar la impresión."""
     if formato not in TEMPLATES:
         raise ValueError(f'Formato de recibo no válido: {formato!r}')
-    context = receipt_context(payment, copia_n)
+    context = receipt_context(payment, copia_n, de_soporte)
     if formato == 'ticket':
         context['doc_type'] = 'Recibo de pago'  # el ticket no tiene el ancho del membrete de media carta
     return render_pdf(TEMPLATES[formato], context)
@@ -127,5 +128,7 @@ def print_receipt(payment, formato: str, usuario) -> bytes:
     """El recibo que sale a pantalla o a descarga: registra la impresión y marca las copias."""
     return imprimir_registrado(
         ImpresionDocumento.Tipo.RECIBO, payment.pk, formato, usuario,
-        lambda copia_n: render_receipt(payment, formato, copia_n),
+        lambda copia_n: render_receipt(
+            payment, formato, copia_n, de_soporte=bool(getattr(usuario, 'is_superuser', False))
+        ),
     )

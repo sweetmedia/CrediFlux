@@ -258,6 +258,9 @@ def test_cierre_en_usd_usa_su_simbolo_y_avisa_de_otras_monedas(tenant_schema, ca
         assert 'RD$' not in texto.replace('RD$ 70.00', '').replace('(RD$)', '')  # sólo el neto de la otra moneda
         assert 'Otras monedas en caja: RD$ 70.00 (no cuentan en este cuadre)' in texto.replace('\n', ' ')
         assert 'Cobro en otra moneda' not in texto
+        assert 'Gasto en otra moneda' not in texto
+        assert 'Gasto menor' in texto or formato == 'ticket'
+        assert '+ Entradas (1)' in texto and ('Salidas (1)' in texto)
 
 
 def test_cierre_en_usd_no_imprime_el_arqueo_dominicano(tenant_schema, cashier):
@@ -279,3 +282,17 @@ def test_cierre_en_pesos_conserva_arqueo_y_muestra_otras_monedas(tenant_schema, 
 
 def test_cierre_sin_otras_monedas_no_dice_nada(session):
     assert 'Otras monedas' not in pdf_text(_pdf(session))
+
+
+def test_cierre_cuenta_sólo_movimientos_de_su_moneda(tenant_schema, cashier):
+    from apps.cashbox.printing import close_context
+
+    s = _sesion_cerrada(tenant_schema, cashier, 'USD', 'CAJA-USD-03')
+    ctx = close_context(s)
+    assert (ctx['inflow_count'], ctx['outflow_count'], ctx['movement_count']) == (1, 1, 2)
+    assert [r['description'] for r in ctx['outflow_rows']] == ['Gasto menor']
+
+
+def test_cierre_ticket_avisa_que_el_arqueo_no_aplica(tenant_schema, cashier):
+    s = _sesion_cerrada(tenant_schema, cashier, 'USD', 'CAJA-USD-04', con_arqueo=True)
+    assert 'sólo aplica a pesos dominicanos' in ' '.join(pdf_text(_pdf(s, 'ticket')).split())

@@ -18,6 +18,9 @@
 <div class="th-rule"></div>
 {% for line in denomination_lines %}<div class="mono" style="font-size:10.5px">{{ line }}</div>
 {% endfor %}
+{% elif arqueo_no_aplica %}
+<div class="th-rule"></div>
+<div style="font-size:10px">El arqueo por denominaciones sólo aplica a pesos dominicanos. El efectivo contado está en {{ simbolo }}.</div>
 {% endif %}
 {% if closing_notes %}<div class="th-rule"></div><div style="font-size:10px">{{ closing_notes }}</div>{% endif %}
 <div class="th-rule"></div>

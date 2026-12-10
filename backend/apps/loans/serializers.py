@@ -540,6 +540,9 @@ class LoanPaymentDetailSerializer(LoanPaymentSerializer):
         Las impresiones de soporte (superusuario de CrediFlux) no cuentan ni salen aquí."""
         from .printing.impresiones import resumen_de_impresiones
 
+        request = self.context.get('request')
+        if request is None or not has_perm(request.user, 'payments.receipt'):
+            return None
         resumen = resumen_de_impresiones('recibo', obj.pk)
         ultima = resumen['ultima']
         return {

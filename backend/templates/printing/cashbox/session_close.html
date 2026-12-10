@@ -34,7 +34,7 @@
     {% if cuadra %}<div style="margin:12px 0 4px"><span class="stamp" style="position:static;display:inline-block">CUADRA</span></div>{% endif %}
     {% if inflow_categories %}
     <div class="eb" style="margin-top:12px">Entradas por concepto</div>
-    <table class="pt"><tbody class="mono">
+    <table class="pt"><thead><tr><th>Concepto</th><th class="r">{{ simbolo }}</th></tr></thead><tbody class="mono">
       {% for c in inflow_categories %}<tr><td style="font-family:var(--font-body)">{{ c.label }}</td><td class="r">{{ c.total|num }}</td></tr>{% endfor %}
     </tbody><tfoot class="mono"><tr><td style="font-family:var(--font-body)">Total entradas</td><td class="r">{{ total_inflows|num }}</td></tr></tfoot></table>
     {% endif %}

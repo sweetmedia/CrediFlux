@@ -165,3 +165,28 @@ def test_la_marca_no_agrega_paginas(pago, formato):
     original = PdfReader(io.BytesIO(render_receipt(pago, formato)))
     copia = PdfReader(io.BytesIO(render_receipt(pago, formato, copia_n=3)))
     assert len(copia.pages) == len(original.pages) == 1
+
+
+def test_head_no_imprime_ni_cuenta(auth_client, pago):
+    for accion in ('receipt-preview', 'receipt-pdf'):
+        assert auth_client.head(_url(pago, accion)).status_code == 405
+    assert ImpresionDocumento.objects.count() == 0
+    assert 'COPIA' not in _imprimir(auth_client, pago)
+
+
+def test_el_pdf_no_se_cachea(auth_client, pago):
+    assert auth_client.get(_url(pago)).headers['Cache-Control'] == 'no-store'
+
+
+def test_impresiones_solo_con_permiso_de_recibo(auth_client, pago, monkeypatch):
+    _imprimir(auth_client, pago)
+    url = f'/api/loans/payments/{pago.pk}/'
+    assert auth_client.get(url).json()['impresiones']['count'] == 1
+    monkeypatch.setattr('apps.loans.serializers.has_perm', lambda user, code: code != 'payments.receipt')
+    assert auth_client.get(url).json()['impresiones'] is None
+
+
+def test_la_impresion_de_soporte_dice_soporte_y_no_original(auth_client, soporte_client, pago):
+    assert 'ORIGINAL' in _imprimir(auth_client, pago, formato='media-carta').upper()
+    texto = _imprimir(soporte_client, pago, formato='media-carta').upper()
+    assert 'SOPORTE' in texto and 'ORIGINAL' not in texto

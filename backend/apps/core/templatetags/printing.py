@@ -71,7 +71,7 @@ def file_uri(path):
     return Path(path).as_uri() if path else ''
 
 
-_SIMBOLOS = '|'.join(re.escape(simbolo) for simbolo in SIMBOLOS_MONEDA.values())
+_SIMBOLOS = '|'.join([*(re.escape(simbolo) for simbolo in SIMBOLOS_MONEDA.values()), '[A-Z]{3}'])
 _MONTO = re.compile(rf'(?:{_SIMBOLOS})\s?[\d,]+(?:\.\d{{2}})?')
 
 

@@ -97,4 +97,5 @@ def pdf_response(pdf: bytes, filename: str, inline: bool = True) -> HttpResponse
     disposition = 'inline' if inline else 'attachment'
     response = HttpResponse(pdf, content_type='application/pdf')
     response['Content-Disposition'] = f'{disposition}; filename="{filename}"'
+    response['Cache-Control'] = 'no-store'
     return response

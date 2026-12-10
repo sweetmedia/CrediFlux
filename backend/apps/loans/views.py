@@ -14,7 +14,7 @@ from django_filters.rest_framework import DjangoFilterBackend
 from django.utils import timezone
 from django.db.models import DecimalField, Exists, Min, OuterRef, Prefetch, Q, Subquery, Sum, Count, Value
 from django.db.models.functions import Coalesce, Replace
-from django.http import HttpResponse
+from django.http import HttpResponse, HttpResponseNotAllowed
 from django.core.exceptions import ValidationError as DjangoValidationError
 from decimal import Decimal
 from django.db import transaction
@@ -1760,6 +1760,9 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
         from .printing import parse_formato
         from .printing.receipt import print_receipt
 
+        if request.method == 'HEAD':
+            # Un HEAD no imprime: no renderiza ni gasta el original del cliente.
+            return HttpResponseNotAllowed(['GET'])
         payment = self.get_object()
         formato = parse_formato(request, 'media-carta', {'media-carta', 'ticket'})
         return pdf_response(

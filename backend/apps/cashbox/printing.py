@@ -96,7 +96,12 @@ def close_context(session) -> dict:
     opened = timezone.localtime(session.opened_at)
     closed = timezone.localtime(session.closed_at) if session.closed_at else None
 
-    movements = list(session.movements.select_related('recorded_by').order_by('created_at'))
+    moneda = summary['currency']
+    # Sólo los movimientos en la moneda de la sesión: los de otra moneda van únicamente en «Otras monedas en caja».
+    movements = [
+        m for m in session.movements.select_related('recorded_by').order_by('created_at')
+        if m.amount.currency.code == moneda
+    ]
     inflows = [m for m in movements if m.movement_type == 'inflow']
     outflows = [m for m in movements if m.movement_type == 'outflow']
     by_category = {
@@ -110,7 +115,6 @@ def close_context(session) -> dict:
             for c in by_category[kind]
         ]
 
-    moneda = summary['currency']
     count = session.denomination_counts.filter(count_type='closing').order_by('-id').first()
     arqueo_no_aplica = bool(count) and moneda != MONEDA_ARQUEO
     denominations = []
@@ -142,7 +146,7 @@ def close_context(session) -> dict:
         'cuadra': difference == 0,
         'inflow_count': len(inflows),
         'outflow_count': len(outflows),
-        'movement_count': summary['movement_count'],
+        'movement_count': len(movements),
         'inflow_categories': categories('inflow'),
         'outflow_categories': categories('outflow'),
         'outflow_rows': [
