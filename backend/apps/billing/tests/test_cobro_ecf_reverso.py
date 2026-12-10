@@ -1,0 +1,266 @@
+"""Tarea 5: el reverso de un cobro anula su comprobante en cola o encola la nota de crédito (E34)."""
+from datetime import datetime, timedelta, timezone as dt_tz
+from decimal import Decimal
+from unittest import mock
+
+import pytest
+import requests
+from django.db import connection
+from freezegun import freeze_time
+
+from apps.billing.models import Invoice
+from apps.billing.services import cobro_ecf
+from apps.billing.services.cobro_ecf import anular_comprobante_de_cobro, encolar_comprobante_de_cobro
+from apps.billing.services.cola_ecf import emitir_pendiente
+from apps.billing.services.nexconnect import mapping
+from apps.billing.services.nexconnect.provider import NexConnectProvider
+from apps.loans.tests.test_payment_reverse_totp import (  # noqa: F401  (fixtures y ayudantes del reverso con TOTP)
+    _cache_limpia, _codigo, _revertir, autorizador, cliente, gerente, reloj,
+)
+
+from .test_cola_ecf import T0, _ok, nx  # noqa: F401
+from .test_nexconnect import NX_ID, FakeResponse, signed_response
+
+pytestmark = pytest.mark.django_db
+
+
+def _enviar_original(invoice, status='accepted'):
+    """Deja el comprobante del cobro como ya emitido en NexConnect con el estado dado."""
+    invoice.status = status
+    invoice.encf_number = 'E320000000011'
+    invoice.dgii_status = status
+    invoice.dgii_response = {'provider': 'nexconnect', 'id': NX_ID, 'status': status}
+    invoice.next_attempt_at = None
+    invoice.save()
+    return invoice
+
+
+@pytest.fixture
+def comprobante(nx, cobro):  # noqa: F811
+    with freeze_time(T0):
+        return encolar_comprobante_de_cobro(cobro, nx.tenant)
+
+
+def _notas(original):
+    return Invoice.objects.filter(reference_invoice=original)
+
+
+def test_reverso_con_pendiente_lo_cancela_y_no_envia(nx, comprobante, cobro):
+    session = nx.responder(_ok())
+
+    resultado = anular_comprobante_de_cobro(cobro, 'Pago duplicado', nx.tenant)
+
+    assert resultado.pk == comprobante.pk
+    comprobante.refresh_from_db()
+    assert comprobante.status == 'cancelled' and comprobante.next_attempt_at is None
+    assert session.calls == []  # create_invoice nunca llamado
+    with freeze_time(T0):
+        assert emitir_pendiente(comprobante.id, nx.tenant) == 'omitido'
+    assert session.calls == []
+    assert not _notas(comprobante).exists()
+
+
+def test_reverso_con_aceptado_encola_e34_total(nx, comprobante, cobro):
+    _enviar_original(comprobante)
+
+    with freeze_time(T0):
+        nota = anular_comprobante_de_cobro(cobro, 'Pago duplicado', nx.tenant)
+
+    assert nota.pk != comprobante.pk
+    assert nota.ecf_type == '34' and nota.origin == 'reverso' and nota.status == 'queued'
+    assert nota.reference_invoice == comprobante
+    assert nota.total == comprobante.total and nota.total.amount == Decimal('100.00')
+    assert nota.payment == cobro and nota.loan == cobro.loan
+    assert nota.next_attempt_at == T0
+    assert 'Pago duplicado' in nota.notes
+    assert [(i.description, i.unit_price) for i in nota.items.order_by('line_number')] == [
+        (i.description, i.unit_price) for i in comprobante.items.order_by('line_number')
+    ]
+    comprobante.refresh_from_db()
+    assert comprobante.status == 'accepted'  # sigue vivo hasta que la DGII acepte la nota
+
+
+def test_e34_modo_cierre_de_dia_espera_al_cierre(nx, comprobante, cobro):
+    _enviar_original(comprobante)
+    nx.tenant.ecf_modo_emision = 'cierre_dia'
+    nx.tenant.save(update_fields=['ecf_modo_emision'])
+
+    with freeze_time(T0):
+        nota = anular_comprobante_de_cobro(cobro, 'x', nx.tenant)
+
+    assert nota.next_attempt_at == cobro_ecf.proximo_envio(nx.tenant, T0) and nota.next_attempt_at > T0
+
+
+def test_motivo_se_recorta(nx, comprobante, cobro):
+    _enviar_original(comprobante)
+
+    nota = anular_comprobante_de_cobro(cobro, 'm' * 900, nx.tenant)
+
+    assert len(nota.notes) == mapping.CANCELLATION_REASON_MAX
+
+
+def test_reverso_con_rechazado_lo_cancela(nx, comprobante, cobro):
+    _enviar_original(comprobante, 'rejected')
+
+    resultado = anular_comprobante_de_cobro(cobro, 'x', nx.tenant)
+
+    assert resultado.pk == comprobante.pk
+    comprobante.refresh_from_db()
+    assert comprobante.status == 'cancelled'
+    assert not _notas(comprobante).exists()
+
+
+def test_reverso_sin_comprobante_no_hace_nada(nx, cobro):
+    assert anular_comprobante_de_cobro(cobro, 'x', nx.tenant) is None
+    assert Invoice.objects.count() == 0
+
+
+def test_reverso_con_emision_apagada_igual_acredita(nx, comprobante, cobro):
+    _enviar_original(comprobante)
+    nx.tenant.ecf_auto_emision = False
+    nx.tenant.save(update_fields=['ecf_auto_emision'])
+
+    nota = anular_comprobante_de_cobro(cobro, 'x', nx.tenant)
+
+    assert nota is not None and nota.ecf_type == '34'
+
+
+def test_reverso_dos_veces_no_duplica_nota(nx, comprobante, cobro):
+    _enviar_original(comprobante)
+
+    primera = anular_comprobante_de_cobro(cobro, 'x', nx.tenant)
+    segunda = anular_comprobante_de_cobro(cobro, 'x', nx.tenant)
+
+    assert primera.pk == segunda.pk
+    assert _notas(comprobante).count() == 1
+
+
+@pytest.fixture
+def nota_en_cola(nx, comprobante, cobro):
+    _enviar_original(comprobante, 'accepted')
+    with freeze_time(T0):
+        nota = anular_comprobante_de_cobro(cobro, 'Pago duplicado', nx.tenant)
+    return nota
+
+
+@pytest.mark.parametrize('estado', ['signed', 'submitted'])
+def test_e34_espera_si_el_original_sigue_en_transito(nx, nota_en_cola, estado):
+    original = nota_en_cola.reference_invoice
+    Invoice.objects.filter(pk=original.pk).update(status=estado)
+    session = nx.responder(_ok())
+
+    with freeze_time(T0):
+        assert emitir_pendiente(nota_en_cola.id, nx.tenant) == 'reintento'
+
+    nota_en_cola.refresh_from_db()
+    assert nota_en_cola.status == 'queued' and nota_en_cola.emit_attempts == 0
+    assert nota_en_cola.next_attempt_at == T0 + timedelta(minutes=5)
+    assert session.calls == []
+
+
+@pytest.mark.parametrize('estado', ['rejected', 'cancelled'])
+def test_e34_se_cancela_si_el_original_fue_rechazado(nx, nota_en_cola, estado):
+    Invoice.objects.filter(pk=nota_en_cola.reference_invoice_id).update(status=estado)
+    session = nx.responder(_ok())
+
+    with freeze_time(T0):
+        assert emitir_pendiente(nota_en_cola.id, nx.tenant) == 'omitido'
+
+    nota_en_cola.refresh_from_db()
+    assert nota_en_cola.status == 'cancelled' and nota_en_cola.next_attempt_at is None
+    assert nota_en_cola.emit_attempts == 0 and session.calls == []
+
+
+def test_e34_se_emite_cuando_el_original_es_aceptado(nx, nota_en_cola):
+    session = nx.responder(_ok(ncf='E340000000003', ecf_type=34))
+
+    with freeze_time(T0):
+        assert emitir_pendiente(nota_en_cola.id, nx.tenant) == 'enviado'
+
+    nota_en_cola.refresh_from_db()
+    assert nota_en_cola.status == 'signed' and nota_en_cola.encf_number == 'E340000000003'
+    assert nota_en_cola.emit_attempts == 1 and nota_en_cola.next_attempt_at is None
+    cuerpo = session.calls[0]['json']
+    assert cuerpo['ecf_type'] == 34
+    assert cuerpo['ncf_modificado'] == 'E320000000011'
+    assert cuerpo['indicador_nota_credito'] == mapping.INDICADOR_NC_ANULACION
+    assert 'Pago duplicado' in cuerpo['cancellation_reason']
+
+
+def test_e34_con_nexconnect_caido_reintenta_sin_perder_la_nota(nx, nota_en_cola):
+    nx.responder(requests.ConnectionError('caída'))
+
+    with freeze_time(T0):
+        assert emitir_pendiente(nota_en_cola.id, nx.tenant) == 'reintento'
+
+    nota_en_cola.refresh_from_db()
+    assert nota_en_cola.status == 'queued' and nota_en_cola.emit_attempts == 1
+    assert nota_en_cola.next_attempt_at == T0 + timedelta(minutes=5)
+
+
+def test_endpoint_reverse_no_falla_con_nexconnect_caido(
+    nx, comprobante, cobro, cliente, autorizador, reloj, django_capture_on_commit_callbacks,
+):
+    _enviar_original(comprobante)
+    nx.responder(*[requests.ConnectionError('caída')] * 3)
+
+    with django_capture_on_commit_callbacks(execute=True):
+        resp = _revertir(cliente, cobro, authorizer_id=autorizador.id, code=_codigo(autorizador, reloj))
+
+    assert resp.status_code == 200, resp.content
+    cobro.refresh_from_db()
+    assert cobro.status == 'reversed'
+    nota = _notas(comprobante).get()
+    assert nota.origin == 'reverso' and nota.status == 'queued'
+    assert nota.emit_attempts == 1 and 'conexión' in nota.last_error
+
+
+def test_endpoint_reverse_cancela_el_comprobante_en_cola(
+    nx, comprobante, cobro, cliente, autorizador, reloj,
+):
+    session = nx.responder(_ok())
+
+    resp = _revertir(cliente, cobro, authorizer_id=autorizador.id, code=_codigo(autorizador, reloj))
+
+    assert resp.status_code == 200, resp.content
+    comprobante.refresh_from_db()
+    assert comprobante.status == 'cancelled'
+    assert session.calls == []
+
+
+def test_endpoint_reverse_sobrevive_si_lo_fiscal_falla(
+    nx, comprobante, cobro, cliente, autorizador, reloj,
+):
+    with mock.patch(
+        'apps.billing.services.cobro_ecf.anular_comprobante_de_cobro', side_effect=RuntimeError('boom'),
+    ):
+        resp = _revertir(cliente, cobro, authorizer_id=autorizador.id, code=_codigo(autorizador, reloj))
+
+    assert resp.status_code == 200, resp.content
+    cobro.refresh_from_db()
+    assert cobro.status == 'reversed'
+
+
+def test_tras_reverso_se_puede_encolar_otro_cobro(nx, comprobante, cobro, cobro_factory):
+    anular_comprobante_de_cobro(cobro, 'x', nx.tenant)
+    comprobante.refresh_from_db()
+    assert comprobante.status == 'cancelled'
+
+    otro = cobro_factory(loan=cobro.loan)
+    nuevo = encolar_comprobante_de_cobro(otro, nx.tenant)
+
+    assert nuevo is not None and nuevo.status == 'queued' and nuevo.payment == otro
+    # y el mismo cobro puede volver a tener comprobante vivo: la restricción única ya no lo estorba
+    assert Invoice.objects.filter(payment=cobro, origin='cobro').exclude(status='cancelled').count() == 0
+
+
+def test_cancel_invoice_manual_sigue_igual(nx, comprobante):
+    _enviar_original(comprobante)
+    session = nx.responder(_ok(ncf='E340000000004', ecf_type=34))
+
+    resultado = NexConnectProvider(nx.tenant).cancel_invoice(comprobante, 'Error de digitación')
+
+    assert resultado['created'] is True and resultado['ncf'] == 'E340000000004'
+    nota = _notas(comprobante).get()
+    assert nota.origin == 'manual' and nota.status == 'signed'
+    assert session.calls[0]['json']['cancellation_reason'].endswith('Error de digitación')

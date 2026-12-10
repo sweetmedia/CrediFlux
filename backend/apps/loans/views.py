@@ -2004,8 +2004,25 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
                 cash_refund_movements=[str(m.id) for m in refunds],
                 authorized_by={'id': authorizer.id, 'name': authorizer.get_full_name()},
             )
+            self._anular_comprobante(payment, reason, getattr(request, 'tenant', None))
 
         return Response({'message': 'Pago reversado exitosamente'})
+
+    @staticmethod
+    def _anular_comprobante(payment, reason, tenant):
+        """Anula el comprobante e-CF del cobro o encola su nota de crédito; lo fiscal nunca hace fallar el reverso.
+
+        Corre en un savepoint propio y sin red: el envío de la nota lo hace la cola después de confirmar.
+        """
+        import logging
+
+        from apps.billing.services.cobro_ecf import anular_comprobante_de_cobro
+
+        try:
+            with transaction.atomic():
+                anular_comprobante_de_cobro(payment, reason, tenant)
+        except Exception:
+            logging.getLogger(__name__).exception('No se pudo anular el comprobante e-CF del pago %s', payment.pk)
 
 
 class LoanScheduleViewSet(viewsets.ReadOnlyModelViewSet):

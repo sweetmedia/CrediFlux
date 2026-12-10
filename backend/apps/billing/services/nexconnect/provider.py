@@ -149,10 +149,13 @@ class NexConnectProvider(ECFProvider):
         return rnc or '', (name or '')[:255]
 
     @classmethod
-    def _build_cancellation_note(cls, original, reason: str):
-        """E34 local que acredita la original completa (mismas líneas)."""
+    def _build_cancellation_note(cls, original, reason: str, **extra):
+        """E34 local que acredita la original completa (mismas líneas).
+
+        `extra` sobrescribe campos de la nota (la cola de reversos fija origen, estado y próximo envío).
+        """
         comprador_rnc, comprador_razon_social = cls._credit_note_buyer(original)
-        note = Invoice.objects.create(
+        fields = dict(
             ecf_type=CREDIT_NOTE_TYPE,
             reference_invoice=original,
             customer_id=original.customer_id,
@@ -172,6 +175,8 @@ class NexConnectProvider(ECFProvider):
             status='draft',
             notes=f'Anulación de {original.encf_number}: {reason}'[:mapping.CANCELLATION_REASON_MAX],
         )
+        fields.update(extra)
+        note = Invoice.objects.create(**fields)
         InvoiceItem.objects.bulk_create([
             InvoiceItem(
                 invoice=note,
@@ -312,15 +317,22 @@ class NexConnectProvider(ECFProvider):
                 'message': f'La anulación ya está en curso con la nota de crédito {note.encf_number}',
             }
 
+        result = self.submit_credit_note(note, reason=reason, original=invoice)
+        result['created'] = created
+        return result
+
+    def submit_credit_note(self, note, reason=None, original=None) -> dict:
+        """Emite una E34 de anulación ya guardada (borrador o en cola) y lo deja en el registro de la original."""
+        original = original or note.reference_invoice
         result = self.submit_invoice(note)
-        self._log(invoice, 'cancel', status=note.dgii_status,
-                  body={'nota_credito': note.encf_number, 'nota_credito_id': str(note.id),
-                        'motivo': reason})
+        body = {'nota_credito': note.encf_number, 'nota_credito_id': str(note.id)}
+        if reason:
+            body['motivo'] = reason
+        self._log(original, 'cancel', status=note.dgii_status, body=body)
         return {
             'status': note.dgii_status,
             'ncf': note.encf_number,
             'credit_note_id': str(note.id),
-            'created': created,
             'message': (f'Nota de crédito {note.encf_number} emitida; la factura queda anulada '
                         f'cuando la DGII la acepte'),
             'nexconnect_id': result.get('nexconnect_id'),

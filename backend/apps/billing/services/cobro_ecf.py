@@ -135,3 +135,57 @@ def encolar_comprobante_de_cobro(payment, tenant=None):
     if invoice.next_attempt_at <= ahora:
         agendar_envio(invoice, tenant)
     return invoice
+
+
+def anular_comprobante_de_cobro(payment, motivo: str, tenant=None):
+    """Reverso de un cobro: anula el comprobante vivo del cobro o encola la nota de crédito (E34) que lo acredita.
+
+    - sin comprobante vivo: `None`;
+    - en cola o rechazado (nunca llegó a la DGII): pasa a `cancelled` y se devuelve el mismo;
+    - ya enviado o aceptado: se encola una E34 por el total (`origin='reverso'`) y se devuelve; si ya hay una
+      nota viva para ese comprobante, se devuelve esa.
+
+    Busca el comprobante directo por el cobro, sin mirar la configuración de emisión automática: un reverso
+    debe acreditar lo ya emitido aunque el tenant haya apagado la emisión después. No llama a la red; debe
+    correr dentro de la transacción del reverso (orden de bloqueos: préstamo → pago → factura).
+    """
+    from apps.billing.models import Invoice
+
+    from .nexconnect.provider import CREDIT_NOTE_TYPE, DEAD_NOTE_STATUSES, NexConnectProvider
+
+    if tenant is None:
+        from django.db import connection
+        tenant = connection.tenant
+    with transaction.atomic():
+        original = (
+            Invoice.objects.select_for_update()
+            .filter(payment=payment, origin='cobro')
+            .exclude(status='cancelled')
+            .order_by('created_at')
+            .first()
+        )
+        if original is None:
+            return None
+        if original.status in ('queued', 'rejected'):
+            original.status = 'cancelled'
+            original.next_attempt_at = None
+            original.save(update_fields=['status', 'next_attempt_at', 'updated_at'])
+            return original
+
+        nota = (
+            Invoice.objects
+            .filter(reference_invoice=original, ecf_type=CREDIT_NOTE_TYPE, origin='reverso')
+            .exclude(status__in=DEAD_NOTE_STATUSES)
+            .order_by('created_at')
+            .first()
+        )
+        if nota is not None:
+            return nota
+        ahora = timezone.now()
+        nota = NexConnectProvider._build_cancellation_note(
+            original, motivo, origin='reverso', status='queued',
+            next_attempt_at=proximo_envio(tenant, ahora),
+        )
+        if nota.next_attempt_at <= ahora:
+            agendar_envio(nota, tenant)
+        return nota

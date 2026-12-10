@@ -15,7 +15,7 @@ from django.utils import timezone
 from apps.tenants.timezones import tenant_zone
 
 from ..models import Invoice
-from .ecf_provider import ECFProviderError
+from .ecf_provider import CANCELLABLE_STATUSES, ECFProviderError
 from .nexconnect.client import NexConnectError
 from .nexconnect.credentials import NexConnectCredentialsError
 from .nexconnect.provider import NexConnectProvider
@@ -110,7 +110,10 @@ def _enviar(invoice_id, tenant, intentos, ahora) -> str:
         if invoice is None:
             return 'omitido'
         try:
-            NexConnectProvider(tenant).submit_invoice(invoice)
+            if invoice.origin == 'reverso':
+                NexConnectProvider(tenant).submit_credit_note(invoice)
+            else:
+                NexConnectProvider(tenant).submit_invoice(invoice)
         except ECFProviderError as error:
             invoice.last_error = str(error)
             if es_transitorio(error):
@@ -142,9 +145,43 @@ def _enviar(invoice_id, tenant, intentos, ahora) -> str:
         return 'enviado'
 
 
+ESPERA_ORIGINAL = timedelta(minutes=5)
+
+
+def _revisar_original(invoice_id, ahora):
+    """Antes de enviar una E34 de reverso: ¿el comprobante original ya puede acreditarse?
+
+    Devuelve `None` si hay que enviar (o la fila no es un reverso vencido), `'reintento'` si el original sigue
+    en tránsito (se reprograma a 5 minutos SIN contar intento) y `'omitido'` si el original terminó rechazado o
+    anulado (la nota ya no tiene sentido y pasa a `cancelled`).
+    """
+    with transaction.atomic():
+        nota = (
+            Invoice.objects.select_for_update(skip_locked=True)
+            .filter(pk=invoice_id, status='queued', origin='reverso', next_attempt_at__lte=ahora)
+            .first()
+        )
+        if nota is None:
+            return None
+        original = Invoice.objects.filter(pk=nota.reference_invoice_id).first()
+        if original is not None and original.status in CANCELLABLE_STATUSES:
+            return None
+        if original is not None and original.status in ('signed', 'submitted'):
+            nota.next_attempt_at = ahora + ESPERA_ORIGINAL
+            nota.save(update_fields=['next_attempt_at', 'updated_at'])
+            return 'reintento'
+        nota.status = 'cancelled'
+        nota.next_attempt_at = None
+        nota.save(update_fields=['status', 'next_attempt_at', 'updated_at'])
+        return 'omitido'
+
+
 def emitir_pendiente(invoice_id, tenant) -> str:
     """Envía una factura en cola. Devuelve 'enviado' | 'reintento' | 'rechazado' | 'omitido'."""
     ahora = timezone.now()
+    espera = _revisar_original(invoice_id, ahora)
+    if espera is not None:
+        return espera
     intentos = fijar_intento(invoice_id, tenant, ahora=ahora)
     if intentos is None:
         return 'omitido'
