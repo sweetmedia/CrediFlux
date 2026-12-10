@@ -18,6 +18,7 @@ from django_tenants.utils import get_tenant_model, schema_context
 from djmoney.money import Money
 
 from apps.billing.models import Invoice, InvoiceItem
+from apps.billing.services import solo_digitos
 from apps.billing.services.ecf_provider import ECFProviderError
 from apps.billing.services.nexconnect import mapping
 from apps.billing.services.nexconnect.client import NexConnectError
@@ -89,7 +90,7 @@ def build_invoice(tenant, caso, *, rnc_comprador='', cedula_comprador=''):
     elif caso not in ('e32-exento', 'reintento-identico'):
         raise CommandError(f'Caso sin factura propia: {caso}')
 
-    digits = ''.join(ch for ch in (tenant.tax_id or '') if ch.isdigit())[:11]
+    digits = solo_digitos(tenant.tax_id)[:11]
     invoice = Invoice.objects.create(
         customer=get_probe_customer(),
         ecf_type=ecf_type,

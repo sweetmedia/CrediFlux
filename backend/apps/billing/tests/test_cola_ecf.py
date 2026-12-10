@@ -504,28 +504,61 @@ def test_tarea_emit_queued_invoice_envia(nx, encolada):
 # ---------------------------------------------------------------- agenda
 
 def test_modo_inmediato_agenda_tarea_al_confirmar_commit(nx, cobro, django_capture_on_commit_callbacks):
-    with mock.patch.object(tasks.emit_queued_invoice, 'delay') as delay:
+    with mock.patch.object(tasks.emit_queued_invoice, 'apply_async') as apply_async:
         with django_capture_on_commit_callbacks(execute=True) as callbacks:
             invoice = encolar_comprobante_de_cobro(cobro, nx.tenant)
         assert len(callbacks) == 1
-    delay.assert_called_once_with(nx.tenant.schema_name, str(invoice.id))
+    apply_async.assert_called_once_with(args=(nx.tenant.schema_name, str(invoice.id)), retry=False)
 
 
 def test_no_agenda_antes_del_commit(nx, cobro):
-    with mock.patch.object(tasks.emit_queued_invoice, 'delay') as delay:
+    with mock.patch.object(tasks.emit_queued_invoice, 'apply_async') as apply_async:
         encolar_comprobante_de_cobro(cobro, nx.tenant)
-    delay.assert_not_called()
+    apply_async.assert_not_called()
 
 
 def test_modo_cierre_no_agenda_tarea(nx, cobro, django_capture_on_commit_callbacks):
     nx.tenant.ecf_modo_emision = 'cierre_dia'
     nx.tenant.save(update_fields=['ecf_modo_emision'])
-    with mock.patch.object(tasks.emit_queued_invoice, 'delay') as delay:
+    with mock.patch.object(tasks.emit_queued_invoice, 'apply_async') as apply_async:
         with django_capture_on_commit_callbacks(execute=True) as callbacks:
             invoice = encolar_comprobante_de_cobro(cobro, nx.tenant)
     assert invoice.status == 'queued' and invoice.next_attempt_at > invoice.created_at
     assert callbacks == []
-    delay.assert_not_called()
+    apply_async.assert_not_called()
+
+
+def test_broker_caido_no_escapa_del_commit(nx, cobro, django_capture_on_commit_callbacks):
+    """C2: sin Redis el agendado falla tras el commit; se registra y el barrido recoge la fila."""
+    from kombu.exceptions import OperationalError
+
+    with mock.patch.object(tasks.emit_queued_invoice, 'apply_async', side_effect=OperationalError('sin broker')):
+        with django_capture_on_commit_callbacks(execute=True):
+            invoice = encolar_comprobante_de_cobro(cobro, nx.tenant)
+
+    invoice.refresh_from_db()
+    assert invoice.status == 'queued' and invoice in vencidos(invoice.next_attempt_at)
+
+
+def test_cobro_por_api_con_broker_caido_responde_201(nx, auth_client, active_loan, django_capture_on_commit_callbacks):
+    from kombu.exceptions import OperationalError
+
+    from apps.loans.models import LoanPayment
+
+    with mock.patch.object(tasks.emit_queued_invoice, 'apply_async', side_effect=OperationalError('sin broker')):
+        with django_capture_on_commit_callbacks(execute=True):
+            response = auth_client.post('/api/loans/payments/', {
+                'loan': str(active_loan.id), 'amount': '1000.00', 'amount_currency': 'DOP',
+                'payment_method': 'cash',
+            }, format='json')
+
+    assert response.status_code == 201, response.content
+    assert LoanPayment.objects.get(pk=response.data['id']).status == 'completed'
+    assert Invoice.objects.get(payment_id=response.data['id']).status == 'queued'
+
+
+def test_tarea_de_envio_no_guarda_resultado():
+    assert tasks.emit_queued_invoice.ignore_result is True
 
 
 def test_setup_periodic_tasks_registra_barrido():

@@ -213,27 +213,86 @@ def test_confirmar_pago_pendiente_encola(ecf_activo, auth_client, cobro_factory)
     assert invoice.status == 'queued' and invoice.origin == 'cobro'
 
 
-def test_fallo_al_encolar_revierte_el_cobro(ecf_activo, auth_client, active_loan):
+def test_fallo_al_encolar_no_tumba_el_cobro(ecf_activo, auth_client, active_loan):
+    """C1: lo fiscal nunca hace fallar el cobro; la conciliación lo lista como cobro sin comprobante."""
+    from apps.billing.services.conciliacion import cobros_sin_comprobante
     from apps.loans.models import LoanPayment
 
     with mock.patch.object(cobro_ecf, 'encolar_comprobante_de_cobro', side_effect=RuntimeError('boom')):
-        with pytest.raises(RuntimeError):
-            _alta(auth_client, active_loan)
+        response = _alta(auth_client, active_loan)
 
-    assert not LoanPayment.objects.filter(loan=active_loan, status='completed').exists()
+    assert response.status_code == 201, response.content
+    pago = LoanPayment.objects.get(pk=response.data['id'])
+    assert pago.status == 'completed'
     assert Invoice.objects.count() == 0
+    assert pago in cobros_sin_comprobante(ecf_activo)
 
 
-def test_fallo_al_encolar_revierte_la_confirmacion(ecf_activo, auth_client, cobro_factory):
+def test_fallo_al_encolar_no_tumba_la_confirmacion(ecf_activo, auth_client, cobro_factory):
     pendiente = cobro_factory(status='pending')
 
     with mock.patch.object(cobro_ecf, 'encolar_comprobante_de_cobro', side_effect=RuntimeError('boom')):
-        with pytest.raises(RuntimeError):
-            auth_client.post(f'/api/loans/payments/{pendiente.id}/confirm/', {}, format='json')
+        response = auth_client.post(f'/api/loans/payments/{pendiente.id}/confirm/', {}, format='json')
 
+    assert response.status_code == 200, response.content
     pendiente.refresh_from_db()
-    assert pendiente.status == 'pending'
+    assert pendiente.status == 'completed'
     assert Invoice.objects.count() == 0
+
+
+def test_error_de_base_de_datos_al_encolar_no_tumba_el_cobro(ecf_activo, auth_client, active_loan):
+    """Un DataError real (p. ej. un campo demasiado largo) tampoco aborta la transacción del cobro."""
+    from django.db import DataError
+
+    from apps.loans.models import LoanPayment
+
+    with mock.patch.object(Invoice.objects, 'create', side_effect=DataError('value too long')):
+        response = _alta(auth_client, active_loan)
+
+    assert response.status_code == 201, response.content
+    assert LoanPayment.objects.get(pk=response.data['id']).status == 'completed'
+
+
+@pytest.fixture
+def rnc_con_guiones(ecf_activo):
+    original = ecf_activo.tax_id
+    ecf_activo.tax_id = '1-31-12345-6'
+    ecf_activo.save(update_fields=['tax_id'])
+    yield ecf_activo
+    ecf_activo.tax_id = original
+    ecf_activo.save(update_fields=['tax_id'])
+
+
+def test_rnc_del_tenant_con_guiones_se_guarda_en_digitos(rnc_con_guiones, auth_client, active_loan):
+    response = _alta(auth_client, active_loan)
+
+    assert response.status_code == 201, response.content
+    invoice = Invoice.objects.get(payment_id=response.data['id'])
+    assert invoice.status == 'queued'
+    assert invoice.emisor_rnc == '131123456'
+
+
+def test_identificacion_y_nombre_del_comprador_se_recortan(ecf_activo, cobro_factory, customer_factory, loan_factory):
+    from apps.loans.views import LoanViewSet
+
+    loan = loan_factory(customer=customer_factory(
+        id_type='cedula', id_number='001-1234567-8999', first_name='N' * 100, middle_name='M' * 100, last_name='A' * 100))
+    loan.status = 'active'
+    loan.save()
+    LoanViewSet()._generate_payment_schedule(loan)
+
+    invoice = encolar_comprobante_de_cobro(cobro_factory(loan=loan))
+
+    assert invoice.comprador_rnc == '00112345678'
+    assert len(invoice.comprador_razon_social) == 255
+
+
+def test_solo_digitos_es_la_unica_fuente():
+    from apps.billing.services import solo_digitos
+
+    assert solo_digitos('1-31-12345-6') == '131123456'
+    assert solo_digitos(None) == ''
+    assert solo_digitos(131000002) == '131000002'
 
 
 def test_metadata_lleva_origen_prestamo_y_recibo(ecf_activo, cobro):

@@ -253,14 +253,14 @@ def test_reintentar_adelanta_el_envio(ecf_activo, auth_client, cobro, django_cap
     futuro = timezone.now() + timedelta(hours=6)
     Invoice.objects.filter(pk=invoice.pk).update(next_attempt_at=futuro, emit_attempts=2)
 
-    with mock.patch.object(tasks.emit_queued_invoice, 'delay') as delay, \
+    with mock.patch.object(tasks.emit_queued_invoice, 'apply_async') as delay, \
             django_capture_on_commit_callbacks(execute=True):
         respuesta = auth_client.post(f'{BASE}{invoice.id}/reintentar/', {}, format='json')
 
     assert respuesta.status_code == 200, respuesta.content
     invoice.refresh_from_db()
     assert invoice.next_attempt_at <= timezone.now() and invoice.emit_attempts == 2
-    delay.assert_called_once_with(ecf_activo.schema_name, str(invoice.id))
+    delay.assert_called_once_with(args=(ecf_activo.schema_name, str(invoice.id)), retry=False)
 
 
 def test_reintentar_solo_si_esta_en_cola(ecf_activo, auth_client, cobro):
@@ -332,7 +332,7 @@ def test_pasaporte_sobre_250k_rechazado_y_reemitible(nx, auth_client, cobro_fact
     cliente = cliente_pago.loan.customer
     cliente.id_type, cliente.id_number = 'passport', 'XK1234567'
     cliente.save()
-    with mock.patch('apps.billing.tasks.emit_queued_invoice.delay'):
+    with mock.patch('apps.billing.tasks.emit_queued_invoice.apply_async'):
         invoice = encolar_comprobante_de_cobro(cliente_pago, nx.tenant)
     assert invoice.comprador_rnc == ''
     nx.responder(_error(400, 'Se exige RNC o cédula desde RD$250,000'), _ok())

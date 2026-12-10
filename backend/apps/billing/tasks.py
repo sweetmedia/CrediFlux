@@ -8,7 +8,7 @@ from django.db.models import Q
 logger = logging.getLogger(__name__)
 
 
-@shared_task(name='billing.emit_queued_invoice')
+@shared_task(name='billing.emit_queued_invoice', ignore_result=True)
 def emit_queued_invoice(schema_name: str, invoice_id: str):
     """Envía a NexConnect un comprobante en cola (lo encola el cobro al confirmarse)."""
     from django_tenants.utils import schema_context

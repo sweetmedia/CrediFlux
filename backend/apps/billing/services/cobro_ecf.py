@@ -4,6 +4,7 @@ Solo se factura el interés y la mora efectivamente cobrados; nunca el capital n
 Este módulo no envía nada: crea el `Invoice` en cola (`queued`) y, si ya toca enviarlo, agenda la tarea
 al confirmarse la transacción del cobro (el barrido de `billing.sweep_ecf_queue` es la red de seguridad).
 """
+import logging
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from datetime import timezone as dt_timezone
@@ -14,7 +15,10 @@ from django.utils import timezone
 
 from apps.tenants.timezones import tenant_zone
 
+from . import solo_digitos
 from .conciliacion import comprobantes_vivos_del_cobro
+
+logger = logging.getLogger(__name__)
 
 ZERO = Decimal('0.00')
 MONEDA_FACTURABLE = 'DOP'
@@ -69,16 +73,27 @@ def proximo_envio(tenant, ahora: datetime) -> datetime:
 
 def _identificacion(customer) -> str:
     if customer.id_type in ('rnc', 'cedula'):
-        return ''.join(ch for ch in (customer.id_number or '') if ch.isdigit())
+        return solo_digitos(customer.id_number)[:11]
     return ''
 
 
 def agendar_envio(invoice, tenant) -> None:
-    """Encola la tarea de envío al confirmarse la transacción en curso."""
+    """Encola la tarea de envío al confirmarse la transacción en curso.
+
+    Sin broker (Redis caído) no espera ni reintenta (`retry=False`) y el fallo sólo se registra: la transacción
+    ya se confirmó y la fila sigue vencida en la cola, así que el barrido la envía en menos de 5 minutos.
+    """
     from apps.billing.tasks import emit_queued_invoice
 
     schema_name, invoice_id = tenant.schema_name, str(invoice.id)
-    transaction.on_commit(lambda: emit_queued_invoice.delay(schema_name, invoice_id))
+
+    def _agendar():
+        try:
+            emit_queued_invoice.apply_async(args=(schema_name, invoice_id), retry=False)
+        except Exception:
+            logger.exception('No se pudo agendar el envío del e-CF %s (lo recoge el barrido)', invoice_id)
+
+    transaction.on_commit(_agendar)
 
 
 MOTIVOS = {
@@ -146,10 +161,10 @@ def encolar_comprobante_de_cobro(payment, tenant=None, *, ignorar_desde: bool = 
         ecf_type=tipo_ecf(customer),
         issue_date=hoy,
         payment_method=FORMA_PAGO.get(payment.payment_method, '01'),
-        emisor_rnc=tenant.tax_id or '',
-        emisor_razon_social=tenant.business_name or tenant.name,
+        emisor_rnc=solo_digitos(tenant.tax_id)[:11],
+        emisor_razon_social=(tenant.business_name or tenant.name or '')[:255],
         comprador_rnc=_identificacion(customer),
-        comprador_razon_social=customer.get_full_name(),
+        comprador_razon_social=customer.get_full_name()[:255],
         next_attempt_at=proximo_envio(tenant, ahora),
     )
     numero = 0
@@ -170,6 +185,18 @@ def encolar_comprobante_de_cobro(payment, tenant=None, *, ignorar_desde: bool = 
     if invoice.next_attempt_at <= ahora:
         agendar_envio(invoice, tenant)
     return invoice
+
+
+def encolar_sin_fallar(payment, tenant=None) -> None:
+    """`encolar_comprobante_de_cobro` en un savepoint propio: lo fiscal nunca hace fallar el cobro.
+
+    Si falla, se registra y el cobro sigue; la conciliación (`cobros_sin_comprobante`) lo lista para generarlo.
+    """
+    try:
+        with transaction.atomic():
+            encolar_comprobante_de_cobro(payment, tenant)
+    except Exception:
+        logger.exception('No se pudo encolar el comprobante e-CF del pago %s', payment.pk)
 
 
 def anular_comprobante_de_cobro(payment, motivo: str, tenant=None):

@@ -681,7 +681,7 @@ class LoanPaymentCreateSerializer(SignedFilesModelSerializer):
         from django.utils import timezone
         from moneyed import Money
 
-        from apps.billing.services.cobro_ecf import encolar_comprobante_de_cobro
+        from apps.billing.services.cobro_ecf import encolar_sin_fallar
 
         from .services.payment_allocation import (
             MontoExcedido,
@@ -704,7 +704,7 @@ class LoanPaymentCreateSerializer(SignedFilesModelSerializer):
         if not loan.payment_schedules.exists():
             payment = super().create({**validated_data, **self._sin_cronograma(loan, amount, currency)})
             if payment.status == 'completed':
-                encolar_comprobante_de_cobro(payment)
+                encolar_sin_fallar(payment)
             return payment
 
         politica = politica_del_prestamo(loan, self.context.get('request'))
@@ -730,7 +730,7 @@ class LoanPaymentCreateSerializer(SignedFilesModelSerializer):
         if payment.status == 'completed':
             guardar_reparto(payment, reparto)
             reconcile_loan_from_payments(loan)
-            encolar_comprobante_de_cobro(payment)
+            encolar_sin_fallar(payment)
         return payment
 
     @staticmethod

@@ -5,6 +5,7 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from apps.core.media import SignedFilesModelSerializer
+from .services import solo_digitos
 from .models import (
     DigitalCertificate, FiscalSequence, Invoice, InvoiceItem, ECFSubmission
 )
@@ -243,10 +244,6 @@ class ECFSubmissionSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'submitted_at']
 
 
-def _solo_digitos(valor) -> str:
-    return ''.join(c for c in str(valor or '') if c.isdigit())
-
-
 class ECFProviderConfigSerializer(serializers.Serializer):
     """
     Configuración e-CF del tenant. La API key es de solo escritura: se guarda
@@ -314,13 +311,13 @@ class ECFProviderConfigSerializer(serializers.Serializer):
                            if attrs.get('api_key') else credentials_for_tenant(tenant))
         except (NexConnectCredentialsError, SecretDecryptionError):
             raise error('Configure la API key de NexConnect antes de activar la emisión automática.')
-        rnc_tenant = _solo_digitos(tenant.tax_id)
+        rnc_tenant = solo_digitos(tenant.tax_id)
         if not rnc_tenant:
             raise error('Registre el RNC de la empresa antes de activar la emisión automática.')
         if ya_activa and not attrs.get('api_key') and not attrs.get('ecf_provider'):
             return  # ya estaba verificada y ni el proveedor ni la clave cambian
         try:
-            rnc_emisor = _solo_digitos(NexConnectClient(credentials).me().get('rnc'))
+            rnc_emisor = solo_digitos(NexConnectClient(credentials).me().get('rnc'))
         except (NexConnectError, ValueError) as e:
             raise error(f'No se pudo verificar la API key con NexConnect: {e}')
         if rnc_emisor and rnc_emisor != rnc_tenant:

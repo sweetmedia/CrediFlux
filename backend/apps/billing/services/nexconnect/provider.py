@@ -14,6 +14,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from ...models import ECFSubmission, Invoice, InvoiceItem
+from .. import solo_digitos
 # Estados emitibles y anulables: los mismos guardas que el resto de proveedores.
 from ..consulta_dgii import fecha_firma_del_xml
 from ..ecf_provider import CANCELLABLE_STATUSES, EMITTABLE_STATUSES, ECFProvider, ECFProviderError
@@ -160,7 +161,7 @@ class NexConnectProvider(ECFProvider):
         rnc, name = original.comprador_rnc, original.comprador_razon_social
         if (not rnc or not name) and original.customer_id:
             customer = original.customer
-            rnc = rnc or ''.join(ch for ch in (customer.id_number or '') if ch.isdigit())[:11]
+            rnc = rnc or solo_digitos(customer.id_number)[:11]
             name = name or customer.get_full_name()
         return rnc or '', (name or '')[:255]
 
@@ -386,6 +387,6 @@ class NexConnectProvider(ECFProvider):
             'environment': self.environment,
             'status': 'online',
             'organization': org.get('legal_name'),
-            'emitter_rnc': ''.join(c for c in str(org.get('rnc') or '') if c.isdigit()) or None,
+            'emitter_rnc': solo_digitos(org.get('rnc')) or None,
             'test_key': self.client.credentials.is_test_key,
         }

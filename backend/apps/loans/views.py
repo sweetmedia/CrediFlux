@@ -1803,7 +1803,7 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
         send_whatsapp = request.data.get('send_whatsapp', False)
         phone = request.data.get('phone')
 
-        from apps.billing.services.cobro_ecf import encolar_comprobante_de_cobro
+        from apps.billing.services.cobro_ecf import encolar_sin_fallar
         from apps.cashbox.services import record_payment_inflow
 
         from .services.payment_allocation import MontoExcedido, politica_del_prestamo, repartir_pago
@@ -1831,7 +1831,7 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
 
             reconcile_loan_from_payments(loan)
             record_payment_inflow(payment, request.user)
-            encolar_comprobante_de_cobro(payment)
+            encolar_sin_fallar(payment)
 
         # Send WhatsApp receipt — either explicitly requested or auto-enabled
         whatsapp = {'sent': False, 'error': None}
