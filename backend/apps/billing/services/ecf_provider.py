@@ -36,7 +36,7 @@ class ECFInvoiceStateError(ECFProviderError):
 
 
 # Estados locales desde los que se puede emitir.
-EMITTABLE_STATUSES = {'draft', 'generated'}
+EMITTABLE_STATUSES = {'draft', 'generated', 'queued'}
 
 # Estados en que se puede anular (NexConnect con una E34; DGMax/EF2 por su API).
 CANCELLABLE_STATUSES = {'accepted', 'conditionally_accepted'}

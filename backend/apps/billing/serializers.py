@@ -87,7 +87,7 @@ class InvoiceListSerializer(serializers.ModelSerializer):
             'id', 'encf_number', 'ecf_type', 'ecf_type_display',
             'comprador_razon_social', 'comprador_rnc',
             'total', 'total_currency',
-            'status', 'status_display',
+            'status', 'status_display', 'origin',
             'issue_date', 'due_date',
             'dgii_status', 'dgii_submitted_at',
             'created_at',
@@ -117,7 +117,7 @@ class InvoiceDetailSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'encf_number', 'ecf_type', 'ecf_type_display',
             'fiscal_sequence', 'security_code',
-            'status', 'status_display',
+            'status', 'status_display', 'origin',
             'ecf_provider', 'is_final', 'dgii_error_message', 'credit_notes',
             # Emisor
             'emisor_rnc', 'emisor_razon_social',
@@ -148,7 +148,7 @@ class InvoiceDetailSerializer(serializers.ModelSerializer):
             'dgii_trackid', 'dgii_status', 'dgii_response', 'dgii_submitted_at',
             'created_at', 'updated_at', 'created_by',
             # Estado e identidad fiscal: sólo los fija el flujo (generate/sign/submit).
-            'status', 'fiscal_sequence', 'certificate', 'security_code',
+            'status', 'origin', 'fiscal_sequence', 'certificate', 'security_code',
             'emisor_rnc', 'emisor_razon_social', 'comprador_rnc', 'comprador_razon_social',
             # Totales: salen de las líneas (Invoice.recalculate_totals).
             'subtotal', 'total_itbis', 'total_discount', 'total',

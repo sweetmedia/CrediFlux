@@ -106,6 +106,7 @@ class InvoiceViewSet(viewsets.ModelViewSet):
       actualizar estado. El flujo directo queda bloqueado para esos tenants.
     """
     queryset = Invoice.objects.all()
+    filterset_fields = ['origin']
     permission_classes = [IsAuthenticated, CanManageBilling]
     permission_codes = {
         'list': 'billing.view',
