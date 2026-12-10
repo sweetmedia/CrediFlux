@@ -1,8 +1,9 @@
 import { useState, useEffect } from 'react';
-import { useRouter } from '@/lib/navigation';
+import { useRouter, useSearchParams } from '@/lib/navigation';
 import Link from '@/lib/navigation/link';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { billingAPI } from '@/lib/api/billing';
+import { paymentsAPI } from '@/lib/api/loans';
 import { apiClient } from '@/lib/api/client';
 import { Button } from '@/components/ui/button';
 import {
@@ -30,12 +31,15 @@ import {
   ITBIS_RATE_LABELS,
   InvoiceItemCreate,
 } from '@/types/billing';
-import { Customer } from '@/types';
+import type { Customer, LoanPayment } from '@/types';
 import { formatDisplayIDNumber } from '@/lib/utils/id-formatter';
 
 export default function NewInvoicePage() {
   const router = useRouter();
   const { isAuthenticated, isLoading: authLoading } = useAuth();
+  // `?payment=<id>` (desde «Emitir a mano» en pendientes): la factura queda enlazada a ese cobro y su préstamo.
+  const paymentId = useSearchParams().get('payment') || '';
+  const [cobro, setCobro] = useState<LoanPayment | null>(null);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -60,6 +64,24 @@ export default function NewInvoicePage() {
   useEffect(() => {
     if (isAuthenticated) loadCustomers();
   }, [isAuthenticated]);
+
+  useEffect(() => {
+    if (!isAuthenticated || !paymentId) return;
+    let vigente = true;
+    paymentsAPI
+      .getPayment(paymentId)
+      .then((pago) => {
+        if (!vigente) return;
+        setCobro(pago);
+        if (pago.customer_id) setCustomerId(pago.customer_id);
+      })
+      .catch(() => {
+        if (vigente) setError('No se pudo cargar el cobro de esta factura.');
+      });
+    return () => {
+      vigente = false;
+    };
+  }, [isAuthenticated, paymentId]);
 
   const loadCustomers = async () => {
     try {
@@ -128,6 +150,10 @@ export default function NewInvoicePage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (paymentId && !cobro) {
+      setError('Espera a que cargue el cobro de esta factura.');
+      return;
+    }
     if (!customerId) {
       setError('Selecciona un cliente');
       return;
@@ -143,6 +169,7 @@ export default function NewInvoicePage() {
       const invoice = await billingAPI.createInvoice({
         ecf_type: ecfType as any,
         customer: customerId,
+        ...(paymentId ? { payment: paymentId, loan: cobro?.loan } : {}),
         issue_date: issueDate,
         due_date: dueDate || undefined,
         payment_method: paymentMethod as any,
@@ -188,6 +215,16 @@ export default function NewInvoicePage() {
           Crea un borrador de factura. Luego podrás generar el XML, firmar y enviar a la DGII.
         </p>
       </div>
+
+      {paymentId && (
+        <Alert className="mb-6">
+          <AlertDescription>
+            {cobro
+              ? `Factura del cobro ${cobro.payment_number} (préstamo ${cobro.loan_number}): al emitirse, el cobro sale de los pendientes.`
+              : 'Cargando el cobro…'}
+          </AlertDescription>
+        </Alert>
+      )}
 
       {error && (
         <Alert variant="destructive" className="mb-6">

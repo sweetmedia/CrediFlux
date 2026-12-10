@@ -321,6 +321,9 @@ export default function ECFSettingsPage() {
   const antiguo = ANTIGUOS[config.ecf_provider];
   const bloqueado = !puedeEditar || guardando;
   const esNexConnect = proveedor === 'nexconnect';
+  // Numeración de las secciones visibles, sin saltos cuando alguna se oculta.
+  const secciones = ['prov', ...(proveedor && proveedor !== 'none' ? ['amb'] : []), ...(esNexConnect ? ['key'] : []), 'auto'];
+  const numSeccion = (clave: string) => String(secciones.indexOf(clave) + 1).padStart(2, '0');
   const hayKey = config.has_api_key;
   const mostrarInput = esNexConnect && (!hayKey || reemplazando);
   const keyDePrueba = llave ? llave.startsWith('nxc_test_') : hayKey && !reemplazando ? config.is_test_key === true : false;
@@ -356,7 +359,7 @@ export default function ECFSettingsPage() {
         <div className="col-span-12 min-w-0 lg:col-span-8">
           <section className="cf-sec" style={{ paddingTop: 0 }} aria-labelledby="ecf-prov-t">
             <div className="cf-sec__head">
-              <div className="cf-sec__eyebrow">01</div>
+              <div className="cf-sec__eyebrow">{numSeccion('prov')}</div>
               <h2 id="ecf-prov-t" className="cf-sec__title">Proveedor</h2>
             </div>
             {antiguo ? (
@@ -395,7 +398,7 @@ export default function ECFSettingsPage() {
           {proveedor && proveedor !== 'none' ? (
             <section className="cf-sec" style={esNexConnect ? undefined : { borderBottom: 0 }} aria-labelledby="ecf-amb-t">
               <div className="cf-sec__head">
-                <div className="cf-sec__eyebrow">02</div>
+                <div className="cf-sec__eyebrow">{numSeccion('amb')}</div>
                 <h2 id="ecf-amb-t" className="cf-sec__title">Ambiente DGII</h2>
               </div>
               <div className="cf-tabs" role="radiogroup" aria-label="Ambiente DGII" style={{ border: 0, gap: 8, flexWrap: 'wrap' }}>
@@ -427,7 +430,7 @@ export default function ECFSettingsPage() {
           {esNexConnect ? (
             <section className="cf-sec" aria-labelledby="ecf-key-t">
               <div className="cf-sec__head">
-                <div className="cf-sec__eyebrow">03</div>
+                <div className="cf-sec__eyebrow">{numSeccion('key')}</div>
                 <h2 id="ecf-key-t" className="cf-sec__title">API key de NexConnect</h2>
               </div>
               {hayKey ? (
@@ -501,7 +504,7 @@ export default function ECFSettingsPage() {
 
           <section className="cf-sec" style={{ borderBottom: 0 }} aria-labelledby="ecf-auto-t">
             <div className="cf-sec__head">
-              <div className="cf-sec__eyebrow">04</div>
+              <div className="cf-sec__eyebrow">{numSeccion('auto')}</div>
               <h2 id="ecf-auto-t" className="cf-sec__title">Emisión automática por cobro</h2>
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3">

@@ -205,6 +205,31 @@ describe('Facturación electrónica', () => {
     await waitFor(() => expect(api.updateProviderConfig).toHaveBeenCalledWith({ ecf_provider: 'direct' }));
   });
 
+  it.each([
+    ['nexconnect', ['01', '02', '03', '04']],
+    ['direct', ['01', '02', '03']],
+    ['none', ['01', '02']],
+  ])('con %s las secciones visibles se numeran sin saltos', async (proveedor, numeros) => {
+    api.getProviderConfig.mockResolvedValue({ ...CONFIG, ecf_provider: proveedor });
+    const { container } = montar();
+    await screen.findByRole('heading', { name: 'Facturación electrónica' });
+    await waitFor(() =>
+      expect([...container.querySelectorAll('.cf-sec__eyebrow')].map((e) => e.textContent)).toEqual(numeros),
+    );
+  });
+
+  it('cambiar de proveedor con comprobantes por emitir muestra el 400 del servidor', async () => {
+    const user = userEvent.setup();
+    const msg = 'Hay comprobantes por emitir; espere a que salgan o cancélelos antes de cambiar de proveedor.';
+    api.updateProviderConfig.mockRejectedValue(error400({ ecf_provider: [msg] }));
+    montar();
+    await screen.findByText('nxc_live_••••4f2a');
+    await user.click(radio('DGII directo'));
+    await user.click(screen.getByRole('button', { name: 'Guardar' }));
+    await user.click(await screen.findByRole('button', { name: 'Cambiar proveedor' }));
+    expect(await screen.findByText(msg)).toBeInTheDocument();
+  });
+
   describe('Emisión automática por cobro', () => {
     const TEXTO_FIJO =
       'Cada cobro genera un comprobante por los intereses y la mora. El capital no se factura. No facture a mano esos mismos cobros en NexFacturas.';

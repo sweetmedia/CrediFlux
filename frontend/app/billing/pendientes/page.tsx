@@ -67,14 +67,17 @@ export default function PendientesEcfPage() {
   const data = pendientes.data;
   const cargando = pendientes.isLoading;
 
-  const ejecutar = async (id: string, accion: () => Promise<unknown>, ok: string, fallo: string) => {
+  const ejecutar = async <T,>(id: string, accion: () => Promise<T>, ok: string | ((r: T) => string), fallo: string) => {
     setOcupados((prev) => new Set(prev).add(id));
     try {
-      await accion();
-      toast.success(ok);
+      const resultado = await accion();
+      toast.success(typeof ok === 'function' ? ok(resultado) : ok);
       await queryClient.invalidateQueries({ queryKey: PENDIENTES_ECF_KEY });
     } catch (err) {
       toast.error(mensajeDeError(err, fallo));
+      // Un 400/404 suele ser una fila vieja (otro la resolvió): se refresca la lista.
+      const codigo = (err as { response?: { status?: number } } | null)?.response?.status;
+      if (codigo === 400 || codigo === 404) await queryClient.invalidateQueries({ queryKey: PENDIENTES_ECF_KEY });
     } finally {
       setOcupados((prev) => {
         const next = new Set(prev);
@@ -87,7 +90,13 @@ export default function PendientesEcfPage() {
   const reintentar = (f: PendienteFactura) =>
     ejecutar(f.id, () => billingAPI.reintentarComprobante(f.id), 'El comprobante se enviará en breve.', 'No se pudo reintentar el comprobante.');
   const reemitir = (f: PendienteFactura) =>
-    ejecutar(f.id, () => billingAPI.reemitirComprobante(f.id), 'Se creó un comprobante nuevo en cola.', 'No se pudo reemitir el comprobante.');
+    ejecutar(
+      f.id,
+      () => billingAPI.reemitirComprobante(f.id),
+      // Sin objeto (cobro revertido, factura a mano, original anulado): el backend canceló el rechazado y dice por qué.
+      (r) => r.message || 'Se creó un comprobante nuevo en cola.',
+      'No se pudo reemitir el comprobante.',
+    );
   const generar = (c: PendienteCobro) =>
     ejecutar(c.id, () => billingAPI.generarComprobanteDeCobro(c.id), 'Comprobante generado.', 'No se pudo generar el comprobante.');
 
@@ -228,7 +237,14 @@ export default function PendientesEcfPage() {
         meta: { sortable: false },
         cell: ({ row }) => {
           const c = row.original;
-          if (c.motivo === 'otra_moneda') return <span className="cf-table__sub">Emitir a mano</span>;
+          if (c.motivo === 'otra_moneda') {
+            if (!puedeCrear) return <span className="cf-table__sub">Emitir a mano</span>;
+            return (
+              <Link href={`/billing/new?payment=${encodeURIComponent(c.id)}`} className="cf-btn cf-btn--secondary cf-btn--sm">
+                Emitir a mano
+              </Link>
+            );
+          }
           if (!puedeCrear) return <span className="cf-table__sub">—</span>;
           return (
             <button type="button" className="cf-btn cf-btn--secondary cf-btn--sm" disabled={ocupados.has(c.id)} onClick={() => void generar(c)}>

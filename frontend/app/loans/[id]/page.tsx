@@ -92,17 +92,19 @@ export default function LoanDetailPage() {
 
   const key = `${id}:${version}`;
   const paymentsSrc = useSource<LoanPayment[]>(can('payments.view') ? async () => (await loansAPI.getLoanPayments(id)) ?? [] : null, [], key);
-  const invoicesSrc = useSource<Invoice[]>(
+  const invoicesSrc = useSource<{ items: Invoice[]; total: number }>(
     can('billing.view')
       ? async () => {
+          // 500 es el máximo que admite la API por página; si hay más, el panel dice cuántos muestra.
           const [cobros, reversos] = await Promise.all([
-            billingAPI.getInvoices({ loan: id, origin: 'cobro', page_size: 200 }),
-            billingAPI.getInvoices({ loan: id, origin: 'reverso', page_size: 200 }),
+            billingAPI.getInvoices({ loan: id, origin: 'cobro', page_size: 500 }),
+            billingAPI.getInvoices({ loan: id, origin: 'reverso', page_size: 500 }),
           ]);
-          return [...(cobros.results ?? []), ...(reversos.results ?? [])];
+          const items = [...(cobros.results ?? []), ...(reversos.results ?? [])];
+          return { items, total: Math.max(items.length, (cobros.count ?? 0) + (reversos.count ?? 0)) };
         }
       : null,
-    [],
+    { items: [], total: 0 },
     key,
   );
   const guarantorsSrc = useSource<LoanGuarantor[]>(async () => guarantorsAPI.list(id), [], key);
@@ -563,7 +565,7 @@ export default function LoanDetailPage() {
                     <PaymentsPanel payments={paymentsSrc.data} cuotaDe={cuotaDe} />
                   )
                 : null}
-              {tab === 'pays' && invoicesSrc.status === 'ok' ? <ComprobantesPanel invoices={invoicesSrc.data} /> : null}
+              {tab === 'pays' && invoicesSrc.status === 'ok' ? <ComprobantesPanel invoices={invoicesSrc.data.items} total={invoicesSrc.data.total} /> : null}
               {tab === 'pays' && invoicesSrc.status === 'error' ? (
                 <div className="mt-8">
                   <SourceGate compact status="error" what="los comprobantes fiscales" onRetry={invoicesSrc.retry} denied="" />

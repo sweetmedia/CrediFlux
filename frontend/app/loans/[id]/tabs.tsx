@@ -283,7 +283,7 @@ export function PaymentsPanel({ payments, cuotaDe }: { payments: LoanPayment[]; 
 }
 
 /** Comprobantes fiscales del préstamo: los de cada cobro y las notas de crédito de los reversos. */
-export function ComprobantesPanel({ invoices }: { invoices: Invoice[] }) {
+export function ComprobantesPanel({ invoices, total = invoices.length }: { invoices: Invoice[]; total?: number }) {
   const columns = useMemo<ColumnDef<Invoice, any>[]>(
     () => [
       {
@@ -344,9 +344,14 @@ export function ComprobantesPanel({ invoices }: { invoices: Invoice[] }) {
         Comprobantes fiscales
       </h2>
       {invoices.length ? (
-        <div className="cf-table-scroll">
-          <DataTable columns={columns} data={invoices} initialSort={{ id: 'fecha', desc: true }} />
-        </div>
+        <>
+          <div className="cf-table-scroll">
+            <DataTable columns={columns} data={invoices} initialSort={{ id: 'fecha', desc: true }} />
+          </div>
+          {total > invoices.length ? (
+            <p className="mt-2 text-[12px] text-sage-600">{`Mostrando ${invoices.length} de ${total}`}</p>
+          ) : null}
+        </>
       ) : (
         <p className="text-[12px] text-sage-600">Sin comprobantes fiscales: los cobros con interés o mora los generan al registrarse.</p>
       )}

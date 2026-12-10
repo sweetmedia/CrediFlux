@@ -141,8 +141,9 @@ export const billingAPI = {
     return apiClient.post<PendienteFactura>(`/api/billing/invoices/${id}/reintentar/`);
   },
 
-  async reemitirComprobante(id: string): Promise<PendienteFactura> {
-    return apiClient.post<PendienteFactura>(`/api/billing/invoices/${id}/reemitir/`);
+  /** 201: el comprobante nuevo en cola. 200 con `message`: ya no había nada que reemitir y el rechazado se canceló. */
+  async reemitirComprobante(id: string): Promise<PendienteFactura & { message?: string }> {
+    return apiClient.post<PendienteFactura & { message?: string }>(`/api/billing/invoices/${id}/reemitir/`);
   },
 
   async generarComprobanteDeCobro(payment: string): Promise<PendienteFactura> {

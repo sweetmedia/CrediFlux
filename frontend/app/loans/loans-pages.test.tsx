@@ -476,6 +476,30 @@ describe('préstamo: comprobantes fiscales', () => {
     }
   });
 
+  it('pide hasta 500 por origen y, si hay más, dice cuántos muestra de cuántos', async () => {
+    getInvoices.mockImplementation(async (f: { origin?: string }) => ({
+      count: f.origin === 'cobro' ? 620 : 1, next: null, previous: null,
+      results: f.origin === 'cobro'
+        ? [FACTURA({}), FACTURA({ id: 'inv-3', encf_number: 'E320000000020', payment: 'p-2', payment_number: 'RC-04500' })]
+        : [FACTURA({ id: 'inv-2', encf_number: 'E340000000003', ecf_type: '34', origin: 'reverso' })],
+    }));
+    await irAPagos();
+    const seccion = (await screen.findByRole('heading', { name: 'Comprobantes fiscales' })).closest('section') as HTMLElement;
+    expect(getInvoices).toHaveBeenCalledWith(expect.objectContaining({ origin: 'cobro', page_size: 500 }));
+    expect(getInvoices).toHaveBeenCalledWith(expect.objectContaining({ origin: 'reverso', page_size: 500 }));
+    expect(await within(seccion).findByText('Mostrando 3 de 621')).toBeInTheDocument();
+  });
+
+  it('con todos los comprobantes cargados no muestra el aviso de cuántos', async () => {
+    getInvoices.mockImplementation(async (f: { origin?: string }) => ({
+      count: f.origin === 'cobro' ? 1 : 0, next: null, previous: null, results: f.origin === 'cobro' ? [FACTURA({})] : [],
+    }));
+    await irAPagos();
+    const seccion = (await screen.findByRole('heading', { name: 'Comprobantes fiscales' })).closest('section') as HTMLElement;
+    await within(seccion).findByRole('table');
+    expect(within(seccion).queryByText(/^Mostrando/)).not.toBeInTheDocument();
+  });
+
   it('sin comprobantes lo dice', async () => {
     await irAPagos();
     expect(await screen.findByText(/Sin comprobantes fiscales/)).toBeInTheDocument();

@@ -147,17 +147,54 @@ describe('/billing/pendientes', () => {
     await waitFor(() => expect(reemitirComprobante).toHaveBeenCalledWith('i-3'));
   });
 
-  it('un cobro sin comprobante genera el comprobante; el de otra moneda no tiene botón y dice «Emitir a mano»', async () => {
+  it('un cobro sin comprobante genera el comprobante; el de otra moneda enlaza «Emitir a mano» con el cobro', async () => {
     const user = userEvent.setup();
     montar();
     await screen.findByText('PAG-0009');
     const sin = tabla('Cobros sin comprobante');
     const otraMoneda = fila(sin, 'PAG-0008');
     expect(within(otraMoneda).queryByRole('button')).not.toBeInTheDocument();
-    expect(within(otraMoneda).getByText('Emitir a mano')).toBeInTheDocument();
+    expect(within(otraMoneda).getByRole('link', { name: 'Emitir a mano' })).toHaveAttribute('href', '/billing/new?payment=p-8');
 
     await user.click(within(fila(sin, 'PAG-0009')).getByRole('button', { name: 'Generar comprobante' }));
     await waitFor(() => expect(generarComprobanteDeCobro).toHaveBeenCalledWith('p-9'));
+  });
+
+  it('sin billing.create «Emitir a mano» es solo texto', async () => {
+    permisos.negar = new Set(['billing.create']);
+    montar();
+    await screen.findByText('PAG-0008');
+    const otraMoneda = fila(tabla('Cobros sin comprobante'), 'PAG-0008');
+    expect(within(otraMoneda).queryByRole('link', { name: 'Emitir a mano' })).not.toBeInTheDocument();
+    expect(within(otraMoneda).getByText('Emitir a mano')).toBeInTheDocument();
+  });
+
+  it('Reemitir sin objeto (200 con message) muestra el aviso del backend y refresca la lista', async () => {
+    const user = userEvent.setup();
+    reemitirComprobante.mockResolvedValueOnce({
+      ...factura({ id: 'i-3', status: 'cancelled' }),
+      message: 'El cobro fue revertido: el comprobante rechazado se canceló y no hace falta reemitirlo.',
+    });
+    const qc = montar();
+    const invalidar = vi.spyOn(qc, 'invalidateQueries');
+    await screen.findByText('RNC del comprador inválido');
+    await user.click(within(fila(tabla('Con problemas'), 'E320000000003')).getByRole('button', { name: 'Reemitir' }));
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith('El cobro fue revertido: el comprobante rechazado se canceló y no hace falta reemitirlo.'),
+    );
+    expect(toast.success).not.toHaveBeenCalledWith('Se creó un comprobante nuevo en cola.');
+    await waitFor(() => expect(invalidar).toHaveBeenCalledWith({ queryKey: ['billing', 'pendientes'] }));
+  });
+
+  it.each([400, 404])('un %s de una acción también refresca la lista (la fila puede estar vieja)', async (codigo) => {
+    const user = userEvent.setup();
+    reintentarComprobante.mockRejectedValueOnce({ response: { status: codigo, data: { error: 'Solo se puede reintentar un comprobante en cola.' } } });
+    const qc = montar();
+    const invalidar = vi.spyOn(qc, 'invalidateQueries');
+    await screen.findByText('Sin conexión con la DGII');
+    await user.click(within(fila(tabla('Con problemas'), 'E320000000002')).getByRole('button', { name: 'Reintentar' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    await waitFor(() => expect(invalidar).toHaveBeenCalledWith({ queryKey: ['billing', 'pendientes'] }));
   });
 
   it('un 400 de generar-de-cobro muestra el mensaje del backend; otros fallos, un texto fijo', async () => {
