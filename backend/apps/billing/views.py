@@ -5,6 +5,7 @@ import logging
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Q
+from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
@@ -130,6 +131,7 @@ class InvoiceViewSet(viewsets.ModelViewSet):
         'emit': 'billing.submit',
         'refresh_status': 'billing.submit',
         'submissions': 'billing.view',
+        'xml': 'billing.view',
         'pendientes': 'billing.view',
         'contador_pendientes': 'billing.view',
         'reintentar': 'billing.submit',
@@ -546,6 +548,17 @@ class InvoiceViewSet(viewsets.ModelViewSet):
         submissions = invoice.submissions.all()
         serializer = ECFSubmissionSerializer(submissions, many=True)
         return Response(serializer.data)
+
+    @action(detail=True, methods=['get'])
+    def xml(self, request, pk=None):
+        """Descarga el XML firmado del comprobante (`<e-NCF>.xml`); 404 si aún no lo tiene."""
+        invoice = self.get_object()
+        if not invoice.signed_xml:
+            return Response({'error': 'El comprobante aún no tiene XML firmado.'}, status=status.HTTP_404_NOT_FOUND)
+        nombre = (invoice.encf_number or str(invoice.id)).replace('"', '')
+        respuesta = HttpResponse(invoice.signed_xml, content_type='application/xml')
+        respuesta['Content-Disposition'] = f'attachment; filename="{nombre}.xml"'
+        return respuesta
 
 
 class ECFSubmissionViewSet(viewsets.ReadOnlyModelViewSet):

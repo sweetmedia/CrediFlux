@@ -309,3 +309,45 @@ def _reemitir_reverso(rechazada, original, tenant):
     _cancelar(rechazada)
     motivo = NexConnectProvider.cancellation_reason(rechazada.notes) or 'Reverso del cobro'
     return nota_de_reverso_en_cola(original, motivo, tenant)
+
+
+def comprobante_fiscal_de(payment) -> dict | None:
+    """Datos fiscales del cobro para el detalle y el recibo, o `None` si no tiene comprobante.
+
+    El comprobante más reciente de origen `cobro` (vivo, o el cancelado si no hay vivo y tiene nota de crédito);
+    si no hay ninguno de ese origen, una factura hecha a mano viva enlazada al cobro (es su comprobante real).
+    `nota_credito` es la nota de anulación asociada al original, sea cual sea su origen.
+    """
+    from apps.billing.models import Invoice
+
+    from .consulta_dgii import url_consulta
+    from .nexconnect.provider import NexConnectProvider
+
+    vivos = comprobantes_vivos_del_cobro(payment)
+    invoice = vivos.filter(origin='cobro').order_by('-created_at').first()
+    nota = None
+    if invoice is None:
+        for cancelado in Invoice.objects.filter(payment=payment, origin='cobro', status='cancelled').order_by('-created_at'):
+            nota = NexConnectProvider._live_cancellation_note(cancelado)
+            if nota is not None:
+                invoice = cancelado
+                break
+    if invoice is None:
+        invoice = vivos.exclude(origin='cobro').order_by('-created_at').first()
+    if invoice is None:
+        return None
+    if nota is None:
+        nota = NexConnectProvider._live_cancellation_note(invoice)
+    return {
+        'id': str(invoice.id),
+        'ecf_type': invoice.ecf_type,
+        'encf_number': invoice.encf_number,
+        'status': invoice.status,
+        'status_display': invoice.get_status_display(),
+        'security_code': invoice.security_code,
+        'total': f'{invoice.total.amount:.2f}',
+        'url_consulta': url_consulta(invoice),
+        'nota_credito': None if nota is None else {
+            'id': str(nota.id), 'encf_number': nota.encf_number, 'status': nota.status,
+        },
+    }

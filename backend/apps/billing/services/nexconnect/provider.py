@@ -15,6 +15,7 @@ from django.utils import timezone
 
 from ...models import ECFSubmission, Invoice, InvoiceItem
 # Estados emitibles y anulables: los mismos guardas que el resto de proveedores.
+from ..consulta_dgii import fecha_firma_del_xml
 from ..ecf_provider import CANCELLABLE_STATUSES, EMITTABLE_STATUSES, ECFProvider, ECFProviderError
 from . import mapping
 from .client import NexConnectClient, NexConnectError
@@ -29,6 +30,14 @@ PROVIDER_KEY = 'nexconnect'
 DEAD_NOTE_STATUSES = {'rejected', 'cancelled'}
 
 CREDIT_NOTE_TYPE = '34'
+
+
+def _xml_firmado(data: dict) -> str | None:
+    """El XML firmado que trae la respuesta de NexConnect (base64), o `None`."""
+    try:
+        return base64.b64decode(data['xml_signed_b64']).decode('utf-8') if data.get('xml_signed_b64') else None
+    except (binascii.Error, UnicodeDecodeError):
+        return None
 
 
 def nexconnect_invoice_id(invoice):
@@ -76,6 +85,11 @@ class NexConnectProvider(ECFProvider):
         nx_status = (data.get('status') or '').lower()
         previous = invoice.dgii_response if isinstance(invoice.dgii_response, dict) else {}
         invoice.dgii_response = {**previous, **mapping.slim_response(data), 'provider': PROVIDER_KEY}
+        if not invoice.dgii_response.get('fecha_firma'):
+            # La consulta de timbre de la DGII (QR) necesita la fecha de firma del XML.
+            fecha_firma = fecha_firma_del_xml(_xml_firmado(data))
+            if fecha_firma:
+                invoice.dgii_response['fecha_firma'] = fecha_firma
         invoice.dgii_status = nx_status
         invoice.status = mapping.local_status(nx_status, invoice.status)
         invoice.dgii_trackid = data.get('dgii_tracking_id') or invoice.dgii_trackid or ''

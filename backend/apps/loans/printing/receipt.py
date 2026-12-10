@@ -73,6 +73,36 @@ def _lines(payment) -> list[dict]:
     return lines
 
 
+def fiscal_context(payment) -> dict | None:
+    """Bloque fiscal del recibo: `None` si el cobro no tiene comprobante (p. ej. capital puro).
+
+    `aceptado`: e-NCF, código de seguridad y QR de consulta; `anulado`: el comprobante ya no es vigente (cobro
+    revertido con nota aceptada o comprobante cancelado); `en_proceso`: aún sin e-NCF aceptado (en cola,
+    enviado o rechazado a la espera de reemisión). El QR va incrustado (sin llamadas de red).
+    """
+    import segno
+
+    from apps.billing.services.cobro_ecf import comprobante_fiscal_de
+
+    fiscal = comprobante_fiscal_de(payment)
+    if fiscal is None or fiscal['status'] == 'draft':
+        return None
+    nota = fiscal['nota_credito']
+    anulado = fiscal['status'] == 'cancelled' or (nota is not None and nota['status'] in ('accepted', 'conditionally_accepted'))
+    contexto = {
+        'estado': 'en_proceso', 'encf': fiscal['encf_number'], 'codigo_seguridad': fiscal['security_code'],
+        'url_consulta': fiscal['url_consulta'], 'qr_data_uri': None,
+    }
+    if anulado:
+        contexto['estado'] = 'anulado'
+        contexto['url_consulta'] = None
+    elif fiscal['status'] in ('accepted', 'conditionally_accepted'):
+        contexto['estado'] = 'aceptado'
+        if fiscal['url_consulta']:
+            contexto['qr_data_uri'] = segno.make(fiscal['url_consulta'], error='m').svg_data_uri(scale=4, border=1)
+    return contexto
+
+
 def receipt_context(payment, copia_n: int = 0, de_soporte: bool = False) -> dict:
     from django.db import connection
 
@@ -111,6 +141,7 @@ def receipt_context(payment, copia_n: int = 0, de_soporte: bool = False) -> dict
         'copia_n': copia_n,
         'copia_label': etiqueta_copia(copia_n),
         'de_soporte': de_soporte,
+        'fiscal': fiscal_context(payment),
     }
 
 

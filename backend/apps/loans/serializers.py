@@ -530,9 +530,25 @@ class LoanPaymentDetailSerializer(LoanPaymentSerializer):
     allocations = serializers.SerializerMethodField()
     efecto = serializers.SerializerMethodField()
     impresiones = serializers.SerializerMethodField()
+    comprobante_fiscal = serializers.SerializerMethodField()
+    facturable = serializers.SerializerMethodField()
 
     class Meta(LoanPaymentSerializer.Meta):
-        fields = LoanPaymentSerializer.Meta.fields + ['allocations', 'efecto', 'impresiones']
+        fields = LoanPaymentSerializer.Meta.fields + [
+            'allocations', 'efecto', 'impresiones', 'comprobante_fiscal', 'facturable',
+        ]
+
+    def get_comprobante_fiscal(self, obj):
+        """El e-CF del cobro (`None` si no tiene): e-NCF, estado, código de seguridad, consulta y nota de crédito."""
+        from apps.billing.services.cobro_ecf import comprobante_fiscal_de
+
+        return comprobante_fiscal_de(obj)
+
+    def get_facturable(self, obj):
+        """Interés + mora cobrados: lo que un comprobante puede facturar (nunca el capital)."""
+        from apps.billing.services.cobro_ecf import montos_facturables
+
+        return f'{sum(montos_facturables(obj).values()):.2f}'
 
     def get_impresiones(self, obj):
         """Cuántas veces imprimió el cliente el recibo y la última: `{count, ultima: {por, en} | None}`.
