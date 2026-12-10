@@ -6,6 +6,7 @@ import Link from '@/lib/navigation/link';
 import { PageHeader } from '@/components/cf/PageHeader';
 import { KpiStrip, type KpiItem } from '@/components/cf/KpiStrip';
 import { PeriodTabs } from '@/components/cf/PeriodTabs';
+import { SelectorMoneda } from '@/components/cf/SelectorMoneda';
 import { AlertList, type AlertItem } from '@/components/cf/AlertList';
 import { BarChart } from '@/components/cf/charts/BarChart';
 import { HBars } from '@/components/cf/charts/HBars';
@@ -18,7 +19,9 @@ import { useAuth } from '@/lib/contexts/AuthContext';
 import { useConfig } from '@/lib/contexts/ConfigContext';
 import { useCan } from '@/lib/permissions';
 import type { CollectionsDashboard, CollectionsPeriod, DashboardAlertaFila, DashboardColaFila } from '@/types';
-import { amount, money } from '../customers/format';
+import { formatMontos } from '@/lib/utils/montos';
+import { simboloMoneda } from '@/lib/utils/currency';
+import { money } from '../customers/format';
 import {
   Alternar,
   Como,
@@ -164,7 +167,8 @@ function AccionFila({ fila, can }: { fila: DashboardColaFila; can: Puede }) {
   );
 }
 
-function columnasCola(can: Puede): ColumnDef<DashboardColaFila, any>[] {
+/** `monedaDefecto`: la de las filas que no traen la suya. */
+function columnasCola(can: Puede, monedaDefecto: string): ColumnDef<DashboardColaFila, any>[] {
   return [
     {
       id: 'prioridad',
@@ -213,10 +217,10 @@ function columnasCola(can: Puede): ColumnDef<DashboardColaFila, any>[] {
     },
     {
       id: 'vencido',
-      header: 'Vencido RD$',
+      header: 'Vencido',
       accessorFn: (f) => aNumero(f.vencido),
       meta: { type: 'num' },
-      cell: ({ row }) => <span className="cf-amount">{amount(row.original.vencido, 2)}</span>,
+      cell: ({ row }) => <span className="cf-amount">{money(row.original.vencido, row.original.moneda ?? monedaDefecto, 2)}</span>,
     },
     {
       id: 'accion',
@@ -233,14 +237,19 @@ function columnasCola(can: Puede): ColumnDef<DashboardColaFila, any>[] {
 export default function Cobranza({ alternar }: { alternar?: { label: string; href: string } }) {
   const { user } = useAuth();
   const can = useCan();
+  const monedaDefecto = useConfig().config.currency;
   const [period, setPeriod] = useState<CollectionsPeriod>('today');
+  // Moneda elegida por el usuario; sin elegir no se manda `?moneda` y el servidor abre en la que tenga datos
+  // (la config puede no haber cargado aún y traer la moneda por defecto de reemplazo).
+  const [elegida, setElegida] = useState<string | undefined>(undefined);
 
   const query = useQuery({
-    queryKey: ['dashboard', 'collections', period],
-    queryFn: () => dashboardAPI.getCollections(period),
+    queryKey: ['dashboard', 'collections', period, elegida],
+    queryFn: () => dashboardAPI.getCollections(period, elegida),
     placeholderData: keepPreviousData,
   });
   const data = query.data;
+  const moneda = elegida ?? data?.moneda ?? monedaDefecto;
 
   const ahora = data?.generado ?? hoyLocal();
   const hora = Number(ahora.slice(11, 13));
@@ -288,6 +297,7 @@ export default function Cobranza({ alternar }: { alternar?: { label: string; hre
                 value={period}
                 onChange={(v) => setPeriod(v as CollectionsPeriod)}
               />
+              <SelectorMoneda monedas={data?.monedas ?? []} value={moneda} onChange={setElegida} />
               <Alternar alternar={alternar} />
               {can('collections.contacts') ? (
                 <Link href="/collections/contacts/new" className="cf-btn cf-btn--secondary">
@@ -335,7 +345,10 @@ export default function Cobranza({ alternar }: { alternar?: { label: string; hre
 // --- 01 Cartera de cobro --------------------------------------------------------------
 
 function CarteraCobro({ data, horaDatos }: { data: CollectionsDashboard; horaDatos: string }) {
-  const monedaDefecto = useConfig().config.currency; // parte 2: total por moneda
+  const monedaDefecto = useConfig().config.currency;
+  const moneda = data.moneda;
+  // Con varias monedas, los indicadores de una moneda dicen cuál es.
+  const enMoneda = data.monedas.length > 1 ? ` · ${simboloMoneda(moneda)}` : '';
   const gestion = data.prestamos_en_gestion;
   const vencido = data.vencido;
   const ef = data.eficiencia;
@@ -368,16 +381,15 @@ function CarteraCobro({ data, horaDatos }: { data: CollectionsDashboard; horaDat
     },
     {
       label: 'Saldo vencido',
-      currency: 'RD$',
-      value: amount(vencido.monto, 2),
-      tone: aNumero(vencido.monto) > 0 ? 'overdue' : 'default',
+      value: formatMontos(vencido.monto, monedaDefecto, { decimales: 2 }),
+      tone: Object.values(vencido.monto).some((v) => aNumero(v) > 0) ? 'overdue' : 'default',
       hint: (
         <span>
           en {cuenta(vencido.cuotas, 'cuota vencida', 'cuotas vencidas')} de {cuenta(vencido.prestamos, 'préstamo', 'préstamos')}
         </span>
       ),
       how: (
-        <Como formula={`Σ ${cuenta(vencido.cuotas, 'cuota', 'cuotas')} = ${amount(vencido.monto, 2)}`}>
+        <Como formula={`Σ ${cuenta(vencido.cuotas, 'cuota', 'cuotas')} = ${formatMontos(vencido.monto, monedaDefecto, { decimales: 2 })}`}>
           Lo pendiente de las cuotas vencidas y no pagadas (capital, interés y mora). No es el saldo completo del préstamo.
         </Como>
       ),
@@ -405,7 +417,7 @@ function CarteraCobro({ data, horaDatos }: { data: CollectionsDashboard; horaDat
 
   if (ef) {
     kpis.splice(2, 0, {
-      label: `Eficiencia de cobro · ${palabraPeriodo(data.periodo)}`,
+      label: `Eficiencia de cobro · ${palabraPeriodo(data.periodo)}${enMoneda}`,
       value: pct(ef.pct),
       delta,
       hint:
@@ -413,11 +425,11 @@ function CarteraCobro({ data, horaDatos }: { data: CollectionsDashboard; horaDat
           <span>Sin cuotas exigibles en el periodo</span>
         ) : (
           <span>
-            {money(ef.cobrado, monedaDefecto)} de {amount(ef.exigible, 2)} exigible
+            {money(ef.cobrado, moneda)} de {money(ef.exigible, moneda, 2)} exigible
           </span>
         ),
       how: (
-        <Como formula={ef.pct !== null ? `${amount(ef.cobrado, 2)} ÷ ${amount(ef.exigible, 2)} = ${pct(ef.pct)}` : undefined}>
+        <Como formula={ef.pct !== null ? `${money(ef.cobrado, moneda, 2)} ÷ ${money(ef.exigible, moneda, 2)} = ${pct(ef.pct)}` : undefined}>
           Cobrado ÷ exigible del periodo. Exigible = lo que se debía al inicio del periodo de las cuotas vencidas y de las que vencen
           hasta hoy. Se compara con la eficiencia de toda la financiera.
         </Como>
@@ -440,10 +452,10 @@ function CarteraCobro({ data, horaDatos }: { data: CollectionsDashboard; horaDat
 
 // --- 02 Requiere atención -------------------------------------------------------------
 
-function conMontos(filas: DashboardAlertaFila[], cantidad: number): ReactNode {
+function conMontos(filas: DashboardAlertaFila[], cantidad: number, monedaDefecto: string): ReactNode {
   const items: ReactNode[] = filas.map((f) => (
     <>
-      {f.cliente} <span className="db-mono">{amount(f.vencido, 2)}</span>
+      {f.cliente} <span className="db-mono">{money(f.vencido, f.moneda ?? monedaDefecto, 2)}</span>
     </>
   ));
   if (cantidad > filas.length) items.push(`${cantidad - filas.length} más`);
@@ -459,7 +471,7 @@ function itemsAtencion(data: CollectionsDashboard, hoy: string, can: Puede, mone
     if (sin_gestion.cantidad > sin_gestion.filas.length) nombres.push(`${sin_gestion.cantidad - sin_gestion.filas.length} más`);
     items.push({
       severity: 'urgente',
-      title: `${cuenta(sin_gestion.cantidad, 'préstamo', 'préstamos')} +30 días sin gestión en 7 días · ${money(sin_gestion.vencido, monedaDefecto)} vencido`,
+      title: `${cuenta(sin_gestion.cantidad, 'préstamo', 'préstamos')} +30 días sin gestión en 7 días · ${formatMontos(sin_gestion.vencido, monedaDefecto, { decimales: 2 })} vencido`,
       href: can('collections.view') ? '/loans/overdue' : undefined,
       text: <>{lista(nombres)}. Están en la cola de hoy.</>,
       actions: can('collections.view')
@@ -479,7 +491,7 @@ function itemsAtencion(data: CollectionsDashboard, hoy: string, can: Puede, mone
       text: (
         <>
           <span className="db-mono">{f.numero}</span> · {cuenta(f.dias_atraso, 'día', 'días')} de atraso ·{' '}
-          <span className="db-mono">{money(f.vencido, monedaDefecto)}</span> vencido · escalado {cuando(f.fecha, hoy) === 'hoy' || cuando(f.fecha, hoy) === 'ayer' ? cuando(f.fecha, hoy) : `el ${cuando(f.fecha, hoy)}`}
+          <span className="db-mono">{money(f.vencido, f.moneda ?? monedaDefecto, 2)}</span> vencido · escalado {cuando(f.fecha, hoy) === 'hoy' || cuando(f.fecha, hoy) === 'ayer' ? cuando(f.fecha, hoy) : `el ${cuando(f.fecha, hoy)}`}
           {vf && RESULTADO_VISITA[vf.resultado] ? ` · en la visita: ${RESULTADO_VISITA[vf.resultado]}` : ''}.
         </>
       ),
@@ -493,7 +505,7 @@ function itemsAtencion(data: CollectionsDashboard, hoy: string, can: Puede, mone
     if (escalados.cantidad > escalados.filas.length) nombres.push(`${escalados.cantidad - escalados.filas.length} más`);
     items.push({
       severity: 'urgente',
-      title: `${cuenta(escalados.cantidad, 'préstamo escalado', 'préstamos escalados')} sin resolver · ${money(escalados.vencido, monedaDefecto)} vencido`,
+      title: `${cuenta(escalados.cantidad, 'préstamo escalado', 'préstamos escalados')} sin resolver · ${formatMontos(escalados.vencido, monedaDefecto, { decimales: 2 })} vencido`,
       href: '/collections/contacts',
       text: escalados.filas.length > 0 ? <>{lista(nombres)}.</> : escalados.cantidad === 1 ? 'Revísalo en Gestiones.' : 'Revísalos en Gestiones.',
       actions: [{ label: 'Gestiones', href: '/collections/contacts' }],
@@ -505,9 +517,9 @@ function itemsAtencion(data: CollectionsDashboard, hoy: string, can: Puede, mone
       severity: 'hoy',
       title: `${
         promesas_hoy.cantidad === 1 ? '1 promesa de pago vence hoy' : `${promesas_hoy.cantidad} promesas de pago vencen hoy`
-      } · ${money(promesas_hoy.vencido, monedaDefecto)} vencido`,
+      } · ${formatMontos(promesas_hoy.vencido, monedaDefecto, { decimales: 2 })} vencido`,
       href: '/collections',
-      text: <>Vencido de cada préstamo: {conMontos(promesas_hoy.filas, promesas_hoy.cantidad)}.</>,
+      text: <>Vencido de cada préstamo: {conMontos(promesas_hoy.filas, promesas_hoy.cantidad, monedaDefecto)}.</>,
       actions: [{ label: 'Ver promesas', href: '/collections' }],
     });
   }
@@ -517,7 +529,7 @@ function itemsAtencion(data: CollectionsDashboard, hoy: string, can: Puede, mone
       severity: 'seguimiento',
       title: rotas_ayer.cantidad === 1 ? '1 promesa rota ayer' : `${rotas_ayer.cantidad} promesas rotas ayer`,
       href: '/collections/contacts',
-      text: <>{conMontos(rotas_ayer.filas, rotas_ayer.cantidad)}. Llama hoy y registra una nueva fecha o escala.</>,
+      text: <>{conMontos(rotas_ayer.filas, rotas_ayer.cantidad, monedaDefecto)}. Llama hoy y registra una nueva fecha o escala.</>,
       actions: [{ label: 'Gestiones', href: '/collections/contacts' }],
     });
   }
@@ -525,7 +537,7 @@ function itemsAtencion(data: CollectionsDashboard, hoy: string, can: Puede, mone
 }
 
 function Atencion({ data, hoy, can }: { data: CollectionsDashboard; hoy: string; can: Puede }) {
-  const monedaDefecto = useConfig().config.currency; // parte 2: total por moneda
+  const monedaDefecto = useConfig().config.currency;
   const items = itemsAtencion(data, hoy, can, monedaDefecto);
   return (
     <Seccion
@@ -543,8 +555,8 @@ function Atencion({ data, hoy, can }: { data: CollectionsDashboard; hoy: string;
 // --- 03 Qué hago ahora ----------------------------------------------------------------
 
 function QueHago({ data, can }: { data: CollectionsDashboard; can: Puede }) {
-  const monedaDefecto = useConfig().config.currency; // parte 2: total por moneda
-  const columnas = useMemo(() => columnasCola(can), [can]);
+  const monedaDefecto = useConfig().config.currency;
+  const columnas = useMemo(() => columnasCola(can, monedaDefecto), [can, monedaDefecto]);
   const cola = data.cola;
   return (
     <Seccion
@@ -561,7 +573,7 @@ function QueHago({ data, can }: { data: CollectionsDashboard; can: Puede }) {
               Cola de gestiones
             </h3>
             <span className="db-panel__s">
-              {cuenta(cola.total, 'pendiente', 'pendientes')} · <span className="db-mono db-strong">{money(cola.en_juego, monedaDefecto)}</span> en juego
+              {cuenta(cola.total, 'pendiente', 'pendientes')} · <span className="db-mono db-strong">{formatMontos(cola.en_juego, monedaDefecto, { decimales: 2 })}</span> en juego
             </span>
           </div>
           {cola.filas.length > 0 ? (
@@ -581,7 +593,7 @@ function QueHago({ data, can }: { data: CollectionsDashboard; can: Puede }) {
         </section>
         {data.cuotas_hoy ? (
           <div className="db-work__side">
-            <CuotasHoy cuotas={data.cuotas_hoy} id="w-due" titulo="Cuotas de hoy" medidor="Cobrado" apilado />
+            <CuotasHoy cuotas={data.cuotas_hoy} id="w-due" titulo="Cuotas de hoy" medidor="Cobrado" apilado moneda={data.moneda} />
           </div>
         ) : null}
       </div>
@@ -592,7 +604,7 @@ function QueHago({ data, can }: { data: CollectionsDashboard; can: Puede }) {
 // --- 04 Análisis ----------------------------------------------------------------------
 
 function Analisis({ data, hoy }: { data: CollectionsDashboard; hoy: string }) {
-  const monedaDefecto = useConfig().config.currency; // parte 2: total por moneda
+  const moneda = data.moneda;
   const tramos = data.mora_por_tramo;
   const cuotasMora = tramos.reduce((s, t) => s + t.cuotas, 0);
   const montoMora = tramos.reduce((s, t) => s + aNumero(t.monto), 0);
@@ -619,10 +631,10 @@ function Analisis({ data, hoy }: { data: CollectionsDashboard; hoy: string }) {
         <section aria-labelledby="c-tramo">
           <div className="db-panel__h">
             <h3 className="db-panel__t" id="c-tramo">
-              Mora por tramo
+              Mora por tramo{data.monedas.length > 1 ? ` · ${simboloMoneda(moneda)}` : ''}
             </h3>
             <span className="db-panel__s">
-              {cuenta(cuotasMora, 'cuota', 'cuotas')} · {amount(montoMora, 2)}
+              {cuenta(cuotasMora, 'cuota', 'cuotas')} · {money(montoMora, moneda, 2)}
             </span>
           </div>
           <HBars
@@ -634,7 +646,7 @@ function Analisis({ data, hoy }: { data: CollectionsDashboard; hoy: string }) {
                   <small>días</small>
                 </>
               ),
-              value: money(t.monto, monedaDefecto),
+              value: money(t.monto, moneda),
               sub: (
                 <>
                   {cuenta(t.cuotas, 'cuota', 'cuotas')} · {pct(t.pct)}

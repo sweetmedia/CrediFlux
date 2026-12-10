@@ -921,6 +921,8 @@ export interface ManagerDashboard {
 }
 
 export interface DashboardAlertaFila {
+  /** Moneda del préstamo (código ISO). */
+  moneda?: string;
   loan_id: string;
   numero: string;
   cliente: string;
@@ -940,8 +942,8 @@ export interface DashboardEscaladoFila extends DashboardAlertaFila {
 
 export interface DashboardAlerta<F> {
   cantidad: number;
-  /** Σ del vencido de todas (no sólo de las filas). */
-  vencido: DashboardMoney;
+  /** Σ del vencido de todas (no sólo de las filas), por moneda. */
+  vencido: Montos;
   /** ≤5. */
   filas: F[];
 }
@@ -953,6 +955,8 @@ export interface DashboardColaFila {
   loan_id: string;
   numero: string;
   cliente: string;
+  /** Moneda del préstamo (código ISO). */
+  moneda?: string;
   motivo: string;
   detalle: string;
   vencido: DashboardMoney;
@@ -963,7 +967,12 @@ export interface DashboardColaFila {
 export interface CollectionsDashboard {
   periodo: DashboardPeriodo<CollectionsPeriod>;
   generado: string;
-  vencido: { monto: DashboardMoney; cuotas: number; prestamos: number; prestamos_30: number };
+  /** Moneda de la mora por tramo, la eficiencia y las cuotas de hoy (`?moneda=`; por defecto, la de la financiera). */
+  moneda: string;
+  /** Monedas con préstamos (la por defecto siempre va), para el selector. */
+  monedas: string[];
+  /** `monto` por moneda; los conteos son totales. */
+  vencido: { monto: Montos; cuotas: number; prestamos: number; prestamos_30: number };
   /** Sólo con `payments.view`. */
   eficiencia?: DashboardEficiencia;
   /** Sin cartera por cobrador es la misma cifra que `eficiencia` («vs la financiera»). Sólo con `payments.view`. */
@@ -978,7 +987,7 @@ export interface CollectionsDashboard {
     rotas_ayer: DashboardAlerta<DashboardAlertaFila>;
   };
   /** `total` y `en_juego` (Σ vencido) cuentan toda la cola; `filas`, las primeras 20. */
-  cola: { total: number; en_juego: DashboardMoney; filas: DashboardColaFila[] };
+  cola: { total: number; en_juego: Montos; filas: DashboardColaFila[] };
   /** Sólo con `payments.view`. */
   cuotas_hoy?: DashboardCuotasHoy;
   mora_por_tramo: { tramo: Exclude<DashboardTramo, 'al_dia'>; cuotas: number; monto: DashboardMoney; pct: DashboardPct }[];

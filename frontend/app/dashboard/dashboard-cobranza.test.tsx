@@ -56,7 +56,9 @@ const fila = (
 const COBRANZA: CollectionsDashboard = {
   periodo: { clave: 'today', inicio: '2026-12-05', fin: '2026-12-05' },
   generado: '2026-12-05T16:40:00-04:00',
-  vencido: { monto: '214800.00', cuotas: 49, prestamos: 40, prestamos_30: 18 },
+  moneda: 'DOP',
+  monedas: ['DOP'],
+  vencido: { monto: { DOP: '214800.00' }, cuotas: 49, prestamos: 40, prestamos_30: 18 },
   eficiencia: { exigible: '412500.00', cobrado: '376200.00', pct: '91.2' },
   eficiencia_financiera: { exigible: '412500.00', cobrado: '376200.00', pct: '91.2' },
   promesas_cumplidas: { cumplidas: 29, vencidas: 38, pct: '76.3', rotas_ayer: 2 },
@@ -64,7 +66,7 @@ const COBRANZA: CollectionsDashboard = {
   alertas: {
     sin_gestion: {
       cantidad: 5,
-      vencido: '55175.50',
+      vencido: { DOP: '55175.50' },
       filas: [
         { loan_id: 'l-5', numero: 'LN-2025-0072', cliente: 'Manuel Jiménez', dias_atraso: 52, vencido: '18450.00' },
         { loan_id: 'l-6', numero: 'LN-2025-0181', cliente: 'Yokasta Mejía', dias_atraso: 45, vencido: '12300.00' },
@@ -72,7 +74,7 @@ const COBRANZA: CollectionsDashboard = {
     },
     escalados: {
       cantidad: 1,
-      vencido: '15488.89',
+      vencido: { DOP: '15488.89' },
       filas: [
         {
           loan_id: 'l-4',
@@ -88,7 +90,7 @@ const COBRANZA: CollectionsDashboard = {
     },
     promesas_hoy: {
       cantidad: 3,
-      vencido: '14300.00',
+      vencido: { DOP: '14300.00' },
       filas: [
         { loan_id: 'l-1', numero: 'LN-2025-0119', cliente: 'Daniela Rosario', vencido: '6200.00' },
         { loan_id: 'l-2', numero: 'LN-2025-0150', cliente: 'Joaquín Peralta', vencido: '4200.00' },
@@ -97,7 +99,7 @@ const COBRANZA: CollectionsDashboard = {
     },
     rotas_ayer: {
       cantidad: 2,
-      vencido: '8700.00',
+      vencido: { DOP: '8700.00' },
       filas: [
         { loan_id: 'l-10', numero: 'LN-2025-0133', cliente: 'Héctor Guzmán', vencido: '3500.00' },
         { loan_id: 'l-11', numero: 'LN-2025-0128', cliente: 'Carmen Polanco', vencido: '5200.00' },
@@ -106,7 +108,7 @@ const COBRANZA: CollectionsDashboard = {
   },
   cola: {
     total: 25,
-    en_juego: '97914.39',
+    en_juego: { DOP: '97914.39' },
     filas: [
       fila(1, 'Daniela Rosario', '6200.00', 'whatsapp', { telefono: '(809) 555-0101' }),
       fila(2, 'Joaquín Peralta', '4200.00', 'llamar'),
@@ -158,18 +160,18 @@ const COBRANZA: CollectionsDashboard = {
 
 const VACIO: CollectionsDashboard = {
   ...COBRANZA,
-  vencido: { monto: '0.00', cuotas: 0, prestamos: 0, prestamos_30: 0 },
+  vencido: { monto: {}, cuotas: 0, prestamos: 0, prestamos_30: 0 },
   eficiencia: { exigible: '0.00', cobrado: '0.00', pct: null },
   eficiencia_financiera: { exigible: '0.00', cobrado: '0.00', pct: null },
   promesas_cumplidas: { cumplidas: 0, vencidas: 0, pct: null, rotas_ayer: 0 },
   prestamos_en_gestion: { prestamos: 0, clientes: 0 },
   alertas: {
-    sin_gestion: { cantidad: 0, vencido: '0.00', filas: [] },
-    escalados: { cantidad: 0, vencido: '0.00', filas: [] },
-    promesas_hoy: { cantidad: 0, vencido: '0.00', filas: [] },
-    rotas_ayer: { cantidad: 0, vencido: '0.00', filas: [] },
+    sin_gestion: { cantidad: 0, vencido: {}, filas: [] },
+    escalados: { cantidad: 0, vencido: {}, filas: [] },
+    promesas_hoy: { cantidad: 0, vencido: {}, filas: [] },
+    rotas_ayer: { cantidad: 0, vencido: {}, filas: [] },
   },
-  cola: { total: 0, en_juego: '0.00', filas: [] },
+  cola: { total: 0, en_juego: {}, filas: [] },
   cuotas_hoy: { total: '0.00', cobrado: '0.00', cuotas: 0, cobradas: 0, filas: [] },
   mora_por_tramo: COBRANZA.mora_por_tramo.map((t) => ({ ...t, cuotas: 0, monto: '0.00', pct: null })),
   gestiones_semana: {
@@ -231,7 +233,7 @@ describe('Dashboard según el rol', () => {
     montar();
     expect(await screen.findByRole('heading', { level: 2, name: 'Cartera de cobro' })).toBeInTheDocument();
     expect(screen.getByText(/— Cobranza$/)).toBeInTheDocument();
-    expect(getCollections).toHaveBeenCalledWith('today');
+    expect(getCollections).toHaveBeenCalledWith('today', undefined);
     expect(getManager).not.toHaveBeenCalled();
     expect(screen.queryByRole('link', { name: 'Ver Gerencia' })).not.toBeInTheDocument();
   });
@@ -286,7 +288,7 @@ describe('Dashboard de Cobranza', () => {
     expect(screen.getByText('64')).toBeInTheDocument();
     expect(screen.getByText(porTexto('64 préstamos (58 clientes) · 18 préstamos con más de 30 días de atraso'))).toBeInTheDocument();
     expect(screen.getByText('Saldo vencido')).toBeInTheDocument();
-    expect(screen.getByText('214,800.00')).toBeInTheDocument();
+    expect(screen.getByText('RD$ 214,800.00')).toBeInTheDocument();
     expect(screen.getByText('Eficiencia de cobro · hoy')).toBeInTheDocument();
     expect(screen.getByText('91.2 %')).toBeInTheDocument();
     expect(screen.getByText('Igual que la financiera')).toBeInTheDocument();
@@ -363,15 +365,15 @@ describe('Dashboard de Cobranza', () => {
     expect(within(tabla).getByRole('link', { name: /Visitar/ })).toHaveAttribute('href', '/collections/contacts/new?loan=l-1');
   });
 
-  it('la cola se ordena por «Vencido RD$» sólo entre las filas cargadas', async () => {
+  it('la cola se ordena por «Vencido» sólo entre las filas cargadas', async () => {
     const user = userEvent.setup();
     montar();
     await screen.findByRole('table', { name: 'Cola de gestiones' });
     expect(clientesDeLaCola()).toEqual(['Daniela Rosario', 'Joaquín Peralta', 'Francisco Ureña', 'Manuel Jiménez', 'Tomás Vargas']);
     const callsAntes = getCollections.mock.calls.length;
-    await user.click(screen.getByRole('button', { name: 'Vencido RD$' }));
+    await user.click(screen.getByRole('button', { name: 'Vencido' }));
     expect(clientesDeLaCola()).toEqual(['Joaquín Peralta', 'Tomás Vargas', 'Daniela Rosario', 'Francisco Ureña', 'Manuel Jiménez']);
-    await user.click(screen.getByRole('button', { name: 'Vencido RD$' }));
+    await user.click(screen.getByRole('button', { name: 'Vencido' }));
     expect(clientesDeLaCola()[0]).toBe('Manuel Jiménez');
     expect(getCollections.mock.calls.length).toBe(callsAntes);
   });
@@ -412,14 +414,14 @@ describe('Dashboard de Cobranza', () => {
     await screen.findByRole('heading', { level: 2, name: 'Cartera de cobro' });
     getCollections.mockResolvedValue({ ...COBRANZA, periodo: { clave: 'week', inicio: '2026-11-30', fin: '2026-12-06' } });
     await user.click(within(screen.getByRole('tablist', { name: 'Periodo de los indicadores' })).getByRole('tab', { name: 'Semana' }));
-    await waitFor(() => expect(getCollections).toHaveBeenLastCalledWith('week'));
+    await waitFor(() => expect(getCollections).toHaveBeenLastCalledWith('week', undefined));
     expect(await screen.findByText('Eficiencia de cobro · semana')).toBeInTheDocument();
   });
 
   it('un escalado sin fila de detalle se nombra «1 préstamo escalado», en singular', async () => {
     const escalados = (cantidad: number, filas: unknown[]) => ({
       ...COBRANZA,
-      alertas: { ...COBRANZA.alertas, escalados: { cantidad, vencido: '15488.89', filas } },
+      alertas: { ...COBRANZA.alertas, escalados: { cantidad, vencido: { DOP: '15488.89' }, filas } },
     });
     getCollections.mockResolvedValue(escalados(1, []));
     montar();
@@ -435,7 +437,7 @@ describe('Dashboard de Cobranza', () => {
       ...COBRANZA,
       alertas: {
         ...COBRANZA.alertas,
-        escalados: { cantidad: 2, vencido: '20000.00', filas: [fila, { ...fila, loan_id: 'l-9', cliente: 'Rosa Peña' }] },
+        escalados: { cantidad: 2, vencido: { DOP: '20000.00' }, filas: [fila, { ...fila, loan_id: 'l-9', cliente: 'Rosa Peña' }] },
       },
     });
     montar();
@@ -451,5 +453,96 @@ describe('Dashboard de Cobranza', () => {
     });
     montar();
     expect(await screen.findByText('−2.6 pts vs la financiera (93.8 %)')).toBeInTheDocument();
+  });
+});
+
+describe('Dashboard de Cobranza por moneda', () => {
+  const DOS: CollectionsDashboard = {
+    ...COBRANZA,
+    monedas: ['DOP', 'USD'],
+    vencido: { ...COBRANZA.vencido, monto: { DOP: '214800.00', USD: '3000.00' } },
+    alertas: {
+      ...COBRANZA.alertas,
+      promesas_hoy: {
+        cantidad: 2,
+        vencido: { DOP: '6200.00', USD: '900.00' },
+        filas: [
+          { loan_id: 'l-1', numero: 'LN-2025-0119', cliente: 'Daniela Rosario', moneda: 'DOP', vencido: '6200.00' },
+          { loan_id: 'l-2', numero: 'LN-2026-0007', cliente: 'Joaquín Peralta', moneda: 'USD', vencido: '900.00' },
+        ],
+      },
+    },
+    cola: {
+      total: 2,
+      en_juego: { DOP: '6200.00', USD: '900.00' },
+      filas: [
+        fila(1, 'Daniela Rosario', '6200.00', 'llamar', { moneda: 'DOP' }),
+        fila(2, 'Joaquín Peralta', '900.00', 'llamar', { moneda: 'USD' }),
+      ],
+    },
+  };
+
+  it('con dos monedas los totales las muestran todas, cada fila va en la suya y hay selector', async () => {
+    getCollections.mockResolvedValue(DOS);
+    montar();
+    expect(await screen.findByText('RD$ 214,800.00 · US$ 3,000.00')).toBeInTheDocument();
+    expect(
+      screen.getByRole('link', { name: '2 promesas de pago vencen hoy · RD$ 6,200.00 · US$ 900.00 vencido' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(porTexto('2 pendientes · RD$ 6,200.00 · US$ 900.00 en juego'))).toBeInTheDocument();
+    const tabla = screen.getByRole('table', { name: 'Cola de gestiones' });
+    expect(within(tabla).getByText('US$ 900.00')).toBeInTheDocument();
+    expect(within(tabla).getByText('RD$ 6,200.00')).toBeInTheDocument();
+    const tabs = screen.getByRole('tablist', { name: 'Moneda' });
+    expect(within(tabs).getByRole('tab', { name: 'RD$' })).toBeInTheDocument();
+    expect(within(tabs).getByRole('tab', { name: 'US$' })).toBeInTheDocument();
+    // Los indicadores de una moneda dicen cuál es.
+    expect(screen.getByText('Eficiencia de cobro · hoy · RD$')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: 'Mora por tramo · RD$' })).toBeInTheDocument();
+  });
+
+  it('elegir US$ vuelve a pedir el tablero con esa moneda y la mora y la eficiencia pasan a US$', async () => {
+    const user = userEvent.setup();
+    getCollections.mockResolvedValue(DOS);
+    montar();
+    await screen.findByRole('heading', { level: 2, name: 'Cartera de cobro' });
+    getCollections.mockResolvedValue({
+      ...DOS,
+      moneda: 'USD',
+      eficiencia: { exigible: '1000.00', cobrado: '400.00', pct: '40.0' },
+      eficiencia_financiera: { exigible: '1000.00', cobrado: '400.00', pct: '40.0' },
+      mora_por_tramo: [
+        { tramo: '1_30', cuotas: 2, monto: '3000.00', pct: '100.0' },
+        { tramo: '31_60', cuotas: 0, monto: '0.00', pct: '0.0' },
+        { tramo: '61_90', cuotas: 0, monto: '0.00', pct: '0.0' },
+        { tramo: '90_mas', cuotas: 0, monto: '0.00', pct: '0.0' },
+      ],
+    });
+    await user.click(within(screen.getByRole('tablist', { name: 'Moneda' })).getByRole('tab', { name: 'US$' }));
+    await waitFor(() => expect(getCollections).toHaveBeenLastCalledWith('today', 'USD'));
+    expect(await screen.findByText('Eficiencia de cobro · hoy · US$')).toBeInTheDocument();
+    expect(screen.getByText('US$ 400.00 de US$ 1,000.00 exigible')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: 'Mora por tramo · US$' })).toBeInTheDocument();
+    expect(screen.getAllByText('US$ 3,000.00').length).toBeGreaterThan(0);
+  });
+
+  it('con una sola moneda no hay selector ni «·» en los totales', async () => {
+    montar();
+    expect(await screen.findByText('RD$ 214,800.00')).toBeInTheDocument();
+    expect(screen.queryByRole('tablist', { name: 'Moneda' })).not.toBeInTheDocument();
+    expect(screen.getByText('Eficiencia de cobro · hoy')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: 'Mora por tramo' })).toBeInTheDocument();
+  });
+
+  it('una financiera con préstamos sólo en US$ no muestra «RD$ 0»', async () => {
+    getCollections.mockResolvedValue({
+      ...COBRANZA,
+      moneda: 'USD',
+      monedas: ['DOP', 'USD'],
+      vencido: { ...COBRANZA.vencido, monto: { USD: '3000.00' } },
+    });
+    montar();
+    expect(await screen.findByText('US$ 3,000.00')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'US$', selected: true })).toBeInTheDocument();
   });
 });

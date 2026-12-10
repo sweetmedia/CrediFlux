@@ -30,7 +30,7 @@ BLOQUES_GERENCIA = {
 }
 SOLO_PRESTAMOS = {'cartera', 'antiguedad', 'par', 'clientes', 'por_tipo'}
 LLAVES_COBRANZA = {
-    'periodo', 'generado', 'vencido', 'eficiencia', 'eficiencia_financiera', 'promesas_cumplidas',
+    'periodo', 'generado', 'moneda', 'monedas', 'vencido', 'eficiencia', 'eficiencia_financiera', 'promesas_cumplidas',
     'prestamos_en_gestion', 'alertas', 'cola', 'cuotas_hoy', 'mora_por_tramo', 'gestiones_semana',
     'promesas_por_semana',
 }
@@ -226,8 +226,8 @@ def test_collections_completo(mesa, api_client, user_factory):  # noqa: F811
     assert data['periodo'] == {
         'clave': 'week', 'inicio': lunes.isoformat(), 'fin': (lunes + timedelta(days=6)).isoformat(),
     }
-    assert data['vencido'] == {'monto': '14480.00', 'cuotas': 12, 'prestamos': 6, 'prestamos_30': 4}
-    efi = portfolio.eficiencia(lunes, lunes + timedelta(days=6), hoy)
+    assert data['vencido'] == {'monto': {'DOP': '14480.00'}, 'cuotas': 12, 'prestamos': 6, 'prestamos_30': 4}
+    efi = portfolio.eficiencia(lunes, lunes + timedelta(days=6), hoy, 'DOP')
     esperado = {
         'exigible': _dinero(efi['exigible']), 'cobrado': _dinero(efi['cobrado']),
         'pct': None if efi['pct'] is None else str(efi['pct']),
@@ -239,7 +239,7 @@ def test_collections_completo(mesa, api_client, user_factory):  # noqa: F811
     alertas = data['alertas']
     assert set(alertas) == {'sin_gestion', 'escalados', 'promesas_hoy', 'rotas_ayer'}
     assert alertas['sin_gestion']['cantidad'] == 2
-    assert alertas['sin_gestion']['vencido'] == '7440.00'
+    assert alertas['sin_gestion']['vencido'] == {'DOP': '7440.00'}
     assert [f['loan_id'] for f in alertas['sin_gestion']['filas']] == [str(m['F'].id), str(m['G'].id)]
     assert alertas['escalados']['cantidad'] == 1
     escalado = alertas['escalados']['filas'][0]
@@ -247,15 +247,15 @@ def test_collections_completo(mesa, api_client, user_factory):  # noqa: F811
     assert escalado['fecha'] == (hoy - timedelta(days=5)).isoformat()
     assert escalado['visita_fallida'] == {'fecha': hoy.isoformat(), 'resultado': 'not_reachable'}
     assert alertas['promesas_hoy'] == {
-        'cantidad': 1, 'vencido': '1340.00',
+        'cantidad': 1, 'vencido': {'DOP': '1340.00'},
         'filas': [{'loan_id': str(m['A'].id), 'numero': m['A'].loan_number,
-                   'cliente': m['A'].customer.get_full_name(), 'vencido': '1340.00'}],
+                   'cliente': m['A'].customer.get_full_name(), 'moneda': 'DOP', 'vencido': '1340.00'}],
     }
     assert alertas['rotas_ayer']['cantidad'] == 1
 
-    cola = collections_desk.cola(hoy)
+    cola = collections_desk.cola(hoy, 'DOP')
     assert data['cola']['total'] == cola['total']
-    assert data['cola']['en_juego'] == _dinero(cola['en_juego'])
+    assert data['cola']['en_juego'] == cola['en_juego']
     assert data['cola']['filas'][0] == {
         **{k: v for k, v in cola['filas'][0].items()},
         'loan_id': str(cola['filas'][0]['loan_id']),
@@ -329,15 +329,15 @@ def test_dashboard_vacio(api_client, user_factory):
     resp = cliente.get(COLLECTIONS)
     assert resp.status_code == 200, resp.content
     data = resp.json()
-    assert data['vencido'] == {'monto': '0.00', 'cuotas': 0, 'prestamos': 0, 'prestamos_30': 0}
+    assert data['vencido'] == {'monto': {}, 'cuotas': 0, 'prestamos': 0, 'prestamos_30': 0}
     assert data['eficiencia'] == {'exigible': '0.00', 'cobrado': '0.00', 'pct': None}
     assert data['prestamos_en_gestion'] == {'prestamos': 0, 'clientes': 0}
     assert data['promesas_cumplidas'] == {'cumplidas': 0, 'vencidas': 0, 'pct': None, 'rotas_ayer': 0}
     assert data['alertas'] == {
-        clave: {'cantidad': 0, 'vencido': '0.00', 'filas': []}
+        clave: {'cantidad': 0, 'vencido': {}, 'filas': []}
         for clave in ('sin_gestion', 'escalados', 'promesas_hoy', 'rotas_ayer')
     }
-    assert data['cola'] == {'total': 0, 'en_juego': '0.00', 'filas': []}
+    assert data['cola'] == {'total': 0, 'en_juego': {}, 'filas': []}
     assert data['gestiones_semana']['tasa_contacto'] is None
     assert data['promesas_por_semana']['cumplimiento'] is None
 

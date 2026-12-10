@@ -106,8 +106,8 @@ def test_vencido_suma_cuotas_no_saldo_completo(mesa):
     # F 4,960 + G 2,480 + H 2,480 = 14,480 en 1 + 2 + 1 + 4 + 2 + 2 = 12 cuotas de 6 préstamos.
     # No el saldo completo (serían más de 70,000); D y E no deben nada vencido; W castigado.
     # Con más de 30 días: B (40), F (100), G (45), H (35).
-    assert vencido(mesa['hoy']) == {
-        'monto': D('14480.00'), 'cuotas': 12, 'prestamos': 6, 'prestamos_30': 4,
+    assert vencido(mesa['hoy'], 'DOP') == {
+        'monto': {'DOP': '14480.00'}, 'cuotas': 12, 'prestamos': 6, 'prestamos_30': 4,
     }
 
 
@@ -118,7 +118,7 @@ def test_mora_por_tramo(mesa):
     # 1–30: A 1,340 + B c2 1,240 + C 1,240 + F c4 1,240 + G c2 1,240 + H c2 1,240 = 7,540 (6)
     # 31–60: B c1 740 + F c3 1,240 + G c1 1,240 + H c1 1,240 = 4,460 (4)
     # 61–90: F c2 1,240; +90: F c1 1,240. % del vencido (14,480).
-    assert mora_por_tramo(mesa['hoy']) == [
+    assert mora_por_tramo(mesa['hoy'], 'DOP') == [
         {'tramo': '1_30', 'cuotas': 6, 'monto': D('7540.00'), 'pct': D('52.1')},
         {'tramo': '31_60', 'cuotas': 4, 'monto': D('4460.00'), 'pct': D('30.8')},
         {'tramo': '61_90', 'cuotas': 1, 'monto': D('1240.00'), 'pct': D('8.6')},
@@ -152,10 +152,10 @@ def test_promesas_hoy_y_rotas_ayer(mesa):
     m = mesa
     # La promesa de W (castigado) no cuenta.
     assert promesas_hoy(m['hoy']) == [
-        {'loan_id': m['A'].id, 'numero': m['A'].loan_number, 'cliente': _nombre(m['A']), 'vencido': D('1340.00')},
+        {'loan_id': m['A'].id, 'numero': m['A'].loan_number, 'cliente': _nombre(m['A']), 'moneda': 'DOP', 'vencido': D('1340.00')},
     ]
     assert promesas_rotas_ayer(m['hoy']) == [
-        {'loan_id': m['C'].id, 'numero': m['C'].loan_number, 'cliente': _nombre(m['C']), 'vencido': D('1240.00')},
+        {'loan_id': m['C'].id, 'numero': m['C'].loan_number, 'cliente': _nombre(m['C']), 'moneda': 'DOP', 'vencido': D('1240.00')},
     ]
     # Una promesa para ayer sin marcar también está rota; la de mayor vencido primero.
     _gestion(m['H'], m['hoy'] - timedelta(days=4), resultado='promise_to_pay', promise_date=m['hoy'] - timedelta(days=1))
@@ -180,7 +180,7 @@ def test_promesas_de_prestamos_que_no_deben_hoy_no_cuentan(mesa):
     assert [f['loan_id'] for f in promesas_hoy(hoy)] == [m['A'].id]
     assert [f['loan_id'] for f in promesas_rotas_ayer(hoy)] == [m['C'].id]
     assert promesas_cumplidas_30(hoy)['rotas_ayer'] == 1
-    assert m['E'].id not in {f['loan_id'] for f in cola(hoy)['filas']}
+    assert m['E'].id not in {f['loan_id'] for f in cola(hoy, 'DOP')['filas']}
 
 
 def test_escalados_sin_resolver(mesa):
@@ -194,6 +194,7 @@ def test_escalados_sin_resolver(mesa):
         'loan_id': m['B'].id,
         'numero': m['B'].loan_number,
         'cliente': _nombre(m['B']),
+        'moneda': 'DOP',
         'fecha': m['hoy'] - timedelta(days=5),
         'dias_atraso': 40,
         'vencido': D('1980.00'),
@@ -205,7 +206,7 @@ def test_cola_orden_de_prioridad(mesa):
     from apps.loans.services.collections_desk import cola
 
     m = mesa
-    resultado = cola(m['hoy'])
+    resultado = cola(m['hoy'], 'DOP')
     # Promesa de hoy (A), visita fallida hoy (B), promesa rota ayer (C), cuota de hoy (D) y
     # luego por días sin gestión × vencido: F 100 × 4,960 > G 10 × 2,480 > H 2 × 2,480.
     # E (al día, pagó hoy) y W (castigado) no entran.
@@ -215,13 +216,13 @@ def test_cola_orden_de_prioridad(mesa):
     assert [f['prioridad'] for f in resultado['filas']] == [1, 2, 3, 4, 5, 6, 7]
     # En juego: lo que deben hoy, incluida la cuota de hoy de D.
     assert resultado['total'] == 7
-    assert resultado['en_juego'] == D('15720.00')
+    assert resultado['en_juego'] == {'DOP': '15720.00'}
     assert [f['vencido'] for f in resultado['filas']] == [
         D('1340.00'), D('1980.00'), D('1240.00'), D('1240.00'), D('4960.00'), D('2480.00'), D('2480.00'),
     ]
 
-    acotada = cola(m['hoy'], limite=2)
-    assert (acotada['total'], acotada['en_juego']) == (7, D('15720.00'))
+    acotada = cola(m['hoy'], 'DOP', limite=2)
+    assert (acotada['total'], acotada['en_juego']) == (7, {'DOP': '15720.00'})
     assert [f['loan_id'] for f in acotada['filas']] == [m['A'].id, m['B'].id]
 
 
@@ -229,7 +230,7 @@ def test_cola_motivos_en_espanol(mesa):
     from apps.loans.services.collections_desk import cola
 
     m = mesa
-    filas = cola(m['hoy'])['filas']
+    filas = cola(m['hoy'], 'DOP')['filas']
     assert [(f['motivo'], f['detalle'], f['accion']) for f in filas] == [
         ('Promesa vence hoy', '10 días de atraso', 'llamar'),
         ('Visita fallida hoy', '40 días de atraso', 'reprogramar'),
@@ -244,7 +245,7 @@ def test_cola_motivos_en_espanol(mesa):
 
     # Una gestión de hoy (no una visita fallida) saca al préstamo de la cola.
     _gestion(m['G'], m['hoy'], hora=0, minuto=10)
-    assert m['G'].id not in [f['loan_id'] for f in cola(m['hoy'])['filas']]
+    assert m['G'].id not in [f['loan_id'] for f in cola(m['hoy'], 'DOP')['filas']]
 
 
 def test_cuotas_hoy_con_cobradas(mesa):
@@ -358,13 +359,13 @@ def test_sin_datos_todo_vacio(tenant_schema):
 
     hoy = timezone.localdate()
     assert prestamos_en_gestion(hoy) == {'prestamos': 0, 'clientes': 0}
-    assert vencido(hoy) == {'monto': D('0.00'), 'cuotas': 0, 'prestamos': 0, 'prestamos_30': 0}
-    assert mora_por_tramo(hoy) == [
+    assert vencido(hoy, 'DOP') == {'monto': {}, 'cuotas': 0, 'prestamos': 0, 'prestamos_30': 0}
+    assert mora_por_tramo(hoy, 'DOP') == [
         {'tramo': t, 'cuotas': 0, 'monto': D('0.00'), 'pct': None} for t in ('1_30', '31_60', '61_90', '90_mas')
     ]
     assert sin_gestion(hoy) == [] and promesas_hoy(hoy) == [] and promesas_rotas_ayer(hoy) == []
     assert escalados(hoy) == []
-    assert cola(hoy) == {'total': 0, 'en_juego': D('0.00'), 'filas': []}
+    assert cola(hoy, 'DOP') == {'total': 0, 'en_juego': {}, 'filas': []}
     assert cuotas_hoy(hoy) == {'total': D('0.00'), 'cobrado': D('0.00'), 'cuotas': 0, 'cobradas': 0, 'filas': []}
     semana = gestiones_semana(hoy)
     assert len(semana['dias']) == 5 and all(d['gestiones'] == d['contactados'] == 0 for d in semana['dias'])

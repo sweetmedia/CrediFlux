@@ -44,11 +44,18 @@ GET /api/loans/dashboard/manager/?period=today|month|quarter&moneda=XXX   (por d
         (más de 30 días de atraso y 7 o más sin gestión; `peor` = el de más días de atraso)
     promesas: {hoy, rotas_ayer}   (préstamos que deben algo hoy, como la cola de Cobranza)
 
-GET /api/loans/dashboard/collections/?period=today|week|month   (por defecto today)
+GET /api/loans/dashboard/collections/?period=today|week|month&moneda=XXX   (por defecto today y la
+    moneda por defecto de la financiera)
     Exige collections.view (403 con required_permission si no).
 
+    Los totales en dinero (vencido.monto, cola.en_juego, alertas[].vencido) van por moneda
+    (`{"DOP": "...", "USD": "..."}`); las filas llevan la `moneda` de su préstamo. La mora por
+    tramo, la eficiencia y las cuotas de hoy son de UNA moneda, `moneda` (no se convierte ni se
+    suma entre monedas; los porcentajes se calculan dentro de ella).
+
     periodo, generado: como arriba
-    vencido: {monto, cuotas, prestamos, prestamos_30}
+    moneda, monedas: como en Gerencia, sobre los préstamos en cartera o cobrados
+    vencido: {monto: {moneda: monto}, cuotas, prestamos, prestamos_30}
     eficiencia: {exigible, cobrado, pct}                     (sólo con payments.view)
     eficiencia_financiera: {exigible, cobrado, pct}          (sólo con payments.view)
         No hay cartera asignada por cobrador: las dos son la misma cifra de la financiera
@@ -58,13 +65,13 @@ GET /api/loans/dashboard/collections/?period=today|week|month   (por defecto tod
     prestamos_en_gestion: {prestamos, clientes}
         (cuota vencida, promesa abierta o cuota que vence en los próximos 3 días)
     alertas: {sin_gestion, escalados, promesas_hoy, rotas_ayer}, cada una
-        {cantidad, vencido (Σ de todas), filas (≤5)}; filas:
-          sin_gestion:  {loan_id, numero, cliente, dias_atraso, vencido}
-          escalados:    {loan_id, numero, cliente, contacto_id, fecha, dias_atraso, vencido,
+        {cantidad, vencido (Σ de todas, por moneda), filas (≤5)}; filas:
+          sin_gestion:  {loan_id, numero, cliente, moneda, dias_atraso, vencido}
+          escalados:    {loan_id, numero, cliente, moneda, contacto_id, fecha, dias_atraso, vencido,
                          visita_fallida: {fecha, resultado} | null}
-          promesas_hoy, rotas_ayer: {loan_id, numero, cliente, vencido}
-    cola: {total, en_juego, filas (≤20): [{prioridad, loan_id, numero, cliente, motivo,
-           detalle, vencido, accion: llamar|whatsapp|visitar|reprogramar|registrar_pago,
+          promesas_hoy, rotas_ayer: {loan_id, numero, cliente, moneda, vencido}
+    cola: {total, en_juego (por moneda), filas (≤20): [{prioridad, loan_id, numero, cliente, moneda,
+           motivo, detalle, vencido, accion: llamar|whatsapp|visitar|reprogramar|registrar_pago,
            telefono | null}]}
     mora_por_tramo: [{tramo: 1_30|31_60|61_90|90_mas, cuotas, monto, pct}]
     gestiones_semana: {dias: [{dia, gestiones, contactados}] (lun–vie), gestiones,
@@ -167,12 +174,26 @@ def _mora_sin_gestion(hoy: date) -> dict:
     return {'cantidad': len(filas), 'de_clientes': clientes, 'peor': filas[0] if filas else None}
 
 
-def _alerta(filas: list[dict]) -> dict:
+def _alerta(filas: list[dict], defecto: str) -> dict:
+    por_moneda = {}
+    for f in filas:
+        por_moneda[f['moneda']] = por_moneda.get(f['moneda'], Decimal('0')) + f['vencido']
+    vencido = {m: f'{portfolio._q(v):.2f}' for m, v in por_moneda.items() if v}
     return {
         'cantidad': len(filas),
-        'vencido': portfolio._q(sum((f['vencido'] for f in filas), Decimal('0'))),
+        'vencido': {m: vencido[m] for m in sorted(vencido, key=lambda m: (m != defecto, m))},
         'filas': filas[:FILAS_ALERTA],
     }
+
+
+def _moneda_del_tablero(request, leidos, defecto: str) -> tuple[str, list[str]]:
+    """`(moneda, monedas)` de un tablero que lee los préstamos `leidos`. Sin `?moneda`, la por
+    defecto sólo manda si tiene datos; si no, la primera moneda que los tenga."""
+    con_datos = set(leidos.order_by().values_list('principal_amount_currency', flat=True).distinct())
+    moneda = moneda_de_request(request, defecto=defecto)
+    if not request.query_params.get('moneda') and con_datos and defecto not in con_datos:
+        moneda = sorted(con_datos)[0]
+    return moneda, monedas_con_datos(leidos, 'principal_amount_currency', defecto=defecto)
 
 
 class ManagerDashboardView(APIView):
@@ -191,16 +212,8 @@ class ManagerDashboardView(APIView):
         defecto = getattr(request.tenant, 'default_currency', None) or 'DOP'
         # Los préstamos que el tablero lee: solicitudes, cartera, cobrados y castigados.
         leidos = Loan.objects.filter(status__in=('pending', *portfolio.DESEMBOLSADOS))
-        con_datos = set(leidos.order_by().values_list('principal_amount_currency', flat=True).distinct())
-        moneda = moneda_de_request(request, defecto=defecto)
-        if not request.query_params.get('moneda') and con_datos and defecto not in con_datos:
-            # Sin `?moneda`, la por defecto sólo manda si tiene datos; si no, la primera que los tenga.
-            moneda = sorted(con_datos)[0]
-        datos = {
-            **_cabecera(clave, inicio, fin),
-            'moneda': moneda,
-            'monedas': monedas_con_datos(leidos, 'principal_amount_currency', defecto=defecto),
-        }
+        moneda, monedas = _moneda_del_tablero(request, leidos, defecto)
+        datos = {**_cabecera(clave, inicio, fin), 'moneda': moneda, 'monedas': monedas}
 
         if 'loans.view' in permisos:
             # La cartera bruta va por moneda; antigüedad, PAR y tipos son de la moneda elegida.
@@ -235,29 +248,36 @@ class CollectionsDashboardView(APIView):
     PERIODOS = ('today', 'week', 'month')
 
     def get(self, request):
+        from apps.loans.models import Loan
+
         hoy = timezone.localdate()
         clave, inicio, fin = _periodo(request, self.PERIODOS, 'today', hoy)
+        defecto = getattr(request.tenant, 'default_currency', None) or 'DOP'
+        # Los préstamos que el tablero lee: en cartera (mora y cola) y cobrados (eficiencia).
+        moneda, monedas = _moneda_del_tablero(request, Loan.objects.filter(status__in=portfolio.CON_COBRO), defecto)
         datos = {
             **_cabecera(clave, inicio, fin),
-            'vencido': collections_desk.vencido(hoy),
+            'moneda': moneda,
+            'monedas': monedas,
+            'vencido': collections_desk.vencido(hoy, defecto),
             'promesas_cumplidas': collections_desk.promesas_cumplidas_30(hoy),
             'prestamos_en_gestion': collections_desk.prestamos_en_gestion(hoy),
             'alertas': {
-                'sin_gestion': _alerta(collections_desk.sin_gestion(hoy)),
-                'escalados': _alerta(collections_desk.escalados(hoy)),
-                'promesas_hoy': _alerta(collections_desk.promesas_hoy(hoy)),
-                'rotas_ayer': _alerta(collections_desk.promesas_rotas_ayer(hoy)),
+                'sin_gestion': _alerta(collections_desk.sin_gestion(hoy), defecto),
+                'escalados': _alerta(collections_desk.escalados(hoy), defecto),
+                'promesas_hoy': _alerta(collections_desk.promesas_hoy(hoy), defecto),
+                'rotas_ayer': _alerta(collections_desk.promesas_rotas_ayer(hoy), defecto),
             },
-            'cola': collections_desk.cola(hoy),
-            'mora_por_tramo': collections_desk.mora_por_tramo(hoy),
+            'cola': collections_desk.cola(hoy, defecto),
+            'mora_por_tramo': collections_desk.mora_por_tramo(hoy, moneda),
             'gestiones_semana': collections_desk.gestiones_semana(hoy),
             'promesas_por_semana': collections_desk.promesas_por_semana(hoy),
         }
         # Lo cobrado (eficiencia y cuotas de hoy cobradas) es dato de pagos: sólo con payments.view.
         if 'payments.view' in user_permissions(request.user):
             # Sin cartera asignada por cobrador, la eficiencia propia es la de la financiera.
-            eficiencia = portfolio.eficiencia(inicio, fin, hoy)
+            eficiencia = portfolio.eficiencia(inicio, fin, hoy, moneda)
             datos['eficiencia'] = eficiencia
             datos['eficiencia_financiera'] = eficiencia
-            datos['cuotas_hoy'] = collections_desk.cuotas_hoy(hoy)
+            datos['cuotas_hoy'] = collections_desk.cuotas_hoy(hoy, moneda=moneda)
         return Response(_plano(datos))

@@ -50,6 +50,8 @@ from django.db.models import (
 from django.db.models.functions import Coalesce, Greatest, TruncDate
 from django.utils import timezone
 
+from apps.core.montos import agregados_por_moneda, columna
+
 from .arrears import OVERDUE_SCHEDULE_STATUSES, arrears_since_expr
 from .portfolio import (
     _CERO,
@@ -137,12 +139,13 @@ def _fila(loan, **extra) -> dict:
         'loan_id': loan.id,
         'numero': loan.loan_number,
         'cliente': loan.customer.get_full_name(),
+        'moneda': loan.principal_amount_currency,
         **extra,
     }
 
 
 def _filas_de_prestamos(hoy: date, ids) -> list[dict]:
-    """Filas `{loan_id, numero, cliente, vencido}` de los préstamos en cartera `ids` que
+    """Filas `{loan_id, numero, cliente, moneda, vencido}` de los préstamos en cartera `ids` que
     deben algo hoy (como la cola), de mayor a menor vencido."""
     prestamos = _prestamos(hoy).filter(pk__in=ids, _debe__gt=0).order_by('-_debe', 'loan_number')
     return [_fila(loan, vencido=_q(loan._debe)) for loan in prestamos]
@@ -150,20 +153,19 @@ def _filas_de_prestamos(hoy: date, ids) -> list[dict]:
 
 # --- Cifras -----------------------------------------------------------------------------
 
-def vencido(hoy: date) -> dict:
-    """Saldo vencido: Σ lo pendiente de las cuotas vencidas, con cuántas cuotas y préstamos
-    (y cuántos préstamos con más de 30 días de atraso)."""
-    totales = (
-        _cuotas_sin_saldar(hoy).annotate(_p=pendiente_cuota_expr()).filter(_p__gt=0)
-        .aggregate(
-            monto=Sum('_p'),
-            cuotas=Count('pk'),
-            prestamos=Count('loan', distinct=True),
-            prestamos_30=Count('loan', distinct=True, filter=Q(due_date__lt=hoy - timedelta(days=30))),
-        )
+def vencido(hoy: date, defecto: str) -> dict:
+    """Saldo vencido: Σ lo pendiente de las cuotas vencidas, por moneda (`monto`), con cuántas
+    cuotas y préstamos (y cuántos préstamos con más de 30 días de atraso): los conteos no
+    dependen de la moneda."""
+    cuotas = _cuotas_sin_saldar(hoy).annotate(_p=pendiente_cuota_expr()).filter(_p__gt=0)
+    totales = cuotas.aggregate(
+        cuotas=Count('pk'),
+        prestamos=Count('loan', distinct=True),
+        prestamos_30=Count('loan', distinct=True, filter=Q(due_date__lt=hoy - timedelta(days=30))),
     )
+    montos = agregados_por_moneda(cuotas, 'loan__principal_amount_currency', defecto=defecto, monto=Sum('_p'))
     return {
-        'monto': _q(totales['monto']),
+        'monto': columna(montos, 'monto'),
         'cuotas': totales['cuotas'],
         'prestamos': totales['prestamos'],
         'prestamos_30': totales['prestamos_30'],
@@ -184,8 +186,9 @@ def prestamos_en_gestion(hoy: date, dias: int = 3) -> dict:
     return {'prestamos': totales['prestamos'], 'clientes': totales['clientes']}
 
 
-def mora_por_tramo(hoy: date) -> list[dict]:
-    """Cuotas vencidas por días de atraso de cada cuota: 1–30, 31–60, 61–90 y más de 90."""
+def mora_por_tramo(hoy: date, moneda: str) -> list[dict]:
+    """Cuotas vencidas de los préstamos en `moneda` por días de atraso de cada cuota: 1–30,
+    31–60, 61–90 y más de 90; el `pct` es sobre el vencido de esa moneda."""
     corte = {n: hoy - timedelta(days=n) for n in (30, 60, 90)}
     tramos = {
         '1_30': Q(due_date__gte=corte[30]),
@@ -197,7 +200,10 @@ def mora_por_tramo(hoy: date) -> list[dict]:
     for tramo, condicion in tramos.items():
         agregados[f'n_{tramo}'] = Count('pk', filter=condicion)
         agregados[f'm_{tramo}'] = Sum('_p', filter=condicion)
-    totales = _cuotas_sin_saldar(hoy).annotate(_p=pendiente_cuota_expr()).filter(_p__gt=0).aggregate(**agregados)
+    totales = (
+        _cuotas_sin_saldar(hoy).filter(loan__principal_amount_currency=moneda)
+        .annotate(_p=pendiente_cuota_expr()).filter(_p__gt=0).aggregate(**agregados)
+    )
     total = _q(totales['total'])
     return [
         {
@@ -223,7 +229,6 @@ def sin_gestion(hoy: date, dias: int = 7, min_atraso: int = 30) -> list[dict]:
     return [
         _fila(
             loan, dias_atraso=_dias_atraso(loan, hoy), vencido=_q(loan._debe),
-            moneda=loan.principal_amount_currency,
         )
         for loan in prestamos
     ]
@@ -317,13 +322,14 @@ def _telefono(customer) -> str | None:
     return None
 
 
-def cola(hoy: date, limite: int = 20) -> dict:
+def cola(hoy: date, defecto: str, limite: int = 20) -> dict:
     """Cola de gestiones de hoy: préstamos en cartera que deben algo hoy, en este orden:
     promesas que vencen hoy, visitas fallidas hoy, promesas rotas ayer, cuotas que vencen hoy
     sin pagar y luego el resto en mora por días sin gestión × vencido.
 
     Un préstamo gestionado hoy sale de la cola, salvo que esa gestión sea una visita fallida.
-    `total` y `en_juego` (Σ vencido) cuentan toda la cola; `filas`, las primeras `limite`.
+    `total` y `en_juego` (Σ vencido, por moneda) cuentan toda la cola; `filas`, las primeras `limite`
+    (cada una con su `moneda`).
     """
     inicio_hoy = _inicio_dia(hoy)
     ayer = hoy - timedelta(days=1)
@@ -366,7 +372,8 @@ def cola(hoy: date, limite: int = 20) -> dict:
             ),
         )
     )
-    totales = candidatos.aggregate(total=Count('pk'), en_juego=Sum('_debe'))
+    total = candidatos.aggregate(total=Count('pk'))['total']
+    en_juego = agregados_por_moneda(candidatos, 'principal_amount_currency', defecto=defecto, t=Sum('_debe'))
     filas = []
     for posicion, loan in enumerate(
         candidatos.order_by('_prioridad', F('_orden').desc(nulls_last=True), 'loan_number')[:limite], start=1,
@@ -383,7 +390,7 @@ def cola(hoy: date, limite: int = 20) -> dict:
             'accion': _accion(loan, loan._prioridad, bool(telefono)),
             'telefono': telefono,
         })
-    return {'total': totales['total'], 'en_juego': _q(totales['en_juego']), 'filas': filas}
+    return {'total': total, 'en_juego': columna(en_juego, 't'), 'filas': filas}
 
 
 def cuotas_hoy(hoy: date, limite: int = 50, moneda: str | None = None) -> dict:

@@ -869,7 +869,9 @@ export const dashboardAPI = {
     return apiClient.get<ManagerDashboard>(`/api/loans/dashboard/manager/?period=${period}${query}`);
   },
 
-  async getCollections(period: CollectionsPeriod = 'today'): Promise<CollectionsDashboard> {
-    return apiClient.get<CollectionsDashboard>(`/api/loans/dashboard/collections/?period=${period}`);
+  /** `moneda`: la de la mora por tramo, la eficiencia y las cuotas de hoy (por defecto, la de la financiera). */
+  async getCollections(period: CollectionsPeriod = 'today', moneda?: string): Promise<CollectionsDashboard> {
+    const query = moneda ? `&moneda=${encodeURIComponent(moneda)}` : '';
+    return apiClient.get<CollectionsDashboard>(`/api/loans/dashboard/collections/?period=${period}${query}`);
   },
 };
