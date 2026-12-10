@@ -149,6 +149,8 @@ class InvoiceDetailSerializer(serializers.ModelSerializer):
             'created_at', 'updated_at', 'created_by',
             # Estado e identidad fiscal: sólo los fija el flujo (generate/sign/submit).
             'status', 'origin', 'fiscal_sequence', 'certificate', 'security_code',
+            # El enlace con el cobro se fija al crear (con su validación); no se reasigna después.
+            'payment',
             'emisor_rnc', 'emisor_razon_social', 'comprador_rnc', 'comprador_razon_social',
             # Totales: salen de las líneas (Invoice.recalculate_totals).
             'subtotal', 'total_itbis', 'total_discount', 'total',
@@ -203,6 +205,11 @@ class InvoiceCreateSerializer(serializers.ModelSerializer):
         """Una factura enlazada a un cobro: el cobro debe ser del préstamo y del cliente de la factura."""
         payment = attrs.get('payment')
         if payment is not None:
+            from .services.conciliacion import comprobantes_vivos_del_cobro
+
+            # Un cobro tiene un solo comprobante vivo (las notas de crédito acreditan otro y no cuentan).
+            if attrs.get('ecf_type') != '34' and comprobantes_vivos_del_cobro(payment).exists():
+                raise serializers.ValidationError({'payment': 'El cobro ya tiene un comprobante vivo.'})
             loan = attrs.get('loan')
             if loan is not None and payment.loan_id != loan.id:
                 raise serializers.ValidationError({'payment': 'El cobro no pertenece al préstamo indicado.'})

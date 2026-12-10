@@ -495,3 +495,102 @@ def test_reemitir_un_reverso_con_otra_nota_viva_da_400(nx, auth_client, cobro):
     assert respuesta.status_code == 400
     rechazada.refresh_from_db()
     assert rechazada.status == 'rejected' and list(_notas_vivas(original)) == [otra]
+
+
+# --- ronda 2: un solo comprobante vivo por cobro, venga de donde venga ----------------------------
+
+def test_factura_a_mano_sobre_un_cobro_con_comprobante_vivo_da_400(ecf_activo, auth_client, cobro):
+    automatico = encolar_comprobante_de_cobro(cobro, ecf_activo)
+
+    respuesta = _factura_a_mano(auth_client, cobro)
+
+    assert respuesta.status_code == 400 and 'payment' in respuesta.json()
+    assert list(Invoice.objects.filter(payment=cobro)) == [automatico]
+    # Con el automático anulado, sí se puede hacer a mano.
+    Invoice.objects.filter(pk=automatico.pk).update(status='cancelled')
+    assert _factura_a_mano(auth_client, cobro).status_code == 201
+
+
+def test_factura_a_mano_sobre_un_cobro_ya_cubierto_por_otra_a_mano_da_400(ecf_activo, auth_client, cobro):
+    assert _factura_a_mano(auth_client, cobro).status_code == 201
+    assert _factura_a_mano(auth_client, cobro).status_code == 400
+
+
+def test_generar_de_cobro_sobre_un_cobro_cubierto_a_mano_da_400_ya_facturado(ecf_activo, auth_client, cobro):
+    assert _factura_a_mano(auth_client, cobro).status_code == 201
+
+    respuesta = auth_client.post(f'{BASE}generar-de-cobro/', {'payment': str(cobro.id)}, format='json')
+
+    assert respuesta.status_code == 400 and respuesta.json()['code'] == 'ya_facturado'
+    assert Invoice.objects.filter(payment=cobro).count() == 1
+    assert encolar_comprobante_de_cobro(cobro, ecf_activo) is None  # tampoco el encolado automático
+
+
+def test_generar_de_cobro_con_comprobante_de_cobro_vivo_devuelve_ese_con_200(ecf_activo, auth_client, cobro):
+    vivo = encolar_comprobante_de_cobro(cobro, ecf_activo)
+
+    respuesta = auth_client.post(f'{BASE}generar-de-cobro/', {'payment': str(cobro.id)}, format='json')
+
+    assert respuesta.status_code == 200 and respuesta.json()['id'] == str(vivo.id)
+
+
+def test_reemitir_no_lo_bloquea_el_rechazado_que_reemplaza(ecf_activo, auth_client, cobro):
+    rechazado = _rechazada(encolar_comprobante_de_cobro(cobro))
+
+    assert auth_client.post(f'{BASE}{rechazado.id}/reemitir/', {}, format='json').status_code == 201
+
+
+def test_payment_no_se_reasigna_al_editar_un_borrador(ecf_activo, auth_client, cobro, cobro_factory, invoice_factory):
+    borrador = invoice_factory(payment=cobro, loan=cobro.loan)
+    otro = cobro_factory()
+
+    respuesta = auth_client.patch(f'{BASE}{borrador.id}/', {'payment': str(otro.id), 'notes': 'x'}, format='json')
+
+    assert respuesta.status_code == 200, respuesta.content
+    borrador.refresh_from_db()
+    assert borrador.payment_id == cobro.id and borrador.notes == 'x'
+
+
+def test_motivo_de_anulacion_con_dos_puntos_sobrevive_al_reemitir_el_reverso(nx, auth_client, cobro):
+    from apps.billing.services.nexconnect.provider import NexConnectProvider
+
+    from .test_cobro_ecf_reverso import _enviar_original
+
+    with freeze_time(T0):
+        original = _enviar_original(encolar_comprobante_de_cobro(cobro, nx.tenant))
+        nota = anular_comprobante_de_cobro(cobro, 'Cliente dijo: pago duplicado', nx.tenant)
+    Invoice.objects.filter(pk=nota.pk).update(status='rejected', next_attempt_at=None)
+    assert NexConnectProvider.cancellation_reason(nota.notes) == 'Cliente dijo: pago duplicado'
+
+    respuesta = auth_client.post(f'{BASE}{nota.id}/reemitir/', {}, format='json')
+
+    assert respuesta.status_code == 201, respuesta.content
+    nueva = Invoice.objects.get(pk=respuesta.json()['id'])
+    assert NexConnectProvider.cancellation_reason(nueva.notes) == 'Cliente dijo: pago duplicado'
+    assert nueva.reference_invoice_id == original.pk
+
+
+@pytest.mark.parametrize('texto, motivo', [
+    ('Anulación de E320000000011: Pago duplicado', 'Pago duplicado'),
+    ('Anulación: Pago duplicado', 'Pago duplicado'),
+    ('Anulación de E320000000011: a: b: c', 'a: b: c'),
+    ('Otro texto', ''),
+    ('', ''),
+])
+def test_cancellation_reason_es_el_inverso_de_cancellation_text(texto, motivo):
+    from apps.billing.services.nexconnect.provider import NexConnectProvider
+
+    assert NexConnectProvider.cancellation_reason(texto) == motivo
+
+
+def test_reemitir_reverso_bloquea_primero_el_original_y_luego_la_nota(nx, cobro):
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    original, rechazada = _reverso_rechazado(nx, cobro)
+
+    with CaptureQueriesContext(connection) as consultas:
+        reemitir(rechazada, nx.tenant)
+
+    bloqueos = [q['sql'] for q in consultas.captured_queries if 'FOR UPDATE' in q['sql']]
+    assert str(original.pk) in bloqueos[0] and str(rechazada.pk) in bloqueos[1]

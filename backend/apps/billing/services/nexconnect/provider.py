@@ -5,6 +5,7 @@ NexConnect asigna el e-NCF, firma y envía a la DGII; CrediFlux solo manda los
 datos de la factura y sigue el estado. El id de la factura en NexConnect se
 guarda en ``Invoice.dgii_response['id']`` (junto a ``provider='nexconnect'``).
 """
+import re
 import base64
 import binascii
 import logging
@@ -154,6 +155,16 @@ class NexConnectProvider(ECFProvider):
         """Texto de la anulación; sin e-NCF todavía (original en cola) no lleva referencia."""
         prefijo = f'Anulación de {encf_number}: ' if encf_number else 'Anulación: '
         return f'{prefijo}{reason}'[:mapping.CANCELLATION_REASON_MAX]
+
+    @staticmethod
+    def cancellation_reason(notes: str) -> str:
+        """Motivo contenido en el texto de una nota de anulación (inverso de `cancellation_text`).
+
+        El e-NCF no lleva espacios ni «:», así que lo primero que sigue a «Anulación[ de e-NCF]: » es el motivo
+        completo, aunque este contenga a su vez «: ». Vacío si el texto no tiene ese formato.
+        """
+        coincidencia = re.match(r'Anulación(?: de \S+?)?: (.*)\Z', notes or '', re.DOTALL)
+        return coincidencia.group(1) if coincidencia else ''
 
     @classmethod
     def _build_cancellation_note(cls, original, reason: str, **extra):

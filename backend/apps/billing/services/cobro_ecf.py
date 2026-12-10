@@ -14,6 +14,8 @@ from django.utils import timezone
 
 from apps.tenants.timezones import tenant_zone
 
+from .conciliacion import comprobantes_vivos_del_cobro
+
 ZERO = Decimal('0.00')
 MONEDA_FACTURABLE = 'DOP'
 
@@ -85,6 +87,7 @@ MOTIVOS = {
     'no_completado': 'El cobro no está completado.',
     'otra_moneda': 'El cobro es en otra moneda: el comprobante se emite a mano.',
     'sin_interes_ni_mora': 'El cobro no tiene interés ni mora: el capital no se factura.',
+    'ya_facturado': 'El cobro ya tiene un comprobante que no es el automático (hecho a mano).',
 }
 
 
@@ -105,6 +108,10 @@ def motivo_sin_comprobante(payment, tenant, *, ahora=None, ignorar_desde=False) 
         return 'otra_moneda'
     if not any(m > 0 for m in montos_facturables(payment).values()):
         return 'sin_interes_ni_mora'
+    # Cubierto por un comprobante vivo de otro origen (p. ej. hecho a mano): no se duplica. El de origen
+    # `cobro` no cuenta aquí: `encolar_comprobante_de_cobro` lo devuelve (idempotente).
+    if comprobantes_vivos_del_cobro(payment).exclude(origin='cobro').exists():
+        return 'ya_facturado'
     return None
 
 
@@ -253,13 +260,18 @@ def reemitir(invoice, tenant=None):
         from django.db import connection
         tenant = connection.tenant
     with transaction.atomic():
+        # Mismo orden de bloqueos que `anular_comprobante_de_cobro`: primero el original, luego la nota.
+        referencia = Invoice.objects.filter(pk=invoice.pk).values_list('origin', 'reference_invoice_id').first()
+        original = None
+        if referencia and referencia[0] == 'reverso' and referencia[1] is not None:
+            original = Invoice.objects.select_for_update().filter(pk=referencia[1]).first()
         actual = Invoice.objects.select_for_update().get(pk=invoice.pk)
         if actual.status != 'rejected' or actual.origin not in ('cobro', 'reverso'):
             raise ReemisionNoAplica('Solo se puede reemitir un comprobante de cobro o de reverso rechazado.')
         if actual.origin == 'cobro':
             nuevo = _reemitir_de_cobro(actual, tenant)
         else:
-            nuevo = _reemitir_reverso(actual, tenant)
+            nuevo = _reemitir_reverso(actual, original, tenant)
         ahora = timezone.now()
         if nuevo.next_attempt_at is None or nuevo.next_attempt_at > ahora:
             nuevo.next_attempt_at = ahora
@@ -285,25 +297,15 @@ def _reemitir_de_cobro(rechazado, tenant):
     return nuevo
 
 
-def _reemitir_reverso(rechazada, tenant):
+def _reemitir_reverso(rechazada, original, tenant):
     from .ecf_provider import CANCELLABLE_STATUSES
     from .nexconnect.provider import NexConnectProvider
 
-    # Orden de bloqueos: la nota ya está bloqueada; el original se bloquea después, como en el reverso.
-    original = _original_bloqueado(rechazada)
-    if original is None or original.status not in CANCELLABLE_STATUSES:
+    if original is None or original.pk != rechazada.reference_invoice_id \
+            or original.status not in CANCELLABLE_STATUSES:
         raise ReemisionNoAplica('El comprobante original ya no se puede anular.')
     if NexConnectProvider._live_cancellation_note(original) is not None:
         raise ReemisionNoAplica('El comprobante original ya tiene otra nota de anulación en curso.')
     _cancelar(rechazada)
-    # El motivo es lo que sigue a «Anulación[ de E…]: » en el texto de la nota rechazada.
-    motivo = rechazada.notes.split(': ', 1)[1] if ': ' in rechazada.notes else 'Reverso del cobro'
+    motivo = NexConnectProvider.cancellation_reason(rechazada.notes) or 'Reverso del cobro'
     return nota_de_reverso_en_cola(original, motivo, tenant)
-
-
-def _original_bloqueado(nota):
-    from apps.billing.models import Invoice
-
-    if nota.reference_invoice_id is None:
-        return None
-    return Invoice.objects.select_for_update().filter(pk=nota.reference_invoice_id).first()
