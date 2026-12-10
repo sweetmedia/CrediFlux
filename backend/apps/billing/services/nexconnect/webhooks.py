@@ -14,7 +14,7 @@ secret con el que se verifica la firma es por tenant. La factura sale del
 evento: ``metadata.crediflux_invoice_id`` o, si no, el id de NexConnect guardado
 en ``Invoice.dgii_response['id']``.
 
-El polling (``billing.check_pending_submissions``) sigue como respaldo.
+El polling (``billing.sweep_ecf_queue``) sigue como respaldo.
 """
 import hashlib
 import hmac

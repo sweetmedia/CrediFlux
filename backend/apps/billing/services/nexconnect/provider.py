@@ -79,6 +79,14 @@ class NexConnectProvider(ECFProvider):
         invoice.status = mapping.local_status(nx_status, invoice.status)
         invoice.dgii_trackid = data.get('dgii_tracking_id') or invoice.dgii_trackid or ''
         update_fields += ['dgii_response', 'dgii_status', 'status', 'dgii_trackid']
+        if invoice.status == 'rejected' and invoice.origin in ('cobro', 'reverso'):
+            # El motivo del rechazo queda en `last_error` para mostrarlo en la UI.
+            motivo = ': '.join(
+                str(p) for p in (data.get('dgii_error_code'), data.get('dgii_error_message')) if p
+            )
+            if motivo:
+                invoice.last_error = motivo
+                update_fields.append('last_error')
         invoice.save(update_fields=update_fields + ['updated_at'])
         if (str(invoice.ecf_type) == CREDIT_NOTE_TYPE and invoice.reference_invoice_id
                 and invoice.status in CANCELLABLE_STATUSES):

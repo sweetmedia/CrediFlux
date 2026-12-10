@@ -23,6 +23,7 @@ from .serializers import (
     InvoiceListSerializer, InvoiceDetailSerializer, InvoiceCreateSerializer,
     ECFSubmissionSerializer, ECFProviderConfigSerializer,
 )
+from .services.cola_ecf import bloquear_factura
 from .services.ecf_generator import ECFGenerator
 from .services.ecf_signer import ECFSigner, ECFSignerError
 from .services.dgii_client import DGIIClient, DGIIClientError
@@ -382,8 +383,10 @@ class InvoiceViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        # Mismo candado que la cola: el proveedor se llama a lo sumo una vez por factura.
         try:
-            result = get_ecf_provider(tenant).submit_invoice(invoice)
+            with bloquear_factura(invoice) as invoice:
+                result = get_ecf_provider(tenant).submit_invoice(invoice)
         except ECFProviderError as e:
             return Response({'error': str(e)}, status=provider_error_status(e))
 

@@ -5,6 +5,7 @@ Sin base de datos, como en ``test_nexconnect``: ``get_object`` devuelve una
 Invoice sin guardar, ``save`` y ``ECFSubmission.objects.create`` parcheados, y
 NexConnect simulado con ``FakeSession``.
 """
+import contextlib
 import uuid
 from datetime import time
 from types import SimpleNamespace
@@ -109,6 +110,14 @@ class EmitEndpointTests(TenantPatchMixin, SimpleTestCase):
         patcher = mock.patch.object(views.InvoiceViewSet, 'get_object', return_value=self.invoice)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # Sin base de datos: el candado de la factura (cubierto en test_cola_ecf) devuelve la misma instancia.
+        patcher = mock.patch.object(views, 'bloquear_factura', side_effect=self._sin_candado)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @contextlib.contextmanager
+    def _sin_candado(self, invoice):
+        yield invoice
 
     def emit(self):
         return call(views.InvoiceViewSet, {'post': 'emit'}, pk=str(self.invoice.id))

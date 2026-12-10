@@ -1,13 +1,15 @@
 """Comprobante fiscal (e-CF) de cada cobro: se encola en la misma transacción del cobro.
 
 Solo se factura el interés y la mora efectivamente cobrados; nunca el capital ni lo condonado.
-Este módulo no envía nada ni agenda tareas: crea el `Invoice` en cola (`queued`).
+Este módulo no envía nada: crea el `Invoice` en cola (`queued`) y, si ya toca enviarlo, agenda la tarea
+al confirmarse la transacción del cobro (el barrido de `billing.sweep_ecf_queue` es la red de seguridad).
 """
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from datetime import timezone as dt_timezone
 from decimal import Decimal
 
+from django.db import transaction
 from django.utils import timezone
 
 from apps.tenants.timezones import tenant_zone
@@ -69,6 +71,14 @@ def _identificacion(customer) -> str:
     return ''
 
 
+def agendar_envio(invoice, tenant) -> None:
+    """Encola la tarea de envío al confirmarse la transacción en curso."""
+    from apps.billing.tasks import emit_queued_invoice
+
+    schema_name, invoice_id = tenant.schema_name, str(invoice.id)
+    transaction.on_commit(lambda: emit_queued_invoice.delay(schema_name, invoice_id))
+
+
 def encolar_comprobante_de_cobro(payment, tenant=None):
     """Crea el `Invoice` en cola del cobro `payment` (idempotente). `None` si no corresponde."""
     from apps.billing.models import Invoice, InvoiceItem
@@ -122,4 +132,6 @@ def encolar_comprobante_de_cobro(payment, tenant=None):
             itbis_rate=concepto.itbis_rate,
         )
     invoice.recalculate_totals()
+    if invoice.next_attempt_at <= ahora:
+        agendar_envio(invoice, tenant)
     return invoice

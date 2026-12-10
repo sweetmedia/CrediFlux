@@ -3,7 +3,7 @@
 Management command to setup periodic tasks for django-celery-beat
 """
 from django.core.management.base import BaseCommand
-from django_celery_beat.models import PeriodicTask, CrontabSchedule
+from django_celery_beat.models import CrontabSchedule, IntervalSchedule, PeriodicTask
 import json
 
 
@@ -94,6 +94,22 @@ class Command(BaseCommand):
                     f'✓ {"Created" if created else "Updated"} periodic task: {periodic.name} (hourly at :{minute.zfill(2)})'
                 )
             )
+
+        # Cola de e-CF por cobro: envía lo vencido y consulta lo enviado, cada 5 minutos.
+        cada_5, _ = IntervalSchedule.objects.get_or_create(every=5, period=IntervalSchedule.MINUTES)
+        PeriodicTask.objects.update_or_create(
+            name='e-CF: barrido de la cola',
+            defaults={
+                'task': 'billing.sweep_ecf_queue',
+                'interval': cada_5,
+                'crontab': None,
+                'enabled': True,
+                'description': 'Envía a NexConnect los e-CF en cola vencidos y consulta el estado de los enviados',
+            }
+        )
+        # Reemplazada por el barrido.
+        PeriodicTask.objects.filter(task='billing.check_pending_submissions').delete()
+        self.stdout.write(self.style.SUCCESS('✓ Periodic task: e-CF: barrido de la cola (cada 5 min)'))
 
         # Show summary
         self.stdout.write('\n' + '='*60)
