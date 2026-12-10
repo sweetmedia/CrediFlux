@@ -311,6 +311,27 @@ describe('ficha: totales por moneda', () => {
     expect(screen.getByText(/\+ US\$ 2,000 en otra moneda/)).toBeInTheDocument();
   });
 
+  it('ingreso en RD$ y sólo cuotas en US$: sin razón, pero la línea de la cuota en otra moneda sigue a la vista', async () => {
+    getCustomerLoans.mockResolvedValue([
+      prestamo({ id: 'l-2', currency: 'USD', payment_amount: 2000, outstanding_balance: 8000, total_paid: 2000 }),
+    ]);
+    montar('/customers/c-1');
+    expect(await screen.findByText(/US\$ 2,000 en otra moneda/)).toBeInTheDocument();
+    expect(screen.queryByText('Cuota / ingreso')).toBeNull();
+  });
+
+  it('ingreso en US$ en una financiera en RD$: la razón usa la cuota en US$ y la de RD$ es «otra moneda»', async () => {
+    getCustomer.mockResolvedValue({ ...CLIENTE, monthly_income_currency: 'USD' });
+    getCustomerLoans.mockResolvedValue([
+      prestamo({ id: 'l-1' }),
+      prestamo({ id: 'l-2', currency: 'USD', payment_amount: 2000, outstanding_balance: 8000, total_paid: 2000 }),
+    ]);
+    montar('/customers/c-1');
+    // 2,000 / 65,000 = 3.1 %: la cuota en RD$ no entra a la razón.
+    expect(await screen.findByText('3.1%')).toBeInTheDocument();
+    expect(screen.getByText(/\+ RD\$ 6,500 en otra moneda/)).toBeInTheDocument();
+  });
+
   it('con una sola moneda no hay «·» ni «en otra moneda»', async () => {
     getCustomerLoans.mockResolvedValue([prestamo({ id: 'l-1' })]);
     montar('/customers/c-1');

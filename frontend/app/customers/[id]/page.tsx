@@ -280,6 +280,8 @@ export default function CustomerDetailPage() {
   const cuotasOtraMoneda = Object.fromEntries(Object.entries(cuotas).filter(([c, v]) => c !== monedaIngreso && Number(v) !== 0));
   const ingreso = Number(customer.monthly_income || 0);
   const ratio = ingreso > 0 && cuotaMensual > 0 ? (cuotaMensual / ingreso) * 100 : null;
+  // Las cuotas en otra moneda se ven aunque no haya razón (no hay cuotas en la moneda del ingreso).
+  const hayOtraMoneda = Object.keys(cuotasOtraMoneda).length > 0;
   const years = edad(customer.date_of_birth);
   const docs = customer.documents ?? [];
 
@@ -472,20 +474,29 @@ export default function CustomerDetailPage() {
                   {ingreso > 0 ? money(ingreso, monedaIngreso, 0) : '—'}
                 </Fila>
               </dl>
-              {ratio !== null ? (
+              {ratio !== null || hayOtraMoneda ? (
                 <div className="mt-4">
-                  <div className="flex justify-between text-[11px] mb-1.5">
-                    <span className="text-sage-600">Cuota / ingreso</span>
-                    <span className="font-mono font-medium tabular-nums text-forest-700">{ratio.toLocaleString('es-DO', { maximumFractionDigits: 1 })}%</span>
-                  </div>
-                  <div className="cf-meter" aria-hidden="true">
-                    <span style={{ width: `${Math.min(100, ratio)}%` }} />
-                  </div>
+                  {ratio !== null ? (
+                    <>
+                      <div className="flex justify-between text-[11px] mb-1.5">
+                        <span className="text-sage-600">Cuota / ingreso</span>
+                        <span className="font-mono font-medium tabular-nums text-forest-700">{ratio.toLocaleString('es-DO', { maximumFractionDigits: 1 })}%</span>
+                      </div>
+                      <div className="cf-meter" aria-hidden="true">
+                        <span style={{ width: `${Math.min(100, ratio)}%` }} />
+                      </div>
+                    </>
+                  ) : null}
                   <p className="mt-1.5 text-[11px] text-sage-600">
                     Cuotas de préstamos activos:{' '}
-                    <span className="font-mono tabular-nums">{money(cuotaMensual, monedaIngreso, 0)}</span>
-                    {Object.keys(cuotasOtraMoneda).length ? (
-                      <span className="font-mono tabular-nums"> + {formatMontos(cuotasOtraMoneda, monedaDefecto)} en otra moneda</span>
+                    {cuotaMensual > 0 ? (
+                      <span className="font-mono tabular-nums">{money(cuotaMensual, monedaIngreso, 0)}</span>
+                    ) : null}
+                    {hayOtraMoneda ? (
+                      <span className="font-mono tabular-nums">
+                        {cuotaMensual > 0 ? ' + ' : ''}
+                        {formatMontos(cuotasOtraMoneda, monedaDefecto)} en otra moneda
+                      </span>
                     ) : null}
                   </p>
                 </div>

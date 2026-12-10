@@ -246,20 +246,31 @@ def analizar_riesgo_cliente(customer_id: str) -> str:
 
     debt_ratio = (active_monthly_obligations / monthly_income * 100) if monthly_income > 0 else 100
 
-    # Score compuesto
+    # Score compuesto. Con obligaciones en otra moneda la razón es parcial (le faltan esas
+    # cuotas): el factor de deuda sale del puntaje y su peso se reparte entre los demás, y la
+    # recomendación nunca aprueba con ella (las otras monedas piden revisión manual).
+    parcial = bool(otras_obligaciones)
     payment_weight = 0.50
     employment_weight = 0.25
     debt_weight = 0.25
     debt_score = max(0, 100 - float(debt_ratio))
 
-    total_score = (on_time_rate * payment_weight +
-                   employment_score * employment_weight +
-                   debt_score * debt_weight)
+    if parcial:
+        total_score = (on_time_rate * payment_weight + employment_score * employment_weight) / (
+            payment_weight + employment_weight
+        )
+    else:
+        total_score = (on_time_rate * payment_weight +
+                       employment_score * employment_weight +
+                       debt_score * debt_weight)
 
     # Clasificación
     if total_score >= 80:
         risk_level = "🟢 BAJO"
-        recommendation = "Cliente confiable. Aprobación recomendada."
+        recommendation = (
+            "Historial y estabilidad favorables." if parcial
+            else "Cliente confiable. Aprobación recomendada."
+        )
     elif total_score >= 60:
         risk_level = "🟡 MODERADO"
         recommendation = "Revisar condiciones. Considerar garante o colateral."
@@ -273,9 +284,20 @@ def analizar_riesgo_cliente(customer_id: str) -> str:
     obligaciones = [
         f"  • Obligaciones mensuales: {formato_monto(active_monthly_obligations, moneda_ingreso)}",
     ]
-    if otras_obligaciones:
+    if parcial:
         otras = ' · '.join(formato_monto(otras_obligaciones[m], m) for m in sorted(otras_obligaciones))
         obligaciones.append(f"  • Obligaciones en otras monedas (fuera de la razón): {otras}")
+        risk_level += " (preliminar)"
+        recommendation += (
+            f" Las obligaciones en otra moneda ({otras}) requieren revisión manual de la capacidad"
+            " de pago antes de decidir: el puntaje no incluye la razón deuda/ingreso."
+        )
+        linea_ratio = (
+            f"  • Ratio deuda/ingreso: {debt_ratio:.1f}% parcial (sin obligaciones en otra moneda);"
+            " fuera del puntaje"
+        )
+    else:
+        linea_ratio = f"  • Ratio deuda/ingreso: {debt_ratio:.1f}% (score: {debt_score:.0f}/100)"
 
     return "\n".join([
         f"📊 **Análisis de Riesgo — {customer.get_full_name()}**",
@@ -285,7 +307,7 @@ def analizar_riesgo_cliente(customer_id: str) -> str:
         "Desglose:",
         f"  • Pagos puntuales: {on_time_rate:.0f}% ({total_schedules - overdue_schedules}/{total_schedules} a tiempo)",
         f"  • Estabilidad laboral: {employment_score}/100",
-        f"  • Ratio deuda/ingreso: {debt_ratio:.1f}% (score: {debt_score:.0f}/100)",
+        linea_ratio,
         f"  • Ingreso mensual: {formato_monto(monthly_income, moneda_ingreso)}",
         *obligaciones,
         "",

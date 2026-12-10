@@ -117,9 +117,11 @@ def test_analizar_riesgo_razon_solo_con_la_moneda_del_ingreso(viewer, cartera_mi
     cliente, _, _ = cartera_mixta
     salida = _llamar(viewer, tools.analizar_riesgo_cliente, cliente.customer_id)
     # Obligaciones: la cuota pendiente del préstamo en RD$ (5,000) sobre 50,000 de ingreso.
-    assert 'Ratio deuda/ingreso: 10.0%' in salida
+    assert 'Ratio deuda/ingreso: 10.0% parcial (sin obligaciones en otra moneda)' in salida
     assert 'Obligaciones mensuales: RD$ 5,000.00' in salida
     assert 'Obligaciones en otras monedas (fuera de la razón): US$ 250.00' in salida
+    assert 'Aprobación recomendada' not in salida
+    assert 'revisión manual' in salida
 
 
 def test_analizar_riesgo_sin_ingreso_usa_la_moneda_por_defecto(viewer, tenant_schema):
@@ -138,3 +140,48 @@ def test_analizar_riesgo_de_una_sola_moneda_no_lista_otras(viewer, tenant_schema
     salida = _llamar(viewer, tools.analizar_riesgo_cliente, cliente.customer_id)
     assert 'Obligaciones mensuales: RD$ 5,000.00' in salida
     assert 'otras monedas' not in salida
+    assert 'parcial' not in salida and 'revisión manual' not in salida
+
+
+def _cliente_confiable(n, prestamos):
+    """Cliente con 3 años en el empleo, una cuota pagada y una pendiente por préstamo."""
+    cliente = _cliente(n, Money(D('50000.00'), 'DOP'))
+    cliente.employment_start_date = timezone.localdate() - timedelta(days=3 * 365)
+    cliente.save(update_fields=['employment_start_date'])
+    hoy = timezone.localdate()
+    for monto, moneda, cuota in prestamos:
+        loan = _prestamo(cliente, monto, moneda)
+        _cuota(loan, 1, hoy - timedelta(days=20), cuota, 'paid')
+        _cuota(loan, 2, hoy + timedelta(days=10), cuota)
+    return cliente
+
+
+def test_analizar_riesgo_solo_deudas_en_otra_moneda_no_recomienda_aprobar(viewer, tenant_schema):
+    # Ingreso en RD$ y todas las deudas en US$: antes la razón daba 0 % y salía «Aprobación recomendada».
+    cliente = _cliente_confiable(5, [('1200.00', 'USD', '900.00')])
+    salida = _llamar(viewer, tools.analizar_riesgo_cliente, cliente.customer_id)
+    assert 'Aprobación recomendada' not in salida
+    assert 'Ratio deuda/ingreso: 0.0% parcial (sin obligaciones en otra moneda)' in salida
+    assert 'Obligaciones en otras monedas (fuera de la razón): US$ 900.00' in salida
+    assert 'revisión manual' in salida
+    # Sin el factor de deuda, el puntaje se reparte entre pagos (2/3) y empleo (1/3): 100.
+    assert 'Puntaje total: 100/100' in salida
+
+
+def test_analizar_riesgo_mixto_es_parcial_y_reparte_el_peso(viewer, tenant_schema):
+    cliente = _cliente_confiable(6, [('10000.00', 'DOP', '25000.00'), ('1200.00', 'USD', '300.00')])
+    salida = _llamar(viewer, tools.analizar_riesgo_cliente, cliente.customer_id)
+    # 25,000 / 50,000 = 50 % (parcial); el puntaje ya no usa esa razón: 100, no 87.
+    assert 'Ratio deuda/ingreso: 50.0% parcial (sin obligaciones en otra moneda)' in salida
+    assert 'Puntaje total: 100/100' in salida
+    assert 'Aprobación recomendada' not in salida
+    assert 'US$ 300.00' in salida
+
+
+def test_analizar_riesgo_solo_en_pesos_sigue_igual(viewer, tenant_schema):
+    cliente = _cliente_confiable(7, [('10000.00', 'DOP', '25000.00')])
+    salida = _llamar(viewer, tools.analizar_riesgo_cliente, cliente.customer_id)
+    # 100 × 0.5 + 100 × 0.25 + 50 × 0.25 = 87.5 → 88, riesgo bajo.
+    assert 'Puntaje total: 88/100 → Riesgo: 🟢 BAJO' in salida
+    assert 'Ratio deuda/ingreso: 50.0% (score: 50/100)' in salida
+    assert 'Cliente confiable. Aprobación recomendada.' in salida
