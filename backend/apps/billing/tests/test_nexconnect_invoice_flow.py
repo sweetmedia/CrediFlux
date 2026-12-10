@@ -6,6 +6,7 @@ Invoice sin guardar, ``save`` y ``ECFSubmission.objects.create`` parcheados, y
 NexConnect simulado con ``FakeSession``.
 """
 import uuid
+from datetime import time
 from types import SimpleNamespace
 from unittest import mock
 
@@ -36,7 +37,9 @@ NOTE_UUID = uuid.UUID('99999999-8888-7777-6666-555555555555')
 def make_tenant(**overrides):
     fields = dict(ecf_provider='nexconnect', dgii_environment='testecf',
                   ecf_provider_api_key=encrypt_secret(TEST_KEY),
-                  nexconnect_webhook_id='', save=mock.Mock())
+                  nexconnect_webhook_id='', save=mock.Mock(),
+                  ecf_auto_emision=False, ecf_modo_emision='inmediato',
+                  ecf_hora_cierre=time(23, 0), ecf_auto_desde=None)
     fields.update(overrides)
     return SimpleNamespace(**fields)
 

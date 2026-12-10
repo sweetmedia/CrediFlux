@@ -10,6 +10,7 @@ from django.dispatch import receiver
 from django_tenants.models import TenantMixin, DomainMixin
 from django_tenants.utils import get_public_schema_name
 from djmoney.models.fields import MoneyField
+from datetime import time
 from decimal import Decimal
 from zoneinfo import available_timezones
 
@@ -256,6 +257,24 @@ class Tenant(TenantMixin):
     ecf_provider_api_secret = models.CharField(
         max_length=255, blank=True, null=True,
         help_text='API Secret del proveedor PSFE (DGMax/EF2)'
+    )
+    ecf_auto_emision = models.BooleanField(
+        default=False,
+        help_text='Emitir automáticamente el e-CF de cada cobro (interés y mora)'
+    )
+    ecf_modo_emision = models.CharField(
+        max_length=12,
+        choices=[('inmediato', 'Al momento'), ('cierre_dia', 'Al cierre del día')],
+        default='inmediato',
+        help_text='Cuándo se emite el e-CF de los cobros'
+    )
+    ecf_hora_cierre = models.TimeField(
+        default=time(23, 0),
+        help_text='Hora local del tenant a la que se emite el lote del día (modo cierre del día)'
+    )
+    ecf_auto_desde = models.DateTimeField(
+        null=True, blank=True,
+        help_text='Desde cuándo está activa la emisión automática; sólo se emiten cobros posteriores'
     )
     nexconnect_webhook_id = models.CharField(
         max_length=64, blank=True, default='',

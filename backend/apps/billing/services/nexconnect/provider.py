@@ -336,5 +336,6 @@ class NexConnectProvider(ECFProvider):
             'environment': self.environment,
             'status': 'online',
             'organization': org.get('legal_name'),
+            'emitter_rnc': ''.join(c for c in str(org.get('rnc') or '') if c.isdigit()) or None,
             'test_key': self.client.credentials.is_test_key,
         }

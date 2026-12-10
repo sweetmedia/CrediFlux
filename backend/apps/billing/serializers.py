@@ -1,6 +1,7 @@
 """
 DRF Serializers for the Billing app.
 """
+from django.utils import timezone
 from rest_framework import serializers
 
 from apps.core.media import SignedFilesModelSerializer
@@ -221,6 +222,10 @@ class ECFSubmissionSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'submitted_at']
 
 
+def _solo_digitos(valor) -> str:
+    return ''.join(c for c in str(valor or '') if c.isdigit())
+
+
 class ECFProviderConfigSerializer(serializers.Serializer):
     """
     Configuración e-CF del tenant. La API key es de solo escritura: se guarda
@@ -233,6 +238,10 @@ class ECFProviderConfigSerializer(serializers.Serializer):
         style={'input_type': 'password'},
     )
     clear_api_key = serializers.BooleanField(write_only=True, required=False, default=False)
+    ecf_auto_emision = serializers.BooleanField(required=False)
+    ecf_modo_emision = serializers.ChoiceField(choices=[], required=False)
+    ecf_hora_cierre = serializers.TimeField(required=False)
+    ecf_auto_desde = serializers.DateTimeField(read_only=True)
 
     # Sólo estos tres se ofrecen; dgmax/ef2 siguen en el modelo (se leen, no se eligen).
     OFFERED_PROVIDERS = [
@@ -247,12 +256,50 @@ class ECFProviderConfigSerializer(serializers.Serializer):
         self.fields['ecf_provider'].choices = self.OFFERED_PROVIDERS
         self.fields['ecf_provider'].error_messages['invalid_choice'] = 'Ese proveedor ya no se ofrece.'
         self.fields['dgii_environment'].choices = Tenant._meta.get_field('dgii_environment').choices
+        self.fields['ecf_modo_emision'].choices = Tenant._meta.get_field('ecf_modo_emision').choices
 
     def validate(self, attrs):
         if attrs.get('api_key') and attrs.get('clear_api_key'):
             raise serializers.ValidationError('Envíe api_key o clear_api_key, no ambos.')
         self._validar_produccion_con_key_de_prueba(attrs)
+        if attrs.get('ecf_auto_emision'):
+            self._validar_activacion_automatica(attrs)
         return attrs
+
+    def _validar_activacion_automatica(self, attrs):
+        """Resultado efectivo del PATCH: NexConnect + clave + RNC del tenant, y el RNC del
+        emisor de la clave (si NexConnect lo devuelve) debe coincidir con el del tenant."""
+        from apps.core.crypto import SecretDecryptionError
+        from .services.ecf_provider import tenant_provider_key
+        from .services.nexconnect.client import NexConnectClient, NexConnectError
+        from .services.nexconnect.credentials import (
+            NexConnectCredentials, NexConnectCredentialsError, credentials_for_tenant,
+        )
+
+        def error(mensaje):
+            return serializers.ValidationError({'ecf_auto_emision': mensaje})
+
+        tenant = self.instance
+        provider = attrs.get('ecf_provider') or tenant_provider_key(tenant)
+        if provider != 'nexconnect':
+            raise error('La emisión automática sólo está disponible con NexConnect.')
+        try:
+            if attrs.get('clear_api_key'):
+                raise NexConnectCredentialsError('sin clave')
+            credentials = (NexConnectCredentials(api_key=attrs['api_key'])
+                           if attrs.get('api_key') else credentials_for_tenant(tenant))
+        except (NexConnectCredentialsError, SecretDecryptionError):
+            raise error('Configure la API key de NexConnect antes de activar la emisión automática.')
+        rnc_tenant = _solo_digitos(tenant.tax_id)
+        if not rnc_tenant:
+            raise error('Registre el RNC de la empresa antes de activar la emisión automática.')
+        try:
+            rnc_emisor = _solo_digitos(NexConnectClient(credentials).me().get('rnc'))
+        except NexConnectError as e:
+            raise error(f'No se pudo verificar la API key con NexConnect: {e}')
+        if rnc_emisor and rnc_emisor != rnc_tenant:
+            raise error(f'El RNC del emisor de la clave ({rnc_emisor}) no coincide con el RNC '
+                        f'de la empresa ({rnc_tenant}).')
 
     def _validar_produccion_con_key_de_prueba(self, attrs):
         """Resultado efectivo del PATCH: producción + NexConnect + key de prueba → 400."""
@@ -288,6 +335,17 @@ class ECFProviderConfigSerializer(serializers.Serializer):
             if field in validated_data:
                 setattr(tenant, field, validated_data[field])
                 update_fields.append(field)
+        for field in ('ecf_modo_emision', 'ecf_hora_cierre'):
+            if field in validated_data:
+                setattr(tenant, field, validated_data[field])
+                update_fields.append(field)
+        if 'ecf_auto_emision' in validated_data:
+            activar = validated_data['ecf_auto_emision']
+            if activar and not tenant.ecf_auto_emision:
+                tenant.ecf_auto_desde = timezone.now()
+                update_fields.append('ecf_auto_desde')
+            tenant.ecf_auto_emision = activar
+            update_fields.append('ecf_auto_emision')
         if validated_data.get('api_key'):
             set_tenant_api_key(tenant, validated_data['api_key'], save=False)
             update_fields.append('ecf_provider_api_key')
@@ -329,6 +387,10 @@ class ECFProviderConfigSerializer(serializers.Serializer):
             'has_api_key': bool(tenant.ecf_provider_api_key),
             'api_key_hint': api_key_hint,
             'is_test_key': is_test_key,
+            'ecf_auto_emision': tenant.ecf_auto_emision,
+            'ecf_modo_emision': tenant.ecf_modo_emision,
+            'ecf_hora_cierre': tenant.ecf_hora_cierre.strftime('%H:%M:%S'),
+            'ecf_auto_desde': tenant.ecf_auto_desde.isoformat() if tenant.ecf_auto_desde else None,
             'webhook_registered': bool(getattr(tenant, 'nexconnect_webhook_id', '')),
             'ecf_provider_choices': [
                 {'value': v, 'label': l} for v, l in self.OFFERED_PROVIDERS
