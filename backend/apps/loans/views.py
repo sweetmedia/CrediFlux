@@ -1,6 +1,7 @@
 """
 Views and viewsets for loan module
 """
+import logging
 import re
 
 from rest_framework import viewsets, status, filters
@@ -63,6 +64,8 @@ from .locks import (
 from .disbursement import (
     apply_disbursement, calculate_payment_amount, check_disbursable, generate_payment_schedule,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _moneda_defecto(request):
@@ -2014,15 +2017,13 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
 
         Corre en un savepoint propio y sin red: el envío de la nota lo hace la cola después de confirmar.
         """
-        import logging
-
         from apps.billing.services.cobro_ecf import anular_comprobante_de_cobro
 
         try:
             with transaction.atomic():
                 anular_comprobante_de_cobro(payment, reason, tenant)
         except Exception:
-            logging.getLogger(__name__).exception('No se pudo anular el comprobante e-CF del pago %s', payment.pk)
+            logger.exception('No se pudo anular el comprobante e-CF del pago %s', payment.pk)
 
 
 class LoanScheduleViewSet(viewsets.ReadOnlyModelViewSet):

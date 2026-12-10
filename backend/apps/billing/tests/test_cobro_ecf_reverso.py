@@ -110,6 +110,7 @@ def con_intento(comprobante):
 def test_reverso_con_en_cola_con_intentos_encola_e34_y_deja_el_original(nx, con_intento, cobro):
     nota = anular_comprobante_de_cobro(cobro, 'x', nx.tenant)
 
+    assert 'None' not in nota.notes and nota.notes == 'Anulación: x'
     assert nota.pk != con_intento.pk and nota.ecf_type == '34' and nota.origin == 'reverso'
     assert nota.status == 'queued' and nota.reference_invoice == con_intento
     con_intento.refresh_from_db()
@@ -141,6 +142,9 @@ def test_original_en_cola_aceptado_emite_la_e34(nx, con_intento, cobro):
 
     nota.refresh_from_db()
     assert nota.encf_number == 'E340000000005'
+    motivo = nx.session.calls[0]['json']['cancellation_reason']
+    assert 'None' not in motivo and motivo.startswith('Anulación de E320000000011: ')
+    assert len(motivo) <= mapping.CANCELLATION_REASON_MAX
 
 
 def test_original_en_cola_rechazado_cancela_la_e34(nx, con_intento, cobro):
@@ -153,6 +157,42 @@ def test_original_en_cola_rechazado_cancela_la_e34(nx, con_intento, cobro):
 
     nota.refresh_from_db()
     assert nota.status == 'cancelled'
+
+
+def test_reverso_con_anulacion_manual_en_curso_no_crea_otra_nota(nx, comprobante, cobro):
+    _enviar_original(comprobante)
+    nx.responder(_ok(ncf='E340000000004', ecf_type=34))
+    NexConnectProvider(nx.tenant).cancel_invoice(comprobante, 'Error de digitación')
+    manual = _notas(comprobante).get()
+    assert manual.origin == 'manual'
+
+    resultado = anular_comprobante_de_cobro(cobro, 'Pago duplicado', nx.tenant)
+
+    assert resultado.pk == manual.pk
+    assert _notas(comprobante).count() == 1
+
+
+def test_cobro_revertido_sin_intentos_no_se_emite(nx, comprobante, cobro):
+    """Si el paso fiscal del reverso falló, la cola no emite un comprobante de un pago revertido."""
+    cobro.status = 'reversed'
+    cobro.save(update_fields=['status'])
+    session = nx.responder(_ok())
+
+    with freeze_time(T0):
+        assert emitir_pendiente(comprobante.id, nx.tenant) == 'omitido'
+
+    comprobante.refresh_from_db()
+    assert comprobante.status == 'cancelled' and comprobante.next_attempt_at is None
+    assert comprobante.emit_attempts == 0 and session.calls == []
+
+
+def test_cobro_revertido_con_intentos_sigue_su_curso(nx, con_intento, cobro):
+    cobro.status = 'reversed'
+    cobro.save(update_fields=['status'])
+    nx.responder(_ok())
+
+    with freeze_time(T0):
+        assert emitir_pendiente(con_intento.id, nx.tenant) == 'enviado'
 
 
 def test_reverso_con_rechazado_lo_cancela(nx, comprobante, cobro):
@@ -306,8 +346,9 @@ def test_tras_reverso_se_puede_encolar_otro_cobro(nx, comprobante, cobro, cobro_
     nuevo = encolar_comprobante_de_cobro(otro, nx.tenant)
 
     assert nuevo is not None and nuevo.status == 'queued' and nuevo.payment == otro
-    # y el mismo cobro puede volver a tener comprobante vivo: la restricción única ya no lo estorba
-    assert Invoice.objects.filter(payment=cobro, origin='cobro').exclude(status='cancelled').count() == 0
+    # la restricción única parcial tampoco estorba al mismo pago una vez cancelado su comprobante
+    de_nuevo = encolar_comprobante_de_cobro(cobro, nx.tenant)
+    assert de_nuevo is not None and de_nuevo.pk != comprobante.pk and de_nuevo.status == 'queued'
 
 
 def test_cancel_invoice_manual_sigue_igual(nx, comprobante):

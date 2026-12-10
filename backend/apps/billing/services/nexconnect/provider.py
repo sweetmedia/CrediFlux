@@ -120,7 +120,8 @@ class NexConnectProvider(ECFProvider):
         self._log(original, 'cancel', status='cancelled',
                   body={'nota_credito': note.encf_number, 'nota_credito_id': str(note.id)})
 
-    def _live_cancellation_note(self, original):
+    @classmethod
+    def _live_cancellation_note(cls, original):
         """La E34 de anulación de ``original`` que sigue viva, si la hay."""
         candidates = (
             Invoice.objects
@@ -129,7 +130,7 @@ class NexConnectProvider(ECFProvider):
             .order_by('created_at')
         )
         for note in candidates:
-            if self._is_cancellation_note(note, original):
+            if cls._is_cancellation_note(note, original):
                 return note
         return None
 
@@ -147,6 +148,12 @@ class NexConnectProvider(ECFProvider):
             rnc = rnc or ''.join(ch for ch in (customer.id_number or '') if ch.isdigit())[:11]
             name = name or customer.get_full_name()
         return rnc or '', (name or '')[:255]
+
+    @staticmethod
+    def cancellation_text(encf_number, reason: str) -> str:
+        """Texto de la anulación; sin e-NCF todavía (original en cola) no lleva referencia."""
+        prefijo = f'Anulación de {encf_number}: ' if encf_number else 'Anulación: '
+        return f'{prefijo}{reason}'[:mapping.CANCELLATION_REASON_MAX]
 
     @classmethod
     def _build_cancellation_note(cls, original, reason: str, **extra):
@@ -173,7 +180,7 @@ class NexConnectProvider(ECFProvider):
             total_discount=original.total_discount,
             total=original.total,
             status='draft',
-            notes=f'Anulación de {original.encf_number}: {reason}'[:mapping.CANCELLATION_REASON_MAX],
+            notes=cls.cancellation_text(original.encf_number, reason),
         )
         fields.update(extra)
         note = Invoice.objects.create(**fields)
@@ -326,8 +333,7 @@ class NexConnectProvider(ECFProvider):
         original = original or note.reference_invoice
         result = self.submit_invoice(note)
         body = {'nota_credito': note.encf_number, 'nota_credito_id': str(note.id)}
-        if reason:
-            body['motivo'] = reason
+        body['motivo'] = reason or note.notes
         self._log(original, 'cancel', status=note.dgii_status, body=body)
         return {
             'status': note.dgii_status,

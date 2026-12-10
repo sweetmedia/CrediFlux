@@ -151,7 +151,7 @@ def anular_comprobante_de_cobro(payment, motivo: str, tenant=None):
     """
     from apps.billing.models import Invoice
 
-    from .nexconnect.provider import CREDIT_NOTE_TYPE, DEAD_NOTE_STATUSES, NexConnectProvider
+    from .nexconnect.provider import NexConnectProvider
 
     if tenant is None:
         from django.db import connection
@@ -174,13 +174,8 @@ def anular_comprobante_de_cobro(payment, motivo: str, tenant=None):
             original.save(update_fields=['status', 'next_attempt_at', 'updated_at'])
             return original
 
-        nota = (
-            Invoice.objects
-            .filter(reference_invoice=original, ecf_type=CREDIT_NOTE_TYPE, origin='reverso')
-            .exclude(status__in=DEAD_NOTE_STATUSES)
-            .order_by('created_at')
-            .first()
-        )
+        # Cualquier nota de anulación viva, sea cual sea su origen (p. ej. una anulación manual en curso).
+        nota = NexConnectProvider._live_cancellation_note(original)
         if nota is not None:
             return nota
         ahora = timezone.now()
