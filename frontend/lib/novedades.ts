@@ -42,6 +42,34 @@ export const TIPO_LABEL: Record<Tipo, string> = {
 
 /** Más reciente primero. Dentro de una versión, el orden es el de lectura. */
 export const NOVEDADES: Novedad[] = [
+  // ── 2026-12-10 · v1.2.0 ───────────────────────────────────────────────────
+  {
+    id: 'impresos',
+    fecha: '2026-12-10',
+    version: '1.2.0',
+    area: 'Impresos',
+    tipo: 'mejora',
+    texto:
+      'Los recibos, contratos, estados de cuenta y el cierre de caja salen con el diseño nuevo. Las reimpresiones de un recibo llevan la marca «COPIA».',
+  },
+  {
+    id: 'moneda-por-objeto',
+    fecha: '2026-12-10',
+    version: '1.2.0',
+    area: 'Préstamos',
+    tipo: 'mejora',
+    texto:
+      'Los pagos, las cuotas, las garantías, las condonaciones, las gestiones de cobro y los movimientos de caja ahora guardan y muestran su propia moneda, sin importar cuál sea la moneda por defecto de la financiera.',
+  },
+  {
+    id: 'moneda-totales',
+    fecha: '2026-12-10',
+    version: '1.2.0',
+    area: 'Tableros y reportes',
+    tipo: 'corregido',
+    texto:
+      'Los totales de los tableros, las listas, la mora, la cobranza y la caja ahora se calculan por moneda: nunca se suman dólares con pesos. Con una sola moneda todo se ve igual que antes.',
+  },
   // ── 2026-12-09 · v1.1.0 ───────────────────────────────────────────────────
   {
     id: 'f3a-clientes-prestamos',

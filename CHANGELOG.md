@@ -10,6 +10,65 @@ Lo que el usuario no nota (pruebas, refactors, planes y diseños) va plegado al 
 
 ---
 
+## v1.2.0 — 10 de diciembre de 2026
+
+### Mejorado
+
+- **Diseño nuevo** — Recibos (media carta y ticket de 80 mm), balance, estado de cuenta, contrato, pagaré, intimación, desembolso, compromiso de pago, amortización, simulación de la calculadora y cierre de caja se imprimen con el diseño nuevo. <!-- impresos -->
+- **Moneda** — Cada impreso usa la moneda de su préstamo, pago o caja; el estado de cuenta da un total por moneda y el cierre de caja avisa de las otras monedas que no cuentan en el cuadre. <!-- impresos -->
+- **Estado de cuenta** — Quien lo pide puede incluir los préstamos en incumplimiento. <!-- impresos -->
+- **Copias** — La primera impresión de un recibo es el original; cada reimpresión sale con la marca «COPIA» y su número, fecha y hora. El detalle del pago dice cuántas veces se imprimió y quién lo hizo la última vez. <!-- impresos -->
+- **Recibos reversados** — Se imprimen con el sello «REVERSADO». <!-- impresos -->
+- **Préstamos** — Un pago, su recibo y sus cuotas quedan en la moneda del préstamo (US$, € o RD$) y no se mezclan con la moneda por defecto de la financiera. <!-- moneda-por-objeto -->
+- **Préstamos** — La lista y el detalle de préstamos, los pagos, el registro de pago y el diálogo de reverso muestran cada monto con el símbolo de su préstamo o su pago. <!-- moneda-por-objeto -->
+- **Préstamos** — Los recordatorios de WhatsApp, los contratos (con el monto en letras y la mora fija), los recibos y estados de cuenta en PDF, los errores de monto y la búsqueda global nombran la moneda del préstamo, el pago o la cuota. <!-- moneda-por-objeto -->
+- **Clientes y cobranza** — La ficha del cliente, las gestiones y recordatorios de cobro, el cobrador y la caja muestran cada monto con la moneda de su préstamo o su sesión; el ingreso del cliente se muestra y se edita en la moneda en que se guardó, y los movimientos manuales de caja se registran en la moneda de la sesión. <!-- moneda-por-objeto -->
+- **Calculadora** — Si la financiera presta en más de una moneda, la calculadora deja elegir en cuál simular; los montos, la tabla, el texto de WhatsApp y el PDF salen con el símbolo de esa moneda. <!-- moneda-por-objeto -->
+- **Préstamos** — Si la financiera presta en más de una moneda, el préstamo nuevo deja elegir en cuál prestar; el monto se valida con los topes de esa moneda, las cuotas y la revisión salen con su símbolo, y «Crear préstamo con estos términos» de la calculadora trae la moneda elegida. <!-- moneda-por-objeto -->
+- **Asistente de IA** — Las herramientas del asistente dan el ingreso, los préstamos y las cuotas de un cliente en su moneda, y la calculadora usa la moneda por defecto de la financiera. <!-- moneda-por-objeto -->
+- **Contratos** — Un contrato en US$ o € ya no dice «moneda de curso legal»: dice «en dólares estadounidenses» (o en euros); en pesos sigue diciendo «moneda de curso legal». Las libras se escriben en femenino («VEINTIUNA LIBRAS ESTERLINAS») y una mora fija sin monto en la moneda del préstamo sale como «sin recargo». <!-- moneda-por-objeto -->
+- **Caja** — La caja abre en la moneda por defecto de la financiera (la que muestra la pantalla), y el cierre con lo contado, lo esperado y la diferencia queda en esa misma moneda. <!-- moneda-por-objeto -->
+- **Préstamos** — Editar el valor de una garantía conserva la moneda en que se registró. <!-- moneda-por-objeto -->
+
+### Corregido
+
+- **Listas** — Las listas de préstamos, pagos y clientes muestran los totales y el balance por moneda, sin sumar dólares con pesos. <!-- moneda-totales -->
+- **Mora** — El tablero de mora da el vencido, la mora y el porcentaje de cartera de cada moneda por separado. <!-- moneda-totales -->
+- **Tableros** — El tablero del gerente y el de cobranza traen un selector de moneda y abren en una moneda que tenga datos; los porcentajes (PAR, eficiencia) se calculan dentro de la moneda elegida. <!-- moneda-totales -->
+- **Páginas que suman** — Las pantallas que sumaban en el navegador ahora agrupan por moneda y muestran un total para cada una. <!-- moneda-totales -->
+- **Caja** — El cierre cuenta sólo la moneda de la sesión en el esperado y la diferencia; lo cobrado en otras monedas sale aparte en «Otras monedas en caja», con el neto por moneda, y no descuadra la caja. <!-- moneda-totales -->
+- **Clientes** — El estado de cuenta del cliente separa los saldos por moneda. <!-- moneda-totales -->
+- **DGII** — El reporte 607 sólo incluye pagos en pesos y avisa que los pagos en otra moneda necesitan conversión. <!-- moneda-totales -->
+- **Asistente de IA** — Las cifras del asistente se dan por moneda y no se mezclan. <!-- moneda-totales -->
+- **Análisis de riesgo** — Si el cliente tiene deudas en una moneda distinta a la de su ingreso, el asistente ya no recomienda aprobar: avisa que esas deudas hay que revisarlas a mano. La ficha del cliente también muestra esas cuotas, aunque no se pueda calcular la cuota sobre el ingreso. <!-- moneda-totales -->
+- **Porcentajes** — El % de mora de las estadísticas, el % de cada forma de pago y la tasa de recuperación de los reportes de cobranza usan la moneda que tiene datos: ya no salen en 0 % cuando todo está en dólares. <!-- moneda-totales -->
+
+<details>
+<summary>Interno</summary>
+
+- PDF con plantillas Django + WeasyPrint (`apps/core/printing/`, `backend/templates/printing/`); ReportLab ya no se usa para estos documentos. La imagen del backend necesita pango/harfbuzz/fontconfig (`docker/backend/Dockerfile`): el despliegue reconstruye la imagen.
+- Log append-only `ImpresionDocumento` (migración `loans/0038`): una fila por impresión; las del superusuario son `de_soporte` y no gastan el original. Pensado también para el impreso del e-CF cuando exista.
+- Las fuentes ABC Whyte van incrustadas en los PDF; la licencia es de Juan (OK 10-dic).
+- Los serializers exponen `currency` en cuota, pago (y cada línea de su reparto), garantía, condonación, gestión de cobro, movimiento y sesión de caja.
+- `money()` exige la moneda como segundo argumento; los totales de dashboard y cliente usan la moneda por defecto con la marca `parte 2: total por moneda`.
+- Los textos del backend usan `formato_monto`, `simbolo_moneda` y `nombre_moneda_letras` con la moneda del objeto; el monto en letras de un contrato en pesos dice «PESOS DOMINICANOS».
+- `POST /api/loans/calculate/` y `/calculate/pdf/` aceptan `currency` (por defecto la de la financiera; 400 si no está admitida). `LoanPolicy` (frontend) tipa `allow_multiple_currencies`, `supported_currencies` y `currency_limits`, y `monedasAdmitidas(policy)` calcula la lista.
+- `POST /api/loans/` respeta `principal_amount_currency` (400 si la financiera no la admite); una cuota sin moneda toma la del préstamo y una en otra moneda da 400. El asistente manda la moneda en el préstamo y en `/calculate/`; `/loans/new` lee `?currency=`.
+- Comando `revisar_monedas` (`python manage.py revisar_monedas [--schema <nombre>] [--corregir]`): lista los pagos, líneas de reparto, cuotas, condonaciones, promesas y movimientos de caja con préstamo cuya moneda no es la de su préstamo; con `--corregir` reescribe el código de moneda sin convertir cifras; un `--schema` desconocido es error.
+- Contratos: variable `{{moneda_curso}}` (`moneda_curso()` en `utils_contracts.py`); loans 0037 cambia la frase «moneda de curso legal» por la variable en las plantillas que aún la tienen (las demás no se tocan) y añade la variable a la ayuda de `ContractTemplate.content`. `amount_to_words_es` concuerda en femenino según `moneda_femenina()`.
+- Caja: `open` crea la sesión con `Money(monto, tenant.default_currency)`, `close` escribe contado, esperado y diferencia en la moneda de la sesión, y un movimiento manual toma la moneda de su sesión.
+- Despliegue: tras desplegar, correr `revisar_monedas` en producción primero sin `--corregir`, revisar el listado y sólo entonces repetirlo con `--corregir`.
+- Forma `Montos` de un total en la API: `{"DOP": "1200000.00", "USD": "15000.00"}`, con la moneda por defecto primero y luego por código; sin datos, `{}`.
+- Los tableros aceptan `?moneda=XXX` y responden `monedas` (las que tienen datos, la por defecto siempre) y `moneda` (la usada); sin parámetro, o si la moneda por defecto no tiene datos, cae en la primera moneda con datos.
+- Los montos negativos se escriben «−US$ …» (signo antes del símbolo).
+- El reporte DGII excluye los pagos en otra moneda; Juan decidió (10-dic) que cada empresa elija en su configuración entre excluirlos o convertirlos (ajuste aún sin construir).
+- `moneda_con_datos` (backend, `apps/core/montos.py`) y `monedaConDatos` (frontend, `lib/utils/montos.ts`) eligen la moneda de un KPI en porcentaje: la por defecto si tiene datos y, si no, la primera con datos.
+- «Cuotas de hoy» cuenta las cuotas y las cobradas de todas las monedas; los montos y las filas son de la moneda elegida. `eficiencia()` y `cuotas_hoy()` exigen la moneda.
+- Los dos endpoints de estadísticas (de préstamos y de clientes) devuelven totales con la forma `Montos`.
+- Despliegue: cerrar las sesiones de caja abiertas antes de desplegar en las financieras cuya moneda por defecto no es DOP.
+
+</details>
+
 ## v1.1.0 — 9 de diciembre de 2026
 
 ### Nuevo
