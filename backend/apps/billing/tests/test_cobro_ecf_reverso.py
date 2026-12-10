@@ -361,3 +361,62 @@ def test_cancel_invoice_manual_sigue_igual(nx, comprobante):
     nota = _notas(comprobante).get()
     assert nota.origin == 'manual' and nota.status == 'signed'
     assert session.calls[0]['json']['cancellation_reason'].endswith('Error de digitación')
+
+
+def test_anulacion_manual_fallida_queda_en_borrador_y_el_reverso_la_encola(nx, comprobante, cobro):
+    """Reproduce el hallazgo: la E34 manual cuyo envío falló queda viva (borrador) y nadie la enviaría."""
+    from apps.billing.services.ecf_provider import ECFProviderError
+
+    _enviar_original(comprobante)
+    nx.responder(requests.ConnectionError('caída'))
+    with pytest.raises(ECFProviderError):
+        NexConnectProvider(nx.tenant).cancel_invoice(comprobante, 'Error de digitación')
+    manual = _notas(comprobante).get()
+    assert manual.origin == 'manual' and manual.status == 'draft' and manual.emit_attempts == 0
+    assert not manual.dgii_response
+
+    with freeze_time(T0):
+        nota = anular_comprobante_de_cobro(cobro, 'Pago duplicado', nx.tenant)
+
+    assert nota.pk == manual.pk and _notas(comprobante).count() == 1
+    nota.refresh_from_db()
+    assert nota.origin == 'reverso' and nota.status == 'queued' and nota.next_attempt_at == T0
+
+    # la cola la envía y el original queda anulado al aceptarse
+    nx.responder(_ok(ncf='E340000000006', ecf_type=34))
+    with freeze_time(T0):
+        assert emitir_pendiente(nota.id, nx.tenant) == 'enviado'
+
+    # un reintento manual posterior reutiliza esa misma nota, sin duplicar
+    nota.refresh_from_db()
+    assert nota.encf_number == 'E340000000006' and _notas(comprobante).count() == 1
+    resultado = NexConnectProvider(nx.tenant).cancel_invoice(comprobante, 'otra vez')
+    assert resultado['created'] is False and _notas(comprobante).count() == 1
+
+
+def test_e34_no_se_reescribe_si_ya_tiene_id_de_nexconnect(nx, comprobante, cobro):
+    _enviar_original(comprobante)
+    nx.responder(_ok(ncf='E340000000004', ecf_type=34))
+    NexConnectProvider(nx.tenant).cancel_invoice(comprobante, 'Error de digitación')
+    manual = _notas(comprobante).get()
+    antes = (manual.origin, manual.status, manual.notes)
+
+    nota = anular_comprobante_de_cobro(cobro, 'Pago duplicado', nx.tenant)
+
+    nota.refresh_from_db()
+    assert nota.pk == manual.pk and (nota.origin, nota.status, nota.notes) == antes
+
+
+def test_e34_aceptada_deja_el_original_anulado(nx, con_intento, cobro):
+    with freeze_time(T0):
+        nota = anular_comprobante_de_cobro(cobro, 'x', nx.tenant)
+    _enviar_original(con_intento)
+    nx.responder(_ok(ncf='E340000000005', ecf_type=34, status='accepted'))
+
+    with freeze_time(T0):
+        assert emitir_pendiente(nota.id, nx.tenant) == 'enviado'
+
+    nota.refresh_from_db()
+    con_intento.refresh_from_db()
+    assert nota.status == 'accepted'
+    assert con_intento.status == 'cancelled'

@@ -14,8 +14,6 @@ from django.utils import timezone
 
 from apps.tenants.timezones import tenant_zone
 
-from apps.loans.models import LoanPayment
-
 from ..models import Invoice
 from .ecf_provider import CANCELLABLE_STATUSES, ECFProviderError
 from .nexconnect.client import NexConnectError
@@ -154,6 +152,8 @@ def _cobro_revertido_sin_intentos(nota, ahora) -> bool:
     """Comprobante de cobro que nunca se intentó enviar y cuyo pago ya se revirtió: se cancela."""
     if nota.origin != 'cobro' or nota.emit_attempts != 0 or nota.payment_id is None:
         return False
+    from apps.loans.models import LoanPayment
+
     estado = LoanPayment.objects.filter(pk=nota.payment_id).values_list('status', flat=True).first()
     if estado != 'reversed':
         return False

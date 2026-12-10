@@ -151,7 +151,7 @@ def anular_comprobante_de_cobro(payment, motivo: str, tenant=None):
     """
     from apps.billing.models import Invoice
 
-    from .nexconnect.provider import NexConnectProvider
+    from .nexconnect.provider import NexConnectProvider, nexconnect_invoice_id
 
     if tenant is None:
         from django.db import connection
@@ -176,9 +176,20 @@ def anular_comprobante_de_cobro(payment, motivo: str, tenant=None):
 
         # Cualquier nota de anulación viva, sea cual sea su origen (p. ej. una anulación manual en curso).
         nota = NexConnectProvider._live_cancellation_note(original)
-        if nota is not None:
-            return nota
         ahora = timezone.now()
+        if nota is not None:
+            if nota.status != 'queued' and not nexconnect_invoice_id(nota):
+                # Anulación manual cuyo envío falló: sigue viva pero nadie la enviaría. Pasa a la cola con
+                # el mismo cuerpo (no se tocan fecha, motivo ni líneas) y se cuenta como ya intentada, para
+                # que la cola conserve su `issue_date` y la misma Idempotency-Key.
+                nota.origin = 'reverso'
+                nota.status = 'queued'
+                nota.emit_attempts = max(nota.emit_attempts, 1)
+                nota.next_attempt_at = proximo_envio(tenant, ahora)
+                nota.save(update_fields=['origin', 'status', 'emit_attempts', 'next_attempt_at', 'updated_at'])
+                if nota.next_attempt_at <= ahora:
+                    agendar_envio(nota, tenant)
+            return nota
         nota = NexConnectProvider._build_cancellation_note(
             original, motivo, origin='reverso', status='queued',
             next_attempt_at=proximo_envio(tenant, ahora),
