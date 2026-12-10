@@ -30,6 +30,8 @@ import DashboardPage from '@/app/dashboard/page';
 const GERENCIA: ManagerDashboard = {
   periodo: { clave: 'month', inicio: '2026-12-01', fin: '2026-12-31' },
   generado: '2026-12-05T16:40:00-04:00',
+  moneda: 'DOP',
+  monedas: ['DOP'],
 };
 
 const fila = (

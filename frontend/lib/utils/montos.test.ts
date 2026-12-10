@@ -57,3 +57,19 @@ describe('sumarPorMoneda', () => {
     expect(sumarPorMoneda([], () => 'DOP', () => 1)).toEqual({});
   });
 });
+
+describe('montos negativos (neto de recaudado vs desembolsado)', () => {
+  it('formatMontos conserva el signo y no descarta un total negativo', () => {
+    expect(formatMontos({ DOP: '-4000.00' }, 'DOP')).toBe('RD$ -4,000');
+    expect(formatMontos({ USD: -12000 }, 'DOP', { decimales: 2 })).toBe('US$ -12,000.00');
+  });
+
+  it('abreviado también lleva el signo', () => {
+    expect(formatMontos({ DOP: '-4000.00' }, 'DOP', { corto: true })).toBe('RD$ -4K');
+    expect(formatMontos({ DOP: -1_500_000 }, 'DOP', { corto: true })).toBe('RD$ -1.5M');
+  });
+
+  it('un negativo en una moneda no se mezcla con el positivo de otra', () => {
+    expect(formatMontos({ DOP: '2500.00', USD: '-300.00' }, 'DOP')).toBe('RD$ 2,500 · US$ -300');
+  });
+});

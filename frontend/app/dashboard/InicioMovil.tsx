@@ -1,13 +1,18 @@
+import { Fragment, useState } from 'react';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { ChevronRight } from 'lucide-react';
 import { MBar, MKpi, MKpis, MRow, MSection } from '@/components/mobile';
 import { aNumero } from '@/components/cf/charts/numbers';
+import { SelectorMoneda } from '@/components/cf/SelectorMoneda';
 import { ErrorState } from '@/components/ui/error-state';
 import { getApiErrorMessage } from '@/lib/api/client';
 import { dashboardAPI } from '@/lib/api/loans';
 import { useAuth } from '@/lib/contexts/AuthContext';
+import { useConfig } from '@/lib/contexts/ConfigContext';
 import { montoCorto } from '@/lib/format/montoCorto';
-import { amount } from '../customers/format';
+import { simboloMoneda } from '@/lib/utils/currency';
+import { formatMontos, ordenarMontos, type Montos } from '@/lib/utils/montos';
+import { amount, money } from '../customers/format';
 import { cuenta, diaSemana, hoyLocal, MESES_CORTO, partes, saludo } from './comun';
 
 /** «MIÉRCOLES 10 · ABR · 2026». */
@@ -16,17 +21,38 @@ function ceja(ahora: string): string {
   return `${diaSemana(ahora)} ${d} · ${MESES_CORTO[m - 1]} · ${y}`.toUpperCase();
 }
 
-const Rd = () => <span className="m-kpi__c">RD$</span>;
+const Cur = ({ moneda }: { moneda: string }) => <span className="m-kpi__c">{simboloMoneda(moneda)}</span>;
+
+/** Total abreviado de un KPI: una moneda por segmento («RD$ 12.45M · US$ 3K»); sin datos, «0» en la por defecto. */
+function KMontos({ montos, defecto }: { montos: Montos; defecto: string }) {
+  const filas = Object.entries(ordenarMontos(montos, defecto)).filter(([, v]) => aNumero(v) !== 0);
+  if (!filas.length) return <><Cur moneda={defecto} />0</>;
+  return (
+    <>
+      {filas.map(([code, v], i) => (
+        <Fragment key={code}>
+          {i > 0 ? ' · ' : null}
+          <Cur moneda={code} />
+          {montoCorto(v)}
+        </Fragment>
+      ))}
+    </>
+  );
+}
 
 /** Inicio en teléfono: lo mismo que Gerencia, recortado por los bloques que mande el servidor. */
 export default function InicioMovil() {
   const { user } = useAuth();
+  const monedaDefecto = useConfig().config.currency;
+  const [moneda, setMoneda] = useState(monedaDefecto);
   const query = useQuery({
-    queryKey: ['dashboard', 'manager', 'month'],
-    queryFn: () => dashboardAPI.getManager('month'),
+    queryKey: ['dashboard', 'manager', 'month', moneda],
+    queryFn: () => dashboardAPI.getManager('month', moneda),
     placeholderData: keepPreviousData,
   });
   const data = query.data;
+  // Los montos de una moneda (cobrado, vencido, cuotas de hoy) van en la que trae la respuesta.
+  const enMoneda = data?.moneda ?? moneda;
 
   const ahora = data?.generado ?? hoyLocal();
   const hora = Number(ahora.slice(11, 13));
@@ -45,7 +71,7 @@ export default function InicioMovil() {
   const atencion = data
     ? [
         sol && sol.cantidad > 0 && {
-          k: 'sol', n: sol.cantidad, titulo: 'Solicitudes por aprobar', detalle: `RD$ ${amount(aNumero(sol.monto), 2)}`,
+          k: 'sol', n: sol.cantidad, titulo: 'Solicitudes por aprobar', detalle: formatMontos(sol.monto, monedaDefecto, { decimales: 2 }),
           href: '/loans?status=pending',
         },
         data.mora_sin_gestion && data.mora_sin_gestion.cantidad > 0 && {
@@ -64,6 +90,9 @@ export default function InicioMovil() {
     <main className="cf-root cf-screen px-4 pb-8 pt-4">
       <div className="m-eyebrow">{ceja(ahora)}</div>
       <h1 className="m-inicio__h1">{nombre ? `${saludo(hora)}, ${nombre}` : saludo(hora)}</h1>
+      <div className="mt-3">
+        <SelectorMoneda monedas={data?.monedas ?? []} value={moneda} onChange={setMoneda} />
+      </div>
       {lead.length > 0 && (
         <p className="m-inicio__lead">
           {lead[0]}{lead.length > 1 && <> y </>}{lead[1]}.
@@ -88,17 +117,17 @@ export default function InicioMovil() {
         <>
           <MKpis>
             {data.cartera && (
-              <MKpi etiqueta="Cartera activa" valor={<><Rd />{montoCorto(data.cartera.bruta)}</>} nota={cuenta(data.cartera.prestamos, 'préstamo', 'préstamos')} />
+              <MKpi etiqueta="Cartera activa" valor={<KMontos montos={data.cartera.bruta} defecto={monedaDefecto} />} nota={cuenta(data.cartera.prestamos, 'préstamo', 'préstamos')} />
             )}
             {data.eficiencia && (
               <MKpi
                 etiqueta={`Cobrado · ${mes}`}
-                valor={<><Rd />{montoCorto(data.eficiencia.cobrado)}</>}
+                valor={<><Cur moneda={enMoneda} />{montoCorto(data.eficiencia.cobrado)}</>}
                 nota={data.eficiencia.pct != null ? `${aNumero(data.eficiencia.pct).toFixed(1)} % de lo exigible` : undefined}
               />
             )}
             {data.par?.['30'] && (
-              <MKpi etiqueta="Vencido +30" tono="alerta" valor={<><Rd />{montoCorto(data.par['30'].saldo)}</>} nota={cuenta(data.par['30'].prestamos, 'préstamo', 'préstamos')} />
+              <MKpi etiqueta="Vencido +30" tono="alerta" valor={<><Cur moneda={enMoneda} />{montoCorto(data.par['30'].saldo)}</>} nota={cuenta(data.par['30'].prestamos, 'préstamo', 'préstamos')} />
             )}
             {data.clientes && (
               <MKpi etiqueta="Clientes activos" valor={data.clientes.activos.toLocaleString('es-DO')} nota={`+${data.clientes.nuevos_mes} este mes`} />
@@ -108,7 +137,7 @@ export default function InicioMovil() {
           {hoy && (
             <MSection titulo="Por cobrar hoy" accion={{ label: 'Mesa →', href: '/collections' }}>
               <div className="m-avance">
-                <span><b>RD$ {amount(aNumero(hoy.cobrado), 2)}</b> de {amount(total, 2)}</span>
+                <span><b>{money(aNumero(hoy.cobrado), enMoneda, 2)}</b> de {amount(total, 2)}</span>
                 <span>{pctHoy}%</span>
               </div>
               <MBar pct={pctHoy} />

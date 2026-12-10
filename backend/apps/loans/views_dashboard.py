@@ -7,13 +7,21 @@ Formato del JSON: dinero como string con 2 decimales (`"12345.00"`), porcentajes
 con 1 decimal (`"52.1"`) o `null` sin base, conteos como enteros, fechas ISO (`"2026-12-05"`),
 horas `"HH:MM:SS"`, `generado` como fecha y hora ISO con zona, ids de préstamo como string.
 
-GET /api/loans/dashboard/manager/?period=today|month|quarter   (por defecto month)
+GET /api/loans/dashboard/manager/?period=today|month|quarter&moneda=XXX   (por defecto month y la
+    moneda por defecto de la financiera)
     Sólo exige sesión; cada bloque según permiso. Un bloque sin permiso: la llave no viene.
+
+    Dinero «total» por moneda: `{"DOP": "1200000.00", "USD": "15000.00"}` (la por defecto primero; `{}`
+    sin datos). Los gráficos y tablas (antigüedad, par, por_tipo, eficiencia, programado_vs_cobrado,
+    recaudado_vs_desembolsado, cuotas_hoy) son de UNA moneda, `moneda`: no se convierte ni se suma
+    entre monedas, y los porcentajes se calculan dentro de ella.
 
     periodo: {clave, inicio, fin}
     generado: datetime
+    moneda: la usada en los gráficos y tablas
+    monedas: las que tienen préstamos (la por defecto siempre incluida), para el selector
     — loans.view —
-    cartera: {bruta, prestamos, clientes}
+    cartera: {bruta: {moneda: monto}, prestamos, clientes}
     antiguedad: [{tramo: al_dia|1_30|31_60|61_90|90_mas, prestamos, saldo, pct}]
     par: {"30"|"60"|"90": {pct, saldo, prestamos, clientes}}
     clientes: {activos, nuevos_mes}          (clientes con saldo; nuevos = 1er desembolso en el mes)
@@ -23,15 +31,15 @@ GET /api/loans/dashboard/manager/?period=today|month|quarter   (por defecto mont
     programado_vs_cobrado: [{mes: "YYYY-MM", programado, cobrado, pct, parcial}]  (12 meses)
     recaudado_vs_desembolsado: {recaudado, desembolsado, prestamos_nuevos, neto}  (del periodo)
     cuotas_hoy: {total, cobrado, cuotas, cobradas,
-                 filas: [{loan_id, numero, cliente, monto, cobrada_a}]}  (cobrada_a: hora o null)
+                 filas: [{loan_id, numero, cliente, moneda, monto, cobrada_a}]}  (cobrada_a: hora o null)
     — loans.approve —
-    solicitudes: {cantidad, monto, mas_antigua_dias (null sin solicitudes),
+    solicitudes: {cantidad, monto: {moneda: monto}, mas_antigua_dias (null sin solicitudes),
                   filas (≤5, la más antigua primero):
                     [{loan_id, numero, tipo (etiqueta), cliente, oficial (null sin oficial),
-                      monto, espera (días desde que se creó)}]}
+                      monto, moneda, espera (días desde que se creó)}]}
     — collections.view —
     mora_sin_gestion: {cantidad (préstamos), de_clientes,
-                       peor: {loan_id, numero, cliente, dias_atraso, vencido} | null}
+                       peor: {loan_id, numero, cliente, dias_atraso, vencido, moneda} | null}
         (más de 30 días de atraso y 7 o más sin gestión; `peor` = el de más días de atraso)
     promesas: {hoy, rotas_ayer}   (préstamos que deben algo hoy, como la cola de Cobranza)
 
@@ -76,6 +84,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.core.montos import agregados_por_moneda, columna, moneda_de_request, monedas_con_datos
 from apps.core.permissions import TenantMatches
 from apps.users.authz import ViewPermissionRequired, user_permissions
 
@@ -114,12 +123,13 @@ def _cabecera(clave, inicio, fin) -> dict:
     }
 
 
-def _solicitudes(hoy: date) -> dict:
-    """Préstamos por aprobar (`pending`): cuántos, cuánto y las 5 más antiguas."""
+def _solicitudes(hoy: date, defecto: str) -> dict:
+    """Préstamos por aprobar (`pending`): cuántos, cuánto (por moneda) y las 5 más antiguas."""
     from apps.loans.models import Loan
 
     pendientes = Loan.objects.filter(status='pending')
-    totales = pendientes.aggregate(cantidad=Count('pk'), monto=Sum('principal_amount'), primera=Min('created_at'))
+    totales = pendientes.aggregate(cantidad=Count('pk'), primera=Min('created_at'))
+    montos = agregados_por_moneda(pendientes, 'principal_amount_currency', defecto=defecto, monto=Sum('principal_amount'))
 
     def _espera(creado):
         return (hoy - timezone.localtime(creado).date()).days
@@ -127,7 +137,7 @@ def _solicitudes(hoy: date) -> dict:
     filas = pendientes.select_related('customer', 'loan_officer').order_by('created_at', 'loan_number')
     return {
         'cantidad': totales['cantidad'],
-        'monto': portfolio._q(totales['monto']),
+        'monto': columna(montos, 'monto'),
         'mas_antigua_dias': _espera(totales['primera']) if totales['primera'] else None,
         'filas': [
             {
@@ -137,6 +147,7 @@ def _solicitudes(hoy: date) -> dict:
                 'cliente': loan.customer.get_full_name(),
                 'oficial': loan.loan_officer.get_full_name() if loan.loan_officer else None,
                 'monto': portfolio._q(loan.principal_amount.amount),
+                'moneda': loan.principal_amount_currency,
                 'espera': _espera(loan.created_at),
             }
             for loan in filas[:FILAS_ALERTA]
@@ -171,27 +182,36 @@ class ManagerDashboardView(APIView):
     PERIODOS = ('today', 'month', 'quarter')
 
     def get(self, request):
+        from apps.loans.models import Loan
+
         hoy = timezone.localdate()
         clave, inicio, fin = _periodo(request, self.PERIODOS, 'month', hoy)
         permisos = user_permissions(request.user)
-        datos = _cabecera(clave, inicio, fin)
+        defecto = getattr(request.tenant, 'default_currency', None) or 'DOP'
+        moneda = moneda_de_request(request, defecto=defecto)
+        datos = {
+            **_cabecera(clave, inicio, fin),
+            'moneda': moneda,
+            'monedas': monedas_con_datos(Loan.objects.all(), 'principal_amount_currency', defecto=defecto),
+        }
 
         if 'loans.view' in permisos:
-            cartera = portfolio.cartera(hoy)
+            # La cartera bruta va por moneda; antigüedad, PAR y tipos son de la moneda elegida.
+            cartera = portfolio.cartera(hoy, defecto)
             datos['cartera'] = {k: cartera[k] for k in ('bruta', 'prestamos', 'clientes')}
-            datos['antiguedad'] = portfolio.antiguedad(hoy)
-            datos['par'] = portfolio.par(hoy)
+            datos['antiguedad'] = portfolio.antiguedad(hoy, moneda)
+            datos['par'] = portfolio.par(hoy, moneda)
             datos['clientes'] = {'activos': cartera['clientes'], 'nuevos_mes': cartera['nuevos_clientes_mes']}
-            datos['por_tipo'] = portfolio.por_tipo(hoy)
+            datos['por_tipo'] = portfolio.por_tipo(hoy, moneda)
 
             if 'payments.view' in permisos:
-                datos['eficiencia'] = portfolio.eficiencia(inicio, fin, hoy)
-                datos['programado_vs_cobrado'] = portfolio.programado_vs_cobrado(hoy)
-                datos['recaudado_vs_desembolsado'] = portfolio.recaudado_vs_desembolsado(inicio, min(fin, hoy))
-                datos['cuotas_hoy'] = collections_desk.cuotas_hoy(hoy)
+                datos['eficiencia'] = portfolio.eficiencia(inicio, fin, hoy, moneda)
+                datos['programado_vs_cobrado'] = portfolio.programado_vs_cobrado(hoy, moneda)
+                datos['recaudado_vs_desembolsado'] = portfolio.recaudado_vs_desembolsado(inicio, min(fin, hoy), moneda)
+                datos['cuotas_hoy'] = collections_desk.cuotas_hoy(hoy, moneda=moneda)
 
         if 'loans.approve' in permisos:
-            datos['solicitudes'] = _solicitudes(hoy)
+            datos['solicitudes'] = _solicitudes(hoy, defecto)
 
         if 'collections.view' in permisos:
             datos['mora_sin_gestion'] = _mora_sin_gestion(hoy)

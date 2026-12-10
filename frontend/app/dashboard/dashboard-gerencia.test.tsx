@@ -24,7 +24,9 @@ const MESES = ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06',
 const COMPLETA: ManagerDashboard = {
   periodo: { clave: 'month', inicio: '2026-12-01', fin: '2026-12-31' },
   generado: '2026-12-05T16:40:00-04:00',
-  cartera: { bruta: '12450000.00', prestamos: 412, clientes: 347 },
+  moneda: 'DOP',
+  monedas: ['DOP'],
+  cartera: { bruta: { DOP: '12450000.00' }, prestamos: 412, clientes: 347 },
   antiguedad: [
     { tramo: 'al_dia', prestamos: 361, saldo: '10890000.00', pct: '87.5' },
     { tramo: '1_30', prestamos: 33, saldo: '1275400.00', pct: '10.2' },
@@ -63,18 +65,18 @@ const COMPLETA: ManagerDashboard = {
   },
   solicitudes: {
     cantidad: 3,
-    monto: '380000.00',
+    monto: { DOP: '380000.00' },
     mas_antigua_dias: 2,
     filas: [
-      { loan_id: 's-1', numero: 'LN-2026-0164', tipo: 'Personal', cliente: 'Altagracia Núñez', oficial: 'Ramón Peña', monto: '45000.00', espera: 2 },
-      { loan_id: 's-2', numero: 'LN-2026-0165', tipo: 'Negocio', cliente: 'Rafael Then', oficial: null, monto: '185000.00', espera: 1 },
-      { loan_id: 's-3', numero: 'LN-2026-0162', tipo: 'Negocio', cliente: 'Pedro Castillo', oficial: 'María Fernández', monto: '150000.00', espera: 0 },
+      { loan_id: 's-1', numero: 'LN-2026-0164', tipo: 'Personal', cliente: 'Altagracia Núñez', oficial: 'Ramón Peña', monto: '45000.00', moneda: 'DOP', espera: 2 },
+      { loan_id: 's-2', numero: 'LN-2026-0165', tipo: 'Negocio', cliente: 'Rafael Then', oficial: null, monto: '185000.00', moneda: 'DOP', espera: 1 },
+      { loan_id: 's-3', numero: 'LN-2026-0162', tipo: 'Negocio', cliente: 'Pedro Castillo', oficial: 'María Fernández', monto: '150000.00', moneda: 'DOP', espera: 0 },
     ],
   },
   mora_sin_gestion: {
     cantidad: 5,
     de_clientes: 4,
-    peor: { loan_id: 'm-1', numero: 'LN-2026-0045', cliente: 'Francisco Ureña', dias_atraso: 40, vencido: '12000.00' },
+    peor: { loan_id: 'm-1', numero: 'LN-2026-0045', cliente: 'Francisco Ureña', dias_atraso: 40, vencido: '12000.00', moneda: 'DOP' },
   },
   promesas: { hoy: 3, rotas_ayer: 2 },
 };
@@ -120,7 +122,7 @@ describe('Dashboard de Gerencia', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeInTheDocument();
     expect(screen.getByText(/— Gerencia$/)).toBeInTheDocument();
     expect(screen.getByText(/^Buen(os|as) (días|tardes|noches), Ramón\./)).toBeInTheDocument();
-    expect(getManager).toHaveBeenCalledWith('month');
+    expect(getManager).toHaveBeenCalledWith('month', 'DOP');
 
     // 01
     expect(screen.getAllByText(porTexto('RD$ 12,450,000.00')).length).toBeGreaterThan(0);
@@ -181,7 +183,7 @@ describe('Dashboard de Gerencia', () => {
   it('la fila Total de la composición suma los tramos (saldo y %), no la cartera bruta ni 100', async () => {
     getManager.mockResolvedValue({
       ...COMPLETA,
-      cartera: { ...COMPLETA.cartera, bruta: '99999999.00' },
+      cartera: { ...COMPLETA.cartera, bruta: { DOP: '99999999.00' } },
       antiguedad: [
         { tramo: 'al_dia', prestamos: 2, saldo: '1000.10', pct: '33.3' },
         { tramo: '1_30', prestamos: 1, saldo: '1000.20', pct: '33.3' },
@@ -192,17 +194,17 @@ describe('Dashboard de Gerencia', () => {
     });
     montar();
     const total = await totalComposicion();
-    expect(total).toEqual(['Total', '4', '3,000.30', '99.9']);
+    expect(total).toEqual(['Total', '4', 'RD$ 3,000.30', '99.9']);
   });
 
   it('con cartera en cero la fila Total dice 0.00 y «—»', async () => {
     getManager.mockResolvedValue({
       ...COMPLETA,
-      cartera: { bruta: '0.00', prestamos: 0, clientes: 0 },
+      cartera: { bruta: {}, prestamos: 0, clientes: 0 },
       antiguedad: COMPLETA.antiguedad!.map((t) => ({ ...t, prestamos: 0, saldo: '0.00', pct: '0.0' })),
     });
     montar();
-    expect(await totalComposicion()).toEqual(['Total', '0', '0.00', '—']);
+    expect(await totalComposicion()).toEqual(['Total', '0', 'RD$ 0.00', '—']);
   });
 
   it('la meta de cobro sale vacía con su enlace a Configuración', async () => {
@@ -241,7 +243,7 @@ describe('Dashboard de Gerencia', () => {
   it('con los bloques de atención en cero dice que no hay nada que decidir', async () => {
     getManager.mockResolvedValue({
       ...COMPLETA,
-      solicitudes: { cantidad: 0, monto: '0.00', mas_antigua_dias: null, filas: [] },
+      solicitudes: { cantidad: 0, monto: {}, mas_antigua_dias: null, filas: [] },
       mora_sin_gestion: { cantidad: 0, de_clientes: 0, peor: null },
       promesas: { hoy: 0, rotas_ayer: 0 },
     });
@@ -271,7 +273,7 @@ describe('Dashboard de Gerencia', () => {
     await screen.findByRole('heading', { level: 2, name: 'Salud de la cartera' });
     getManager.mockResolvedValue({ ...COMPLETA, periodo: { clave: 'quarter', inicio: '2026-10-01', fin: '2026-12-31' } });
     await user.click(within(screen.getByRole('tablist', { name: 'Periodo de los indicadores' })).getByRole('tab', { name: 'Trimestre' }));
-    await waitFor(() => expect(getManager).toHaveBeenLastCalledWith('quarter'));
+    await waitFor(() => expect(getManager).toHaveBeenLastCalledWith('quarter', 'DOP'));
     expect(await screen.findByText('Eficiencia de cobro · trimestre')).toBeInTheDocument();
   });
 
@@ -284,5 +286,80 @@ describe('Dashboard de Gerencia', () => {
     await user.click(boton);
     expect(await screen.findByRole('heading', { level: 2, name: 'Salud de la cartera' })).toBeInTheDocument();
     expect(getManager).toHaveBeenCalledTimes(2);
+  });
+  describe('por moneda', () => {
+    const DOS = {
+      ...COMPLETA,
+      monedas: ['DOP', 'USD'],
+      cartera: { bruta: { DOP: '12450000.00', USD: '30000.00' }, prestamos: 412, clientes: 347 },
+      solicitudes: {
+        cantidad: 2,
+        monto: { DOP: '45000.00', USD: '3000.00' },
+        mas_antigua_dias: 2,
+        filas: [
+          { loan_id: 's-1', numero: 'LN-2026-0164', tipo: 'Personal', cliente: 'Altagracia Núñez', oficial: null, monto: '45000.00', moneda: 'DOP', espera: 2 },
+          { loan_id: 's-2', numero: 'LN-2026-0170', tipo: 'Negocio', cliente: 'Rafael Then', oficial: null, monto: '3000.00', moneda: 'USD', espera: 1 },
+        ],
+      },
+    } as ManagerDashboard;
+
+    it('con dos monedas el hero y la alerta totalizan ambas y hay selector', async () => {
+      getManager.mockResolvedValue(DOS);
+      montar();
+      const hero = (await screen.findByText('Cartera bruta')).parentElement!;
+      expect(hero.querySelector('.db-hero__value')!.textContent).toBe('RD$ 12,450,000.00 · US$ 30,000.00');
+      expect(screen.getByRole('link', { name: '2 solicitudes por aprobar · RD$ 45,000.00 · US$ 3,000.00' })).toBeInTheDocument();
+      const tabs = screen.getByRole('tablist', { name: 'Moneda' });
+      expect(within(tabs).getByRole('tab', { name: 'RD$' })).toBeInTheDocument();
+      expect(within(tabs).getByRole('tab', { name: 'US$' })).toBeInTheDocument();
+      // Los indicadores de una moneda dicen cuál es.
+      expect(screen.getByText('PAR30 · cartera en riesgo · RD$')).toBeInTheDocument();
+    });
+
+    it('cada solicitud se ve en su moneda', async () => {
+      getManager.mockResolvedValue(DOS);
+      montar();
+      expect(await screen.findByText('US$ 3,000.00')).toBeInTheDocument();
+      expect(screen.getAllByText('RD$ 45,000.00').length).toBeGreaterThan(0);
+    });
+
+    it('elegir US$ vuelve a pedir el tablero con esa moneda y los gráficos pasan a US$', async () => {
+      const user = userEvent.setup();
+      getManager.mockResolvedValue(DOS);
+      montar();
+      await screen.findByRole('heading', { level: 2, name: 'Salud de la cartera' });
+      getManager.mockResolvedValue({
+        ...DOS,
+        moneda: 'USD',
+        par: { ...DOS.par!, '30': { pct: '100.0', saldo: '12000.00', prestamos: 1, clientes: 1 } },
+        recaudado_vs_desembolsado: { recaudado: '0.00', desembolsado: '12000.00', prestamos_nuevos: 1, neto: '-12000.00' },
+      });
+      await user.click(within(screen.getByRole('tablist', { name: 'Moneda' })).getByRole('tab', { name: 'US$' }));
+      await waitFor(() => expect(getManager).toHaveBeenLastCalledWith('month', 'USD'));
+      expect(await screen.findByText('PAR30 · cartera en riesgo · US$')).toBeInTheDocument();
+      expect(screen.getByText(/US\$ 12,000.00 · 1 préstamo/)).toBeInTheDocument();
+      // El neto es negativo: se resta dentro de US$ y el signo no se pierde.
+      expect(screen.getByText('−US$ 12,000.00')).toBeInTheDocument();
+    });
+
+    it('con una sola moneda no hay selector ni «·» en los totales', async () => {
+      getManager.mockResolvedValue(COMPLETA);
+      montar();
+      const hero = (await screen.findByText('Cartera bruta')).parentElement!;
+      expect(hero.querySelector('.db-hero__value')!.textContent).toBe('RD$ 12,450,000.00');
+      expect(screen.queryByRole('tablist', { name: 'Moneda' })).not.toBeInTheDocument();
+      expect(screen.getByRole('link', { name: '3 solicitudes por aprobar · RD$ 380,000.00' })).toBeInTheDocument();
+    });
+
+    it('una financiera con préstamos sólo en US$ no muestra «RD$ 0»', async () => {
+      getManager.mockResolvedValue({
+        ...COMPLETA,
+        monedas: ['DOP', 'USD'],
+        cartera: { bruta: { USD: '30000.00' }, prestamos: 4, clientes: 3 },
+      });
+      montar();
+      const hero = (await screen.findByText('Cartera bruta')).parentElement!;
+      expect(hero.querySelector('.db-hero__value')!.textContent).toBe('US$ 30,000.00');
+    });
   });
 });

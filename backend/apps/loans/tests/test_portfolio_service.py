@@ -177,7 +177,7 @@ def test_cartera_bruta_es_capital_pendiente(cartera_escenario):
     # Préstamos activos o en mora: A, B, C, D, G = 5; clientes: A, B, C (= D), G = 4.
     # Nuevos del mes: el cliente de A (su primer desembolso es hoy); el de B ya tuvo E.
     assert cartera(cartera_escenario['hoy']) == {
-        'bruta': D('57000.00'),
+        'bruta': {'DOP': D('57000.00')},
         'prestamos': 5,
         'clientes': 4,
         'nuevos_clientes_mes': 1,
@@ -187,7 +187,7 @@ def test_cartera_bruta_es_capital_pendiente(cartera_escenario):
 def test_antiguedad_cinco_tramos(cartera_escenario):
     from apps.loans.services.portfolio import antiguedad
 
-    filas = antiguedad(cartera_escenario['hoy'])
+    filas = antiguedad(cartera_escenario['hoy'], 'DOP')
 
     # Al día: A 11,000 + G 10,000 = 21,000 → 21,000 / 57,000 = 36.84 % → 36.8
     # 1–30: B 12,000 → 21.05 % → 21.1; 31–60: C → 21.1; 61–90: nada; +90: D → 21.1
@@ -207,7 +207,7 @@ def test_par_por_saldo_completo(cartera_escenario):
 
     # PAR30 = C 12,000 + D 12,000 (enteros, no sólo lo vencido) = 24,000 / 57,000 = 42.1 %;
     # 2 préstamos de un mismo cliente. PAR60 y PAR90 = sólo D: 12,000 / 57,000 = 21.1 %.
-    assert par(cartera_escenario['hoy']) == {
+    assert par(cartera_escenario['hoy'], 'DOP') == {
         30: {'pct': D('42.1'), 'saldo': D('24000.00'), 'prestamos': 2, 'clientes': 1},
         60: {'pct': D('21.1'), 'saldo': D('12000.00'), 'prestamos': 1, 'clientes': 1},
         90: {'pct': D('21.1'), 'saldo': D('12000.00'), 'prestamos': 1, 'clientes': 1},
@@ -218,7 +218,7 @@ def test_por_tipo(cartera_escenario):
     from apps.loans.services.portfolio import por_tipo
 
     # Negocio: B + C = 24,000; Personal: A + G = 21,000; Vehículo: D = 12,000 (E y F fuera).
-    assert por_tipo(cartera_escenario['hoy']) == [
+    assert por_tipo(cartera_escenario['hoy'], 'DOP') == [
         {'tipo': 'business', 'etiqueta': 'Negocio', 'prestamos': 2, 'saldo': D('24000.00')},
         {'tipo': 'personal', 'etiqueta': 'Personal', 'prestamos': 2, 'saldo': D('21000.00')},
         {'tipo': 'auto', 'etiqueta': 'Vehículo', 'prestamos': 1, 'saldo': D('12000.00')},
@@ -290,7 +290,7 @@ def test_castigadas_y_condonadas_no_cuentan(prestamo, auth_client, policy):
     # Y: 0. Cobrado 0 → 0.0 %.
     assert eficiencia(inicio, fin, hoy) == {'exigible': D('1240.00'), 'cobrado': D('0.00'), 'pct': D('0.0')}
     # Cartera: W 12,000 − cuota 2 castigada 1,000 = 11,000; Y fuera. Sin la mora.
-    assert cartera(hoy) == {'bruta': D('11000.00'), 'prestamos': 1, 'clientes': 1, 'nuevos_clientes_mes': 0}
+    assert cartera(hoy) == {'bruta': {'DOP': D('11000.00')}, 'prestamos': 1, 'clientes': 1, 'nuevos_clientes_mes': 0}
 
     # Pago de 1,240 el día inicio: la cuota 1 queda saldada (su mora está condonada) →
     # cobrado 1,240 / exigible 1,240 = 100.0 %.
@@ -311,7 +311,7 @@ def test_recaudado_vs_desembolsado(cobro_escenario, loan_factory):
     )
     # Recaudado = líneas de pagos completed en [inicio, hoy] = 1,000 (el de 500 es de antes).
     # Desembolsado = 5,000 (1 préstamo); neto = 1,000 − 5,000 = −4,000.
-    assert recaudado_vs_desembolsado(inicio, fin) == {
+    assert recaudado_vs_desembolsado(inicio, fin, 'DOP') == {
         'recaudado': D('1000.00'),
         'desembolsado': D('5000.00'),
         'prestamos_nuevos': 1,
@@ -323,7 +323,7 @@ def test_programado_vs_cobrado_12_meses(cobro_escenario):
     from apps.loans.services.portfolio import programado_vs_cobrado
 
     hoy, inicio = cobro_escenario['hoy'], cobro_escenario['inicio']
-    filas = programado_vs_cobrado(hoy)
+    filas = programado_vs_cobrado(hoy, 'DOP')
 
     meses = [(inicio - relativedelta(months=n)).strftime('%Y-%m') for n in range(11, -1, -1)]
     assert [f['mes'] for f in filas] == meses
@@ -348,7 +348,7 @@ def test_programado_vs_cobrado_sin_revertidos(cobro_escenario):
     _revertir(cobro_escenario['dentro'])
 
     # El pago de 1,000 revertido sale del cobrado del mes actual: 0 / 1,240 = 0.0 %.
-    actual = programado_vs_cobrado(cobro_escenario['hoy'])[-1]
+    actual = programado_vs_cobrado(cobro_escenario['hoy'], 'DOP')[-1]
     assert (actual['cobrado'], actual['pct']) == (D('0.00'), D('0.0'))
 
 
@@ -366,8 +366,8 @@ def test_sin_prestamos_todo_en_cero(tenant_schema):
 
     hoy = timezone.localdate()
     inicio, fin = periodo('quarter', hoy)
-    assert cartera(hoy) == {'bruta': D('0.00'), 'prestamos': 0, 'clientes': 0, 'nuevos_clientes_mes': 0}
-    assert [(f['tramo'], f['prestamos'], f['saldo'], f['pct']) for f in antiguedad(hoy)] == [
+    assert cartera(hoy) == {'bruta': {}, 'prestamos': 0, 'clientes': 0, 'nuevos_clientes_mes': 0}
+    assert [(f['tramo'], f['prestamos'], f['saldo'], f['pct']) for f in antiguedad(hoy, 'DOP')] == [
         ('al_dia', 0, D('0.00'), None),
         ('1_30', 0, D('0.00'), None),
         ('31_60', 0, D('0.00'), None),
@@ -375,15 +375,15 @@ def test_sin_prestamos_todo_en_cero(tenant_schema):
         ('90_mas', 0, D('0.00'), None),
     ]
     vacio = {'pct': None, 'saldo': D('0.00'), 'prestamos': 0, 'clientes': 0}
-    assert par(hoy) == {30: vacio, 60: vacio, 90: vacio}
+    assert par(hoy, 'DOP') == {30: vacio, 60: vacio, 90: vacio}
     assert eficiencia(inicio, fin, hoy) == {'exigible': D('0.00'), 'cobrado': D('0.00'), 'pct': None}
-    assert recaudado_vs_desembolsado(inicio, fin) == {
+    assert recaudado_vs_desembolsado(inicio, fin, 'DOP') == {
         'recaudado': D('0.00'), 'desembolsado': D('0.00'), 'prestamos_nuevos': 0, 'neto': D('0.00'),
     }
-    filas = programado_vs_cobrado(hoy)
+    filas = programado_vs_cobrado(hoy, 'DOP')
     assert len(filas) == 12
     assert all((f['programado'], f['cobrado'], f['pct']) == (D('0.00'), D('0.00'), None) for f in filas)
-    assert por_tipo(hoy) == []
+    assert por_tipo(hoy, 'DOP') == []
 
 
 def test_programado_resta_condonado(cobro_escenario):
@@ -395,7 +395,7 @@ def test_programado_resta_condonado(cobro_escenario):
 
     # Mes actual: cuota 2 = 1,240 + 200 mora − 200 condonada = 1,240 (sin restar serían
     # 1,440); cobrado 1,000 → 80.6 %.
-    actual = programado_vs_cobrado(cobro_escenario['hoy'])[-1]
+    actual = programado_vs_cobrado(cobro_escenario['hoy'], 'DOP')[-1]
     assert (actual['programado'], actual['cobrado'], actual['pct']) == (D('1240.00'), D('1000.00'), D('80.6'))
 
 
@@ -421,7 +421,7 @@ def test_prestamo_saldado_en_el_periodo_cuenta(loan_factory, auth_client, policy
 
     # Exigible = 1,020 (debido al inicio); cobrado = 1,020 → 100.0 %; recaudado 1,020.
     assert eficiencia(inicio, fin, hoy) == {'exigible': D('1020.00'), 'cobrado': D('1020.00'), 'pct': D('100.0')}
-    assert recaudado_vs_desembolsado(inicio, fin)['recaudado'] == D('1020.00')
+    assert recaudado_vs_desembolsado(inicio, fin, 'DOP')['recaudado'] == D('1020.00')
 
 
 def test_exigible_resta_interes_condonado(prestamo, auth_client, policy):

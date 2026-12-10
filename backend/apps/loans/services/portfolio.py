@@ -23,6 +23,11 @@ Reglas (plan F3b-2, «Reglas de cifras»):
 - Programado del mes: Σ total + mora generada − interés y mora condonados de las cuotas
   que vencen en el mes (el mes en curso, hasta hoy).
 
+Monedas: no se convierte entre monedas. La cartera bruta va por moneda (`{moneda: Decimal}`) y
+todo lo demás (antigüedad, PAR, tipos, eficiencia, programado, recaudado) se calcula DENTRO de
+una moneda (`moneda`): la del préstamo (`principal_amount_currency`), que también es la de sus
+cuotas y pagos. Así un porcentaje nunca mezcla monedas ni el «neto» resta monedas distintas.
+
 «Castigada» = cuota `written_off` o cuota de un préstamo `written_off`: no cuenta en
 nada. El exigible y el cobrado miran préstamos `active`, `defaulted` y `paid` (un préstamo
 saldado dentro del periodo también se cobró).
@@ -107,11 +112,13 @@ def periodo(clave: str, hoy: date) -> tuple[date, date]:
 
 # --- Piezas de consulta ---------------------------------------------------------------
 
-def _cuotas_con_cobro():
-    """Cuotas no castigadas de préstamos con cobro (activos, en mora o saldados)."""
+def _cuotas_con_cobro(moneda: str | None = None):
+    """Cuotas no castigadas de préstamos con cobro (activos, en mora o saldados); con `moneda`,
+    sólo las de préstamos en esa moneda."""
     from apps.loans.models import LoanSchedule
 
-    return LoanSchedule.objects.filter(loan__status__in=CON_COBRO).exclude(status='written_off')
+    cuotas = LoanSchedule.objects.filter(loan__status__in=CON_COBRO).exclude(status='written_off')
+    return cuotas.filter(loan__principal_amount_currency=moneda) if moneda else cuotas
 
 
 def _lineas_completadas():
@@ -124,13 +131,15 @@ def _total_linea():
     return ExpressionWrapper(F('late_fee_paid') + F('interest_paid') + F('principal_paid'), output_field=_DEC)
 
 
-def _lineas_cobradas(inicio: date, fin: date):
-    """Líneas de pagos `completed` con fecha en `[inicio, fin]` aplicadas a cuotas con cobro."""
-    return _lineas_completadas().filter(
+def _lineas_cobradas(inicio: date, fin: date, moneda: str | None = None):
+    """Líneas de pagos `completed` con fecha en `[inicio, fin]` aplicadas a cuotas con cobro
+    (con `moneda`, sólo las de préstamos en esa moneda)."""
+    lineas = _lineas_completadas().filter(
         payment__payment_date__gte=inicio,
         payment__payment_date__lte=fin,
         schedule__loan__status__in=CON_COBRO,
     ).exclude(schedule__status='written_off')
+    return lineas.filter(schedule__loan__principal_amount_currency=moneda) if moneda else lineas
 
 
 def _suma_lineas_de_cuota(expresion, **filtro):
@@ -178,11 +187,15 @@ def _capital_pendiente_expr():
     return Greatest(Coalesce(capital, _CERO) - Coalesce(pagado, _CERO), _CERO)
 
 
-def _cartera_qs(hoy: date):
-    """Préstamos de la cartera con `_saldo` (capital pendiente) y `_desde` (atraso)."""
+def _cartera_qs(hoy: date, moneda: str | None = None):
+    """Préstamos de la cartera con `_saldo` (capital pendiente) y `_desde` (atraso); con
+    `moneda`, sólo los de esa moneda."""
     from apps.loans.models import Loan
 
-    return Loan.objects.filter(status__in=EN_CARTERA).annotate(
+    prestamos = Loan.objects.filter(status__in=EN_CARTERA)
+    if moneda:
+        prestamos = prestamos.filter(principal_amount_currency=moneda)
+    return prestamos.annotate(
         _saldo=_capital_pendiente_expr(),
         _desde=arrears_since_expr(hoy),
     )
@@ -205,15 +218,15 @@ def _tramos(hoy: date) -> dict[str, Q]:
 
 # --- Cifras -----------------------------------------------------------------------------
 
-def cartera(hoy: date) -> dict:
-    """Cartera bruta, préstamos y clientes con saldo, y clientes nuevos del mes de `hoy`."""
+def cartera(hoy: date, defecto: str = 'DOP') -> dict:
+    """Cartera bruta por moneda (`{moneda: Decimal}`, la por defecto primero; `{}` sin cartera),
+    préstamos y clientes con saldo, y clientes nuevos del mes de `hoy`."""
+    from apps.core.montos import agregados_por_moneda
     from apps.loans.models import Customer
 
-    totales = _cartera_qs(hoy).aggregate(
-        bruta=Sum('_saldo'),
-        prestamos=Count('pk'),
-        clientes=Count('customer', distinct=True),
-    )
+    base = _cartera_qs(hoy)
+    totales = base.aggregate(prestamos=Count('pk'), clientes=Count('customer', distinct=True))
+    bruta = agregados_por_moneda(base, 'principal_amount_currency', defecto=defecto, bruta=Sum('_saldo'))
     inicio_mes = hoy.replace(day=1)
     nuevos = (
         Customer.objects.annotate(
@@ -223,21 +236,22 @@ def cartera(hoy: date) -> dict:
         .count()
     )
     return {
-        'bruta': _q(totales['bruta']),
+        'bruta': {m: _q(v['bruta']) for m, v in bruta.items()},
         'prestamos': totales['prestamos'],
         'clientes': totales['clientes'],
         'nuevos_clientes_mes': nuevos,
     }
 
 
-def antiguedad(hoy: date) -> list[dict]:
-    """Cinco tramos por días de atraso del préstamo, con su capital pendiente completo."""
+def antiguedad(hoy: date, moneda: str) -> list[dict]:
+    """Cinco tramos por días de atraso del préstamo, con su capital pendiente completo y su %
+    de la cartera de `moneda` (los préstamos de otras monedas no cuentan)."""
     tramos = _tramos(hoy)
     agregados = {'bruta': Sum('_saldo')}
     for tramo, condicion in tramos.items():
         agregados[f'n_{tramo}'] = Count('pk', filter=condicion)
         agregados[f's_{tramo}'] = Sum('_saldo', filter=condicion)
-    totales = _cartera_qs(hoy).aggregate(**agregados)
+    totales = _cartera_qs(hoy, moneda).aggregate(**agregados)
     bruta = _q(totales['bruta'])
     return [
         {
@@ -250,15 +264,16 @@ def antiguedad(hoy: date) -> list[dict]:
     ]
 
 
-def par(hoy: date) -> dict:
-    """PAR30/60/90: capital pendiente completo de los préstamos con más de N días ÷ cartera bruta."""
+def par(hoy: date, moneda: str) -> dict:
+    """PAR30/60/90 de `moneda`: capital pendiente completo de los préstamos con más de N días ÷
+    cartera bruta de esa moneda."""
     agregados = {'bruta': Sum('_saldo')}
     for dias in (30, 60, 90):
         condicion = _atraso_mayor_que(hoy, dias)
         agregados[f's_{dias}'] = Sum('_saldo', filter=condicion)
         agregados[f'n_{dias}'] = Count('pk', filter=condicion)
         agregados[f'c_{dias}'] = Count('customer', distinct=True, filter=condicion)
-    totales = _cartera_qs(hoy).aggregate(**agregados)
+    totales = _cartera_qs(hoy, moneda).aggregate(**agregados)
     bruta = _q(totales['bruta'])
     return {
         dias: {
@@ -271,12 +286,13 @@ def par(hoy: date) -> dict:
     }
 
 
-def eficiencia(inicio: date, fin: date, hoy: date | None = None) -> dict:
+def eficiencia(inicio: date, fin: date, hoy: date | None = None, moneda: str | None = None) -> dict:
     """Exigible y cobrado de `[inicio, fin]` y la eficiencia de cobro (cobrado ÷ exigible).
 
     `fin` no pasa de `hoy` (por defecto, la fecha local de la financiera). Una cuota que
     vence dentro del periodo cuenta lo que se debía al `inicio`; los pagos hechos dentro
     del periodo antes de su vencimiento cuentan como cobrado (ver el docstring del módulo).
+    Con `moneda`, sólo cuentan los préstamos en esa moneda.
     """
     fin = min(fin, hoy or timezone.localdate())
     if fin < inicio:
@@ -288,7 +304,7 @@ def eficiencia(inicio: date, fin: date, hoy: date | None = None) -> dict:
     )
     debido = Greatest(monto_cuota_expr() - pagado_antes, _CERO)
     totales = (
-        _cuotas_con_cobro().filter(due_date__lte=fin)
+        _cuotas_con_cobro(moneda).filter(due_date__lte=fin)
         .annotate(_debido=debido, _cobrado=cobrado)
         .aggregate(exigible=Sum('_debido'), cobrado=Sum('_cobrado'))
     )
@@ -296,13 +312,15 @@ def eficiencia(inicio: date, fin: date, hoy: date | None = None) -> dict:
     return {'exigible': exigible, 'cobrado': cobrado, 'pct': _pct(cobrado, exigible)}
 
 
-def recaudado_vs_desembolsado(inicio: date, fin: date) -> dict:
-    """Cuotas cobradas (líneas de pagos `completed`) contra capital desembolsado en el periodo."""
+def recaudado_vs_desembolsado(inicio: date, fin: date, moneda: str) -> dict:
+    """Cuotas cobradas (líneas de pagos `completed`) contra capital desembolsado en el periodo,
+    de los préstamos en `moneda`: el neto nunca resta monedas distintas (puede ser negativo)."""
     from apps.loans.models import Loan
 
-    recaudado = _q(_lineas_cobradas(inicio, fin).aggregate(t=Sum(_total_linea()))['t'])
+    recaudado = _q(_lineas_cobradas(inicio, fin, moneda).aggregate(t=Sum(_total_linea()))['t'])
     desembolsos = Loan.objects.filter(
         status__in=DESEMBOLSADOS, disbursement_date__gte=inicio, disbursement_date__lte=fin,
+        principal_amount_currency=moneda,
     ).aggregate(t=Sum('principal_amount'), n=Count('pk'))
     desembolsado = _q(desembolsos['t'])
     return {
@@ -313,9 +331,9 @@ def recaudado_vs_desembolsado(inicio: date, fin: date) -> dict:
     }
 
 
-def programado_vs_cobrado(hoy: date, meses: int = 12) -> list[dict]:
+def programado_vs_cobrado(hoy: date, moneda: str, meses: int = 12) -> list[dict]:
     """Por mes (el actual hasta `hoy`): cuotas que vencen (total + mora generada − interés y
-    mora condonados, como el exigible) y lo cobrado.
+    mora condonados, como el exigible) y lo cobrado, de los préstamos en `moneda`.
 
     Dos consultas agrupadas por mes, no una por mes.
     """
@@ -324,7 +342,7 @@ def programado_vs_cobrado(hoy: date, meses: int = 12) -> list[dict]:
 
     programado = {
         fila['mes']: fila['t']
-        for fila in _cuotas_con_cobro().filter(due_date__gte=desde, due_date__lte=hoy)
+        for fila in _cuotas_con_cobro(moneda).filter(due_date__gte=desde, due_date__lte=hoy)
         .annotate(mes=TruncMonth('due_date')).order_by().values('mes')
         .annotate(t=Sum(ExpressionWrapper(
             F('total_amount') + F('late_fee_amount') - F('interest_waived') - F('late_fee_waived'),
@@ -333,7 +351,7 @@ def programado_vs_cobrado(hoy: date, meses: int = 12) -> list[dict]:
     }
     cobrado = {
         fila['mes']: fila['t']
-        for fila in _lineas_cobradas(desde, hoy)
+        for fila in _lineas_cobradas(desde, hoy, moneda)
         .annotate(mes=TruncMonth('payment__payment_date')).order_by().values('mes')
         .annotate(t=Sum(_total_linea()))
     }
@@ -358,10 +376,10 @@ def programado_vs_cobrado(hoy: date, meses: int = 12) -> list[dict]:
     return filas
 
 
-def por_tipo(hoy: date) -> list[dict]:
-    """Composición de la cartera por tipo de préstamo, de mayor a menor capital pendiente."""
+def por_tipo(hoy: date, moneda: str) -> list[dict]:
+    """Composición de la cartera de `moneda` por tipo de préstamo, de mayor a menor capital pendiente."""
     filas = (
-        _cartera_qs(hoy).order_by().values('loan_type')
+        _cartera_qs(hoy, moneda).order_by().values('loan_type')
         .annotate(prestamos=Count('pk'), saldo=Sum('_saldo'))
         .order_by('-saldo', 'loan_type')
     )

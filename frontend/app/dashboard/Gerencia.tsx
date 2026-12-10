@@ -6,6 +6,7 @@ import Link from '@/lib/navigation/link';
 import { PageHeader } from '@/components/cf/PageHeader';
 import { KpiStrip, type KpiItem } from '@/components/cf/KpiStrip';
 import { PeriodTabs } from '@/components/cf/PeriodTabs';
+import { SelectorMoneda } from '@/components/cf/SelectorMoneda';
 import { AlertList, type AlertItem } from '@/components/cf/AlertList';
 import { BarChart } from '@/components/cf/charts/BarChart';
 import { HBars } from '@/components/cf/charts/HBars';
@@ -17,6 +18,8 @@ import { getApiErrorMessage } from '@/lib/api/client';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { useConfig } from '@/lib/contexts/ConfigContext';
 import { useCan } from '@/lib/permissions';
+import { formatMontos, ordenarMontos, type Montos } from '@/lib/utils/montos';
+import { simboloMoneda } from '@/lib/utils/currency';
 import type { DashboardAntiguedad, DashboardSolicitud, DashboardTramo, ManagerDashboard, ManagerPeriod } from '@/types';
 import { amount, money } from '../customers/format';
 import {
@@ -119,10 +122,10 @@ const COLUMNAS_SOLICITUD: ColumnDef<DashboardSolicitud, any>[] = [
   },
   {
     id: 'monto',
-    header: 'Monto RD$',
+    header: 'Monto',
     accessorFn: (s) => aNumero(s.monto),
     meta: { type: 'num' },
-    cell: ({ row }) => <span className="cf-amount">{amount(row.original.monto, 2)}</span>,
+    cell: ({ row }) => <span className="cf-amount">{money(row.original.monto, row.original.moneda, 2)}</span>,
   },
   {
     id: 'espera',
@@ -145,7 +148,8 @@ const COLUMNAS_SOLICITUD: ColumnDef<DashboardSolicitud, any>[] = [
   },
 ];
 
-const COLUMNAS_ANTIGUEDAD: ColumnDef<DashboardAntiguedad, any>[] = [
+/** Las columnas de la tabla de antigüedad: el saldo va en la moneda elegida del tablero. */
+const columnasAntiguedad = (moneda: string): ColumnDef<DashboardAntiguedad, any>[] => [
   {
     id: 'tramo',
     header: 'Antigüedad',
@@ -161,10 +165,10 @@ const COLUMNAS_ANTIGUEDAD: ColumnDef<DashboardAntiguedad, any>[] = [
   { id: 'prestamos', header: 'Préstamos', accessorKey: 'prestamos', meta: { type: 'num' }, cell: ({ getValue }) => <span className="cf-mono">{(getValue() as number).toLocaleString('es-DO')}</span> },
   {
     id: 'saldo',
-    header: 'Saldo RD$',
+    header: 'Saldo',
     accessorFn: (t) => aNumero(t.saldo),
     meta: { type: 'num' },
-    cell: ({ row }) => <span className="cf-amount">{amount(row.original.saldo, 2)}</span>,
+    cell: ({ row }) => <span className="cf-amount">{money(row.original.saldo, moneda, 2)}</span>,
   },
   {
     id: 'pct',
@@ -179,14 +183,16 @@ const COLUMNAS_ANTIGUEDAD: ColumnDef<DashboardAntiguedad, any>[] = [
 
 /** `alternar`: enlace a Cobranza para quien puede ver los dos dashboards. */
 export default function Gerencia({ alternar }: { alternar?: { label: string; href: string } }) {
-  const monedaDefecto = useConfig().config.currency; // parte 2: total por moneda
+  const monedaDefecto = useConfig().config.currency;
   const { user } = useAuth();
   const can = useCan();
   const [period, setPeriod] = useState<ManagerPeriod>('month');
+  // Moneda de los gráficos, tablas y KPIs de una moneda; la de la financiera hasta que el usuario elija otra.
+  const [moneda, setMoneda] = useState(monedaDefecto);
 
   const query = useQuery({
-    queryKey: ['dashboard', 'manager', period],
-    queryFn: () => dashboardAPI.getManager(period),
+    queryKey: ['dashboard', 'manager', period, moneda],
+    queryFn: () => dashboardAPI.getManager(period, moneda),
     placeholderData: keepPreviousData,
   });
   const data = query.data;
@@ -244,6 +250,7 @@ export default function Gerencia({ alternar }: { alternar?: { label: string; hre
                 value={period}
                 onChange={(v) => setPeriod(v as ManagerPeriod)}
               />
+              <SelectorMoneda monedas={data?.monedas ?? []} value={moneda} onChange={setMoneda} />
               <Alternar alternar={alternar} />
               {can('loans.view') ? (
                 <Link href="/collections/reports/cartera" className="cf-btn cf-btn--secondary">
@@ -291,7 +298,7 @@ export default function Gerencia({ alternar }: { alternar?: { label: string; hre
                 {atencion.length > 0 ? <AlertList items={atencion} /> : <p className="db-nada">Nada que decidir ahora.</p>}
               </Seccion>
             ) : null}
-            {data.cuotas_hoy ? <GestionHoy cuotas={data.cuotas_hoy} /> : null}
+            {data.cuotas_hoy ? <GestionHoy cuotas={data.cuotas_hoy} moneda={data.moneda} /> : null}
             {data.programado_vs_cobrado || data.antiguedad || data.par || data.recaudado_vs_desembolsado ? (
               <Analisis data={data} hoy={ahora} veMora={veMora} />
             ) : null}
@@ -304,11 +311,37 @@ export default function Gerencia({ alternar }: { alternar?: { label: string; hre
 
 // --- 01 Salud de la cartera -----------------------------------------------------------
 
+/** Total de la cartera, una moneda por segmento en el mismo formato grande («RD$ 12,450,000.00 · US$ 3,000.00»). */
+function HeroMontos({ montos, defecto }: { montos: Montos; defecto: string }) {
+  const filas = Object.entries(ordenarMontos(montos, defecto)).filter(([, v]) => aNumero(v) !== 0);
+  const partesMonto = filas.length ? filas : ([[defecto, 0]] as [string, string | number][]);
+  return (
+    <>
+      {partesMonto.map(([code, valor], i) => {
+        const [entero, decimales] = amount(valor, 2).split('.');
+        return (
+          <span key={code}>
+            {i > 0 ? <span className="db-hero__dec"> · </span> : null}
+            <span className="db-hero__cur">{simboloMoneda(code)}</span>{' '}
+            <span className="db-hero__num">
+              {entero}
+              <span className="db-hero__dec">.{decimales}</span>
+            </span>
+          </span>
+        );
+      })}
+    </>
+  );
+}
+
 function SaludCartera({ data, horaDatos, mesActual }: { data: ManagerDashboard; horaDatos: string; mesActual: string }) {
-  const monedaDefecto = useConfig().config.currency; // parte 2: total por moneda
+  const monedaDefecto = useConfig().config.currency;
+  const moneda = data.moneda;
   const cartera = data.cartera!;
-  const bruta = amount(cartera.bruta, 2);
-  const [entero, decimales] = bruta.split('.');
+  // El PAR y la antigüedad son de la cartera de `moneda`; el encabezado totaliza todas las monedas.
+  const bruta = amount(cartera.bruta[moneda] ?? 0, 2);
+  // Con varias monedas, los indicadores de una moneda dicen cuál es.
+  const enMoneda = data.monedas.length > 1 ? ` · ${simboloMoneda(moneda)}` : '';
   const tramos = data.antiguedad ?? [];
   const pctDe = (claves: DashboardTramo[]) =>
     tramos.filter((t) => claves.includes(t.tramo)).reduce((s, t) => s + aNumero(t.pct), 0);
@@ -320,12 +353,12 @@ function SaludCartera({ data, horaDatos, mesActual }: { data: ManagerDashboard; 
   const par30 = data.par?.['30'];
   if (par30) {
     kpis.push({
-      label: 'PAR30 · cartera en riesgo',
+      label: `PAR30 · cartera en riesgo${enMoneda}`,
       value: pct(par30.pct),
       tone: aNumero(par30.pct) >= 5 ? 'overdue' : 'default',
       hint: (
         <span>
-          {money(par30.saldo, monedaDefecto)} · {prestamosYClientes(par30.prestamos, par30.clientes)}
+          {money(par30.saldo, moneda)} · {prestamosYClientes(par30.prestamos, par30.clientes)}
         </span>
       ),
       how: (
@@ -339,14 +372,14 @@ function SaludCartera({ data, horaDatos, mesActual }: { data: ManagerDashboard; 
   const ef = data.eficiencia;
   if (ef) {
     kpis.push({
-      label: `Eficiencia de cobro · ${palabraPeriodo(data.periodo)}`,
+      label: `Eficiencia de cobro · ${palabraPeriodo(data.periodo)}${enMoneda}`,
       value: pct(ef.pct),
       hint:
         ef.pct === null ? (
           <span>Sin cuotas exigibles en el periodo</span>
         ) : (
           <span>
-            {money(ef.cobrado, monedaDefecto)} de {amount(ef.exigible, 2)} exigible
+            {money(ef.cobrado, moneda)} de {amount(ef.exigible, 2)} exigible
           </span>
         ),
       how: (
@@ -391,11 +424,7 @@ function SaludCartera({ data, horaDatos, mesActual }: { data: ManagerDashboard; 
         <div>
           <div className="cf-kpi__label">Cartera bruta</div>
           <div className="db-hero__value">
-            <span className="db-hero__cur">RD$</span>{' '}
-            <span className="db-hero__num">
-              {entero}
-              <span className="db-hero__dec">.{decimales}</span>
-            </span>
+            <HeroMontos montos={cartera.bruta} defecto={monedaDefecto} />
           </div>
           <div className="db-hero__meta">
             <span>{prestamosYClientes(cartera.prestamos, cartera.clientes)}</span>
@@ -403,7 +432,7 @@ function SaludCartera({ data, horaDatos, mesActual }: { data: ManagerDashboard; 
           <details className="db-how">
             <summary>¿Cómo se calcula?</summary>
             <div className="db-how__body">
-              <Como formula={`Σ capital pendiente = ${bruta}`}>
+              <Como formula={`Σ capital pendiente = ${formatMontos(cartera.bruta, monedaDefecto, { decimales: 2 })}`}>
                 Capital pendiente de todos los préstamos desembolsados y con saldo, sin intereses ni mora por cobrar.
               </Como>
             </div>
@@ -452,7 +481,7 @@ function itemsAtencion(data: ManagerDashboard, veMora: boolean, monedaDefecto: s
     const primera = sol.filas[0];
     items.push({
       severity: 'urgente',
-      title: `${cuenta(sol.cantidad, 'solicitud por aprobar', 'solicitudes por aprobar')} · ${money(sol.monto, monedaDefecto)}`,
+      title: `${cuenta(sol.cantidad, 'solicitud por aprobar', 'solicitudes por aprobar')} · ${formatMontos(sol.monto, monedaDefecto, { decimales: 2 })}`,
       href: '/loans',
       text: primera ? (
         <>
@@ -482,7 +511,7 @@ function itemsAtencion(data: ManagerDashboard, veMora: boolean, monedaDefecto: s
           {peor ? (
             <>
               El de más atraso: {peor.cliente} <span className="db-mono">{peor.numero}</span>, {cuenta(peor.dias_atraso, 'día', 'días')}{' '}
-              y <span className="db-mono">{money(peor.vencido, monedaDefecto)}</span> vencido.
+              y <span className="db-mono">{money(peor.vencido, peor.moneda ?? monedaDefecto)}</span> vencido.
             </>
           ) : null}
         </>
@@ -513,7 +542,7 @@ function itemsAtencion(data: ManagerDashboard, veMora: boolean, monedaDefecto: s
 
 // --- 03 Gestión de hoy ----------------------------------------------------------------
 
-function GestionHoy({ cuotas }: { cuotas: NonNullable<ManagerDashboard['cuotas_hoy']> }) {
+function GestionHoy({ cuotas, moneda }: { cuotas: NonNullable<ManagerDashboard['cuotas_hoy']>; moneda: string }) {
   return (
     <Seccion
       id="s03"
@@ -522,7 +551,7 @@ function GestionHoy({ cuotas }: { cuotas: NonNullable<ManagerDashboard['cuotas_h
       question="¿Qué está pasando hoy en caja?"
       link={{ label: 'Mesa de cobranza', href: '/collections' }}
     >
-      <CuotasHoy cuotas={cuotas} id="t-cobro" titulo="Cobro del día" medidor="Cuotas de hoy" />
+      <CuotasHoy cuotas={cuotas} id="t-cobro" titulo="Cobro del día" medidor="Cuotas de hoy" moneda={moneda} />
     </Seccion>
   );
 }
@@ -530,13 +559,14 @@ function GestionHoy({ cuotas }: { cuotas: NonNullable<ManagerDashboard['cuotas_h
 // --- 04 Análisis ----------------------------------------------------------------------
 
 function Analisis({ data, hoy, veMora }: { data: ManagerDashboard; hoy: string; veMora: boolean }) {
-  const monedaDefecto = useConfig().config.currency; // parte 2: total por moneda
+  const moneda = data.moneda;
   const meses = data.programado_vs_cobrado ?? [];
   const programado = meses.reduce((s, r) => s + aNumero(r.programado), 0);
   const cobrado = meses.reduce((s, r) => s + aNumero(r.cobrado), 0);
   const ultimo = meses[meses.length - 1];
   const rango = meses.length ? `${mesNombre(`${meses[0].mes}-01`)} ${meses[0].mes.slice(0, 4)} – ${mesNombre(`${ultimo.mes}-01`)} ${ultimo.mes.slice(0, 4)}` : '';
-  const formatoDinero = (v: number) => money(v, monedaDefecto);
+  const formatoDinero = (v: number) => money(v, moneda);
+  const columnas = useMemo(() => columnasAntiguedad(moneda), [moneda]);
 
   const tramos = data.antiguedad ?? [];
   const totalTramos = tramos.reduce((s, t) => s + t.prestamos, 0);
@@ -553,7 +583,7 @@ function Analisis({ data, hoy, veMora }: { data: ManagerDashboard; hoy: string; 
       id="s04"
       num="04"
       title="Análisis"
-      question="¿Hacia dónde va? · tendencia de 12 meses y composición"
+      question={`¿Hacia dónde va? · tendencia de 12 meses y composición${data.monedas.length > 1 ? ` · en ${simboloMoneda(moneda)}` : ''}`}
       link={{ label: 'Centro de reportes', href: '/collections/reports' }}
     >
       {data.programado_vs_cobrado ? (
@@ -583,11 +613,11 @@ function Analisis({ data, hoy, veMora }: { data: ManagerDashboard; hoy: string; 
           <div className="db-sum">
             <div>
               <div className="cf-kpi__label">Programado 12 meses</div>
-              <div className="db-sum__v">{money(programado, monedaDefecto)}</div>
+              <div className="db-sum__v">{money(programado, moneda)}</div>
             </div>
             <div>
               <div className="cf-kpi__label">Cobrado 12 meses</div>
-              <div className="db-sum__v">{money(cobrado, monedaDefecto)}</div>
+              <div className="db-sum__v">{money(cobrado, moneda)}</div>
             </div>
             <div>
               <div className="cf-kpi__label">Eficiencia 12 meses</div>
@@ -625,14 +655,14 @@ function Analisis({ data, hoy, veMora }: { data: ManagerDashboard; hoy: string; 
               </div>
               <div className="db-mini db-mini--flat">
                 <DataTable
-                  columns={COLUMNAS_ANTIGUEDAD}
+                  columns={columnas}
                   data={tramos}
                   className="cf-table--dense"
                   footer={
                     <tr>
                       <td className="font-medium">Total</td>
                       <td className="cf-num cf-mono font-medium">{totalTramos.toLocaleString('es-DO')}</td>
-                      <td className="cf-num cf-amount">{amount(saldoTramos, 2)}</td>
+                      <td className="cf-num cf-amount">{money(saldoTramos, moneda, 2)}</td>
                       <td className="cf-num cf-mono font-medium">{saldoTramos > 0 ? pctTramos.toFixed(1) : '—'}</td>
                     </tr>
                   }
@@ -640,7 +670,7 @@ function Analisis({ data, hoy, veMora }: { data: ManagerDashboard; hoy: string; 
               </div>
               {tipos.length ? (
                 <>
-                  <div className="db-sublabel">Por tipo · préstamos · saldo RD$</div>
+                  <div className="db-sublabel">Por tipo · préstamos · saldo</div>
                   <ul className="db-list" aria-label="Cartera por tipo de préstamo">
                     {tipos.map((t) => (
                       <li className="db-type" key={t.tipo}>
@@ -649,7 +679,7 @@ function Analisis({ data, hoy, veMora }: { data: ManagerDashboard; hoy: string; 
                           <span style={{ width: `${totalTipos > 0 ? (aNumero(t.saldo) / totalTipos) * 100 : 0}%` }} />
                         </span>
                         <span className="db-type__n">{t.prestamos.toLocaleString('es-DO')}</span>
-                        <span className="db-type__a">{amount(t.saldo, 2)}</span>
+                        <span className="db-type__a">{money(t.saldo, moneda, 2)}</span>
                       </li>
                     ))}
                   </ul>
@@ -681,7 +711,7 @@ function Analisis({ data, hoy, veMora }: { data: ManagerDashboard; hoy: string; 
                           <small>más de {k} días</small>
                         </>
                       ),
-                      value: amount(p.saldo, 2),
+                      value: money(p.saldo, moneda, 2),
                       sub: (
                         <>
                           <b>{pct(p.pct)}</b> · {cuenta(p.prestamos, 'préstamo', 'préstamos')}
@@ -694,7 +724,7 @@ function Analisis({ data, hoy, veMora }: { data: ManagerDashboard; hoy: string; 
                 />
                 <p className="db-note">
                   Capital pendiente completo de los préstamos con ese atraso ÷ cartera bruta
-                  {data.cartera ? ` de ${amount(data.cartera.bruta, 2)}` : ''}.
+                  {data.cartera ? ` de ${money(data.cartera.bruta[moneda] ?? 0, moneda, 2)}` : ''}.
                 </p>
               </section>
             ) : null}
@@ -709,10 +739,10 @@ function Analisis({ data, hoy, veMora }: { data: ManagerDashboard; hoy: string; 
                 <HBars
                   ariaLabel="Recaudado contra desembolsado en el periodo"
                   rows={[
-                    { label: 'Recaudado', value: amount(rvd.recaudado, 2), sub: 'cuotas cobradas', pct: rvd.recaudado, tone: 'forest' },
+                    { label: 'Recaudado', value: money(rvd.recaudado, moneda, 2), sub: 'cuotas cobradas', pct: rvd.recaudado, tone: 'forest' },
                     {
                       label: 'Desembolsado',
-                      value: amount(rvd.desembolsado, 2),
+                      value: money(rvd.desembolsado, moneda, 2),
                       sub: cuenta(rvd.prestamos_nuevos, 'préstamo nuevo', 'préstamos nuevos'),
                       pct: rvd.desembolsado,
                       tone: 'sage',
@@ -723,7 +753,7 @@ function Analisis({ data, hoy, veMora }: { data: ManagerDashboard; hoy: string; 
                   Neto{' '}
                   <span className="db-mono db-strong">
                     {neto > 0 ? '+' : neto < 0 ? '−' : ''}
-                    {amount(Math.abs(neto), 2)}
+                    {money(Math.abs(neto), moneda, 2)}
                   </span>
                   : lo cobrado de cuotas menos el capital desembolsado en el periodo.
                 </p>

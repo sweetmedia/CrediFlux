@@ -221,7 +221,10 @@ def sin_gestion(hoy: date, dias: int = 7, min_atraso: int = 30) -> list[dict]:
         .order_by('_desde', 'loan_number')
     )
     return [
-        _fila(loan, dias_atraso=_dias_atraso(loan, hoy), vencido=_q(loan._debe))
+        _fila(
+            loan, dias_atraso=_dias_atraso(loan, hoy), vencido=_q(loan._debe),
+            moneda=loan.principal_amount_currency,
+        )
         for loan in prestamos
     ]
 
@@ -383,17 +386,19 @@ def cola(hoy: date, limite: int = 20) -> dict:
     return {'total': totales['total'], 'en_juego': _q(totales['en_juego']), 'filas': filas}
 
 
-def cuotas_hoy(hoy: date, limite: int = 50) -> dict:
+def cuotas_hoy(hoy: date, limite: int = 50, moneda: str | None = None) -> dict:
     """Cuotas no castigadas que vencen hoy: lo que valen, lo cobrado de ellas (líneas de pagos
     `completed`), cuántas están saldadas y, por fila, la hora del pago de hoy que la saldó.
 
-    Las filas (las primeras `limite`) van con las pendientes primero, de mayor a menor monto.
+    Las filas (las primeras `limite`) van con las pendientes primero, de mayor a menor monto, y
+    cada una lleva la `moneda` de su préstamo. Con `moneda`, sólo cuentan las cuotas de
+    préstamos en esa moneda (los totales no mezclan monedas); sin ella, son todas.
     """
     pago_de_hoy = (
         _lineas_completadas().filter(schedule=OuterRef('pk'), payment__payment_date=hoy)
         .order_by('-payment__created_at').values('payment__created_at')[:1]
     )
-    cuotas = _cuotas_con_cobro().filter(due_date=hoy).annotate(
+    cuotas = _cuotas_con_cobro(moneda).filter(due_date=hoy).annotate(
         _monto=monto_cuota_expr(),
         _cobrado=_suma_lineas_de_cuota(_total_linea()),
     )
@@ -417,6 +422,7 @@ def cuotas_hoy(hoy: date, limite: int = 50) -> dict:
         'filas': [
             {
                 **_fila(cuota.loan),
+                'moneda': cuota.loan.principal_amount_currency,
                 'monto': _q(cuota._monto),
                 'cobrada_a': (
                     timezone.localtime(cuota._pago_hoy).time().replace(microsecond=0)

@@ -77,7 +77,7 @@ def test_manager_completo_para_gerente(mesa, solicitudes, api_client, user_facto
 
     assert resp.status_code == 200, resp.content
     data = resp.json()
-    assert set(data) == {'periodo', 'generado'} | BLOQUES_GERENCIA
+    assert set(data) == {'periodo', 'generado', 'moneda', 'monedas'} | BLOQUES_GERENCIA
     inicio = hoy.replace(day=1)
     fin = inicio + relativedelta(months=1) - timedelta(days=1)
     assert data['periodo'] == {'clave': 'month', 'inicio': inicio.isoformat(), 'fin': fin.isoformat()}
@@ -85,15 +85,15 @@ def test_manager_completo_para_gerente(mesa, solicitudes, api_client, user_facto
 
     cartera = portfolio.cartera(hoy)
     assert data['cartera'] == {
-        'bruta': _dinero(cartera['bruta']), 'prestamos': cartera['prestamos'], 'clientes': cartera['clientes'],
+        'bruta': {m: _dinero(v) for m, v in cartera['bruta'].items()}, 'prestamos': cartera['prestamos'], 'clientes': cartera['clientes'],
     }
     assert data['clientes'] == {'activos': cartera['clientes'], 'nuevos_mes': cartera['nuevos_clientes_mes']}
     assert [t['tramo'] for t in data['antiguedad']] == ['al_dia', '1_30', '31_60', '61_90', '90_mas']
     assert data['antiguedad'][0] == {
-        k: (str(v) if isinstance(v, Decimal) else v) for k, v in portfolio.antiguedad(hoy)[0].items()
+        k: (str(v) if isinstance(v, Decimal) else v) for k, v in portfolio.antiguedad(hoy, 'DOP')[0].items()
     }
     assert set(data['par']) == {'30', '60', '90'}
-    par30 = portfolio.par(hoy)[30]
+    par30 = portfolio.par(hoy, 'DOP')[30]
     assert data['par']['30'] == {
         'pct': str(par30['pct']), 'saldo': _dinero(par30['saldo']),
         'prestamos': par30['prestamos'], 'clientes': par30['clientes'],
@@ -107,8 +107,8 @@ def test_manager_completo_para_gerente(mesa, solicitudes, api_client, user_facto
     assert data['programado_vs_cobrado'][-1]['mes'] == hoy.strftime('%Y-%m')
     assert data['programado_vs_cobrado'][-1]['parcial'] is True
     assert data['por_tipo'] == [{'tipo': 'personal', 'etiqueta': 'Personal', 'prestamos': 8, 'saldo': _dinero(
-        portfolio.por_tipo(hoy)[0]['saldo'])}]
-    rvd = portfolio.recaudado_vs_desembolsado(inicio, hoy)
+        portfolio.por_tipo(hoy, 'DOP')[0]['saldo'])}]
+    rvd = portfolio.recaudado_vs_desembolsado(inicio, hoy, 'DOP')
     assert data['recaudado_vs_desembolsado'] == {
         'recaudado': _dinero(rvd['recaudado']), 'desembolsado': _dinero(rvd['desembolsado']),
         'prestamos_nuevos': rvd['prestamos_nuevos'], 'neto': _dinero(rvd['neto']),
@@ -118,13 +118,13 @@ def test_manager_completo_para_gerente(mesa, solicitudes, api_client, user_facto
     vieja, nueva = s['vieja'], s['nueva']
     assert data['solicitudes'] == {
         'cantidad': 2,
-        'monto': '80000.00',
+        'monto': {'DOP': '80000.00'},
         'mas_antigua_dias': 10,
         'filas': [
             {'loan_id': str(vieja.id), 'numero': vieja.loan_number, 'tipo': 'Personal',
-             'cliente': vieja.customer.get_full_name(), 'oficial': 'Rosa Díaz', 'monto': '50000.00', 'espera': 10},
+             'cliente': vieja.customer.get_full_name(), 'oficial': 'Rosa Díaz', 'monto': '50000.00', 'moneda': 'DOP', 'espera': 10},
             {'loan_id': str(nueva.id), 'numero': nueva.loan_number, 'tipo': 'Negocio',
-             'cliente': nueva.customer.get_full_name(), 'oficial': None, 'monto': '30000.00', 'espera': 2},
+             'cliente': nueva.customer.get_full_name(), 'oficial': None, 'monto': '30000.00', 'moneda': 'DOP', 'espera': 2},
         ],
     }
 
@@ -133,7 +133,7 @@ def test_manager_completo_para_gerente(mesa, solicitudes, api_client, user_facto
         'cantidad': 2,
         'de_clientes': 2,
         'peor': {'loan_id': str(m['F'].id), 'numero': m['F'].loan_number,
-                 'cliente': m['F'].customer.get_full_name(), 'dias_atraso': 100, 'vencido': '4960.00'},
+                 'cliente': m['F'].customer.get_full_name(), 'dias_atraso': 100, 'vencido': '4960.00', 'moneda': 'DOP'},
     }
     assert data['promesas'] == {'hoy': 1, 'rotas_ayer': 1}
 
@@ -155,7 +155,7 @@ def test_solicitudes_muestra_cinco_filas_y_cuenta_todas(loan_factory, api_client
     data = _cliente(api_client, user_factory(role='loan_officer')).get(MANAGER).json()
 
     assert data['solicitudes']['cantidad'] == 7
-    assert data['solicitudes']['monto'] == '7000.00'
+    assert data['solicitudes']['monto'] == {'DOP': '7000.00'}
     assert data['solicitudes']['mas_antigua_dias'] == 6
     assert [f['espera'] for f in data['solicitudes']['filas']] == [6, 5, 4, 3, 2]
 
@@ -163,24 +163,24 @@ def test_solicitudes_muestra_cinco_filas_y_cuenta_todas(loan_factory, api_client
 def test_gerencia_recortada_por_permisos(mesa, solicitudes, api_client, user_factory, tenant_schema):  # noqa: F811
     cajero = user_factory(role='cashier')
     data = _cliente(api_client, cajero).get(MANAGER).json()
-    assert set(data) == {'periodo', 'generado'} | (BLOQUES_GERENCIA - {'solicitudes'})
+    assert set(data) == {'periodo', 'generado', 'moneda', 'monedas'} | (BLOQUES_GERENCIA - {'solicitudes'})
 
     _rol(tenant_schema, 'solo-prestamos', ['loans.view'])
     data = _cliente(api_client, user_factory(role='solo-prestamos')).get(MANAGER).json()
-    assert set(data) == {'periodo', 'generado'} | SOLO_PRESTAMOS
+    assert set(data) == {'periodo', 'generado', 'moneda', 'monedas'} | SOLO_PRESTAMOS
 
     # payments.view sin loans.view no da los bloques de cobro.
     _rol(tenant_schema, 'solo-pagos', ['payments.view'])
     data = _cliente(api_client, user_factory(role='solo-pagos')).get(MANAGER).json()
-    assert set(data) == {'periodo', 'generado'}
+    assert set(data) == {'periodo', 'generado', 'moneda', 'monedas'}
 
     _rol(tenant_schema, 'solo-cobros', ['collections.view'])
     data = _cliente(api_client, user_factory(role='solo-cobros')).get(MANAGER).json()
-    assert set(data) == {'periodo', 'generado', 'mora_sin_gestion', 'promesas'}
+    assert set(data) == {'periodo', 'generado', 'moneda', 'monedas', 'mora_sin_gestion', 'promesas'}
 
     _rol(tenant_schema, 'aprueba', ['loans.approve'])
     data = _cliente(api_client, user_factory(role='aprueba')).get(MANAGER).json()
-    assert set(data) == {'periodo', 'generado', 'solicitudes'}
+    assert set(data) == {'periodo', 'generado', 'moneda', 'monedas', 'solicitudes'}
 
 
 def test_gerencia_requiere_sesion(api_client):
@@ -310,13 +310,13 @@ def test_dashboard_vacio(api_client, user_factory):
     resp = cliente.get(MANAGER, {'period': 'quarter'})
     assert resp.status_code == 200, resp.content
     data = resp.json()
-    assert set(data) == {'periodo', 'generado'} | BLOQUES_GERENCIA
-    assert data['cartera'] == {'bruta': '0.00', 'prestamos': 0, 'clientes': 0}
+    assert set(data) == {'periodo', 'generado', 'moneda', 'monedas'} | BLOQUES_GERENCIA
+    assert data['cartera'] == {'bruta': {}, 'prestamos': 0, 'clientes': 0}
     assert data['clientes'] == {'activos': 0, 'nuevos_mes': 0}
     assert all(t['saldo'] == '0.00' and t['pct'] is None for t in data['antiguedad'])
     assert data['par']['30'] == {'pct': None, 'saldo': '0.00', 'prestamos': 0, 'clientes': 0}
     assert data['eficiencia'] == {'exigible': '0.00', 'cobrado': '0.00', 'pct': None}
-    assert data['solicitudes'] == {'cantidad': 0, 'monto': '0.00', 'mas_antigua_dias': None, 'filas': []}
+    assert data['solicitudes'] == {'cantidad': 0, 'monto': {}, 'mas_antigua_dias': None, 'filas': []}
     assert data['mora_sin_gestion'] == {'cantidad': 0, 'de_clientes': 0, 'peor': None}
     assert data['promesas'] == {'hoy': 0, 'rotas_ayer': 0}
     assert data['cuotas_hoy'] == {'total': '0.00', 'cobrado': '0.00', 'cuotas': 0, 'cobradas': 0, 'filas': []}
@@ -360,6 +360,7 @@ def treinta_prestamos(prestamo, auth_client, policy, loan_factory):  # noqa: F81
 @pytest.mark.parametrize('ruta', [MANAGER, COLLECTIONS])
 def test_consultas_acotadas(treinta_prestamos, ruta, api_client, user_factory, django_assert_max_num_queries):
     cliente = _cliente(api_client, user_factory(role='manager'))
-    with django_assert_max_num_queries(40):
+    # Número fijo (no crece con los préstamos); Gerencia suma las consultas por moneda.
+    with django_assert_max_num_queries(45):
         resp = cliente.get(ruta)
     assert resp.status_code == 200, resp.content

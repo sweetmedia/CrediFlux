@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,7 +16,9 @@ import DashboardPage from '@/app/dashboard/page';
 const COMPLETA = {
   periodo: { clave: 'month', inicio: '2026-12-01', fin: '2026-12-31' },
   generado: '2026-12-05T16:40:00-04:00',
-  cartera: { bruta: '12450000.00', prestamos: 412, clientes: 347 },
+  moneda: 'DOP',
+  monedas: ['DOP'],
+  cartera: { bruta: { DOP: '12450000.00' }, prestamos: 412, clientes: 347 },
   par: { '30': { pct: '2.3', saldo: '284600.00', prestamos: 18, clientes: 16 } },
   clientes: { activos: 347, nuevos_mes: 12 },
   eficiencia: { exigible: '1962150.00', cobrado: '1840500.00', pct: '93.8' },
@@ -27,7 +29,7 @@ const COMPLETA = {
       { loan_id: 'l-2', numero: 'LN-2025-0187', cliente: 'Ramona Cruz', monto: '6200.00', cobrada_a: null },
     ],
   },
-  solicitudes: { cantidad: 3, monto: '380000.00', mas_antigua_dias: 2, filas: [] },
+  solicitudes: { cantidad: 3, monto: { DOP: '380000.00' }, mas_antigua_dias: 2, filas: [] },
   mora_sin_gestion: { cantidad: 5, de_clientes: 4, peor: null },
   promesas: { hoy: 3, rotas_ayer: 2 },
 } as unknown as ManagerDashboard;
@@ -58,6 +60,29 @@ describe('Inicio móvil', () => {
     expect(screen.getByText('+12 este mes')).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1 }).textContent).toMatch(/^Buen(os|as) (días|tardes|noches), Ramón$/);
     expect(screen.getByText('SÁBADO 5 · DIC · 2026')).toBeInTheDocument();
+  });
+
+  it('con dos monedas la cartera totaliza ambas, hay selector y elegir US$ pide esa moneda', async () => {
+    getManager.mockResolvedValue({
+      ...COMPLETA,
+      monedas: ['DOP', 'USD'],
+      cartera: { bruta: { DOP: '12450000.00', USD: '30000.00' }, prestamos: 412, clientes: 347 },
+    });
+    montar();
+    const etiqueta = await screen.findByText('Cartera activa');
+    expect(etiqueta.parentElement!.textContent).toContain('RD$12.45M · US$30K');
+    getManager.mockResolvedValue({ ...COMPLETA, moneda: 'USD', monedas: ['DOP', 'USD'] });
+    fireEvent.click(within(screen.getByRole('tablist', { name: 'Moneda' })).getByRole('tab', { name: 'US$' }));
+    await waitFor(() => expect(getManager).toHaveBeenLastCalledWith('month', 'USD'));
+    expect((await screen.findByText('Cobrado · dic')).parentElement!.textContent).toContain('US$1.84M');
+  });
+
+  it('con una sola moneda no hay selector ni «·» en los KPIs', async () => {
+    getManager.mockResolvedValue(COMPLETA);
+    montar();
+    const etiqueta = await screen.findByText('Cartera activa');
+    expect(etiqueta.parentElement!.textContent).not.toContain('·');
+    expect(screen.queryByRole('tablist', { name: 'Moneda' })).not.toBeInTheDocument();
   });
 
   it('por cobrar hoy tacha lo cobrado y muestra el avance', async () => {

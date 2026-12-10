@@ -811,6 +811,8 @@ export interface DashboardCuotaHoy {
   numero: string;
   cliente: string;
   monto: DashboardMoney;
+  /** Moneda del préstamo (código ISO). */
+  moneda?: string;
   /** Hora en que se cobró («HH:MM:SS») o null si sigue pendiente. */
   cobrada_a: string | null;
 }
@@ -864,6 +866,8 @@ export interface DashboardSolicitud {
   cliente: string;
   oficial: string | null;
   monto: DashboardMoney;
+  /** Moneda del préstamo (código ISO). */
+  moneda: string;
   /** Días desde que se creó. */
   espera: number;
 }
@@ -874,13 +878,20 @@ export interface DashboardPeorMora {
   cliente: string;
   dias_atraso: number;
   vencido: DashboardMoney;
+  /** Moneda del préstamo (código ISO). */
+  moneda?: string;
 }
 
 export interface ManagerDashboard {
   periodo: DashboardPeriodo<ManagerPeriod>;
   generado: string;
+  /** Moneda de los gráficos y tablas (`?moneda=`; por defecto, la de la financiera). */
+  moneda: string;
+  /** Monedas con préstamos (la por defecto siempre va), para el selector. */
+  monedas: string[];
   // loans.view
-  cartera?: { bruta: DashboardMoney; prestamos: number; clientes: number };
+  /** Cartera bruta por moneda; los demás bloques de loans.view son de `moneda`. */
+  cartera?: { bruta: Montos; prestamos: number; clientes: number };
   antiguedad?: DashboardAntiguedad[];
   par?: Record<'30' | '60' | '90', DashboardPar>;
   clientes?: { activos: number; nuevos_mes: number };
@@ -898,7 +909,7 @@ export interface ManagerDashboard {
   // loans.approve
   solicitudes?: {
     cantidad: number;
-    monto: DashboardMoney;
+    monto: Montos;
     mas_antigua_dias: number | null;
     /** ≤5, la más antigua primero. */
     filas: DashboardSolicitud[];

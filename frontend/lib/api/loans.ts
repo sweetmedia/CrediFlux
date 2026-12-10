@@ -863,8 +863,10 @@ export const collectionsAPI = {
 
 /** Dashboards por rol: cada bloque llega según los permisos del usuario. */
 export const dashboardAPI = {
-  async getManager(period: ManagerPeriod = 'month'): Promise<ManagerDashboard> {
-    return apiClient.get<ManagerDashboard>(`/api/loans/dashboard/manager/?period=${period}`);
+  /** `moneda`: la de los gráficos y tablas (por defecto, la de la financiera). */
+  async getManager(period: ManagerPeriod = 'month', moneda?: string): Promise<ManagerDashboard> {
+    const query = moneda ? `&moneda=${encodeURIComponent(moneda)}` : '';
+    return apiClient.get<ManagerDashboard>(`/api/loans/dashboard/manager/?period=${period}${query}`);
   },
 
   async getCollections(period: CollectionsPeriod = 'today'): Promise<CollectionsDashboard> {

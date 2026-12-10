@@ -134,9 +134,9 @@ def test_sin_gestion_7_dias(mesa):
     m = mesa
     assert sin_gestion(m['hoy']) == [
         {'loan_id': m['F'].id, 'numero': m['F'].loan_number, 'cliente': _nombre(m['F']),
-         'dias_atraso': 100, 'vencido': D('4960.00')},
+         'dias_atraso': 100, 'vencido': D('4960.00'), 'moneda': 'DOP'},
         {'loan_id': m['G'].id, 'numero': m['G'].loan_number, 'cliente': _nombre(m['G']),
-         'dias_atraso': 45, 'vencido': D('2480.00')},
+         'dias_atraso': 45, 'vencido': D('2480.00'), 'moneda': 'DOP'},
     ]
     # Con 11 días de ventana G sale (su gestión fue hace 10).
     assert [f['loan_id'] for f in sin_gestion(m['hoy'], dias=11)] == [m['F'].id]
@@ -260,9 +260,9 @@ def test_cuotas_hoy_con_cobradas(mesa):
         'cobradas': 1,
         'filas': [
             {'loan_id': m['D'].id, 'numero': m['D'].loan_number, 'cliente': _nombre(m['D']),
-             'monto': D('1240.00'), 'cobrada_a': None},
+             'moneda': 'DOP', 'monto': D('1240.00'), 'cobrada_a': None},
             {'loan_id': m['E'].id, 'numero': m['E'].loan_number, 'cliente': _nombre(m['E']),
-             'monto': D('1240.00'), 'cobrada_a': hora},
+             'moneda': 'DOP', 'monto': D('1240.00'), 'cobrada_a': hora},
         ],
     }
 

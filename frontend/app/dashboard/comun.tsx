@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import Link from '@/lib/navigation/link';
 import { aNumero } from '@/components/cf/charts/numbers';
 import type { DashboardCuotasHoy } from '@/types';
-import { amount } from '../customers/format';
+import { amount, money } from '../customers/format';
 
 export const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 export const MESES_CORTO = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
@@ -128,6 +128,7 @@ export function CuotasHoy({
   medidor,
   apilado = false,
   filas: maximo = 8,
+  moneda,
 }: {
   cuotas: DashboardCuotasHoy;
   id: string;
@@ -137,7 +138,10 @@ export function CuotasHoy({
   /** Medidor encima de la lista (columna lateral) en vez de al lado. */
   apilado?: boolean;
   filas?: number;
+  /** Moneda de los montos (la de Gerencia, que filtra por una); sin ella, los montos van sin símbolo. */
+  moneda?: string;
 }) {
+  const monto = (n: string | number, code?: string) => (code ? money(n, code, 2) : amount(n, 2));
   const total = aNumero(cuotas.total);
   const avance = total > 0 ? Math.round((aNumero(cuotas.cobrado) / total) * 100) : 0;
   const filas = cuotas.filas.slice(0, maximo);
@@ -158,7 +162,7 @@ export function CuotasHoy({
           <div className="db-meter">
             <div className="db-meter__row">
               <span>
-                {medidor} · <b>{amount(cuotas.cobrado, 2)}</b> de <b>{amount(cuotas.total, 2)}</b>
+                {medidor} · <b>{monto(cuotas.cobrado, moneda)}</b> de <b>{monto(cuotas.total, moneda)}</b>
               </span>
               <b>{avance} %</b>
             </div>
@@ -180,7 +184,7 @@ export function CuotasHoy({
                 <Link href={`/loans/${f.loan_id}`} className="db-due__name">
                   {f.cliente}
                 </Link>
-                <span className="db-due__amt">{amount(f.monto, 2)}</span>
+                <span className="db-due__amt">{monto(f.monto, moneda && (f.moneda ?? moneda))}</span>
                 <span className="db-due__meta">{f.numero}</span>
                 {f.cobrada_a ? (
                   <span className="db-st db-st--ok">Cobrada {f.cobrada_a.slice(0, 5)}</span>
