@@ -1,4 +1,5 @@
 import { apiClient } from './client';
+import { descargarPdf } from './download';
 import {
   Invoice,
   InvoiceCreate,
@@ -24,6 +25,8 @@ export const billingAPI = {
     status?: string;
     ecf_type?: string;
     origin?: string;
+    loan?: string;
+    page_size?: number;
     ordering?: string;
   }): Promise<PaginatedResponse<Invoice>> {
     const queryParams = new URLSearchParams();
@@ -34,6 +37,15 @@ export const billingAPI = {
     }
     return apiClient.get<PaginatedResponse<Invoice>>(
       `/api/billing/invoices/?${queryParams.toString()}`
+    );
+  },
+
+  /** Descarga el XML firmado (`<e-NCF>.xml`); con el cliente autenticado, que renueva el token. */
+  async downloadXml(id: string, encf?: string | null): Promise<void> {
+    await descargarPdf(
+      `/api/billing/invoices/${id}/xml/`,
+      `${encf || id}.xml`,
+      'No se pudo descargar el XML del comprobante.',
     );
   },
 

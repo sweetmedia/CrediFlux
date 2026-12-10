@@ -54,3 +54,15 @@ describe('607: pagos en otra moneda', () => {
     expect(screen.queryByText(/otra moneda/)).not.toBeInTheDocument();
   });
 });
+
+describe('607: aviso del e-CF', () => {
+  it('avisa que el reporte incluye capital, no lleva NCF y que se confirme con el contador', async () => {
+    get.mockResolvedValue(respuesta({ cantidad: 0, montos: {} }));
+    await generar();
+    expect(
+      screen.getByText(
+        'Este reporte incluye el capital cobrado y no lleva NCF. Si toda su facturación sale por e-CF, la DGII no requiere el envío del 607; confírmelo con su contador.',
+      ),
+    ).toBeInTheDocument();
+  });
+});

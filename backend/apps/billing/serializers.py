@@ -80,6 +80,7 @@ class InvoiceListSerializer(serializers.ModelSerializer):
     """Serializer resumido para listados."""
     ecf_type_display = serializers.CharField(source='get_ecf_type_display', read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
+    payment_number = serializers.CharField(source='payment.payment_number', read_only=True, default=None)
 
     class Meta:
         model = Invoice
@@ -88,6 +89,7 @@ class InvoiceListSerializer(serializers.ModelSerializer):
             'comprador_razon_social', 'comprador_rnc',
             'total', 'total_currency',
             'status', 'status_display', 'origin',
+            'payment', 'payment_number',
             'issue_date', 'due_date',
             'dgii_status', 'dgii_submitted_at',
             'created_at',

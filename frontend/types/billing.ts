@@ -216,6 +216,8 @@ export interface Invoice {
   // Links
   loan: string | null;
   payment: string | null;
+  /** Sólo en el listado: número del recibo del cobro. */
+  payment_number?: string | null;
   customer: string;
   reference_invoice: string | null;
   // Dates

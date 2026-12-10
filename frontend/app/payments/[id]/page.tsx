@@ -9,10 +9,12 @@ import { KpiStrip, type KpiItem } from '@/components/cf/KpiStrip';
 import { DataTable } from '@/components/ui/data-table';
 import { ReversePaymentDialog } from '@/components/payments/ReversePaymentDialog';
 import { paymentsAPI } from '@/lib/api/loans';
+import { billingAPI } from '@/lib/api/billing';
+import { ECF_TYPE_LABELS, type ECFType } from '@/types/billing';
 import { auditAPI, type AuditLog } from '@/lib/api/audit';
 import { apiFieldErrors } from '@/lib/api/errors';
 import { useCan } from '@/lib/permissions';
-import type { LoanPayment, PaymentAllocation } from '@/types';
+import type { ComprobanteFiscalCobro, LoanPayment, PaymentAllocation } from '@/types';
 import { useSource } from '../../customers/[id]/use-source';
 import { SourceGate } from '../../customers/[id]/tabs';
 import { simboloMoneda } from '@/lib/utils/currency';
@@ -183,6 +185,92 @@ function Fila({ label, children, mono }: { label: string; children: ReactNode; m
       <dt>{label}</dt>
       <dd className={mono ? 'font-mono tabular-nums' : undefined}>{children}</dd>
     </div>
+  );
+}
+
+const EN_PROCESO = ['queued', 'signed', 'submitted'];
+const ACEPTADOS = ['accepted', 'conditionally_accepted'];
+
+/** Comprobante fiscal (e-CF) del cobro: aceptado, en proceso, rechazado o anulado con su nota de crédito. */
+function ComprobanteFiscal({ c, puedeVerXml }: { c: ComprobanteFiscalCobro; puedeVerXml: boolean }) {
+  const [bajando, setBajando] = useState(false);
+  const aceptado = ACEPTADOS.includes(c.status);
+  const anulado = c.status === 'cancelled';
+  const tipo = `E${c.ecf_type}${ECF_TYPE_LABELS[c.ecf_type as ECFType] ? ` · ${ECF_TYPE_LABELS[c.ecf_type as ECFType]}` : ''}`;
+
+  const bajarXml = async () => {
+    setBajando(true);
+    try {
+      await billingAPI.downloadXml(c.id, c.encf_number);
+    } catch (err) {
+      toast.error(err instanceof Error && err.message ? err.message : 'No se pudo descargar el XML del comprobante.');
+    } finally {
+      setBajando(false);
+    }
+  };
+
+  return (
+    <section className="cf-pay-sec">
+      <div className="cf-pay-sec__head">
+        <h2 className="cf-sec__title">Comprobante fiscal</h2>
+      </div>
+      {EN_PROCESO.includes(c.status) ? (
+        <p className="text-[13px] text-sage-700">
+          Comprobante fiscal en proceso
+          <span className="block text-[12px] text-sage-600">Se envía a la DGII en segundo plano; el cobro no depende de eso.</span>
+        </p>
+      ) : (
+        <>
+          {c.status === 'rejected' ? (
+            <div role="alert" className="cf-alert-flame mb-3">
+              <span>
+                El comprobante fue rechazado por la DGII. Revíselo y vuelva a emitirlo en{' '}
+                <Link href="/billing/pendientes" className="underline">
+                  Pendientes e-CF
+                </Link>
+                .
+              </span>
+            </div>
+          ) : null}
+          <dl className="cf-dl cf-pay-effect">
+            <Fila label="e-NCF" mono>
+              {c.encf_number ?? '—'}
+            </Fila>
+            <Fila label="Tipo">{tipo}</Fila>
+            <Fila label="Estado">
+              <span className={`cf-badge ${aceptado ? 'cf-badge--activo' : c.status === 'rejected' ? 'cf-badge--vencido' : 'cf-badge--inactivo'}`}>
+                {anulado ? 'Anulado' : c.status_display}
+              </span>
+            </Fila>
+            {c.security_code ? (
+              <Fila label="Código de seguridad" mono>
+                {c.security_code}
+              </Fila>
+            ) : null}
+            {c.nota_credito ? (
+              <Fila label="Nota de crédito" mono>
+                {c.nota_credito.encf_number ?? '—'}
+              </Fila>
+            ) : null}
+          </dl>
+          {aceptado && (c.url_consulta || puedeVerXml) ? (
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              {c.url_consulta ? (
+                <a href={c.url_consulta} target="_blank" rel="noopener noreferrer" className="cf-btn cf-btn--secondary cf-btn--sm">
+                  Consultar en la DGII
+                </a>
+              ) : null}
+              {puedeVerXml ? (
+                <button type="button" className="cf-btn cf-btn--secondary cf-btn--sm" disabled={bajando} onClick={() => void bajarXml()}>
+                  <Download aria-hidden="true" />
+                  Descargar XML
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </>
+      )}
+    </section>
   );
 }
 
@@ -480,6 +568,8 @@ export default function PaymentDetailPage() {
                 </dl>
               </section>
             ) : null}
+
+            {payment.comprobante_fiscal ? <ComprobanteFiscal c={payment.comprobante_fiscal} puedeVerXml={can('billing.view')} /> : null}
           </div>
 
           <aside className="min-w-0 space-y-9">

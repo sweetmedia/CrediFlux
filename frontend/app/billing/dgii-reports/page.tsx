@@ -361,6 +361,14 @@ export default function DGIIReportsPage() {
             </Alert>
           )}
 
+          <Alert>
+            <Info className="h-4 w-4" />
+            <AlertDescription>
+              Este reporte incluye el capital cobrado y no lleva NCF. Si toda su facturación sale por e-CF, la DGII no
+              requiere el envío del 607; confírmelo con su contador.
+            </AlertDescription>
+          </Alert>
+
           {/* ITBIS Note */}
           <Alert>
             <Info className="h-4 w-4" />

@@ -114,7 +114,7 @@ class InvoiceViewSet(viewsets.ModelViewSet):
     - Flujo NexConnect (``tenant.ecf_provider == 'nexconnect'``): emitir y
       actualizar estado. El flujo directo queda bloqueado para esos tenants.
     """
-    queryset = Invoice.objects.all()
+    queryset = Invoice.objects.select_related('payment')
     filterset_fields = ['origin', 'status', 'ecf_type', 'loan']
     permission_classes = [IsAuthenticated, CanManageBilling]
     permission_codes = {

@@ -13,6 +13,7 @@ import { useAuth } from '@/lib/contexts/AuthContext';
 import { useCan } from '@/lib/permissions';
 import { loansAPI, paymentsAPI, schedulesAPI, type LoanListItem, type PaymentPreview, type PaymentPreviewCuota } from '@/lib/api/loans';
 import { cashboxAPI, type CashSession } from '@/lib/api/cashbox';
+import { billingAPI } from '@/lib/api/billing';
 import { apiFieldErrors } from '@/lib/api/errors';
 import { parseMoney } from '@/app/customers/new/schema';
 import { amount, diasHasta, fechaCelda, iniciales, money, telRD } from '@/app/customers/format';
@@ -28,6 +29,8 @@ interface Elegido {
   loan_number: string;
   customer_name: string;
   id_number: string;
+  /** Tipo de documento del cliente (`rnc` → E31, el resto → E32); vacío si la API no lo dio. */
+  id_type: string;
   phone: string;
   interest_rate: string;
   payment_amount: string;
@@ -93,6 +96,7 @@ function elegidoDe(l: Record<string, any>): Elegido {
     loan_number: str(l.loan_number),
     customer_name: str(l.customer_name || c.full_name),
     id_number: str(l.customer_id_number || c.id_number),
+    id_type: str(l.customer_id_type || c.id_type),
     phone: str(c.phone || l.customer_phone),
     interest_rate: str(l.interest_rate),
     payment_amount: str(l.payment_amount),
@@ -323,7 +327,7 @@ export default function NewPaymentPage() {
     setErrores((e) => omit(e, 'loan'));
     // La lista no trae el teléfono del cliente: lo completa la ficha.
     loansAPI.getLoan(l.id).then(
-      (full) => setLoan((cur) => (cur?.id === l.id ? { ...cur, ...elegidoDe(full as unknown as Record<string, any>), id: cur.id } : cur)),
+      (full) => setLoan((cur) => (cur?.id === l.id ? { ...cur, ...elegidoDe(full as unknown as Record<string, any>), id: cur.id, id_type: elegidoDe(full as unknown as Record<string, any>).id_type || cur.id_type } : cur)),
       () => undefined,
     );
   };
@@ -332,6 +336,25 @@ export default function NewPaymentPage() {
     setLoan(null);
     setDatos((d) => ({ ...d, amount: '' }));
   };
+
+  // ------------------------------------------------------- comprobante automático
+  // La configuración de facturación la lee quien tiene billing.view; sin ella no hay línea fiscal.
+  const verFacturacion = can('billing.view');
+  const [ecfAuto, setEcfAuto] = useState(false);
+  useEffect(() => {
+    if (!verFacturacion) {
+      setEcfAuto(false);
+      return;
+    }
+    let vivo = true;
+    billingAPI.getProviderConfig().then(
+      (c) => vivo && setEcfAuto(!!c?.ecf_auto_emision),
+      () => vivo && setEcfAuto(false),
+    );
+    return () => {
+      vivo = false;
+    };
+  }, [verFacturacion]);
 
   // ---------------------------------------------------------------- vista previa
   const pv = usePreview(loan?.id ?? null, datos.amount, datos.payment_date);
@@ -348,6 +371,16 @@ export default function NewPaymentPage() {
   const lineas = p && !pv.error ? lineasDe(p) : [];
   const balanceAntes = p ? p.cuotas.reduce((s, c) => s + num(c.capital), 0) : num(loan?.outstanding_balance);
   const conReparto = !!p?.reparto && montoValido;
+  // Se factura el interés y la mora del reparto (nunca el capital); sólo en pesos, como el servidor.
+  const lineasReparto = p?.reparto?.lineas ?? [];
+  const facturable = lineasReparto.reduce((s, l) => s + num(l.mora) + num(l.interes), 0);
+  const tipoEcf = loan?.id_type ? (loan.id_type === 'rnc' ? 'E31' : 'E32') : null;
+  const lineaFiscal =
+    ecfAuto && conReparto && !pv.error && !bloqueo && moneda === 'DOP'
+      ? facturable > 0
+        ? `Se facturará: ${money(facturable, moneda)}${tipoEcf ? ` · ${tipoEcf}` : ''}`
+        : 'Este cobro no genera comprobante (solo capital)'
+      : null;
   // Mora pendiente por cuota (la vista previa ya descuenta lo pagado y lo condonado).
   const conMora = useMemo<CuotaConMora[]>(
     () => (p?.cuotas ?? []).filter((c) => num(c.mora) > 0).map((c) => ({ schedule: c.schedule_id, numero: c.numero, vence: c.vence, pendiente: c.mora })),
@@ -472,6 +505,7 @@ export default function NewPaymentPage() {
           {!loan ? 'Elige el préstamo.' : pv.loading && montoValido ? 'Calculando…' : 'Escribe el monto recibido para ver el reparto.'}
         </p>
       )}
+      {lineaFiscal ? <p className="cf-hint mt-3">{lineaFiscal}</p> : null}
     </section>
     <section aria-label="Después del pago">
       <div className="rail-h">

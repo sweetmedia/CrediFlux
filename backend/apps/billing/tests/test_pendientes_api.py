@@ -594,3 +594,14 @@ def test_reemitir_reverso_bloquea_primero_el_original_y_luego_la_nota(nx, cobro)
 
     bloqueos = [q['sql'] for q in consultas.captured_queries if 'FOR UPDATE' in q['sql']]
     assert str(original.pk) in bloqueos[0] and str(rechazada.pk) in bloqueos[1]
+
+
+def test_listado_trae_el_cobro_de_cada_comprobante(ecf_activo, auth_client, cobro):
+    invoice = encolar_comprobante_de_cobro(cobro)
+
+    data = auth_client.get(BASE, {'loan': str(cobro.loan_id), 'origin': 'cobro'}).json()
+    fila = (data['results'] if isinstance(data, dict) else data)[0]
+
+    assert fila['id'] == str(invoice.id)
+    assert fila['payment'] == str(cobro.id)
+    assert fila['payment_number'] == cobro.payment_number

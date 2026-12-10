@@ -25,8 +25,14 @@ vi.mock('@/lib/api/cashbox', () => ({
   cashboxAPI: { getActiveSessions: (...a: unknown[]) => getActiveSessions(...a) },
 }));
 
+const sesion = vi.hoisted(() => ({ user: { id: 7 } as Record<string, unknown> }));
 vi.mock('@/lib/contexts/AuthContext', () => ({
-  useAuth: () => ({ isAuthenticated: true, isLoading: false, user: { id: 7 }, tenant: { id: 3 } }),
+  useAuth: () => ({ isAuthenticated: true, isLoading: false, user: sesion.user, tenant: { id: 3 } }),
+}));
+
+const getProviderConfig = vi.fn();
+vi.mock('@/lib/api/billing', () => ({
+  billingAPI: { getProviderConfig: (...a: unknown[]) => getProviderConfig(...a) },
 }));
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), warning: vi.fn(), error: vi.fn(), info: vi.fn() }));
@@ -123,6 +129,8 @@ async function conPrestamo() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  sesion.user = { id: 7 };
+  getProviderConfig.mockResolvedValue({ ecf_auto_emision: true });
   getLoan.mockImplementation(async (id: string) => ({ ...LOAN, id }));
   getLoans.mockResolvedValue({ count: 0, next: null, previous: null, results: [] });
   getActiveSessions.mockResolvedValue([]);
@@ -348,5 +356,80 @@ describe('Registrar pago', () => {
   it('sin sesión abierta no hay línea de caja', async () => {
     await conPrestamo();
     expect(screen.queryByText(/Caja abierta/)).not.toBeInTheDocument();
+  });
+});
+
+describe('Registrar pago: «Se facturará»', () => {
+  const fiscal = () => ({ id: 7, is_tenant_owner: true });
+
+  it('con la emisión activa dice cuánto se factura (interés + mora) y el tipo E32 para una cédula', async () => {
+    sesion.user = fiscal();
+    getLoan.mockImplementation(async (id: string) => ({ ...LOAN, id, customer_id_type: 'cedula' }));
+    const { user } = await conPrestamo();
+    await user.type(montoInput(), '8000');
+    // mora 500 + 500, interés 1,350 + 1,350
+    expect(await screen.findByText('Se facturará: RD$ 3,700.00 · E32')).toBeInTheDocument();
+    expect(getProviderConfig).toHaveBeenCalled();
+  });
+
+  it('el cliente con RNC lleva E31', async () => {
+    sesion.user = fiscal();
+    getLoan.mockImplementation(async (id: string) => ({ ...LOAN, id, customer_id_type: 'rnc' }));
+    const { user } = await conPrestamo();
+    await user.type(montoInput(), '8000');
+    expect(await screen.findByText('Se facturará: RD$ 3,700.00 · E31')).toBeInTheDocument();
+  });
+
+  it('un cobro de puro capital no genera comprobante', async () => {
+    sesion.user = fiscal();
+    preview.mockImplementation(async (body: { amount?: string | null }) => {
+      const r = respuesta(body);
+      return {
+        ...r,
+        reparto: r.reparto && {
+          ...r.reparto,
+          lineas: r.reparto.lineas.map((l) => ({ ...l, mora: '0.00', interes: '0.00' })),
+        },
+      };
+    });
+    const { user } = await conPrestamo();
+    await user.type(montoInput(), '8000');
+    expect(await screen.findByText('Este cobro no genera comprobante (solo capital)')).toBeInTheDocument();
+    expect(screen.queryByText(/Se facturará/)).not.toBeInTheDocument();
+  });
+
+  it('con la emisión apagada no dice nada', async () => {
+    sesion.user = fiscal();
+    getProviderConfig.mockResolvedValue({ ecf_auto_emision: false });
+    const { user } = await conPrestamo();
+    await user.type(montoInput(), '8000');
+    await screen.findByText(/Cuota 3/);
+    await waitFor(() => expect(getProviderConfig).toHaveBeenCalled());
+    expect(screen.queryByText(/Se facturará/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/no genera comprobante/)).not.toBeInTheDocument();
+  });
+
+  it('un préstamo en otra moneda no muestra la línea (no genera comprobante automático)', async () => {
+    sesion.user = fiscal();
+    getLoan.mockImplementation(async (id: string) => ({ ...LOAN, id, currency: 'USD' }));
+    const { user } = await conPrestamo();
+    await user.type(montoInput(), '8000');
+    await screen.findByText(/Cuota 3/);
+    expect(screen.queryByText(/Se facturará/)).not.toBeInTheDocument();
+  });
+
+  it('sin permiso de facturación no pide la configuración ni muestra la línea', async () => {
+    const { user } = await conPrestamo();
+    await user.type(montoInput(), '8000');
+    await screen.findByText(/Cuota 3/);
+    expect(getProviderConfig).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Se facturará/)).not.toBeInTheDocument();
+  });
+
+  it('sin el tipo del cliente muestra solo el monto', async () => {
+    sesion.user = fiscal();
+    const { user } = await conPrestamo();
+    await user.type(montoInput(), '8000');
+    expect(await screen.findByText('Se facturará: RD$ 3,700.00')).toBeInTheDocument();
   });
 });
