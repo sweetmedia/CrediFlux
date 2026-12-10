@@ -3,6 +3,9 @@ from django.db.models import Exists, OuterRef, Q
 
 from apps.tenants.timezones import tenant_zone
 
+# Facturas a mano que aún no salieron: no cubren el cobro en la conciliación.
+SIN_EMITIR = ('draft', 'generated')
+
 
 def comprobantes_vivos_del_cobro(pago):
     """Comprobantes que cuentan como el del cobro: cualquier factura enlazada al pago (`payment`).
@@ -29,6 +32,9 @@ def cobros_sin_comprobante(tenant):
     después de la activación. `updated_at` es `auto_now`, así que solo no basta: cualquier `save()` posterior de
     un cobro viejo lo adelanta; `payment_date` lo acota. Vacío si la emisión no está activa. Incluye los cobros
     en otra moneda: no se emiten solos y salen de la lista cuando se les enlaza una factura hecha a mano.
+
+    Aquí (y solo aquí) una factura hecha a mano cubre el cobro una vez emitida: un borrador o un XML sin enviar
+    todavía no es un comprobante, y el cobro sigue en la lista hasta que salga.
     """
     from apps.loans.models import LoanPayment
 
@@ -40,7 +46,10 @@ def cobros_sin_comprobante(tenant):
         .filter(status='completed', updated_at__gte=desde,
                 payment_date__gte=desde.astimezone(tenant_zone(tenant)).date())
         .filter(Q(interest_paid__gt=0) | Q(late_fee_paid__gt=0))
-        .exclude(Exists(comprobantes_vivos_del_cobro(OuterRef('pk'))))
+        .exclude(Exists(
+            comprobantes_vivos_del_cobro(OuterRef('pk'))
+            .exclude(~Q(origin='cobro') & Q(status__in=SIN_EMITIR))
+        ))
         .prefetch_related('allocations')
         .order_by('payment_date', 'payment_number')
     )

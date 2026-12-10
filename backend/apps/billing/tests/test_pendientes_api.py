@@ -121,6 +121,9 @@ def test_cobro_en_usd_sale_de_la_lista_al_enlazarle_una_factura_a_mano(ecf_activ
     assert respuesta.status_code == 201, respuesta.content
     factura = Invoice.objects.get(payment=usd)
     assert factura.origin == 'manual'
+    # I7: un borrador no cubre el cobro; sale de la lista cuando la factura se emite.
+    assert auth_client.get(f'{BASE}pendientes/contador/').json() == {'total': 1}
+    Invoice.objects.filter(pk=factura.pk).update(status='submitted')
     data = auth_client.get(f'{BASE}pendientes/').json()
     assert data['sin_comprobante'] == [] and data['total'] == 0
     assert auth_client.get(f'{BASE}pendientes/contador/').json() == {'total': 0}
@@ -473,15 +476,49 @@ def test_reemitir_un_reverso_rechazado_encola_otra_nota_del_mismo_original(nx, a
     assert auth_client.get(f'{BASE}pendientes/').json()['con_problemas'] == []
 
 
-def test_reemitir_un_reverso_con_el_original_ya_anulado_da_400(nx, auth_client, cobro):
+@pytest.mark.parametrize('estado', ['cancelled', 'rejected'])
+def test_reemitir_un_reverso_con_el_original_ya_anulado_o_rechazado_lo_cancela(nx, auth_client, cobro, estado):
+    """I6 (b): la nota ya no tiene objeto; se cancela y la fila sale de «con problemas» con un aviso."""
     original, rechazada = _reverso_rechazado(nx, cobro)
-    Invoice.objects.filter(pk=original.pk).update(status='cancelled')
+    Invoice.objects.filter(pk=original.pk).update(status=estado)
 
     respuesta = auth_client.post(f'{BASE}{rechazada.id}/reemitir/', {}, format='json')
 
-    assert respuesta.status_code == 400
+    assert respuesta.status_code == 200, respuesta.content
+    assert respuesta.json()['id'] == str(rechazada.id) and respuesta.json()['status'] == 'cancelled'
+    assert respuesta.json()['message']
     rechazada.refresh_from_db()
-    assert rechazada.status == 'rejected' and not _notas_vivas(original).exists()
+    assert rechazada.status == 'cancelled' and not _notas_vivas(original).exists()
+    assert str(rechazada.id) not in _ids(auth_client.get(f'{BASE}pendientes/').json()['con_problemas'])
+
+
+def test_reemitir_un_cobro_revertido_cancela_el_rechazado(ecf_activo, auth_client, cobro):
+    """I6 (a): el cobro se revirtió mientras su comprobante estaba en tránsito y luego fue rechazado."""
+    rechazado = _rechazada(encolar_comprobante_de_cobro(cobro))
+    LoanPayment.objects.filter(pk=cobro.pk).update(status='reversed')
+
+    respuesta = auth_client.post(f'{BASE}{rechazado.id}/reemitir/', {}, format='json')
+
+    assert respuesta.status_code == 200, respuesta.content
+    assert 'revertido' in respuesta.json()['message']
+    rechazado.refresh_from_db()
+    assert rechazado.status == 'cancelled' and Invoice.objects.count() == 1
+
+
+def test_reemitir_un_cobro_cubierto_por_factura_a_mano_cancela_el_rechazado(
+    ecf_activo, auth_client, cobro, invoice_factory,
+):
+    """I6 (c): el cobro ya tiene su comprobante hecho a mano."""
+    rechazado = _rechazada(encolar_comprobante_de_cobro(cobro))
+    invoice_factory(payment=cobro, status='accepted', encf_number='E320000000099')
+
+    respuesta = auth_client.post(f'{BASE}{rechazado.id}/reemitir/', {}, format='json')
+
+    assert respuesta.status_code == 200, respuesta.content
+    assert 'a mano' in respuesta.json()['message']
+    rechazado.refresh_from_db()
+    assert rechazado.status == 'cancelled'
+    assert Invoice.objects.filter(payment=cobro, origin='cobro').exclude(status='cancelled').count() == 0
 
 
 def test_reemitir_un_reverso_con_otra_nota_viva_da_400(nx, auth_client, cobro):
@@ -605,3 +642,47 @@ def test_listado_trae_el_cobro_de_cada_comprobante(ecf_activo, auth_client, cobr
     assert fila['id'] == str(invoice.id)
     assert fila['payment'] == str(cobro.id)
     assert fila['payment_number'] == cobro.payment_number
+
+
+# --- I4: una cola que no avanza se ve ---------------------------------------------------------------
+
+def test_en_cola_atrasado_mas_de_30_minutos_cuenta_como_problema(ecf_activo, auth_client, cobro_factory):
+    ahora = timezone.now()
+    al_dia = encolar_comprobante_de_cobro(cobro_factory(), ecf_activo)
+    atascado = encolar_comprobante_de_cobro(cobro_factory(), ecf_activo)
+    Invoice.objects.filter(pk=al_dia.pk).update(next_attempt_at=ahora - timedelta(minutes=10))
+    Invoice.objects.filter(pk=atascado.pk).update(next_attempt_at=ahora - timedelta(minutes=31))
+
+    data = auth_client.get(f'{BASE}pendientes/').json()
+
+    assert _ids(data['por_emitir']) == {str(al_dia.id)}
+    assert _ids(data['con_problemas']) == {str(atascado.id)}
+    assert auth_client.get(f'{BASE}pendientes/contador/').json() == {'total': 1}
+
+
+def test_nota_de_reverso_esperando_mas_de_24_horas_cuenta_como_problema(nx, auth_client, cobro_factory):  # noqa: F811
+    from apps.billing.services.cobro_ecf import anular_comprobante_de_cobro
+
+    vieja_pago, nueva_pago = cobro_factory(), cobro_factory()
+    notas = []
+    for pago in (vieja_pago, nueva_pago):
+        original = encolar_comprobante_de_cobro(pago, nx.tenant)
+        Invoice.objects.filter(pk=original.pk).update(emit_attempts=1, next_attempt_at=timezone.now())
+        notas.append(anular_comprobante_de_cobro(pago, 'x', nx.tenant))
+    Invoice.objects.filter(pk__in=[n.pk for n in notas]).update(
+        next_attempt_at=timezone.now() + timedelta(minutes=5))
+    Invoice.objects.filter(pk=notas[0].pk).update(created_at=timezone.now() - timedelta(hours=25))
+
+    data = auth_client.get(f'{BASE}pendientes/').json()
+
+    assert str(notas[0].id) in _ids(data['con_problemas'])
+    assert str(notas[1].id) in _ids(data['por_emitir'])
+
+
+@pytest.mark.parametrize('estado, cubre', [
+    ('draft', False), ('generated', False), ('signed', True), ('submitted', True), ('accepted', True),
+])
+def test_factura_a_mano_cubre_el_cobro_solo_si_ya_se_emitio(ecf_activo, cobro, invoice_factory, estado, cubre):
+    invoice_factory(payment=cobro, status=estado, origin='manual')
+
+    assert (cobro not in cobros_sin_comprobante(ecf_activo)) is cubre

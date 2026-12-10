@@ -2,6 +2,8 @@
 API ViewSets for the Billing app.
 """
 import logging
+from datetime import timedelta
+
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Q
@@ -27,7 +29,7 @@ from .serializers import (
 )
 from .services import conciliacion
 from .services.cobro_ecf import (
-    MOTIVOS, ReemisionNoAplica, agendar_envio, encolar_comprobante_de_cobro, motivo_sin_comprobante, reemitir,
+    MOTIVOS, ReemisionNoAplica, SinReemision, agendar_envio, encolar_comprobante_de_cobro, motivo_sin_comprobante, reemitir,
 )
 from .services.cola_ecf import (
     INTENTOS_AVISO, bloquear_factura, cerrar_envio_correcto, fijar_intento, registrar_error_envio, registrar_fallo,
@@ -41,6 +43,9 @@ from .services.ecf_provider import (
 from .services.nexconnect.provider import PROVIDER_KEY as NEXCONNECT, nexconnect_invoice_id
 
 logger = logging.getLogger(__name__)
+
+COLA_ATRASADA = timedelta(minutes=30)
+REVERSO_ESPERANDO = timedelta(hours=24)
 
 DRAFT_ONLY_ERROR = 'Solo facturas en borrador pueden modificarse'
 
@@ -433,11 +438,18 @@ class InvoiceViewSet(viewsets.ModelViewSet):
     def _pendientes(self):
         """(por_emitir, con_problemas, sin_comprobante) del tenant actual; orden estable."""
         base = Invoice.objects.select_related('payment', 'loan', 'customer')
+        ahora = timezone.now()
         en_cola = Q(status='queued')
-        con_intentos = Q(emit_attempts__gte=INTENTOS_AVISO)
-        por_emitir = base.filter(en_cola & ~con_intentos).order_by('next_attempt_at', 'created_at', 'id')
+        # Una cola que no avanza también es un problema: muchos intentos, un envío vencido hace más de
+        # 30 minutos (el barrido corre cada 5) o una nota de reverso que lleva más de un día esperando.
+        atascado = (
+            Q(emit_attempts__gte=INTENTOS_AVISO)
+            | Q(next_attempt_at__lt=ahora - COLA_ATRASADA)
+            | Q(origin='reverso', created_at__lt=ahora - REVERSO_ESPERANDO)
+        )
+        por_emitir = base.filter(en_cola & ~atascado).order_by('next_attempt_at', 'created_at', 'id')
         con_problemas = base.filter(
-            Q(status='rejected', origin__in=('cobro', 'reverso')) | (en_cola & con_intentos)
+            Q(status='rejected', origin__in=('cobro', 'reverso')) | (en_cola & atascado)
         ).order_by('created_at', 'id')
         sin_comprobante = conciliacion.cobros_sin_comprobante(current_tenant())
         return por_emitir, con_problemas, sin_comprobante
@@ -487,6 +499,9 @@ class InvoiceViewSet(viewsets.ModelViewSet):
             nuevo = reemitir(invoice, current_tenant())
         except ReemisionNoAplica as e:
             return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        if isinstance(nuevo, SinReemision):
+            # 200 (no 201): no se creó nada; el rechazado quedó cancelado y `message` explica por qué.
+            return Response({**pendiente_de_factura(nuevo.invoice), 'message': nuevo.mensaje})
         return Response(pendiente_de_factura(nuevo), status=status.HTTP_201_CREATED)
 
     @action(detail=False, methods=['post'], url_path='generar-de-cobro')

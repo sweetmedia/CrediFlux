@@ -3,7 +3,8 @@
 El contenido de los impresos viene de datos del usuario (nombres, plantillas de
 contrato). Aunque se autoescapa, el fetcher es la segunda barrera: sólo sirve
 archivos locales bajo ``assets/`` y los archivos de media que el render declara. Cualquier otro
-esquema (http, ftp, data… salvo imágenes PNG en base64) o ruta (``file:///etc/passwd``, ``..``) falla.
+esquema (http, ftp, data… salvo imágenes PNG en base64 con la firma PNG y de 64 KB como mucho) o ruta
+(``file:///etc/passwd``, ``..``) falla.
 """
 import base64
 import io
@@ -19,6 +20,8 @@ from weasyprint import CSS, HTML
 from weasyprint.urls import URLFetcher, URLFetcherResponse
 
 PNG_DATA_URI_PREFIX = 'data:image/png;base64,'
+PNG_FIRMA = b'\x89PNG\r\n\x1a\n'
+PNG_INCRUSTADO_MAX = 64 * 1024  # bytes ya decodificados; el QR del recibo pesa ~1 KB
 PRINTING_STATIC_DIR = Path(__file__).resolve().parent / 'assets'
 
 
@@ -40,11 +43,17 @@ class SafeFetcher(URLFetcher):
 
     def fetch(self, url, headers=None):
         if url.startswith(PNG_DATA_URI_PREFIX):
-            # Imagen PNG incrustada (p. ej. el QR del comprobante): son bytes inertes, sin red ni disco.
+            # Imagen PNG incrustada (p. ej. el QR del comprobante): sin red ni disco. Se exige la firma PNG
+            # (otro formato, como un SVG con referencias, no pasa por el prefijo) y un tope de 64 KB decodificados.
+            codificado = url[len(PNG_DATA_URI_PREFIX):]
+            if len(codificado) > (PNG_INCRUSTADO_MAX * 4) // 3 + 4:
+                raise ValueError('Imagen incrustada demasiado grande para un impreso')
             try:
-                datos = base64.b64decode(url[len(PNG_DATA_URI_PREFIX):], validate=True)
+                datos = base64.b64decode(codificado, validate=True)
             except ValueError as exc:
                 raise ValueError('Imagen incrustada no válida en un impreso') from exc
+            if len(datos) > PNG_INCRUSTADO_MAX or not datos.startswith(PNG_FIRMA):
+                raise ValueError('Imagen incrustada no válida en un impreso')
             return URLFetcherResponse(url, io.BytesIO(datos), {'Content-Type': 'image/png'})
         parts = urlsplit(url)
         if parts.scheme.lower() != 'file' or parts.netloc not in ('', 'localhost'):

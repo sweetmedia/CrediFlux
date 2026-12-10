@@ -340,6 +340,10 @@ class ProviderConfigEndpointTests(TenantPatchMixin, SimpleTestCase):
     def setUp(self):
         self.tenant = make_tenant(ecf_provider_api_key=None)
         self.use_tenant(self.tenant)
+        # Sin base de datos: la cola está vacía (el caso con cola, contra la BD, en test_ecf_auto_settings).
+        patcher = mock.patch('apps.billing.serializers.hay_comprobantes_en_cola', return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def get(self, user=None):
         return call(views.ECFProviderViewSet, {'get': 'config'}, method='get', user=user)

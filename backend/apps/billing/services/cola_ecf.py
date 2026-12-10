@@ -176,21 +176,6 @@ def _enviar(invoice_id, tenant, intentos, ahora) -> str:
 ESPERA_ORIGINAL = timedelta(minutes=5)
 
 
-def _cobro_revertido_sin_intentos(nota, ahora) -> bool:
-    """Comprobante de cobro que nunca se intentó enviar y cuyo pago ya se revirtió: se cancela."""
-    if nota.origin != 'cobro' or nota.emit_attempts != 0 or nota.payment_id is None:
-        return False
-    from apps.loans.models import LoanPayment
-
-    estado = LoanPayment.objects.filter(pk=nota.payment_id).values_list('status', flat=True).first()
-    if estado != 'reversed':
-        return False
-    nota.status = 'cancelled'
-    nota.next_attempt_at = None
-    nota.save(update_fields=['status', 'next_attempt_at', 'updated_at'])
-    return True
-
-
 def _revisar_original(invoice_id, ahora):
     """Antes de enviar una E34 de reverso: ¿el comprobante original ya puede acreditarse?
 
@@ -201,13 +186,11 @@ def _revisar_original(invoice_id, ahora):
     with transaction.atomic():
         nota = (
             Invoice.objects.select_for_update(skip_locked=True)
-            .filter(pk=invoice_id, status='queued', origin__in=('reverso', 'cobro'), next_attempt_at__lte=ahora)
+            .filter(pk=invoice_id, status='queued', origin='reverso', next_attempt_at__lte=ahora)
             .first()
         )
         if nota is None:
             return None
-        if nota.origin == 'cobro':
-            return 'omitido' if _cobro_revertido_sin_intentos(nota, ahora) else None
         original = Invoice.objects.filter(pk=nota.reference_invoice_id).first()
         if original is not None and original.status in CANCELLABLE_STATUSES:
             if original.encf_number and nota.notes.startswith('Anulación: '):
@@ -224,7 +207,26 @@ def _revisar_original(invoice_id, ahora):
         nota.status = 'cancelled'
         nota.next_attempt_at = None
         nota.save(update_fields=['status', 'next_attempt_at', 'updated_at'])
+        if original is not None and original.status == 'rejected':
+            _cancelar_rechazado_de_cobro_revertido(original.pk)
         return 'omitido'
+
+
+def _cancelar_rechazado_de_cobro_revertido(original_id):
+    """El original rechazado de un cobro ya revertido no tiene nada que reemitir: se cancela.
+
+    Sin esperar el candado (`skip_locked`): si alguien lo tiene (p. ej. Reemitir), lo resuelve ese camino.
+    """
+    original = (
+        # `of=self`: el join no debe bloquear la fila del pago (orden préstamo → pago → factura).
+        Invoice.objects.select_for_update(skip_locked=True, of=('self',))
+        .filter(pk=original_id, status='rejected', origin='cobro', payment__status='reversed')
+        .first()
+    )
+    if original is not None:
+        original.status = 'cancelled'
+        original.next_attempt_at = None
+        original.save(update_fields=['status', 'next_attempt_at', 'updated_at'])
 
 
 def emitir_pendiente(invoice_id, tenant) -> str:

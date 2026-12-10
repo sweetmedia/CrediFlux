@@ -234,3 +234,40 @@ def test_error_de_transporte_al_activar_es_400_no_500(client, ecf_tenant, monkey
     assert 'ecf_auto_emision' in resp.json()
     ecf_tenant.refresh_from_db()
     assert ecf_tenant.ecf_auto_emision is False
+
+
+# --- I4: no se cambia de proveedor con comprobantes por emitir ------------------------------------
+
+MENSAJE_COLA = 'Hay comprobantes por emitir; espere a que salgan o cancélelos antes de cambiar de proveedor.'
+
+
+@pytest.mark.parametrize('cambio', [
+    {'ecf_provider': 'none'},
+    {'ecf_provider': 'direct'},
+    {'clear_api_key': True},
+    {'ecf_provider': 'none', 'ecf_auto_emision': False},
+    {'clear_api_key': True, 'ecf_auto_emision': False},
+])
+def test_cambiar_de_proveedor_con_comprobantes_en_cola_da_400(client, ecf_tenant, invoice_factory, cambio):
+    invoice_factory(status='queued')
+
+    resp = client.patch(URL, cambio, format='json')
+
+    assert resp.status_code == 400, resp.json()
+    assert resp.json()['ecf_provider'] == [MENSAJE_COLA]
+    ecf_tenant.refresh_from_db()
+    assert ecf_tenant.ecf_provider == 'nexconnect' and ecf_tenant.ecf_provider_api_key
+
+
+def test_sin_comprobantes_en_cola_si_se_cambia_de_proveedor(client, ecf_tenant, invoice_factory):
+    invoice_factory(status='accepted')
+
+    assert client.patch(URL, {'ecf_provider': 'none'}, format='json').status_code == 200
+
+
+def test_mismo_proveedor_con_comprobantes_en_cola_no_es_cambio(client, ecf_tenant, invoice_factory):
+    invoice_factory(status='queued')
+
+    resp = client.patch(URL, {'ecf_provider': 'nexconnect', 'ecf_modo_emision': 'cierre_dia'}, format='json')
+
+    assert resp.status_code == 200, resp.json()

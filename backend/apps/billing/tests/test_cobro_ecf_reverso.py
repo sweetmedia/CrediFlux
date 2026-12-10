@@ -159,6 +159,22 @@ def test_original_en_cola_rechazado_cancela_la_e34(nx, con_intento, cobro):
     assert nota.status == 'cancelled'
 
 
+def test_original_rechazado_de_un_cobro_revertido_se_cancela_con_su_e34(nx, con_intento, cobro):
+    """I6: si el original en tránsito termina rechazado y el cobro ya se revirtió, ninguno queda en problemas."""
+    with freeze_time(T0):
+        nota = anular_comprobante_de_cobro(cobro, 'x', nx.tenant)
+    cobro.status = 'reversed'
+    cobro.save(update_fields=['status'])
+    Invoice.objects.filter(pk=con_intento.pk).update(status='rejected', next_attempt_at=None)
+
+    with freeze_time(T0):
+        assert emitir_pendiente(nota.id, nx.tenant) == 'omitido'
+
+    nota.refresh_from_db()
+    con_intento.refresh_from_db()
+    assert nota.status == 'cancelled' and con_intento.status == 'cancelled'
+
+
 def test_reverso_con_anulacion_manual_en_curso_no_crea_otra_nota(nx, comprobante, cobro):
     _enviar_original(comprobante)
     nx.responder(_ok(ncf='E340000000004', ecf_type=34))
@@ -172,18 +188,63 @@ def test_reverso_con_anulacion_manual_en_curso_no_crea_otra_nota(nx, comprobante
     assert _notas(comprobante).count() == 1
 
 
-def test_cobro_revertido_sin_intentos_no_se_emite(nx, comprobante, cobro):
-    """Si el paso fiscal del reverso falló, la cola no emite un comprobante de un pago revertido."""
+def _revertir_sin_paso_fiscal(cobro, motivo='Pago duplicado'):
+    """El reverso se confirmó pero su paso fiscal falló (solo quedó el log)."""
     cobro.status = 'reversed'
-    cobro.save(update_fields=['status'])
+    cobro.reversal_reason = motivo
+    cobro.save(update_fields=['status', 'reversal_reason'])
+
+
+def test_cobro_revertido_sin_intentos_no_se_emite(nx, comprobante, cobro):
+    """Si el paso fiscal del reverso falló, el barrido cancela el comprobante en cola antes de enviarlo."""
+    from apps.billing import tasks
+
+    _revertir_sin_paso_fiscal(cobro)
     session = nx.responder(_ok())
 
     with freeze_time(T0):
-        assert emitir_pendiente(comprobante.id, nx.tenant) == 'omitido'
+        tasks.sweep_ecf_queue()
 
     comprobante.refresh_from_db()
     assert comprobante.status == 'cancelled' and comprobante.next_attempt_at is None
     assert comprobante.emit_attempts == 0 and session.calls == []
+
+
+def test_barrido_acredita_cobro_revertido_con_comprobante_aceptado_una_sola_vez(nx, comprobante, cobro):
+    """I2: reverso confirmado, original aceptado y sin nota: el barrido encola la E34 una sola vez."""
+    _enviar_original(comprobante)
+    _revertir_sin_paso_fiscal(cobro, 'Pago duplicado')
+
+    assert cobro_ecf.acreditar_cobros_revertidos(nx.tenant) == 1
+    nota = _notas(comprobante).get()
+    assert nota.origin == 'reverso' and nota.status == 'queued' and nota.ecf_type == '34'
+    assert NexConnectProvider.cancellation_reason(nota.notes) == 'Pago duplicado'
+
+    assert cobro_ecf.acreditar_cobros_revertidos(nx.tenant) == 0
+    assert _notas(comprobante).count() == 1
+
+
+def test_barrido_no_recrea_la_nota_de_reverso_rechazada(nx, comprobante, cobro):
+    _enviar_original(comprobante)
+    _revertir_sin_paso_fiscal(cobro)
+    cobro_ecf.acreditar_cobros_revertidos(nx.tenant)
+    _notas(comprobante).update(status='rejected')
+
+    assert cobro_ecf.acreditar_cobros_revertidos(nx.tenant) == 0
+    assert _notas(comprobante).count() == 1
+
+
+def test_barrido_ignora_cobros_vigentes_y_comprobantes_rechazados(nx, comprobante, cobro, cobro_factory):
+    _enviar_original(comprobante)  # cobro vigente
+    otro = cobro_factory()
+    rechazado = encolar_comprobante_de_cobro(otro, nx.tenant)
+    Invoice.objects.filter(pk=rechazado.pk).update(status='rejected', next_attempt_at=None, emit_attempts=1)
+    _revertir_sin_paso_fiscal(otro)
+
+    assert cobro_ecf.acreditar_cobros_revertidos(nx.tenant) == 0
+    assert not Invoice.objects.filter(ecf_type='34').exists()
+    rechazado.refresh_from_db()
+    assert rechazado.status == 'rejected'
 
 
 def test_cobro_revertido_con_intentos_sigue_su_curso(nx, con_intento, cobro):
@@ -193,6 +254,37 @@ def test_cobro_revertido_con_intentos_sigue_su_curso(nx, con_intento, cobro):
 
     with freeze_time(T0):
         assert emitir_pendiente(con_intento.id, nx.tenant) == 'enviado'
+
+
+def _original_bloqueado():
+    """Simula que `_enviar` tiene la fila del original bloqueada (la llamada a NexConnect está en curso)."""
+    from django.db import OperationalError
+
+    real = Invoice.objects.select_for_update
+
+    def falso(*args, **kwargs):
+        if kwargs.get('nowait'):
+            raise OperationalError('could not obtain lock on row in relation "billing_invoice"')
+        return real(*args, **kwargs)
+
+    return mock.patch.object(Invoice.objects, 'select_for_update', side_effect=falso)
+
+
+def test_reverso_con_original_bloqueado_no_espera_y_encola_la_e34(nx, comprobante, cobro):
+    """I3: si el envío tiene el original bloqueado, el reverso no espera: lo trata como en tránsito."""
+    with _original_bloqueado():
+        nota = anular_comprobante_de_cobro(cobro, 'x', nx.tenant)
+
+    assert nota.pk != comprobante.pk and nota.ecf_type == '34' and nota.origin == 'reverso'
+    assert nota.status == 'queued' and nota.reference_invoice_id == comprobante.pk
+    comprobante.refresh_from_db()
+    assert comprobante.status == 'queued'  # no se tocó: lo resuelve el envío en curso
+
+
+def test_reverso_con_original_bloqueado_reutiliza_la_nota_viva(nx, con_intento, cobro):
+    primera = anular_comprobante_de_cobro(cobro, 'x', nx.tenant)
+    with _original_bloqueado():
+        assert anular_comprobante_de_cobro(cobro, 'x', nx.tenant).pk == primera.pk
 
 
 def test_reverso_con_rechazado_lo_cancela(nx, comprobante, cobro):

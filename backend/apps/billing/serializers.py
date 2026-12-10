@@ -244,6 +244,12 @@ class ECFSubmissionSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'submitted_at']
 
 
+def hay_comprobantes_en_cola() -> bool:
+    from .models import Invoice
+
+    return Invoice.objects.filter(status='queued').exists()
+
+
 class ECFProviderConfigSerializer(serializers.Serializer):
     """
     Configuración e-CF del tenant. La API key es de solo escritura: se guarda
@@ -280,10 +286,24 @@ class ECFProviderConfigSerializer(serializers.Serializer):
         if attrs.get('api_key') and attrs.get('clear_api_key'):
             raise serializers.ValidationError('Envíe api_key o clear_api_key, no ambos.')
         self._validar_produccion_con_key_de_prueba(attrs)
+        self._validar_cambio_de_proveedor_sin_cola(attrs)
         efectivo = attrs.get('ecf_auto_emision', self.instance.ecf_auto_emision)
         if efectivo:
             self._validar_activacion_automatica(attrs, ya_activa=self.instance.ecf_auto_emision)
         return attrs
+
+    def _validar_cambio_de_proveedor_sin_cola(self, attrs):
+        """Cambiar de proveedor o quitar la clave con comprobantes en cola → 400 (nadie los enviaría).
+
+        Vale aunque el mismo PATCH apague la emisión automática: la cola ya creada sigue necesitando la clave.
+        """
+        from .services.ecf_provider import tenant_provider_key
+
+        nuevo = attrs.get('ecf_provider')
+        cambia = (nuevo is not None and nuevo != tenant_provider_key(self.instance)) or attrs.get('clear_api_key')
+        if cambia and hay_comprobantes_en_cola():
+            raise serializers.ValidationError({'ecf_provider': (
+                'Hay comprobantes por emitir; espere a que salgan o cancélelos antes de cambiar de proveedor.')})
 
     def _validar_activacion_automatica(self, attrs, ya_activa=False):
         """Resultado efectivo del PATCH: NexConnect + clave + RNC del tenant, y el RNC del

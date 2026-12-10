@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta
 from datetime import timezone as dt_timezone
 from decimal import Decimal
 
-from django.db import transaction
+from django.db import OperationalError, transaction
 from django.utils import timezone
 
 from apps.tenants.timezones import tenant_zone
@@ -205,7 +205,8 @@ def anular_comprobante_de_cobro(payment, motivo: str, tenant=None):
     - sin comprobante vivo: `None`;
     - rechazado, o en cola sin ningún intento de envío (nunca llegó a la DGII): pasa a `cancelled` y se devuelve el mismo;
     - ya enviado o aceptado, o en cola con intentos hechos (puede existir ya en NexConnect): se encola una E34 por el total (`origin='reverso'`) y se devuelve; si ya hay una
-      nota viva para ese comprobante, se devuelve esa.
+      nota viva para ese comprobante, se devuelve esa;
+    - bloqueado por un envío en curso: no espera el candado; se trata como en tránsito (E34 en cola).
 
     Busca el comprobante directo por el cobro, sin mirar la configuración de emisión automática: un reverso
     debe acreditar lo ya emitido aunque el tenant haya apagado la emisión después. No llama a la red; debe
@@ -217,13 +218,25 @@ def anular_comprobante_de_cobro(payment, motivo: str, tenant=None):
         from django.db import connection
         tenant = connection.tenant
     with transaction.atomic():
-        original = (
-            Invoice.objects.select_for_update()
-            .filter(payment=payment, origin='cobro')
-            .exclude(status='cancelled')
-            .order_by('created_at')
-            .first()
-        )
+        try:
+            # Sin esperar: la cola retiene el candado del original durante la llamada a NexConnect.
+            with transaction.atomic():
+                original = (
+                    Invoice.objects.select_for_update(nowait=True)
+                    .filter(payment=payment, origin='cobro')
+                    .exclude(status='cancelled')
+                    .order_by('created_at')
+                    .first()
+                )
+        except OperationalError:
+            # Bloqueado por un envío en curso: está en tránsito. Se encola la E34, que espera a que se resuelva.
+            original = (
+                Invoice.objects.filter(payment=payment, origin='cobro')
+                .exclude(status='cancelled').order_by('created_at').first()
+            )
+            if original is None:
+                return None
+            return nota_de_reverso_en_cola(original, motivo, tenant)
         if original is None:
             return None
         # En cola con intentos hechos puede existir ya en NexConnect: se trata como en tránsito (sigue
@@ -235,6 +248,47 @@ def anular_comprobante_de_cobro(payment, motivo: str, tenant=None):
             return original
 
         return nota_de_reverso_en_cola(original, motivo, tenant)
+
+
+LIMITE_REVERSOS_POR_BARRIDO = 100
+
+
+def acreditar_cobros_revertidos(tenant, limite: int = LIMITE_REVERSOS_POR_BARRIDO) -> int:
+    """Paso del barrido: cobros revertidos cuyo comprobante sigue vivo sin nada que lo acredite.
+
+    Ocurre cuando el paso fiscal del reverso falló (solo quedó el log). Para cada comprobante de origen `cobro`
+    no anulado ni rechazado de un pago `reversed`, sin nota de reverso (de cualquier estado: una rechazada se
+    reemite a mano, no aquí) ni nota de anulación viva, repite `anular_comprobante_de_cobro` (idempotente).
+    Bloquea el pago antes que la factura (orden préstamo → pago → factura). Devuelve cuántos acreditó.
+    """
+    from django.db.models import Exists, OuterRef
+
+    from apps.billing.models import Invoice
+    from apps.loans.models import LoanPayment
+
+    from .nexconnect.provider import CREDIT_NOTE_TYPE, DEAD_NOTE_STATUSES
+
+    notas = Invoice.objects.filter(reference_invoice=OuterRef('pk'), ecf_type=CREDIT_NOTE_TYPE)
+    pagos = list(
+        Invoice.objects.filter(origin='cobro', payment__status='reversed')
+        .exclude(status__in=('cancelled', 'rejected'))
+        .exclude(Exists(notas.filter(origin='reverso')))
+        .exclude(Exists(notas.exclude(status__in=DEAD_NOTE_STATUSES)))
+        .order_by('created_at')
+        .values_list('payment_id', flat=True)[:limite]
+    )
+    hechos = 0
+    for payment_id in dict.fromkeys(pagos):
+        try:
+            with transaction.atomic():
+                pago = LoanPayment.objects.select_for_update().filter(pk=payment_id, status='reversed').first()
+                if pago is None:
+                    continue
+                if anular_comprobante_de_cobro(pago, pago.reversal_reason or 'Reverso del cobro', tenant):
+                    hechos += 1
+        except Exception:
+            logger.exception('No se pudo acreditar el comprobante del cobro revertido %s', payment_id)
+    return hechos
 
 
 def nota_de_reverso_en_cola(original, motivo, tenant):
@@ -274,12 +328,28 @@ class ReemisionNoAplica(Exception):
     """El comprobante no se puede reemitir (no es un rechazado de cobro, o el cobro ya no genera)."""
 
 
+@dataclass(frozen=True)
+class SinReemision:
+    """Reemitir ya no tiene objeto: el rechazado se canceló (sale de «con problemas») y `mensaje` dice por qué."""
+    invoice: object
+    mensaje: str
+
+
+SIN_OBJETO_REVERTIDO = 'El cobro fue revertido: el comprobante rechazado se canceló y no hace falta reemitirlo.'
+SIN_OBJETO_A_MANO = 'El cobro ya tiene un comprobante hecho a mano: el rechazado se canceló.'
+SIN_OBJETO_ORIGINAL = ('El comprobante original ya está anulado o rechazado: la nota de crédito rechazada se '
+                       'canceló y no hace falta reemitirla.')
+
+
 def reemitir(invoice, tenant=None):
     """Reemite un comprobante rechazado: de un cobro (factura nueva) o de un reverso (nueva E34 del mismo original).
 
     Cancela el rechazado y encola el nuevo, que se intenta enviar de inmediato (`next_attempt_at = ahora`), sin
     esperar al cierre del día. Todo ocurre en una transacción: si no se puede, el rechazado queda como estaba y se
     lanza `ReemisionNoAplica`. El de cobro toma los datos frescos del cliente (p. ej. la cédula corregida).
+
+    Si ya no hay nada que reemitir (cobro revertido o cubierto por una factura a mano; nota cuyo original ya está
+    anulado o rechazado), cancela el rechazado y devuelve `SinReemision` con el motivo.
     """
     from apps.billing.models import Invoice
 
@@ -299,6 +369,8 @@ def reemitir(invoice, tenant=None):
             nuevo = _reemitir_de_cobro(actual, tenant)
         else:
             nuevo = _reemitir_reverso(actual, original, tenant)
+        if isinstance(nuevo, SinReemision):
+            return nuevo
         ahora = timezone.now()
         if nuevo.next_attempt_at is None or nuevo.next_attempt_at > ahora:
             nuevo.next_attempt_at = ahora
@@ -316,6 +388,13 @@ def _cancelar(invoice):
 def _reemitir_de_cobro(rechazado, tenant):
     if rechazado.payment_id is None:
         raise ReemisionNoAplica('El comprobante no tiene cobro asociado.')
+    pago = rechazado.payment
+    if pago.status != 'completed':
+        _cancelar(rechazado)
+        return SinReemision(rechazado, SIN_OBJETO_REVERTIDO)
+    if comprobantes_vivos_del_cobro(pago).exclude(origin='cobro').exists():
+        _cancelar(rechazado)
+        return SinReemision(rechazado, SIN_OBJETO_A_MANO)
     _cancelar(rechazado)
     nuevo = encolar_comprobante_de_cobro(rechazado.payment, tenant, ignorar_desde=True)
     if nuevo is None:
@@ -328,8 +407,12 @@ def _reemitir_reverso(rechazada, original, tenant):
     from .ecf_provider import CANCELLABLE_STATUSES
     from .nexconnect.provider import NexConnectProvider
 
-    if original is None or original.pk != rechazada.reference_invoice_id \
-            or original.status not in CANCELLABLE_STATUSES:
+    if original is None or original.pk != rechazada.reference_invoice_id:
+        raise ReemisionNoAplica('El comprobante original ya no se puede anular.')
+    if original.status in ('cancelled', 'rejected'):
+        _cancelar(rechazada)
+        return SinReemision(rechazada, SIN_OBJETO_ORIGINAL)
+    if original.status not in CANCELLABLE_STATUSES:
         raise ReemisionNoAplica('El comprobante original ya no se puede anular.')
     if NexConnectProvider._live_cancellation_note(original) is not None:
         raise ReemisionNoAplica('El comprobante original ya tiene otra nota de anulación en curso.')

@@ -260,7 +260,8 @@ def test_rechazo_por_la_dgii_deja_codigo_y_motivo_en_last_error(nx, encolada):
 
 
 def test_rechazo_de_factura_manual_no_toca_last_error(nx, invoice_factory):
-    invoice = invoice_factory(dgii_response={'provider': 'nexconnect', 'id': NX_ID}, status='submitted')
+    invoice = invoice_factory(dgii_response={'provider': 'nexconnect', 'id': NX_ID}, status='submitted',
+                              encf_number='E310000000050')
     nx.responder(FakeResponse(200, {'id': NX_ID, 'status': 'rejected', 'dgii_error_code': '1',
                                     'dgii_error_message': 'x'}))
     NexConnectProvider(nx.tenant).query_status(invoice)
@@ -577,3 +578,165 @@ def test_setup_periodic_tasks_borra_la_tarea_antigua():
                                 interval=IntervalSchedule.objects.create(every=10, period='minutes'))
     call_command('setup_periodic_tasks')
     assert not PeriodicTask.objects.filter(task='billing.check_pending_submissions').exists()
+
+
+# ---------------------------------------------------------------- I1: webhook antes del reintento
+
+def _evento_de(invoice, status='accepted', **obj):
+    import base64
+
+    from .test_nexconnect_webhooks import make_event
+
+    return make_event(
+        status=status, metadata={'crediflux_invoice_id': str(invoice.id)},
+        codigo_seguridad='AbC123', xml_signed_b64=base64.b64encode(b'<ECF>firmado</ECF>').decode(), **obj,
+    )
+
+
+def test_webhook_sobre_fila_en_cola_deja_encf_codigo_y_xml(nx, encolada):
+    """El POST se cortó (intento contado) y el webhook llega antes del reintento: queda completo."""
+    from apps.billing.services.nexconnect.webhooks import process_event
+
+    Invoice.objects.filter(pk=encolada.pk).update(emit_attempts=1)
+
+    assert process_event(nx.tenant, _evento_de(encolada)) == 'applied'
+
+    encolada.refresh_from_db()
+    assert encolada.status == 'accepted'
+    assert encolada.encf_number == 'E310000000007'
+    assert encolada.security_code == 'AbC123'
+    assert encolada.signed_xml == '<ECF>firmado</ECF>'
+    assert emitir_pendiente(encolada.id, nx.tenant) == 'omitido'  # el reintento ya no lo toca
+
+
+def test_webhook_no_pisa_el_encf_ya_guardado(nx, encolada):
+    from apps.billing.services.nexconnect.webhooks import process_event
+
+    Invoice.objects.filter(pk=encolada.pk).update(
+        encf_number='E320000000001', security_code='ZZZ999', signed_xml='<original/>',
+        dgii_response={'provider': 'nexconnect', 'id': NX_ID}, status='submitted')
+
+    process_event(nx.tenant, _evento_de(encolada, ncf='E310000000099'))
+
+    encolada.refresh_from_db()
+    assert (encolada.encf_number, encolada.security_code, encolada.signed_xml) == (
+        'E320000000001', 'ZZZ999', '<original/>')
+
+
+def test_consulta_de_aceptado_sin_encf_trae_el_documento_completo(nx, encolada):
+    from .test_nexconnect import signed_response
+
+    Invoice.objects.filter(pk=encolada.pk).update(
+        status='accepted', dgii_status='accepted', next_attempt_at=None,
+        dgii_response={'provider': 'nexconnect', 'id': NX_ID})
+    session = nx.responder(
+        FakeResponse(200, {'id': NX_ID, 'status': 'accepted', 'dgii_tracking_id': 'TRK'}),
+        FakeResponse(200, signed_response(status='accepted')),
+    )
+
+    tasks._check_pending_nexconnect(nx.tenant)
+
+    encolada.refresh_from_db()
+    assert [c['url'] for c in session.calls] == [
+        f'http://nexconnect.test/v1/invoices/{NX_ID}/status', f'http://nexconnect.test/v1/invoices/{NX_ID}']
+    assert encolada.status == 'accepted'
+    assert (encolada.encf_number, encolada.security_code) == ('E310000000007', 'AbC123')
+    assert encolada.signed_xml == '<ECF>firmado</ECF>'
+
+
+def test_consulta_de_aceptado_completo_no_vuelve_a_consultarse(nx, encolada):
+    Invoice.objects.filter(pk=encolada.pk).update(
+        status='accepted', dgii_status='accepted', next_attempt_at=None, encf_number='E310000000007',
+        dgii_response={'provider': 'nexconnect', 'id': NX_ID})
+    session = nx.responder()
+
+    tasks._check_pending_nexconnect(nx.tenant)
+
+    assert session.calls == []
+
+
+# ---------------------------------------------------------------- I5: barrido sin solapes ni consultas de más
+
+def test_barrido_no_se_solapa_con_otro_en_curso(nx, encolada):
+    from django.core.cache import cache
+
+    session = nx.responder(_ok(), _ok())
+    assert cache.add(tasks.CANDADO_BARRIDO, 'otro', 60)
+    try:
+        with freeze_time(T0):
+            assert tasks.sweep_ecf_queue() == 'en_curso'
+    finally:
+        cache.delete(tasks.CANDADO_BARRIDO)
+
+    assert session.calls == []
+    encolada.refresh_from_db()
+    assert encolada.status == 'queued'
+
+
+def test_barrido_suelta_el_candado_aunque_falle(nx, encolada):
+    from django.core.cache import cache
+
+    with mock.patch.object(tasks, '_barrer_tenants', side_effect=RuntimeError('cae')):
+        with pytest.raises(RuntimeError):
+            tasks.sweep_ecf_queue()
+
+    assert cache.get(tasks.CANDADO_BARRIDO) is None
+
+
+def test_setup_periodic_tasks_el_barrido_caduca_antes_del_siguiente():
+    call_command('setup_periodic_tasks')
+
+    tarea = PeriodicTask.objects.get(task='billing.sweep_ecf_queue')
+    assert tarea.expire_seconds is not None and 0 < tarea.expire_seconds < 300
+
+
+def _enviada(invoice_factory, encf, nx_id, **extra):
+    return invoice_factory(
+        status='submitted', dgii_status='submitted', encf_number=encf,
+        dgii_response={'provider': 'nexconnect', 'id': nx_id}, **extra)
+
+
+def test_consulta_sin_cambio_de_estado_no_deja_registro(nx, invoice_factory):
+    from apps.billing.models import ECFSubmission
+
+    sin_cambio = _enviada(invoice_factory, 'E310000000071', 'nx-1')
+    nx.responder(FakeResponse(200, {'id': 'nx-1', 'status': 'submitted'}))
+    NexConnectProvider(nx.tenant).query_status(sin_cambio)
+    assert not ECFSubmission.objects.filter(invoice=sin_cambio).exists()
+
+    nx.responder(FakeResponse(200, {'id': 'nx-1', 'status': 'accepted'}))
+    NexConnectProvider(nx.tenant).query_status(sin_cambio)
+    assert ECFSubmission.objects.filter(invoice=sin_cambio, action='query_status').count() == 1
+
+
+def test_consulta_escalonada_por_antiguedad(nx, invoice_factory):
+    """< 1 h: cada barrido; > 1 h: cada 30 min; > 24 h: cada 6 h (según la última vez que se tocó)."""
+    casos = {
+        # nombre: (enviada hace, tocada hace, ¿se consulta?)
+        'nueva': (timedelta(minutes=10), timedelta(minutes=5), True),
+        'hora_reciente': (timedelta(hours=2), timedelta(minutes=10), False),
+        'hora_vieja': (timedelta(hours=2), timedelta(minutes=40), True),
+        'dia_reciente': (timedelta(hours=30), timedelta(hours=2), False),
+        'dia_vieja': (timedelta(hours=30), timedelta(hours=7), True),
+    }
+    for n, (nombre, (enviada, tocada, _)) in enumerate(casos.items()):
+        inv = _enviada(invoice_factory, f'E3100000001{n:02d}', nombre, dgii_submitted_at=T0 - enviada)
+        Invoice.objects.filter(pk=inv.pk).update(updated_at=T0 - tocada)
+    esperadas = [nombre for nombre, (_, _, si) in casos.items() if si]
+    session = nx.responder(*[FakeResponse(200, {'status': 'submitted'}) for _ in esperadas])
+
+    with freeze_time(T0):
+        tasks._check_pending_nexconnect(nx.tenant)
+
+    consultadas = {c['url'].split('/')[-2] for c in session.calls}
+    assert consultadas == set(esperadas)
+
+
+def test_barrido_sin_trabajo_no_escribe_info(nx, caplog):
+    import logging
+
+    nx.responder()
+    with caplog.at_level(logging.INFO, logger='apps.billing.tasks'):
+        tasks.sweep_ecf_queue()
+
+    assert [r for r in caplog.records if r.name == 'apps.billing.tasks' and r.levelno == logging.INFO] == []

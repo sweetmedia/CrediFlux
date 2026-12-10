@@ -91,6 +91,7 @@ class NexConnectProvider(ECFProvider):
             fecha_firma = fecha_firma_del_xml(_xml_firmado(data))
             if fecha_firma:
                 invoice.dgii_response['fecha_firma'] = fecha_firma
+        self._completar_documento(invoice, data, update_fields)
         invoice.dgii_status = nx_status
         invoice.status = mapping.local_status(nx_status, invoice.status)
         invoice.dgii_trackid = data.get('dgii_tracking_id') or invoice.dgii_trackid or ''
@@ -106,6 +107,34 @@ class NexConnectProvider(ECFProvider):
         if (str(invoice.ecf_type) == CREDIT_NOTE_TYPE and invoice.reference_invoice_id
                 and invoice.status in CANCELLABLE_STATUSES):
             self._mark_reference_cancelled(invoice)
+
+    @staticmethod
+    def _completar_documento(invoice, data: dict, update_fields: list):
+        """Rellena e-NCF, código de seguridad y XML firmado que la factura aún no tenga.
+
+        Normalmente los deja `submit_invoice`; si el POST se cortó y el estado llega antes por el webhook o la
+        consulta, salen de aquí. Nunca pisa lo ya guardado.
+        """
+        if not invoice.encf_number and data.get('ncf'):
+            invoice.encf_number = data['ncf']
+            update_fields.append('encf_number')
+        if not invoice.security_code and data.get('codigo_seguridad'):
+            invoice.security_code = str(data['codigo_seguridad'])[:6]
+            update_fields.append('security_code')
+        if not invoice.signed_xml:
+            xml = _xml_firmado(data)
+            if xml:
+                invoice.signed_xml = xml
+                update_fields.append('signed_xml')
+        if invoice.dgii_submitted_at is None and data.get('ncf'):
+            invoice.dgii_submitted_at = timezone.now()
+            update_fields.append('dgii_submitted_at')
+
+    @staticmethod
+    def falta_documento(invoice) -> bool:
+        """Sin e-NCF (el estado llegó antes que la respuesta del envío): la consulta trae también el documento
+        completo, con su código de seguridad y XML firmado."""
+        return not invoice.encf_number
 
     # ------------------------------------------------------------------
     # Notas de crédito (E34)
@@ -297,10 +326,18 @@ class NexConnectProvider(ECFProvider):
             self._log(invoice, 'query_status', status='error', body=e.payload,
                       http_status=e.status_code, error=str(e))
             raise ECFProviderError(str(e)) from e
+        if self.falta_documento(invoice):
+            # El estado solo no trae el documento: se pide completo (e-NCF, código y XML firmado).
+            try:
+                data = {**self.client.get_invoice(nx_id), **data}
+            except NexConnectError as e:
+                logger.warning('No se pudo traer el documento %s de NexConnect: %s', nx_id, e)
 
+        antes = invoice.dgii_status
         self._apply(invoice, data, [])
-        self._log(invoice, 'query_status', status=invoice.dgii_status,
-                  body=mapping.slim_response(data), http_status=200)
+        if invoice.dgii_status != antes:  # una consulta sin cambio no deja registro (el barrido consulta seguido)
+            self._log(invoice, 'query_status', status=invoice.dgii_status,
+                      body=mapping.slim_response(data), http_status=200)
         return {
             'status': invoice.dgii_status,
             'ncf': invoice.encf_number,

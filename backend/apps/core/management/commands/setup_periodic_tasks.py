@@ -104,6 +104,8 @@ class Command(BaseCommand):
                 'interval': cada_5,
                 'crontab': None,
                 'enabled': True,
+                # Un barrido que no arrancó antes del siguiente se descarta (no se acumulan en la cola).
+                'expire_seconds': 280,
                 'description': 'Envía a NexConnect los e-CF en cola vencidos y consulta el estado de los enviados',
             }
         )

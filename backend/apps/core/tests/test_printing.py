@@ -275,3 +275,39 @@ def test_fetcher_sirve_png_incrustado_y_rechaza_otros_data_uri():
         safe_fetcher('data:text/html;base64,PGI+')
     with pytest.raises(ValueError):
         safe_fetcher('data:image/png;base64,@@@')
+
+
+def _qr_png(texto='https://ecf.dgii.gov.do/ecf/ConsultaTimbre?RncEmisor=131000002'):
+    import qrcode
+
+    qr = qrcode.QRCode(box_size=6, border=1, error_correction=qrcode.constants.ERROR_CORRECT_M)
+    qr.add_data(texto)
+    qr.make(fit=True)
+    salida = io.BytesIO()
+    qr.make_image(fill_color='black', back_color='white').save(salida, format='PNG')
+    return salida.getvalue()
+
+
+def test_fetcher_rechaza_svg_bajo_el_prefijo_png():
+    """I8: el prefijo `data:image/png` no basta; los bytes deben empezar con la firma PNG."""
+    import base64
+
+    svg = base64.b64encode(b'<svg xmlns="http://www.w3.org/2000/svg"><image href="file:///etc/passwd"/></svg>')
+    with pytest.raises(ValueError):
+        safe_fetcher(f'data:image/png;base64,{svg.decode()}')
+
+
+def test_fetcher_rechaza_png_de_mas_de_64_kb():
+    import base64
+
+    grande = b'\x89PNG\r\n\x1a\n' + b'\x00' * (render_module.PNG_INCRUSTADO_MAX)
+    with pytest.raises(ValueError):
+        safe_fetcher(f'data:image/png;base64,{base64.b64encode(grande).decode()}')
+
+
+def test_fetcher_acepta_el_qr_real_del_recibo():
+    import base64
+
+    png = _qr_png()
+    assert len(png) <= render_module.PNG_INCRUSTADO_MAX
+    assert safe_fetcher(f'data:image/png;base64,{base64.b64encode(png).decode()}').read() == png
