@@ -24,12 +24,19 @@ def fecha_firma_del_xml(xml: str | bytes | None) -> str | None:
     """Texto de `<FechaHoraFirma>` del XML firmado, o `None` si no hay o no se puede leer."""
     if not xml:
         return None
+    return _texto_del_xml(xml, 'FechaHoraFirma')
+
+
+def _texto_del_xml(xml, etiqueta: str) -> str | None:
+    if not xml:
+        return None
     if isinstance(xml, str):
         xml = xml.strip().encode('utf-8')
     try:
-        nodo = etree.fromstring(xml).find('.//{*}FechaHoraFirma')
+        raiz = etree.fromstring(xml, etree.XMLParser(resolve_entities=False, no_network=True))
     except etree.XMLSyntaxError:
         return None
+    nodo = raiz.find(f'.//{{*}}{etiqueta}')
     texto = (nodo.text or '').strip() if nodo is not None else ''
     return texto or None
 
@@ -73,7 +80,7 @@ def url_consulta(invoice, ambiente: str | None = None) -> str | None:
         if invoice.comprador_rnc:
             pares.append(('RncComprador', invoice.comprador_rnc))
         pares += [
-            ('ENCF', invoice.encf_number), ('FechaEmision', invoice.issue_date.strftime('%d-%m-%Y')),
+            ('ENCF', invoice.encf_number), ('FechaEmision', _texto_del_xml(invoice.signed_xml, 'FechaEmision') or invoice.issue_date.strftime('%d-%m-%Y')),
             ('MontoTotal', monto), ('FechaFirma', fecha_firma), ('CodigoSeguridad', invoice.security_code),
         ]
         base = f'{DGII_BASE_URLS[ambiente]}/ConsultaTimbre'

@@ -3,8 +3,10 @@
 El contenido de los impresos viene de datos del usuario (nombres, plantillas de
 contrato). Aunque se autoescapa, el fetcher es la segunda barrera: sólo sirve
 archivos locales bajo ``assets/`` y los archivos de media que el render declara. Cualquier otro
-esquema (http, ftp, data…) o ruta (``file:///etc/passwd``, ``..``) falla.
+esquema (http, ftp, data… salvo imágenes PNG en base64) o ruta (``file:///etc/passwd``, ``..``) falla.
 """
+import base64
+import io
 import mimetypes
 from collections.abc import Iterable
 from pathlib import Path
@@ -16,6 +18,7 @@ from django.utils import timezone
 from weasyprint import CSS, HTML
 from weasyprint.urls import URLFetcher, URLFetcherResponse
 
+PNG_DATA_URI_PREFIX = 'data:image/png;base64,'
 PRINTING_STATIC_DIR = Path(__file__).resolve().parent / 'assets'
 
 
@@ -36,6 +39,13 @@ class SafeFetcher(URLFetcher):
         self._media = frozenset(Path(f).resolve() for f in media_files if f)
 
     def fetch(self, url, headers=None):
+        if url.startswith(PNG_DATA_URI_PREFIX):
+            # Imagen PNG incrustada (p. ej. el QR del comprobante): son bytes inertes, sin red ni disco.
+            try:
+                datos = base64.b64decode(url[len(PNG_DATA_URI_PREFIX):], validate=True)
+            except ValueError as exc:
+                raise ValueError('Imagen incrustada no válida en un impreso') from exc
+            return URLFetcherResponse(url, io.BytesIO(datos), {'Content-Type': 'image/png'})
         parts = urlsplit(url)
         if parts.scheme.lower() != 'file' or parts.netloc not in ('', 'localhost'):
             raise ValueError(f'Recurso no permitido en un impreso: {url}')

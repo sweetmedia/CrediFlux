@@ -80,7 +80,10 @@ def fiscal_context(payment) -> dict | None:
     revertido con nota aceptada o comprobante cancelado); `en_proceso`: aún sin e-NCF aceptado (en cola,
     enviado o rechazado a la espera de reemisión). El QR va incrustado (sin llamadas de red).
     """
-    import segno
+    import base64
+    import io
+
+    import qrcode
 
     from apps.billing.services.cobro_ecf import comprobante_fiscal_de
 
@@ -88,6 +91,7 @@ def fiscal_context(payment) -> dict | None:
     if fiscal is None or fiscal['status'] == 'draft':
         return None
     nota = fiscal['nota_credito']
+    # Un cobro revertido cuya nota sigue en cola muestra el original como aceptado hasta que la nota se acepta.
     anulado = fiscal['status'] == 'cancelled' or (nota is not None and nota['status'] in ('accepted', 'conditionally_accepted'))
     contexto = {
         'estado': 'en_proceso', 'encf': fiscal['encf_number'], 'codigo_seguridad': fiscal['security_code'],
@@ -99,7 +103,12 @@ def fiscal_context(payment) -> dict | None:
     elif fiscal['status'] in ('accepted', 'conditionally_accepted'):
         contexto['estado'] = 'aceptado'
         if fiscal['url_consulta']:
-            contexto['qr_data_uri'] = segno.make(fiscal['url_consulta'], error='m').svg_data_uri(scale=4, border=1)
+            qr = qrcode.QRCode(box_size=6, border=1, error_correction=qrcode.constants.ERROR_CORRECT_M)
+            qr.add_data(fiscal['url_consulta'])
+            qr.make(fit=True)
+            salida = io.BytesIO()
+            qr.make_image(fill_color='black', back_color='white').save(salida, format='PNG')
+            contexto['qr_data_uri'] = 'data:image/png;base64,' + base64.b64encode(salida.getvalue()).decode()
     return contexto
 
 

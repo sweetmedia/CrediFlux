@@ -87,3 +87,39 @@ def test_xml_descarga_y_404_si_vacio(auth_client, invoice_factory):
 
     sin_xml = _factura(invoice_factory, encf_number='E320000000002', signed_xml='')
     assert auth_client.get(f'/api/billing/invoices/{sin_xml.id}/xml/').status_code == 404
+
+
+def test_url_consulta_conditionally_accepted_da_url(invoice_factory):
+    assert url_consulta(_factura(invoice_factory, status='conditionally_accepted'), 'testecf')
+
+
+@pytest.mark.parametrize('ambiente,inicio', [
+    ('certecf', 'https://fc.dgii.gov.do/CerteCF/ConsultaTimbreFC?'),
+    ('ecf', 'https://fc.dgii.gov.do/eCF/ConsultaTimbreFC?'),
+])
+def test_url_consulta_fc_de_certificacion_y_produccion(invoice_factory, ambiente, inicio):
+    assert url_consulta(_factura(invoice_factory), ambiente).startswith(inicio)
+
+
+@pytest.mark.parametrize('ambiente,inicio', [
+    ('certecf', 'https://ecf.dgii.gov.do/certecf/ConsultaTimbre?'),
+    ('ecf', 'https://ecf.dgii.gov.do/ecf/ConsultaTimbre?'),
+])
+def test_url_consulta_timbre_de_certificacion_y_produccion(invoice_factory, ambiente, inicio):
+    assert url_consulta(_factura(invoice_factory, ecf_type='31'), ambiente).startswith(inicio)
+
+
+def test_url_consulta_timbre_toma_la_fecha_de_emision_del_xml(invoice_factory):
+    xml = '<ECF><FechaEmision>09-12-2026</FechaEmision></ECF>'
+    factura = _factura(invoice_factory, ecf_type='31', signed_xml=xml)
+    assert 'FechaEmision=09-12-2026' in url_consulta(factura, 'testecf')
+
+
+def test_xml_sin_billing_view_da_403(api_client, user_factory, tenant_schema, invoice_factory):
+    from tests.authz_helpers import cambiar_rol
+
+    factura = _factura(invoice_factory, signed_xml='<ECF/>')
+    cambiar_rol(tenant_schema, 'accountant', quitar=['billing.view'])
+    api_client.force_authenticate(user=user_factory(role='accountant'))
+    resp = api_client.get(f'/api/billing/invoices/{factura.id}/xml/')
+    assert resp.status_code == 403 and resp.json()['required_permission'] == 'billing.view'

@@ -261,3 +261,17 @@ def test_fuentes_de_prueba_no_se_publican_por_collectstatic():
     assert (render_module.PRINTING_STATIC_DIR / "fonts" / "ABCWhyte-Regular-Trial.woff2").is_file()
     # y el render las sigue incrustando
     assert any("Whyte" in f for f in pdf_fonts(_render()))
+
+
+def test_fetcher_sirve_png_incrustado_y_rechaza_otros_data_uri():
+    import base64
+
+    png = base64.b64encode(b'\x89PNG\r\n\x1a\n').decode()
+    respuesta = safe_fetcher(f'data:image/png;base64,{png}')
+    assert respuesta.read() == b'\x89PNG\r\n\x1a\n'
+    with pytest.raises(ValueError):
+        safe_fetcher(f'data:image/svg+xml;base64,{png}')
+    with pytest.raises(ValueError):
+        safe_fetcher('data:text/html;base64,PGI+')
+    with pytest.raises(ValueError):
+        safe_fetcher('data:image/png;base64,@@@')

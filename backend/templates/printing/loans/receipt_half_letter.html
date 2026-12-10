@@ -50,7 +50,7 @@
 </dl>
 
 {% if fiscal %}
-<div class="blk box" style="display:flex;justify-content:space-between;align-items:center;gap:10px">
+<div class="box" style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin:4px 0;padding:3px 8px">
   <div>
     <div class="eb">Comprobante fiscal</div>
     {% if fiscal.estado == 'aceptado' %}
@@ -62,13 +62,13 @@
     <div style="font-size:11px;margin-top:3px">Comprobante fiscal en proceso</div>
     {% endif %}
   </div>
-  {% if fiscal.qr_data_uri %}<img src="{{ fiscal.qr_data_uri }}" alt="QR de consulta DGII" style="width:62px;height:62px">{% endif %}
+  {% if fiscal.qr_data_uri %}<img src="{{ fiscal.qr_data_uri }}" alt="QR de consulta DGII" style="width:48px;height:48px">{% endif %}
 </div>
 {% endif %}
 
 <p class="note blk">{{ allocation_note }} Solo la porción aplicada a capital reduce el balance pendiente del préstamo.</p>
 
-<div class="sigs sigs--2" style="margin-top:26px">
+<div class="sigs sigs--2" style="margin-top:{% if fiscal %}8{% else %}26{% endif %}px">
   <div class="sig"><div class="sig__space"></div><div class="sig__line">Firma del cliente</div></div>
   <div class="sig"><div class="sig__space"></div><div class="sig__line">Caja / oficial</div></div>
 </div>
