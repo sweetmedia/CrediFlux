@@ -82,6 +82,7 @@ describe('Inicio móvil', () => {
     montar();
     const etiqueta = await screen.findByText('Cartera activa');
     expect(etiqueta.parentElement!.textContent).not.toContain('·');
+    expect(getManager).toHaveBeenCalledWith('month', undefined);
     expect(screen.queryByRole('tablist', { name: 'Moneda' })).not.toBeInTheDocument();
   });
 

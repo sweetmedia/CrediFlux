@@ -98,7 +98,7 @@ def test_manager_completo_para_gerente(mesa, solicitudes, api_client, user_facto
         'pct': str(par30['pct']), 'saldo': _dinero(par30['saldo']),
         'prestamos': par30['prestamos'], 'clientes': par30['clientes'],
     }
-    efi = portfolio.eficiencia(inicio, fin, hoy)
+    efi = portfolio.eficiencia(inicio, fin, hoy, 'DOP')
     assert data['eficiencia'] == {
         'exigible': _dinero(efi['exigible']), 'cobrado': _dinero(efi['cobrado']),
         'pct': None if efi['pct'] is None else str(efi['pct']),
@@ -361,6 +361,6 @@ def treinta_prestamos(prestamo, auth_client, policy, loan_factory):  # noqa: F81
 def test_consultas_acotadas(treinta_prestamos, ruta, api_client, user_factory, django_assert_max_num_queries):
     cliente = _cliente(api_client, user_factory(role='manager'))
     # Número fijo (no crece con los préstamos); Gerencia suma las consultas por moneda.
-    with django_assert_max_num_queries(45):
+    with django_assert_max_num_queries(47):
         resp = cliente.get(ruta)
     assert resp.status_code == 200, resp.content

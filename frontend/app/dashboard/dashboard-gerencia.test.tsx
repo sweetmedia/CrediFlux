@@ -122,7 +122,7 @@ describe('Dashboard de Gerencia', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeInTheDocument();
     expect(screen.getByText(/— Gerencia$/)).toBeInTheDocument();
     expect(screen.getByText(/^Buen(os|as) (días|tardes|noches), Ramón\./)).toBeInTheDocument();
-    expect(getManager).toHaveBeenCalledWith('month', 'DOP');
+    expect(getManager).toHaveBeenCalledWith('month', undefined);
 
     // 01
     expect(screen.getAllByText(porTexto('RD$ 12,450,000.00')).length).toBeGreaterThan(0);
@@ -273,7 +273,7 @@ describe('Dashboard de Gerencia', () => {
     await screen.findByRole('heading', { level: 2, name: 'Salud de la cartera' });
     getManager.mockResolvedValue({ ...COMPLETA, periodo: { clave: 'quarter', inicio: '2026-10-01', fin: '2026-12-31' } });
     await user.click(within(screen.getByRole('tablist', { name: 'Periodo de los indicadores' })).getByRole('tab', { name: 'Trimestre' }));
-    await waitFor(() => expect(getManager).toHaveBeenLastCalledWith('quarter', 'DOP'));
+    await waitFor(() => expect(getManager).toHaveBeenLastCalledWith('quarter', undefined));
     expect(await screen.findByText('Eficiencia de cobro · trimestre')).toBeInTheDocument();
   });
 
@@ -360,6 +360,23 @@ describe('Dashboard de Gerencia', () => {
       montar();
       const hero = (await screen.findByText('Cartera bruta')).parentElement!;
       expect(hero.querySelector('.db-hero__value')!.textContent).toBe('US$ 30,000.00');
+    });
+    it('sin elegir no manda moneda y, si el servidor abre en US$, el PAR y los gráficos leen US$', async () => {
+      getManager.mockResolvedValue({
+        ...COMPLETA,
+        moneda: 'USD',
+        monedas: ['DOP', 'USD'],
+        cartera: { bruta: { USD: '30000.00' }, prestamos: 4, clientes: 3 },
+        par: { ...COMPLETA.par!, '30': { pct: '40.0', saldo: '12000.00', prestamos: 1, clientes: 1 } },
+      });
+      montar();
+      expect(await screen.findByText('PAR30 · cartera en riesgo · US$')).toBeInTheDocument();
+      expect(getManager).toHaveBeenCalledWith('month', undefined);
+      expect(screen.getByText(/US\$ 12,000.00 · 1 préstamo/)).toBeInTheDocument();
+      expect(screen.getByText('Cuotas programadas vs cobradas')).toBeInTheDocument();
+      expect(screen.getAllByText(/US\$ 1,500,000.00/).length).toBeGreaterThan(0);
+      expect(screen.getByText('Antigüedad del saldo · US$')).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: 'US$', selected: true })).toBeInTheDocument();
     });
   });
 });

@@ -19,7 +19,8 @@ GET /api/loans/dashboard/manager/?period=today|month|quarter&moneda=XXX   (por d
     periodo: {clave, inicio, fin}
     generado: datetime
     moneda: la usada en los gráficos y tablas
-    monedas: las que tienen préstamos (la por defecto siempre incluida), para el selector
+    monedas: las que tienen préstamos que el tablero lee (la por defecto siempre incluida), para el selector.
+        Sin `?moneda`, `moneda` es la por defecto si tiene datos y, si no, la primera de `monedas` con datos.
     — loans.view —
     cartera: {bruta: {moneda: monto}, prestamos, clientes}
     antiguedad: [{tramo: al_dia|1_30|31_60|61_90|90_mas, prestamos, saldo, pct}]
@@ -188,11 +189,17 @@ class ManagerDashboardView(APIView):
         clave, inicio, fin = _periodo(request, self.PERIODOS, 'month', hoy)
         permisos = user_permissions(request.user)
         defecto = getattr(request.tenant, 'default_currency', None) or 'DOP'
+        # Los préstamos que el tablero lee: solicitudes, cartera, cobrados y castigados.
+        leidos = Loan.objects.filter(status__in=('pending', *portfolio.DESEMBOLSADOS))
+        con_datos = set(leidos.order_by().values_list('principal_amount_currency', flat=True).distinct())
         moneda = moneda_de_request(request, defecto=defecto)
+        if not request.query_params.get('moneda') and con_datos and defecto not in con_datos:
+            # Sin `?moneda`, la por defecto sólo manda si tiene datos; si no, la primera que los tenga.
+            moneda = sorted(con_datos)[0]
         datos = {
             **_cabecera(clave, inicio, fin),
             'moneda': moneda,
-            'monedas': monedas_con_datos(Loan.objects.all(), 'principal_amount_currency', defecto=defecto),
+            'monedas': monedas_con_datos(leidos, 'principal_amount_currency', defecto=defecto),
         }
 
         if 'loans.view' in permisos:

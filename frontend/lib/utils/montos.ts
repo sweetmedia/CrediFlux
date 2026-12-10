@@ -41,8 +41,12 @@ export function formatMontos(
   opts: { corto?: boolean; decimales?: number } = {},
 ): string {
   const { corto = false, decimales = 0 } = opts;
-  const pinta = (code: string, valor: number) =>
-    `${simboloMoneda(code)} ${corto && valor !== 0 ? montoCorto(valor) : formatMoney(valor, '', decimales)}`;
+  // El signo va antes del símbolo («−US$ 12,000»), como en el resto del tablero.
+  const pinta = (code: string, valor: number) => {
+    const abs = Math.abs(valor);
+    const cifra = corto && abs !== 0 ? montoCorto(abs) : formatMoney(abs, '', decimales);
+    return `${valor < 0 && Number(cifra.replace(/[^\d.]/g, '')) !== 0 ? '−' : ''}${simboloMoneda(code)} ${cifra}`;
+  };
   const ordenado = ordenarMontos(m, defecto);
   const partes = Object.entries(ordenado)
     .filter(([, v]) => num(v) !== 0)

@@ -127,7 +127,7 @@ def test_financiera_con_prestamos_solo_en_usd_no_muestra_dop_en_el_total(prestam
     data = auth_client.get(URL).json()
 
     assert data['cartera']['bruta'] == {'USD': '12000.00'}
-    assert data['moneda'] == 'DOP'
+    assert data['moneda'] == 'USD'  # la por defecto no tiene datos: se abre en la que sí
     assert data['monedas'] == ['DOP', 'USD']  # la por defecto siempre va incluida
 
 
@@ -153,3 +153,23 @@ def test_el_peor_de_mora_sin_gestion_lleva_su_moneda(dos_monedas, prestamo, auth
     assert mora['cantidad'] == 3
     assert mora['peor']['loan_id'] == str(usd.id)
     assert mora['peor']['moneda'] == 'USD'
+
+
+def test_sin_moneda_y_sin_datos_en_la_por_defecto_usa_la_primera_con_datos(prestamo, auth_client, policy):  # noqa: F811
+    _a_usd(prestamo(timezone.localdate() - timedelta(days=40)))
+
+    data = auth_client.get(URL).json()
+
+    assert data['moneda'] == 'USD'
+    assert data['monedas'] == ['DOP', 'USD']
+    assert data['par']['30']['pct'] == '100.0'
+    assert sum(D(f['programado']) for f in data['programado_vs_cobrado']) == D('2480.00')
+    # Una moneda explícita se respeta aunque no tenga datos.
+    assert auth_client.get(URL, {'moneda': 'DOP'}).json()['moneda'] == 'DOP'
+
+
+def test_un_prestamo_rechazado_no_agrega_su_moneda(prestamo, loan_factory, auth_client, policy):  # noqa: F811
+    prestamo(timezone.localdate() - timedelta(days=10))
+    loan_factory(status='rejected', principal_amount=Money(D('5000.00'), 'USD'))
+
+    assert auth_client.get(URL).json()['monedas'] == ['DOP']

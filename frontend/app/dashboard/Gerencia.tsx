@@ -187,15 +187,17 @@ export default function Gerencia({ alternar }: { alternar?: { label: string; hre
   const { user } = useAuth();
   const can = useCan();
   const [period, setPeriod] = useState<ManagerPeriod>('month');
-  // Moneda de los gráficos, tablas y KPIs de una moneda; la de la financiera hasta que el usuario elija otra.
-  const [moneda, setMoneda] = useState(monedaDefecto);
+  // Moneda elegida por el usuario; sin elegir no se manda `?moneda` y el servidor abre en la que tenga datos
+  // (la config puede no haber cargado aún y traer la moneda por defecto de reemplazo).
+  const [elegida, setElegida] = useState<string | undefined>(undefined);
 
   const query = useQuery({
-    queryKey: ['dashboard', 'manager', period, moneda],
-    queryFn: () => dashboardAPI.getManager(period, moneda),
+    queryKey: ['dashboard', 'manager', period, elegida],
+    queryFn: () => dashboardAPI.getManager(period, elegida),
     placeholderData: keepPreviousData,
   });
   const data = query.data;
+  const moneda = elegida ?? data?.moneda ?? monedaDefecto;
 
   const ahora = data?.generado ?? hoyLocal();
   const hora = Number(ahora.slice(11, 13));
@@ -250,7 +252,7 @@ export default function Gerencia({ alternar }: { alternar?: { label: string; hre
                 value={period}
                 onChange={(v) => setPeriod(v as ManagerPeriod)}
               />
-              <SelectorMoneda monedas={data?.monedas ?? []} value={moneda} onChange={setMoneda} />
+              <SelectorMoneda monedas={data?.monedas ?? []} value={moneda} onChange={setElegida} />
               <Alternar alternar={alternar} />
               {can('loans.view') ? (
                 <Link href="/collections/reports/cartera" className="cf-btn cf-btn--secondary">
@@ -441,7 +443,7 @@ function SaludCartera({ data, horaDatos, mesActual }: { data: ManagerDashboard; 
         {tramos.length ? (
           <div>
             <div className="db-hero__agehead">
-              <span className="cf-kpi__label">Antigüedad del saldo</span>
+              <span className="cf-kpi__label">Antigüedad del saldo{enMoneda}</span>
               <a href="#s04" className="db-link db-link--sm">
                 Composición →
               </a>

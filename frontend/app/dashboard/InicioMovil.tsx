@@ -44,15 +44,16 @@ function KMontos({ montos, defecto }: { montos: Montos; defecto: string }) {
 export default function InicioMovil() {
   const { user } = useAuth();
   const monedaDefecto = useConfig().config.currency;
-  const [moneda, setMoneda] = useState(monedaDefecto);
+  // Sin elegir no se manda `?moneda`: el servidor abre en la que tenga datos (la config puede no haber cargado).
+  const [elegida, setElegida] = useState<string | undefined>(undefined);
   const query = useQuery({
-    queryKey: ['dashboard', 'manager', 'month', moneda],
-    queryFn: () => dashboardAPI.getManager('month', moneda),
+    queryKey: ['dashboard', 'manager', 'month', elegida],
+    queryFn: () => dashboardAPI.getManager('month', elegida),
     placeholderData: keepPreviousData,
   });
   const data = query.data;
   // Los montos de una moneda (cobrado, vencido, cuotas de hoy) van en la que trae la respuesta.
-  const enMoneda = data?.moneda ?? moneda;
+  const enMoneda = data?.moneda ?? monedaDefecto;
 
   const ahora = data?.generado ?? hoyLocal();
   const hora = Number(ahora.slice(11, 13));
@@ -91,7 +92,7 @@ export default function InicioMovil() {
       <div className="m-eyebrow">{ceja(ahora)}</div>
       <h1 className="m-inicio__h1">{nombre ? `${saludo(hora)}, ${nombre}` : saludo(hora)}</h1>
       <div className="mt-3">
-        <SelectorMoneda monedas={data?.monedas ?? []} value={moneda} onChange={setMoneda} />
+        <SelectorMoneda monedas={data?.monedas ?? []} value={elegida ?? enMoneda} onChange={setElegida} />
       </div>
       {lead.length > 0 && (
         <p className="m-inicio__lead">
