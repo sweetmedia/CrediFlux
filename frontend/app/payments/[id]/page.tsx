@@ -18,6 +18,17 @@ import { SourceGate } from '../../customers/[id]/tabs';
 import { simboloMoneda } from '@/lib/utils/currency';
 import { PAYMENT_METHOD_LABEL, PAYMENT_STATUS, amount, fecha, fechaCelda, hora, money } from '../format';
 
+/** «Impreso 3 veces · última por Ana el 10/12 3:40 pm». */
+function textoImpresiones(imp: NonNullable<LoanPayment['impresiones']>): string {
+  const veces = `Impreso ${imp.count} ${imp.count === 1 ? 'vez' : 'veces'}`;
+  const d = imp.ultima ? new Date(imp.ultima.en) : null;
+  if (!imp.ultima || !d || Number.isNaN(d.getTime())) return veces;
+  const h = d.getHours();
+  const reloj = `${h % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`;
+  const dia = `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+  return `${veces} · última por ${imp.ultima.por} el ${dia} ${reloj}`;
+}
+
 function num(v: number | string | null | undefined): number {
   const n = Number(v);
   return Number.isFinite(n) ? n : 0;
@@ -226,6 +237,7 @@ export default function PaymentDetailPage() {
         toast.info('El navegador no abrió otra pestaña: el recibo se descargó.');
       }
       setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      void cargar(); // el servidor registró la impresión: actualiza «Impreso N veces»
     } catch {
       ventana?.close();
       toast.error('No se pudo abrir el recibo.');
@@ -235,6 +247,7 @@ export default function PaymentDetailPage() {
   const descargar = async (formato?: 'media-carta' | 'ticket') => {
     try {
       await (formato ? paymentsAPI.downloadReceipt(id, formato) : paymentsAPI.downloadReceipt(id));
+      void cargar();
     } catch {
       toast.error('No se pudo descargar el recibo.');
     }
@@ -358,6 +371,9 @@ export default function PaymentDetailPage() {
               </Link>
               .
             </p>
+            {verRecibo && payment.impresiones && payment.impresiones.count > 0 ? (
+              <p className="mt-1 text-[11px] text-sage-600">{textoImpresiones(payment.impresiones)}</p>
+            ) : null}
           </div>
           <div className="cf-page-header__actions">
             {verRecibo ? (

@@ -529,9 +529,26 @@ class LoanPaymentDetailSerializer(LoanPaymentSerializer):
 
     allocations = serializers.SerializerMethodField()
     efecto = serializers.SerializerMethodField()
+    impresiones = serializers.SerializerMethodField()
 
     class Meta(LoanPaymentSerializer.Meta):
-        fields = LoanPaymentSerializer.Meta.fields + ['allocations', 'efecto']
+        fields = LoanPaymentSerializer.Meta.fields + ['allocations', 'efecto', 'impresiones']
+
+    def get_impresiones(self, obj):
+        """Cuántas veces imprimió el cliente el recibo y la última: `{count, ultima: {por, en} | None}`.
+
+        Las impresiones de soporte (superusuario de CrediFlux) no cuentan ni salen aquí."""
+        from .printing.impresiones import resumen_de_impresiones
+
+        resumen = resumen_de_impresiones('recibo', obj.pk)
+        ultima = resumen['ultima']
+        return {
+            'count': resumen['count'],
+            'ultima': None if ultima is None else {
+                'por': ultima.impreso_por.get_full_name() or ultima.impreso_por.email,
+                'en': ultima.impreso_en,
+            },
+        }
 
     def _detalle(self, obj):
         from .services.payment_summary import detalle_de_pago

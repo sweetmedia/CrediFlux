@@ -3,7 +3,9 @@ from django.utils import timezone
 
 from apps.core.printing.context import letterhead
 from apps.core.printing.render import render_pdf
+from apps.loans.models_impresiones import ImpresionDocumento
 from apps.loans.printing import loan_status_label, nota_de_reparto
+from apps.loans.printing.impresiones import etiqueta_copia, imprimir_registrado
 from apps.loans.services.payment_allocation import politica_actual
 from apps.loans.services.payment_summary import balance_de_capital
 
@@ -71,7 +73,7 @@ def _lines(payment) -> list[dict]:
     return lines
 
 
-def receipt_context(payment) -> dict:
+def receipt_context(payment, copia_n: int = 0) -> dict:
     from django.db import connection
 
     loan = payment.loan
@@ -106,13 +108,24 @@ def receipt_context(payment) -> dict:
         'served_by': atendio,
         'void_label': VOID_LABELS.get(payment.status, ''),
         'void_date': timezone.localtime(payment.reversed_at) if payment.reversed_at else None,
+        'copia_n': copia_n,
+        'copia_label': etiqueta_copia(copia_n),
     }
 
 
-def render_receipt(payment, formato: str = 'media-carta') -> bytes:
+def render_receipt(payment, formato: str = 'media-carta', copia_n: int = 0) -> bytes:
+    """`copia_n` >= 1: reimpresión (marca «COPIA N»); 0, el original. Sin registrar la impresión."""
     if formato not in TEMPLATES:
         raise ValueError(f'Formato de recibo no válido: {formato!r}')
-    context = receipt_context(payment)
+    context = receipt_context(payment, copia_n)
     if formato == 'ticket':
         context['doc_type'] = 'Recibo de pago'  # el ticket no tiene el ancho del membrete de media carta
     return render_pdf(TEMPLATES[formato], context)
+
+
+def print_receipt(payment, formato: str, usuario) -> bytes:
+    """El recibo que sale a pantalla o a descarga: registra la impresión y marca las copias."""
+    return imprimir_registrado(
+        ImpresionDocumento.Tipo.RECIBO, payment.pk, formato, usuario,
+        lambda copia_n: render_receipt(payment, formato, copia_n),
+    )

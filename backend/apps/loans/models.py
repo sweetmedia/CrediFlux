@@ -983,3 +983,4 @@ from .models_guarantors import Guarantor
 from .models_geolocation import CollectorVisit, CollectorLocation
 from .models_contacts import CustomerPhone, CustomerEmail
 from .models_references import CustomerReference
+from .models_impresiones import ImpresionDocumento

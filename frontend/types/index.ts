@@ -328,6 +328,8 @@ export interface LoanPayment {
   /** Sólo en el detalle (GET /api/loans/payments/{id}/). */
   allocations?: PaymentAllocation[];
   efecto?: PaymentEffect;
+  /** Sólo en el detalle: veces que el cliente imprimió el recibo y la última (las de soporte no cuentan). */
+  impresiones?: { count: number; ultima: { por: string; en: string } | null };
   created_at: string;
   updated_at: string;
 }

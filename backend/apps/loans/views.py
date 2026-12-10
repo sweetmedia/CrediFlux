@@ -1758,12 +1758,12 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
         from apps.core.printing.render import pdf_response
 
         from .printing import parse_formato
-        from .printing.receipt import render_receipt
+        from .printing.receipt import print_receipt
 
         payment = self.get_object()
         formato = parse_formato(request, 'media-carta', {'media-carta', 'ticket'})
         return pdf_response(
-            render_receipt(payment, formato), f'recibo-{payment.payment_number}.pdf', inline=inline
+            print_receipt(payment, formato, request.user), f'recibo-{payment.payment_number}.pdf', inline=inline
         )
 
     @action(detail=True, methods=['get'], url_path='receipt-pdf')

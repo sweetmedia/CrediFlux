@@ -14,6 +14,7 @@ from apps.core.admin_mixins import TenantHistoryMixin, TenantUserFKMixin
 from .models import Customer, CustomerDocument, Loan, LoanSchedule, LoanPayment, Collateral
 from .models_contacts import CustomerPhone, CustomerEmail
 from .models_guarantors import Guarantor
+from .models_impresiones import ImpresionDocumento
 from .models_collections import CollectionReminder, CollectionContact
 from .models_contracts import ContractTemplate, Contract, ContractSignatureToken
 from rest_framework.exceptions import ValidationError
@@ -1963,3 +1964,32 @@ class GuarantorAdmin(TenantHistoryMixin, AtomicDeleteSelectedMixin, TenantUserFK
             'classes': ('collapse',)
         }),
     )
+
+
+# ============================================================
+# Impresiones de documentos (log append-only)
+# ============================================================
+
+@admin.register(ImpresionDocumento)
+class ImpresionDocumentoAdmin(TenantHistoryMixin, TenantUserFKMixin, ModelAdmin):
+    """Sólo lectura: el log de quién imprimió qué (y cuándo) no se edita ni se borra."""
+    list_display = ['impreso_en', 'tipo', 'objeto_id', 'formato', 'impreso_por', 'de_soporte']
+    list_filter = ['tipo', 'formato', 'de_soporte']
+    search_fields = ['objeto_id', 'impreso_por__email']
+    date_hierarchy = 'impreso_en'
+    list_select_related = ['impreso_por']
+
+    def has_module_permission(self, request):
+        return is_tenant_schema() and super().has_module_permission(request)
+
+    def has_view_permission(self, request, obj=None):
+        return is_tenant_schema() and super().has_view_permission(request, obj)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

@@ -228,6 +228,42 @@ describe('detalle del pago', () => {
     open.mockRestore();
   });
 
+  it('al abrir la página no se genera el recibo: sólo cuenta cuando el usuario pide imprimir o descargar', async () => {
+    montar();
+    await screen.findByRole('heading', { level: 1, name: 'RC-04418' });
+    expect(getReceiptPreview).not.toHaveBeenCalled();
+    expect(downloadReceipt).not.toHaveBeenCalled();
+    expect(screen.queryByText(/Impreso \d/)).not.toBeInTheDocument();
+  });
+
+  it('muestra cuántas veces se imprimió y la última, y se actualiza tras imprimir', async () => {
+    getPayment.mockResolvedValue({ ...PAGO, impresiones: { count: 3, ultima: { por: 'Ana Pérez', en: '2026-12-10T15:40:00' } } });
+    const open = vi.spyOn(window, 'open').mockReturnValue({ opener: {}, closed: false, location: { href: '' }, close: vi.fn() } as unknown as Window);
+    Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:recibo'), revokeObjectURL: vi.fn() });
+    const usuario = userEvent.setup();
+    montar();
+    expect(await screen.findByText('Impreso 3 veces · última por Ana Pérez el 10/12 3:40 pm')).toBeInTheDocument();
+
+    getPayment.mockResolvedValue({ ...PAGO, impresiones: { count: 4, ultima: { por: 'Luis Gil', en: '2026-12-10T09:05:00' } } });
+    await usuario.click(screen.getByRole('button', { name: 'Imprimir' }));
+    expect(await screen.findByText('Impreso 4 veces · última por Luis Gil el 10/12 9:05 am')).toBeInTheDocument();
+    open.mockRestore();
+  });
+
+  it('una sola impresión dice «1 vez» y sin permiso de recibo no se muestra', async () => {
+    getPayment.mockResolvedValue({ ...PAGO, impresiones: { count: 1, ultima: { por: 'Ana Pérez', en: '2026-12-10T12:00:00' } } });
+    montar();
+    expect(await screen.findByText(/Impreso 1 vez · última por Ana Pérez el 10\/12 12:00 pm/)).toBeInTheDocument();
+  });
+
+  it('sin payments.receipt no muestra el conteo de impresiones', async () => {
+    permisos.negar.add('payments.receipt');
+    getPayment.mockResolvedValue({ ...PAGO, impresiones: { count: 2, ultima: { por: 'Ana Pérez', en: '2026-12-10T12:00:00' } } });
+    montar();
+    await screen.findByRole('heading', { level: 1, name: 'RC-04418' });
+    expect(screen.queryByText(/Impreso 2 veces/)).not.toBeInTheDocument();
+  });
+
   it('«Descargar recibo» ofrece media carta y ticket de 80 mm; elegir ticket pide el ticket', async () => {
     const usuario = userEvent.setup();
     montar();

@@ -2,6 +2,8 @@
 {% load printing %}
 {% block title %}Recibo {{ doc_number }}{% endblock %}
 {% block content %}
+{% if copia_n %}<div class="th-c th-copia">{{ copia_label }}</div>
+<div class="th-rule"></div>{% endif %}
 {% if void_label %}<div class="th-c"><span class="stamp" style="color:#a3231a;border-color:#a3231a;font-size:14px">{{ void_label }}</span></div>
 {% if void_date %}<div class="th-row"><span>{{ void_label|title }} el</span><span>{{ void_date|date:"d/m/Y H:i" }}</span></div>{% endif %}
 <div class="th-rule"></div>{% endif %}

@@ -9,6 +9,7 @@
 </style>
 {% endblock %}
 {% block content %}
+{% if copia_n %}<div class="copia-mark" aria-hidden="true">COPIA</div>{% endif %}
 {% if void_label %}
 <div class="blk" style="text-align:center"><span class="stamp" style="color:#a3231a;border-color:#a3231a">{{ void_label }}</span>{% if void_date %}<div class="mono" style="font-size:10px;margin-top:3px;color:#a3231a">{{ void_label|title }} el {{ void_date|date:"d/m/Y H:i" }}</div>{% endif %}</div>
 {% endif %}
@@ -18,7 +19,7 @@
     <div style="font-family:var(--font-display);font-size:15px;font-weight:700;margin-top:3px">{{ customer_name }}</div>
     <div class="mono" style="font-size:10px;color:var(--ink-3)">{% if customer_id_number %}Cédula {{ customer_id_number|cedula }}{% endif %}{% if customer_id_number and customer_phone %} · {% endif %}{% if customer_phone %}Tel. {{ customer_phone }}{% endif %}</div>
   </div>
-  <span class="copy-tag">Original · cliente</span>
+  {% if copia_n %}<span class="copy-tag copy-tag--copia">{{ copia_label }}</span>{% else %}<span class="copy-tag">Original · cliente</span>{% endif %}
 </div>
 
 <div class="blk box box--ink" style="text-align:center;padding:12px">
