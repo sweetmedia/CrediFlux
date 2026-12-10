@@ -6,7 +6,13 @@ from django.utils import timezone
 
 from apps.core.printing.context import letterhead
 from apps.core.printing.render import render_pdf
-from apps.loans.printing import FREQUENCY_LABELS, INTEREST_TYPE_LABELS, LOAN_TYPE_LABELS
+from apps.loans.printing import (
+    FREQUENCY_LABELS,
+    INTEREST_TYPE_LABELS,
+    LOAN_TYPE_LABELS,
+    moneda_prestamo,
+)
+from apps.tenants.currency import simbolo_moneda
 
 ZERO = Decimal('0.00')
 
@@ -45,6 +51,8 @@ def amortization_context(loan) -> dict:
         'doc_number': loan.loan_number,
         'as_of': timezone.localdate(),
         'loan': loan,
+        'moneda': moneda_prestamo(loan),
+        'simbolo': simbolo_moneda(moneda_prestamo(loan)),
         'customer_name': customer.get_full_name(),
         'customer_id_number': customer.id_number or '',
         'guarantor_name': f'{guarantor.first_name} {guarantor.last_name}'.strip() if guarantor else '',

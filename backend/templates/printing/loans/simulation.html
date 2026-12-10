@@ -13,7 +13,7 @@
 {% block content %}
 <div class="grid2 blk">
   <dl class="kv" style="margin:0">
-    <dt>Monto</dt><dd class="mono">{{ principal|rd }}</dd>
+    <dt>Monto</dt><dd class="mono">{{ principal|monto:moneda }}</dd>
     <dt>Método · tasa</dt><dd>{{ method }} · <span class="mono">{{ monthly_rate }}</span> % mensual</dd>
     <dt>Plazo</dt><dd><span class="mono">{{ count }}</span> cuotas{% if frequency %} {{ frequency }}{% endif %}</dd>
   </dl>
@@ -28,7 +28,7 @@
   {% for k in kpis %}
   <div class="box{% if forloop.counter == 2 %} box--ink{% endif %}">
     <div class="eb">{{ k.label }}</div>
-    <div class="amt">{{ k.value|rd }}</div>
+    <div class="amt">{{ k.value|monto:moneda }}</div>
     {% if k.hint %}<div class="hint">{{ k.hint }}</div>{% endif %}
   </div>
   {% endfor %}
@@ -42,7 +42,7 @@
     <tr><td class="r">{{ r.number }}</td><td>{{ r.due_date|date:"d/m/Y" }}</td><td class="r">{{ r.capital|num }}</td><td class="r">{{ r.interest|num }}</td><td class="r">{{ r.total|num }}</td><td class="r">{{ r.balance|num }}</td></tr>
     {% endfor %}
   </tbody>
-  <tfoot class="mono"><tr><td colspan="2" style="font-family:var(--font-body)">Totales</td><td class="r">{{ tot_capital|num }}</td><td class="r">{{ tot_interest|num }}</td><td class="r">{{ tot_total|num }}</td><td></td></tr></tfoot>
+  <tfoot class="mono"><tr><td colspan="2" style="font-family:var(--font-body)">Totales ({{ simbolo }})</td><td class="r">{{ tot_capital|num }}</td><td class="r">{{ tot_interest|num }}</td><td class="r">{{ tot_total|num }}</td><td></td></tr></tfoot>
 </table>
 
 <p class="note leyenda blk">{{ leyenda }}</p>

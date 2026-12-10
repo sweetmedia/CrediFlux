@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from pypdf import PdfReader
 
-from apps.core.templatetags.printing import num, rd
+from apps.core.templatetags.printing import monto, num
 from apps.core.tests.printing_utils import pdf_text
 
 
@@ -36,7 +36,7 @@ def test_balance_ticket_80mm(active_loan):
     assert 'CONSULTA DE BALANCE' in texto.upper()
     assert 'PRÓXIMAS CUOTAS' in texto.upper()
     assert 'no es un recibo' in texto
-    assert rd(active_loan.outstanding_balance) in texto
+    assert monto(active_loan.outstanding_balance) in texto
 
 
 def test_balance_report_nombre_archivo(auth_client, active_loan):
@@ -70,7 +70,7 @@ def _con_mora(loan):
     from apps.loans.models import LateFeeWaiver
 
     cuotas = list(loan.payment_schedules.order_by('installment_number'))
-    for s, mora in zip(cuotas[:2], ('300.00', '500.00')):
+    for s, mora in zip(cuotas[:2], ('300.00', '500.00'), strict=False):
         s.late_fee_amount = Money(mora, 'DOP')
         s.save()
     LateFeeWaiver.objects.create(
@@ -90,9 +90,9 @@ def test_balance_ticket_para_saldar_es_el_monto_del_servicio(active_loan):
     texto = pdf_text(_pdf(loan, 'ticket'))
 
     assert saldar != loan.outstanding_balance.amount
-    assert rd(saldar) in texto
+    assert monto(saldar) in texto
     linea = next(x for x in texto.splitlines() if 'saldar' in x)
-    assert rd(loan.outstanding_balance) not in linea
+    assert monto(loan.outstanding_balance) not in linea
 
 
 def test_balance_mora_excluye_pagada_y_condonada(active_loan):
@@ -101,8 +101,8 @@ def test_balance_mora_excluye_pagada_y_condonada(active_loan):
     carta = pdf_text(_pdf(loan))
 
     linea = next(x for x in ticket.splitlines() if x.startswith('Mora'))
-    assert rd(Decimal('300.00')) in linea  # sólo la pendiente
-    assert rd(Decimal('800.00')) not in ticket
+    assert monto(Decimal('300.00')) in linea  # sólo la pendiente
+    assert monto(Decimal('800.00')) not in ticket
     assert 'MORA PENDIENTE' in carta.upper()
     assert '300.00' in carta
 

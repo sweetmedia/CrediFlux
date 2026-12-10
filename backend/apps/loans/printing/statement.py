@@ -11,9 +11,11 @@ from apps.loans.printing import (
     INTEREST_TYPE_LABELS,
     LOAN_TYPE_LABELS,
     loan_status_label,
+    moneda_prestamo,
     saldo_de_cuota,
 )
 from apps.loans.services.payment_allocation import open_installments
+from apps.tenants.currency import simbolo_moneda
 
 TEMPLATE = 'printing/loans/statement.html'
 ACTIVE_STATUSES = ('active', 'approved', 'disbursed')
@@ -49,8 +51,11 @@ def _loan_block(loan, today) -> dict:
             'balance': saldo,
             'late': vencida,
         })
+    moneda = moneda_prestamo(loan)
     return {
         'loan': loan,
+        'moneda': moneda,
+        'simbolo': simbolo_moneda(moneda),
         'type': LOAN_TYPE_LABELS.get(loan.loan_type, loan.loan_type),
         'interest_type': INTEREST_TYPE_LABELS.get(loan.interest_type, ''),
         'frequency': FREQUENCY_LABELS.get(loan.payment_frequency, ''),
@@ -64,6 +69,21 @@ def _loan_block(loan, today) -> dict:
         'next': next_due,
         'next_amount': saldo_de_cuota(next_due) if next_due else None,
     }
+
+
+def totals_by_currency(blocks, default_currency) -> list[dict]:
+    """Resumen del estado de cuenta: una fila por moneda (la por defecto primero), sin sumar monedas
+    distintas. Sin préstamos, ceros en la moneda por defecto."""
+    totals = {}
+    for b in blocks:
+        t = totals.setdefault(b['moneda'], dict(moneda=b['moneda'], portfolio=ZERO, paid=ZERO, pending=ZERO, late_fee=ZERO))
+        t['portfolio'] += _amount(b['loan'].principal_amount)
+        t['paid'] += b['tot_paid']
+        t['pending'] += _amount(b['loan'].outstanding_balance)
+        t['late_fee'] += b['pending_late_fee']
+    if not totals:
+        totals[default_currency] = dict(moneda=default_currency, portfolio=ZERO, paid=ZERO, pending=ZERO, late_fee=ZERO)
+    return sorted(totals.values(), key=lambda t: (t['moneda'] != default_currency, t['moneda']))
 
 
 def statement_context(customer) -> dict:
@@ -82,10 +102,7 @@ def statement_context(customer) -> dict:
         'customer_phone': str(customer.phone or ''),
         'customer_address': address,
         'blocks': blocks,
-        'total_portfolio': sum((_amount(b['loan'].principal_amount) for b in blocks), ZERO),
-        'total_paid': sum((b['tot_paid'] for b in blocks), ZERO),
-        'total_pending': sum((_amount(b['loan'].outstanding_balance) for b in blocks), ZERO),
-        'total_late_fee': sum((b['pending_late_fee'] for b in blocks), ZERO),
+        'totals': totals_by_currency(blocks, connection.tenant.default_currency),
     }
 
 

@@ -1,8 +1,8 @@
 """Contrato (y pagaré) en carta: el texto plano de `Contract.content` pasa a cláusulas por reglas.
 
 `Contract.content` sigue siendo texto plano (editable por el usuario). Nada de él se marca
-como seguro: la plantilla autoescapa todo y sólo el filtro ``legal_text`` envuelve montos
-``RD$ …`` en negrita sobre el texto ya escapado.
+como seguro: la plantilla autoescapa todo y sólo el filtro ``legal_text`` pone
+en negrita los montos con símbolo de moneda (``RD$ …``, ``US$ …``) sobre el texto ya escapado.
 """
 import re
 from pathlib import Path

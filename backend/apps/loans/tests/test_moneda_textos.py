@@ -7,7 +7,6 @@ from unittest import mock
 
 import pytest
 from moneyed import Money
-from reportlab import rl_config
 
 from apps.tenants.currency import nombre_moneda_letras
 from apps.tenants.models import Tenant
@@ -165,54 +164,117 @@ def test_amount_to_words_uno_en_singular_gramatical():
     assert amount_to_words_es(D('2'), nombre_moneda_letras('USD')) == 'DOS DÓLARES ESTADOUNIDENSES CON 00/100'
 
 
-# --- PDFs ---------------------------------------------------------------------------------
+# --- PDFs (WeasyPrint) ----------------------------------------------------------------------
 
 
-@pytest.fixture
-def pdf_en_claro(monkeypatch):
-    monkeypatch.setattr(rl_config, 'pageCompression', 0)
+def _texto_pdf(pdf):
+    from apps.core.tests.printing_utils import pdf_text
+
+    return ' '.join(pdf_text(pdf).split())
 
 
-def test_recibo_pdf_usd(pdf_en_claro, pago_usd):
-    from apps.loans.reports import PaymentReceiptReport
+def test_recibo_pdf_usd(pago_usd):
+    from apps.loans.printing.receipt import render_receipt
 
-    texto = PaymentReceiptReport(pago_usd).generate().decode('latin-1')
-    assert 'US$ 100.00' in texto
-    assert 'RD$' not in texto
-
-
-def test_balance_de_cuotas_usd(pdf_en_claro, prestamo_usd):
-    from apps.loans.reports import LoanBalanceReport
-
-    texto = LoanBalanceReport(prestamo_usd).generate().decode('latin-1')
-    assert 'US$ 1,000.00' in texto
+    for formato in ('media-carta', 'ticket'):
+        texto = _texto_pdf(render_receipt(pago_usd, formato))
+        assert 'US$ 100.00' in texto
+        assert 'RD$' not in texto
 
 
-def test_estado_de_cuenta_por_prestamo_en_su_moneda(pdf_en_claro, prestamo_usd, loan_factory):
-    from apps.loans.reports import CustomerStatementReport
+def test_balance_de_cuotas_usd(prestamo_usd):
+    from apps.loans.printing.balance import render_balance
+
+    for formato in ('carta', 'ticket'):
+        texto = _texto_pdf(render_balance(prestamo_usd, formato))
+        assert 'US$ 1,000.00' in texto
+        assert 'RD$' not in texto
+
+
+def test_estado_de_cuenta_por_prestamo_en_su_moneda(prestamo_usd, loan_factory):
+    from apps.loans.printing.statement import render_statement
 
     loan_dop = loan_factory(customer=prestamo_usd.customer, status='active')
-    texto = CustomerStatementReport(prestamo_usd.customer).generate().decode('latin-1')
-    assert 'Principal: US$ 1,000.00' in texto
-    assert 'Principal: RD$ 10,000.00' in texto
+    texto = _texto_pdf(render_statement(prestamo_usd.customer))
+    assert 'Monto US$ 1,000.00' in texto
+    assert 'Monto RD$ 10,000.00' in texto
     assert loan_dop.loan_number in texto
 
 
-def test_simulacion_usa_la_moneda_de_los_datos(pdf_en_claro):
-    from apps.loans.reports import SimulationReport
+def test_tabla_de_pagos_y_desembolso_usd(prestamo_usd):
+    from apps.loans.printing.amortization import render_amortization
+    from apps.loans.printing.disbursement import render_disbursement
 
-    assert SimulationReport({'currency': 'USD'}, {})._money(D('5')) == 'US$ 5.00'
-    assert SimulationReport({}, {})._money(D('5')) == 'RD$ 5.00'
+    for pdf in (render_amortization(prestamo_usd), render_disbursement(prestamo_usd)):
+        texto = _texto_pdf(pdf)
+        assert 'US$ 1,000.00' in texto
+        assert 'RD$' not in texto
 
 
-def test_pdf_de_contrato_usd(pdf_en_claro, financiera, prestamo_usd):
+def test_simulacion_usa_la_moneda_de_los_datos(financiera):
+    from apps.loans.printing.simulation import simulation_context
+
+    data = {
+        'principal_amount': D('5.00'), 'amortization_method': 'french', 'interest_rate': D('3.5'),
+        'payment_frequency': 'monthly', 'start_date': date(2026, 1, 1), 'legal_fees': D('2.00'),
+        'legal_fees_condition': 'financed',
+    }
+    result = {
+        'schedule': [{'installment_number': 1, 'due_date': date(2026, 2, 1), 'principal': D('5'),
+                      'interest': D('0.18'), 'payment': D('5.18'), 'balance': D('0')}],
+        'total_loan': D('5.18'), 'total_interest': D('0.18'), 'total_disbursed': D('5.00'),
+    }
+    usd = simulation_context({**data, 'currency': 'USD'}, result)
+    assert (usd['moneda'], usd['simbolo'], usd['legal_fees_text']) == ('USD', 'US$', 'US$ 2.00 · financiados')
+    assert simulation_context(data, result)['legal_fees_text'].startswith('RD$ 2.00')
+
+
+def test_simulacion_pdf_en_usd_no_dice_rd(financiera):
+    from apps.loans.printing.simulation import render_simulation
+
+    data = {
+        'principal_amount': D('5000.00'), 'amortization_method': 'french', 'interest_rate': D('3.5'),
+        'payment_frequency': 'monthly', 'start_date': date(2026, 1, 1), 'currency': 'USD',
+    }
+    result = {
+        'schedule': [{'installment_number': 1, 'due_date': date(2026, 2, 1), 'principal': D('5000'),
+                      'interest': D('175'), 'payment': D('5175'), 'balance': D('0')}],
+        'total_loan': D('5175'), 'total_interest': D('175'), 'total_disbursed': D('5000'),
+    }
+    texto = _texto_pdf(render_simulation(data, result))
+    assert 'US$ 5,000.00' in texto
+    assert 'RD$' not in texto
+
+
+def test_pdf_de_contrato_usd(financiera, prestamo_usd):
     from apps.loans.models_contracts import Contract
-    from apps.loans.utils_pdf import generate_contract_pdf
+    from apps.loans.printing.contract import render_contract
 
     contrato = Contract.objects.create(loan=prestamo_usd, content='Texto del contrato')
-    texto = generate_contract_pdf(contrato, financiera)
-    texto = texto.getvalue() if hasattr(texto, 'getvalue') else texto
-    assert 'US$ 1,000.00' in texto.decode('latin-1')
+    texto = _texto_pdf(render_contract(contrato, financiera))
+    assert 'US$ 1,000.00' in texto
+    assert 'RD$' not in texto
+
+
+def test_intimacion_usd_saldo_en_su_moneda(financiera, prestamo_usd):
+    from apps.loans.printing.intimacion import amount_due, render_intimacion
+
+    saldar = amount_due(prestamo_usd)
+    assert saldar > 0
+    texto = _texto_pdf(render_intimacion(prestamo_usd, financiera))
+    assert f'US$ {saldar:,.2f}' in texto
+    # Único «RD$» que queda: el costo del acto, texto fijo del modelo del abogado (tarifa del alguacil en pesos).
+    assert texto.replace('COSTO RD$1,000.00', '').count('RD$') == 0
+
+
+def test_intimacion_dop_sigue_en_pesos(financiera, loan_factory):
+    from apps.loans.printing.intimacion import render_intimacion
+    from apps.loans.views import LoanViewSet
+
+    loan = loan_factory(status='active')
+    LoanViewSet()._generate_payment_schedule(loan)
+    texto = _texto_pdf(render_intimacion(loan, financiera))
+    assert 'RD$' in texto and 'US$' not in texto
 
 
 # --- Errores ------------------------------------------------------------------------------
@@ -235,9 +297,11 @@ def test_condonar_mora_nombra_la_moneda_de_la_cuota(prestamo_usd):
 
     cuota = prestamo_usd.payment_schedules.first()
     abierta = mock.MagicMock(schedule_id=cuota.id, mora=D('10.00'))
-    with mock.patch('apps.loans.services.payment_allocation.open_installments', return_value=[abierta]):
-        with pytest.raises(ValidationError) as exc:
-            LoanViewSet()._late_fee_waiver_items(prestamo_usd, [{'schedule': cuota.id, 'amount': D('50.00')}])
+    with (
+        mock.patch('apps.loans.services.payment_allocation.open_installments', return_value=[abierta]),
+        pytest.raises(ValidationError) as exc,
+    ):
+        LoanViewSet()._late_fee_waiver_items(prestamo_usd, [{'schedule': cuota.id, 'amount': D('50.00')}])
     assert 'US$ 10.00' in str(exc.value.detail)
 
 

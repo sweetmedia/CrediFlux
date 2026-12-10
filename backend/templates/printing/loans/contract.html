@@ -23,7 +23,7 @@
 
 <div class="box blk cdata">
   <div><div class="eb">Expediente</div><div class="v mono">{{ loan.loan_number }}</div></div>
-  <div><div class="eb">Monto</div><div class="v mono">{{ loan.principal_amount|rd }}</div></div>
+  <div><div class="eb">Monto</div><div class="v mono">{{ loan.principal_amount|monto }}</div></div>
   <div><div class="eb">Cliente</div><div class="v">{{ customer.get_full_name }}{% if customer.id_number %} · <span class="mono">{{ customer.id_number|cedula }}</span>{% endif %}</div></div>
   <div><div class="eb">Fecha</div><div class="v mono">{{ contract.generated_at|date:"d/m/Y" }}</div></div>
 </div>

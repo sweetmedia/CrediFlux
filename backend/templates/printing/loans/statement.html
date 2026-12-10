@@ -25,10 +25,10 @@
     <div class="eb">Resumen al {{ as_of|date:"d/m/Y" }}</div>
     <dl class="kv" style="margin-top:4px">
       <dt>Préstamos vigentes</dt><dd class="mono">{{ blocks|length }}</dd>
-      <dt>Cartera activa</dt><dd class="mono">{{ total_portfolio|rd }}</dd>
-      <dt>Pagado a la fecha</dt><dd class="mono">{{ total_paid|rd }}</dd>
-      <dt>Mora pendiente</dt><dd class="mono">{{ total_late_fee|rd }}</dd>
-      <dt>Total pendiente</dt><dd class="mono"><b>{{ total_pending|rd }}</b></dd>
+      <dt>Cartera activa</dt><dd class="mono">{% for t in totals %}{{ t.portfolio|monto:t.moneda }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</dd>
+      <dt>Pagado a la fecha</dt><dd class="mono">{% for t in totals %}{{ t.paid|monto:t.moneda }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</dd>
+      <dt>Mora pendiente</dt><dd class="mono">{% for t in totals %}{{ t.late_fee|monto:t.moneda }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</dd>
+      <dt>Total pendiente</dt><dd class="mono"><b>{% for t in totals %}{{ t.pending|monto:t.moneda }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</b></dd>
     </dl>
   </div>
 </div>
@@ -40,16 +40,16 @@
     <div style="font-family:var(--font-display);font-size:13px;font-weight:700;margin-top:3px"><span class="mono">{{ b.loan.loan_number }}</span> · {{ b.type }}</div>
     <dl class="kv" style="margin-top:4px">
       <dt>Estado</dt><dd>{{ b.status }}</dd>
-      <dt>Monto</dt><dd class="mono">{{ b.loan.principal_amount|rd }}</dd>
+      <dt>Monto</dt><dd class="mono">{{ b.loan.principal_amount|monto:b.moneda }}</dd>
       <dt>Tasa</dt><dd><span class="mono">{{ b.loan.interest_rate }}%</span> mensual{% if b.interest_type %} · {{ b.interest_type }}{% endif %}</dd>
       <dt>Plazo</dt><dd><span class="mono">{{ b.loan.term_months }}</span> meses{% if b.frequency %} · pago {{ b.frequency }}{% endif %}</dd>
       <dt>Desembolso</dt><dd class="mono">{% if b.loan.disbursement_date %}{{ b.loan.disbursement_date|date:"d/m/Y" }}{% else %}N/D{% endif %}</dd>
     </dl>
     <div class="kpis">
-      <div class="box box--ink"><div class="eb">Balance pendiente</div><div class="amt">{{ b.loan.outstanding_balance|num }}</div></div>
-      <div class="box"><div class="eb">Pagado a la fecha</div><div class="amt">{{ b.tot_paid|num }}</div></div>
-      <div class="box"><div class="eb">Mora pendiente</div><div class="amt">{{ b.pending_late_fee|num }}</div></div>
-      <div class="box"><div class="eb">Próxima cuota</div>{% if b.next %}<div class="amt">{{ b.next_amount|num }}</div><div class="note">{{ b.next.due_date|date:"d/m/Y" }}</div>{% else %}<div class="amt">—</div>{% endif %}</div>
+      <div class="box box--ink"><div class="eb">Balance pendiente</div><div class="amt">{{ b.loan.outstanding_balance|monto:b.moneda }}</div></div>
+      <div class="box"><div class="eb">Pagado a la fecha</div><div class="amt">{{ b.tot_paid|monto:b.moneda }}</div></div>
+      <div class="box"><div class="eb">Mora pendiente</div><div class="amt">{{ b.pending_late_fee|monto:b.moneda }}</div></div>
+      <div class="box"><div class="eb">Próxima cuota</div>{% if b.next %}<div class="amt">{{ b.next_amount|monto:b.moneda }}</div><div class="note">{{ b.next.due_date|date:"d/m/Y" }}</div>{% else %}<div class="amt">—</div>{% endif %}</div>
     </div>
   </div>
 
@@ -61,7 +61,7 @@
       <tr{% if r.late %} class="late"{% endif %}><td>{{ r.label }}</td><td>{{ r.due_date|date:"d/m/Y" }}</td><td class="r">{{ r.total|num }}</td><td class="r">{{ r.capital|num }}</td><td class="r">{{ r.interest|num }}</td><td class="r">{{ r.late_fee|num }}</td><td class="r">{{ r.paid|num }}</td><td class="r">{{ r.balance|num }}</td></tr>
       {% endfor %}
     </tbody>
-    <tfoot class="mono"><tr><td colspan="3" style="font-family:var(--font-body)">Totales</td><td class="r">{{ b.tot_capital|num }}</td><td class="r">{{ b.tot_interest|num }}</td><td class="r">{{ b.tot_late_fee|num }}</td><td class="r">{{ b.tot_paid|num }}</td><td class="r"></td></tr></tfoot>
+    <tfoot class="mono"><tr><td colspan="3" style="font-family:var(--font-body)">Totales ({{ b.simbolo }})</td><td class="r">{{ b.tot_capital|num }}</td><td class="r">{{ b.tot_interest|num }}</td><td class="r">{{ b.tot_late_fee|num }}</td><td class="r">{{ b.tot_paid|num }}</td><td class="r"></td></tr></tfoot>
   </table>
   {% else %}
   <p class="note blk">Este préstamo aún no tiene cronograma de cuotas.</p>

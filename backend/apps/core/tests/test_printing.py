@@ -5,14 +5,13 @@ from decimal import Decimal
 from unittest import mock
 
 import pytest
-from django.conf import settings
 from djmoney.money import Money
 from pypdf import PdfReader
 
 from apps.core.printing import render as render_module
 from apps.core.printing.context import letterhead
 from apps.core.printing.render import pdf_response, render_pdf, safe_fetcher
-from apps.core.templatetags.printing import cedula, rd
+from apps.core.templatetags.printing import cedula, monto
 
 from .printing_utils import pdf_fonts, pdf_text
 
@@ -56,12 +55,24 @@ def test_monto_rd():
     assert "RD$ 30,000.00" in pdf_text(_render(monto=Decimal("30000")))
 
 
-def test_filtro_rd_acepta_tipos():
-    assert rd(Money(1234.56, "DOP")) == "RD$ 1,234.56"
-    assert rd(Decimal("1234.5")) == "RD$ 1,234.50"
-    assert rd(1234.567) == "RD$ 1,234.57"
-    assert rd(None) == "RD$ 0.00"
-    assert rd("") == "RD$ 0.00"
+def test_filtro_monto_acepta_tipos():
+    assert monto(Money(1234.56, "DOP")) == "RD$ 1,234.56"
+    assert monto(Decimal("1234.5")) == "RD$ 1,234.50"  # sin moneda: la por defecto de la financiera
+    assert monto(1234.567) == "RD$ 1,234.57"
+    assert monto(None) == "RD$ 0.00"
+    assert monto("") == "RD$ 0.00"
+
+
+def test_filtro_monto_usa_la_moneda_del_monto_o_la_indicada():
+    assert monto(Money(1000, "USD")) == "US$ 1,000.00"
+    assert monto(Money(1000, "DOP"), "USD") == "US$ 1,000.00"  # la moneda del documento manda
+    assert monto(Decimal("30"), "EUR") == "€ 30.00"
+    assert monto(Decimal("-30"), "EUR") == "\u2212€ 30.00"
+    assert monto(Decimal("5"), "CHF") == "CHF 5.00"
+
+
+def test_monto_en_otra_moneda_en_el_pdf():
+    assert "US$ 1,000.00" in pdf_text(_render(monto=Money(1000, "USD")))
 
 
 def test_filtro_cedula():

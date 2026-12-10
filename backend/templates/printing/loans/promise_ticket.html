@@ -9,11 +9,11 @@
 <div>{{ customer_name }}</div>
 <div class="mono" style="font-size:10.5px">{{ loan.loan_number }}</div>
 <div class="th-rule"></div>
-<div class="th-row"><span>Vencido</span><span>{{ overdue_balance|rd }}</span></div>
-<div class="th-row"><span>Mora</span><span>{{ pending_late_fee|rd }}</span></div>
+<div class="th-row"><span>Vencido</span><span>{{ overdue_balance|monto:moneda }}</span></div>
+<div class="th-row"><span>Mora</span><span>{{ pending_late_fee|monto:moneda }}</span></div>
 <div class="th-rule"></div>
 <div class="th-c">ME COMPROMETO A PAGAR</div>
-<div class="th-c" style="font-family:var(--font-display);font-weight:900;font-size:16px">{{ promise_amount|rd }}</div>
+<div class="th-c" style="font-family:var(--font-display);font-weight:900;font-size:16px">{{ promise_amount|monto:moneda }}</div>
 <div class="th-c" style="font-weight:700">EL {{ promise_date|date:"d/m/Y" }}</div>
 <div class="th-rule"></div>
 <div style="margin-top:14px">_______________________</div>

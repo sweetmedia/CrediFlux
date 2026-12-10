@@ -86,6 +86,7 @@ def receipt_context(payment) -> dict:
         'doc_type': 'Recibo',
         'doc_number': payment.payment_number,
         'payment': payment,
+        'moneda': payment.amount.currency.code,
         'customer_name': customer.get_full_name(),
         'customer_id_number': customer.id_number or '',
         'customer_phone': customer.phone or '',

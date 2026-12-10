@@ -106,6 +106,13 @@ def test_filtro_montos_escapa_antes_de_resaltar():
     )
 
 
+def test_filtro_montos_resalta_todos_los_simbolos_de_moneda():
+    from apps.core.templatetags.printing import legal_text
+
+    out = legal_text('Pagará US$ 1,000.00, € 20.50 y £5 o RD$ 3,000.00')
+    assert out == 'Pagará <b>US$ 1,000.00</b>, <b>€ 20.50</b> y <b>£5</b> o <b>RD$ 3,000.00</b>'
+
+
 def test_firmas_sin_firmar_no_usa_cursiva(contract_factory):
     contract = contract_factory()
     pdf = _render(contract)

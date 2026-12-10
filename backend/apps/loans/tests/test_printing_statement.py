@@ -3,7 +3,7 @@ from decimal import Decimal
 
 from moneyed import Money
 
-from apps.core.templatetags.printing import cedula, rd
+from apps.core.templatetags.printing import cedula, monto
 from apps.core.tests.printing_utils import pdf_text
 
 
@@ -22,7 +22,7 @@ def test_estado_cuenta_lista_prestamos_y_saldos(customer_factory, loan_factory):
     assert a.loan_number in texto and b.loan_number in texto
     assert cliente.get_full_name() in texto
     assert cedula(cliente.id_number) in texto
-    assert rd(Decimal('35000.00')) in texto  # saldo total pendiente
+    assert monto(Decimal('35000.00')) in texto  # saldo total pendiente
     assert 'Estado de cuenta' in texto or 'ESTADO DE CUENTA' in texto
     assert 'Approved' not in texto and 'Aprobado' in texto
 
@@ -86,7 +86,7 @@ def test_estado_cuenta_mora_es_la_pendiente(active_loan):
     texto = _texto(loan.customer)
 
     resumen = next(x for x in texto.splitlines() if 'Mora pendiente' in x)
-    assert rd(Decimal('300.00')) in resumen and '800.00' not in resumen
+    assert monto(Decimal('300.00')) in resumen and '800.00' not in resumen
     assert 'MORA PENDIENTE' in texto.upper()
     # la cifra bruta (300 + 500) sigue en el pie de la tabla, junto a «Pagado»
     assert '800.00' in texto

@@ -2,7 +2,7 @@
 import re
 from decimal import Decimal
 
-from apps.core.templatetags.printing import num, rd
+from apps.core.templatetags.printing import monto, num
 from apps.core.tests.printing_utils import pdf_text
 
 
@@ -38,7 +38,7 @@ def test_amortizacion_totales_son_la_suma_de_las_cuotas(active_loan):
     assert f'{total:,.2f}' in texto
     assert f'{capital:,.2f}' in texto
     assert f'{interes:,.2f}' in texto
-    assert rd(active_loan.principal_amount) in texto
+    assert monto(active_loan.principal_amount) in texto
 
 
 def test_amortizacion_pdf_adjunto_por_defecto(auth_client, active_loan):

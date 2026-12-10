@@ -7,10 +7,10 @@
 <div class="mono" style="font-size:10.5px">Préstamo {{ loan.loan_number }} · {{ type }}</div>
 <div class="th-rule"></div>
 <div class="th-c">MONTO DESEMBOLSADO</div>
-<div class="th-c" style="font-family:var(--font-display);font-weight:900;font-size:16px">{{ principal|rd }}</div>
+<div class="th-c" style="font-family:var(--font-display);font-weight:900;font-size:16px">{{ principal|monto:moneda }}</div>
 {% if disbursement_date %}<div class="th-row"><span>Desembolsado</span><span>{{ disbursement_date|date:"d/m/Y" }}</span></div>{% endif %}
 <div class="th-rule"></div>
-<div class="th-row"><span>{{ installments }} cuotas de</span><span>{{ payment_amount|num }}</span></div>
+<div class="th-row"><span>{{ installments }} cuotas de</span><span>{{ payment_amount|monto:moneda }}</span></div>
 {% if frequency %}<div class="th-row"><span>Frecuencia</span><span>{{ frequency }}</span></div>{% endif %}
 {% if first_payment_date %}<div class="th-row"><span>Primera</span><span>{{ first_payment_date|date:"d/m/Y" }}</span></div>{% endif %}
 <div class="th-row"><span>Tasa</span><span>{{ monthly_rate }}% mensual</span></div>

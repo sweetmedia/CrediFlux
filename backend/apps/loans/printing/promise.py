@@ -22,6 +22,7 @@ def promise_context(contact) -> dict:
         'collector_name': contact.contacted_by.get_full_name() if contact.contacted_by else '',
         'customer_name': contact.customer.get_full_name(),
         'loan': loan,
+        'moneda': balance['moneda'],
         'overdue_balance': balance['overdue_balance'],
         'pending_late_fee': balance['pending_late_fee'],
         'promise_amount': contact.promise_amount,

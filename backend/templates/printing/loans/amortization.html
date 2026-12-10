@@ -17,7 +17,7 @@
     {% if guarantor_name %}<dt>Garante</dt><dd>{{ guarantor_name }}{% if guarantor_id_number %} · <span class="mono">{{ guarantor_id_number|cedula }}</span>{% endif %}</dd>{% endif %}
   </dl>
   <dl class="kv" style="margin:0">
-    <dt>Monto</dt><dd class="mono">{{ loan.principal_amount|rd }}</dd>
+    <dt>Monto</dt><dd class="mono">{{ loan.principal_amount|monto:moneda }}</dd>
     <dt>Método · tasa</dt><dd>{% if interest_type %}{{ interest_type|capfirst }} · {% endif %}<span class="mono">{{ monthly_rate }}%</span> mensual</dd>
     <dt>Plazo</dt><dd><span class="mono">{{ count }}</span> cuotas{% if frequency %} · pago {{ frequency }}{% endif %}</dd>
   </dl>
@@ -31,7 +31,7 @@
     <tr><td class="r">{{ r.number }}</td><td>{{ r.due_date|date:"d/m/Y" }}</td><td class="r">{{ r.capital|num }}</td><td class="r">{{ r.interest|num }}</td><td class="r">{{ r.total|num }}</td><td class="r">{{ r.balance|num }}</td><td class="paid">{% if r.paid_date %}{{ r.paid_date|date:"d/m/Y" }}{% endif %}</td></tr>
     {% endfor %}
   </tbody>
-  <tfoot class="mono"><tr><td colspan="2" style="font-family:var(--font-body)">Totales</td><td class="r">{{ tot_capital|num }}</td><td class="r">{{ tot_interest|num }}</td><td class="r">{{ tot_total|num }}</td><td></td><td></td></tr></tfoot>
+  <tfoot class="mono"><tr><td colspan="2" style="font-family:var(--font-body)">Totales ({{ simbolo }})</td><td class="r">{{ tot_capital|num }}</td><td class="r">{{ tot_interest|num }}</td><td class="r">{{ tot_total|num }}</td><td></td><td></td></tr></tfoot>
 </table>
 {% else %}
 <p class="note blk">Este préstamo aún no tiene cronograma de cuotas.</p>

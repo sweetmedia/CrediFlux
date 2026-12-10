@@ -1,14 +1,13 @@
 """Compromiso de pago (ticket de 80 mm): sale de un contacto de cobranza con promesa."""
 import io
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 
 import pytest
-from django.utils import timezone
 from moneyed import Money
 from pypdf import PdfReader
 
-from apps.core.templatetags.printing import rd
+from apps.core.templatetags.printing import monto
 from apps.core.tests.printing_utils import pdf_text
 
 
@@ -39,14 +38,14 @@ def test_compromiso_cifras(contacto, active_loan):
     assert abs(float(PdfReader(io.BytesIO(pdf)).pages[0].mediabox.width) - 226.8) <= 1
     assert 'COMPROMISO DE PAGO' in texto.upper()
     assert 'ME COMPROMETO A PAGAR' in texto.upper()
-    assert rd(Decimal('7744.44')) in texto
+    assert monto(Decimal('7744.44')) in texto
     assert '14/04/2026' in texto
     assert active_loan.customer.get_full_name() in texto
     assert active_loan.loan_number in texto
     assert contacto.get_contact_type_display() in texto
     assert contacto.contacted_by.get_full_name() in texto
-    assert rd(ctx['overdue_balance']) in texto
-    assert rd(ctx['pending_late_fee']) in texto
+    assert monto(ctx['overdue_balance']) in texto
+    assert monto(ctx['pending_late_fee']) in texto
     assert 'Firma del cliente' in texto
     assert 'None' not in texto
 

@@ -1,10 +1,9 @@
 """Comprobante de desembolso (ticket de 80 mm): monto, cuotas y primera fecha salen del préstamo."""
 import io
-from datetime import date
 
 from pypdf import PdfReader
 
-from apps.core.templatetags.printing import cedula, num, rd
+from apps.core.templatetags.printing import cedula, monto, num
 from apps.core.tests.printing_utils import pdf_text
 
 
@@ -24,7 +23,7 @@ def test_comprobante_desembolso_cifras(active_loan):
     assert active_loan.customer.get_full_name() in texto
     assert active_loan.loan_number in texto
     assert cedula(active_loan.customer.id_number) in texto or active_loan.customer.id_number in texto
-    assert rd(active_loan.principal_amount) in texto
+    assert monto(active_loan.principal_amount) in texto
     assert '6 cuotas de' in texto
     assert num(active_loan.payment_amount) in texto
     assert '01/02/2026' in texto            # primera cuota

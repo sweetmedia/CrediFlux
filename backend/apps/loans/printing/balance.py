@@ -11,9 +11,11 @@ from apps.loans.printing import (
     INTEREST_TYPE_LABELS,
     LOAN_TYPE_LABELS,
     loan_status_label,
+    moneda_prestamo,
     saldo_de_cuota,
 )
 from apps.loans.services.payment_allocation import atajos, open_installments, politica_actual
+from apps.tenants.currency import simbolo_moneda
 
 TEMPLATES = {
     'carta': 'printing/loans/balance.html',
@@ -72,6 +74,8 @@ def balance_context(loan) -> dict:
         'doc_number': loan.loan_number,
         'as_of': today,
         'loan': loan,
+        'moneda': moneda_prestamo(loan),
+        'simbolo': simbolo_moneda(moneda_prestamo(loan)),
         'customer': customer,
         'customer_name': customer.get_full_name(),
         'customer_id_number': customer.id_number or '',

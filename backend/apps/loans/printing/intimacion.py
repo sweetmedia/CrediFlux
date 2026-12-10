@@ -2,7 +2,7 @@
 
 El texto se guarda tal cual lo redactó el abogado: sólo se sustituyen las variables y se parte en
 párrafos con las mismas reglas que el contrato. Nada se marca como seguro (la plantilla autoescapa;
-sólo ``legal_text`` pone en negrita los montos ``RD$ …`` ya escapados).
+sólo ``legal_text`` pone en negrita los montos con símbolo de moneda ya escapados).
 """
 import re
 from decimal import Decimal
@@ -13,8 +13,10 @@ from django.utils import timezone
 
 from apps.core.printing.context import letterhead
 from apps.core.printing.render import render_pdf
+from apps.loans.printing import moneda_prestamo
 from apps.loans.services.payment_allocation import atajos, open_installments, politica_actual
 from apps.loans.utils_contracts import BLANK, _money_str, replace_contract_variables
+from apps.tenants.currency import simbolo_moneda
 
 from .contract import contract_blocks
 
@@ -41,8 +43,7 @@ def intimacion_blocks(text: str) -> list[dict]:
 
 def intimacion_context(loan, tenant=None) -> dict:
     tenant = tenant or connection.tenant
-    currency = getattr(tenant, 'currency_symbol', None) or 'RD$'
-    total = _money_str(amount_due(loan), currency)
+    total = _money_str(amount_due(loan), simbolo_moneda(moneda_prestamo(loan)))
     text = replace_contract_variables(
         MODEL_FILE.read_text(encoding='utf-8'), loan, tenant, overrides={
             'total_amount': total,

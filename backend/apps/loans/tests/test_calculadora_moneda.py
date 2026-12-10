@@ -2,8 +2,8 @@
 import copy
 
 import pytest
-from reportlab import rl_config
 
+from apps.core.tests.printing_utils import pdf_text
 from apps.tenants.models import Tenant
 
 pytestmark = pytest.mark.django_db
@@ -52,11 +52,10 @@ def test_moneda_admitida_o_ausente_calcula(financiera, auth_client):
     assert auth_client.post('/api/loans/calculate/', CUERPO, format='json').status_code == 200
 
 
-def test_pdf_en_usd_dice_us_dolar(financiera, auth_client, monkeypatch):
-    monkeypatch.setattr(rl_config, 'pageCompression', 0)
+def test_pdf_en_usd_dice_us_dolar(financiera, auth_client):
     r = auth_client.post('/api/loans/calculate/pdf/', {**CUERPO, 'currency': 'USD'}, format='json')
     assert r.status_code == 200, r.content
-    texto = r.content.decode('latin-1')
+    texto = pdf_text(r.content)
     assert 'US$ 1,000.00' in texto
     assert 'RD$' not in texto
 

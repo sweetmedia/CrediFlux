@@ -53,6 +53,11 @@ FREQUENCY_LABELS = {
 }
 
 
+def moneda_prestamo(loan) -> str:
+    """Código de la moneda del préstamo (la de su monto principal)."""
+    return loan.principal_amount.currency.code
+
+
 def loan_status_label(loan) -> str:
     """Estado del préstamo en español para los impresos (sin cambiar los choices del modelo)."""
     return LOAN_STATUS_LABELS.get(loan.status) or loan.get_status_display()

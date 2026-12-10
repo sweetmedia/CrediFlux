@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from django.utils import timezone
 
-from apps.core.templatetags.printing import cedula, rd
+from apps.core.templatetags.printing import cedula
 from apps.core.tests.printing_utils import pdf_fonts, pdf_text
 
 

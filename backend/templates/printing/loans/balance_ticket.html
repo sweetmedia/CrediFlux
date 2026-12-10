@@ -5,19 +5,19 @@
 <div>{{ customer_name }}</div>
 <div class="mono" style="font-size:10.5px">{{ loan.loan_number }} · {{ type }}</div>
 <div class="th-rule"></div>
-<div class="th-row"><span>Monto original</span><span>{{ loan.principal_amount|rd }}</span></div>
+<div class="th-row"><span>Monto original</span><span>{{ loan.principal_amount|monto:moneda }}</span></div>
 <div class="th-row"><span>Cuotas pagadas</span><span>{{ installments_paid }} de {{ installments_total }}</span></div>
-<div class="th-row"><span>Pagado</span><span>{{ paid_amount|rd }}</span></div>
-<div class="th-row" style="font-weight:700"><span>Balance capital</span><span>{{ loan.outstanding_balance|rd }}</span></div>
-<div class="th-row"><span>Vencido</span><span>{{ overdue_balance|rd }}</span></div>
-<div class="th-row"><span>Mora</span><span>{{ pending_late_fee|rd }}</span></div>
+<div class="th-row"><span>Pagado</span><span>{{ paid_amount|monto:moneda }}</span></div>
+<div class="th-row" style="font-weight:700"><span>Balance capital</span><span>{{ loan.outstanding_balance|monto:moneda }}</span></div>
+<div class="th-row"><span>Vencido</span><span>{{ overdue_balance|monto:moneda }}</span></div>
+<div class="th-row"><span>Mora</span><span>{{ pending_late_fee|monto:moneda }}</span></div>
 <div class="th-rule"></div>
 {% if next_rows %}
 <div class="mono" style="font-size:10.5px;font-weight:700">PRÓXIMAS CUOTAS</div>
-{% for r in next_rows %}<div class="th-row"><span>{{ r.due_date|date:"d/m/Y" }}</span><span>{{ r.balance|rd }}</span></div>
+{% for r in next_rows %}<div class="th-row"><span>{{ r.due_date|date:"d/m/Y" }}</span><span>{{ r.balance|monto:moneda }}</span></div>
 {% endfor %}
 <div class="th-rule"></div>
 {% endif %}
-<div class="th-row"><span>Para saldar hoy</span><span>{{ payoff|rd }}</span></div>
+<div class="th-row"><span>Para saldar hoy</span><span>{{ payoff|monto:moneda }}</span></div>
 <div class="th-c" style="margin-top:6px;font-size:9.5px">Este ticket no es un recibo</div>
 {% endblock %}

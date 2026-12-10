@@ -23,7 +23,7 @@
 
 <div class="blk box box--ink" style="text-align:center;padding:12px">
   <div class="eb">Monto recibido</div>
-  <div class="big" style="margin-top:4px">{{ payment.amount|rd }}</div>
+  <div class="big" style="margin-top:4px">{{ payment.amount|monto:moneda }}</div>
   <div style="font-size:10px;color:var(--ink-2);margin-top:2px">Préstamo {{ loan.loan_number }} · {{ payment.payment_date|date:"d/m/Y" }}</div>
 </div>
 
@@ -31,10 +31,10 @@
   <thead><tr><th>Concepto</th><th>Descripción</th><th class="r">Monto</th></tr></thead>
   <tbody>
     {% for line in lines %}
-    <tr><td>{{ line.title }}</td><td class="note">{{ line.desc }}</td><td class="r amt">{{ line.amount|rd }}</td></tr>
+    <tr><td>{{ line.title }}</td><td class="note">{{ line.desc }}</td><td class="r amt">{{ line.amount|monto:moneda }}</td></tr>
     {% endfor %}
   </tbody>
-  <tfoot><tr><td colspan="2">TOTAL</td><td class="r amt">{{ payment.amount|rd }}</td></tr></tfoot>
+  <tfoot><tr><td colspan="2">TOTAL</td><td class="r amt">{{ payment.amount|monto:moneda }}</td></tr></tfoot>
 </table>
 
 <dl class="kv blk">
@@ -42,9 +42,9 @@
   <dt>Referencia</dt><dd class="mono">{{ reference }}</dd>
   <dt>Cuota aplicada</dt><dd>{{ installment }}</dd>
   <dt>Estado del préstamo</dt><dd>{{ loan_status }}</dd>
-  <dt>Total abonado acumulado</dt><dd class="mono">{{ total_paid|rd }}</dd>
-  <dt>Interés acumulado pagado</dt><dd class="mono">{{ total_interest_paid|rd }}</dd>
-  <dt>Nuevo balance</dt><dd class="mono"><b>{{ new_balance|rd }}</b></dd>
+  <dt>Total abonado acumulado</dt><dd class="mono">{{ total_paid|monto:moneda }}</dd>
+  <dt>Interés acumulado pagado</dt><dd class="mono">{{ total_interest_paid|monto:moneda }}</dd>
+  <dt>Nuevo balance</dt><dd class="mono"><b>{{ new_balance|monto:moneda }}</b></dd>
   {% if served_by %}<dt>Atendió</dt><dd>{{ served_by }}</dd>{% endif %}
 </dl>
 
