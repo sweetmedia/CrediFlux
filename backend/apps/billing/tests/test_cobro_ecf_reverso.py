@@ -99,6 +99,62 @@ def test_motivo_se_recorta(nx, comprobante, cobro):
     assert len(nota.notes) == mapping.CANCELLATION_REASON_MAX
 
 
+@pytest.fixture
+def con_intento(comprobante):
+    """Comprobante en cola que ya intentó enviarse (puede existir en NexConnect)."""
+    Invoice.objects.filter(pk=comprobante.pk).update(emit_attempts=1, last_error='timeout')
+    comprobante.refresh_from_db()
+    return comprobante
+
+
+def test_reverso_con_en_cola_con_intentos_encola_e34_y_deja_el_original(nx, con_intento, cobro):
+    nota = anular_comprobante_de_cobro(cobro, 'x', nx.tenant)
+
+    assert nota.pk != con_intento.pk and nota.ecf_type == '34' and nota.origin == 'reverso'
+    assert nota.status == 'queued' and nota.reference_invoice == con_intento
+    con_intento.refresh_from_db()
+    assert con_intento.status == 'queued' and con_intento.emit_attempts == 1
+
+
+def test_e34_espera_mientras_el_original_sigue_en_cola(nx, con_intento, cobro):
+    with freeze_time(T0):
+        nota = anular_comprobante_de_cobro(cobro, 'x', nx.tenant)
+    session = nx.responder(_ok())
+
+    with freeze_time(T0):
+        assert emitir_pendiente(nota.id, nx.tenant) == 'reintento'
+
+    nota.refresh_from_db()
+    assert nota.status == 'queued' and nota.emit_attempts == 0
+    assert nota.next_attempt_at == T0 + timedelta(minutes=5)
+    assert session.calls == []
+
+
+def test_original_en_cola_aceptado_emite_la_e34(nx, con_intento, cobro):
+    with freeze_time(T0):
+        nota = anular_comprobante_de_cobro(cobro, 'x', nx.tenant)
+    _enviar_original(con_intento)
+    nx.responder(_ok(ncf='E340000000005', ecf_type=34))
+
+    with freeze_time(T0):
+        assert emitir_pendiente(nota.id, nx.tenant) == 'enviado'
+
+    nota.refresh_from_db()
+    assert nota.encf_number == 'E340000000005'
+
+
+def test_original_en_cola_rechazado_cancela_la_e34(nx, con_intento, cobro):
+    with freeze_time(T0):
+        nota = anular_comprobante_de_cobro(cobro, 'x', nx.tenant)
+    Invoice.objects.filter(pk=con_intento.pk).update(status='rejected')
+
+    with freeze_time(T0):
+        assert emitir_pendiente(nota.id, nx.tenant) == 'omitido'
+
+    nota.refresh_from_db()
+    assert nota.status == 'cancelled'
+
+
 def test_reverso_con_rechazado_lo_cancela(nx, comprobante, cobro):
     _enviar_original(comprobante, 'rejected')
 

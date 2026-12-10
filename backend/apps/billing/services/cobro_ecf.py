@@ -141,8 +141,8 @@ def anular_comprobante_de_cobro(payment, motivo: str, tenant=None):
     """Reverso de un cobro: anula el comprobante vivo del cobro o encola la nota de crédito (E34) que lo acredita.
 
     - sin comprobante vivo: `None`;
-    - en cola o rechazado (nunca llegó a la DGII): pasa a `cancelled` y se devuelve el mismo;
-    - ya enviado o aceptado: se encola una E34 por el total (`origin='reverso'`) y se devuelve; si ya hay una
+    - rechazado, o en cola sin ningún intento de envío (nunca llegó a la DGII): pasa a `cancelled` y se devuelve el mismo;
+    - ya enviado o aceptado, o en cola con intentos hechos (puede existir ya en NexConnect): se encola una E34 por el total (`origin='reverso'`) y se devuelve; si ya hay una
       nota viva para ese comprobante, se devuelve esa.
 
     Busca el comprobante directo por el cobro, sin mirar la configuración de emisión automática: un reverso
@@ -166,7 +166,9 @@ def anular_comprobante_de_cobro(payment, motivo: str, tenant=None):
         )
         if original is None:
             return None
-        if original.status in ('queued', 'rejected'):
+        # En cola con intentos hechos puede existir ya en NexConnect: se trata como en tránsito (sigue
+        # reintentando con su misma clave) y se acredita con una E34 que espera a que se resuelva.
+        if original.status == 'rejected' or (original.status == 'queued' and original.emit_attempts == 0):
             original.status = 'cancelled'
             original.next_attempt_at = None
             original.save(update_fields=['status', 'next_attempt_at', 'updated_at'])

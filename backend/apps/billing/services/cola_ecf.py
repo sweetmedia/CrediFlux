@@ -166,7 +166,7 @@ def _revisar_original(invoice_id, ahora):
         original = Invoice.objects.filter(pk=nota.reference_invoice_id).first()
         if original is not None and original.status in CANCELLABLE_STATUSES:
             return None
-        if original is not None and original.status in ('signed', 'submitted'):
+        if original is not None and original.status in ('queued', 'signed', 'submitted'):
             nota.next_attempt_at = ahora + ESPERA_ORIGINAL
             nota.save(update_fields=['next_attempt_at', 'updated_at'])
             return 'reintento'
