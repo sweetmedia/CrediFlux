@@ -32,7 +32,8 @@ from .services.cobro_ecf import (
     MOTIVOS, ReemisionNoAplica, SinReemision, agendar_envio, encolar_comprobante_de_cobro, motivo_sin_comprobante, reemitir,
 )
 from .services.cola_ecf import (
-    INTENTOS_AVISO, bloquear_factura, cerrar_envio_correcto, fijar_intento, registrar_error_envio, registrar_fallo,
+    ERROR_INESPERADO, INTENTOS_AVISO, _revisar_original, bloquear_factura, cerrar_envio_correcto, fijar_intento, registrar_error_envio,
+    registrar_fallo,
 )
 from .services.ecf_generator import ECFGenerator
 from .services.ecf_signer import ECFSigner, ECFSignerError
@@ -403,6 +404,17 @@ class InvoiceViewSet(viewsets.ModelViewSet):
             )
 
         era_cola = invoice.status == 'queued'
+        if era_cola and invoice.origin == 'reverso':
+            # Como en la cola: la nota de reverso sólo sale cuando su original ya puede acreditarse.
+            espera = _revisar_original(invoice.pk, timezone.now(), forzar=True)
+            if espera == 'reintento':
+                return Response({'error': 'El comprobante original aún no tiene respuesta de la DGII; la nota de '
+                                          'crédito sale sola cuando la tenga.'},
+                                status=status.HTTP_400_BAD_REQUEST)
+            if espera == 'omitido':
+                return Response({'error': 'El comprobante original ya está rechazado o anulado: la nota de crédito '
+                                          'se canceló.'},
+                                status=status.HTTP_400_BAD_REQUEST)
         if era_cola:
             # Fija issue_date y cuenta el intento antes de enviar: un reintento posterior de la cola
             # manda el mismo cuerpo bajo la misma Idempotency-Key.
@@ -422,7 +434,7 @@ class InvoiceViewSet(viewsets.ModelViewSet):
             if not era_cola:
                 raise
             logger.exception('Error inesperado en la emisión manual del e-CF en cola %s', invoice.pk)
-            registrar_fallo(invoice.pk, f'{type(e).__name__}: {e}', timezone.now())
+            registrar_fallo(invoice.pk, ERROR_INESPERADO, timezone.now())  # el detalle va en el log de arriba
             return Response({'error': 'Error inesperado al emitir; el comprobante sigue en cola y se reintentará.'},
                             status=status.HTTP_502_BAD_GATEWAY)
 
@@ -440,10 +452,11 @@ class InvoiceViewSet(viewsets.ModelViewSet):
         base = Invoice.objects.select_related('payment', 'loan', 'customer')
         ahora = timezone.now()
         en_cola = Q(status='queued')
-        # Una cola que no avanza también es un problema: muchos intentos, un envío vencido hace más de
-        # 30 minutos (el barrido corre cada 5) o una nota de reverso que lleva más de un día esperando.
+        # Una cola que no avanza también es un problema: muchos intentos, sin próximo intento, un envío vencido
+        # hace más de 30 minutos (el barrido corre cada 5) o una nota de reverso que lleva más de un día esperando.
         atascado = (
             Q(emit_attempts__gte=INTENTOS_AVISO)
+            | Q(next_attempt_at__isnull=True)  # sin próximo intento (p. ej. conflicto de idempotencia, 409)
             | Q(next_attempt_at__lt=ahora - COLA_ATRASADA)
             | Q(origin='reverso', created_at__lt=ahora - REVERSO_ESPERANDO)
         )
@@ -659,6 +672,10 @@ class ECFProviderViewSet(viewsets.ViewSet):
             invoice = Invoice.objects.get(id=invoice_id)
         except Invoice.DoesNotExist:
             return Response({'error': 'Factura no encontrada'}, status=status.HTTP_404_NOT_FOUND)
+        if invoice.status == 'queued':
+            # Sin el candado ni el intento fijado de la cola, un reintento podría mandar otro cuerpo.
+            return Response({'error': 'El comprobante está en la cola de emisión: use Emitir o Reintentar.'},
+                            status=status.HTTP_400_BAD_REQUEST)
 
         try:
             provider = get_ecf_provider()

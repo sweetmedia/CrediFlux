@@ -191,3 +191,38 @@ def test_el_bloque_fiscal_no_desborda_la_media_carta(cobro_con_lineas, invoice_f
     pago = cobro_con_lineas('2000.00', '1000.00', '500.00')
     _comprobante(invoice_factory, pago, **({} if estado == 'aceptado' else dict(status='queued', encf_number='', security_code='')))
     assert len(PdfReader(io.BytesIO(render_receipt(pago, 'media-carta'))).pages) == 1
+
+
+# --- M4: lo fiscal no bloquea el recibo; el ambiente sale del tenant real ---------------------------
+
+def test_un_fallo_fiscal_no_impide_imprimir_el_recibo(cobro_con_lineas, invoice_factory, caplog):
+    from unittest import mock
+
+    from apps.loans.printing.receipt import receipt_context
+
+    pago = cobro_con_lineas('2000.00', '1000.00', '500.00')
+    _comprobante(invoice_factory, pago)
+    with mock.patch('apps.billing.services.cobro_ecf.comprobante_fiscal_de', side_effect=RuntimeError('cae')):
+        contexto = receipt_context(pago)
+        texto = _texto(pago)
+
+    assert contexto['fiscal'] is None
+    assert pago.payment_number in texto
+    assert any('comprobante fiscal' in r.getMessage() for r in caplog.records)
+
+
+def test_ambiente_dentro_de_schema_context_es_el_del_tenant(tenant_schema):
+    """En una tarea (schema_context) `connection.tenant` es un FakeTenant sin `dgii_environment`."""
+    from django_tenants.utils import schema_context
+
+    from apps.billing.services.consulta_dgii import _ambiente
+
+    original = tenant_schema.dgii_environment
+    tenant_schema.dgii_environment = 'ecf'
+    tenant_schema.save(update_fields=['dgii_environment'])
+    try:
+        with schema_context(tenant_schema.schema_name):
+            assert _ambiente(None) == 'ecf'
+    finally:
+        tenant_schema.dgii_environment = original
+        tenant_schema.save(update_fields=['dgii_environment'])

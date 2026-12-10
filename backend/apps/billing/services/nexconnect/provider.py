@@ -378,6 +378,15 @@ class NexConnectProvider(ECFProvider):
             if created:
                 note = self._build_cancellation_note(original, reason)
 
+        if note.status == 'queued':
+            # Nota de reverso en la cola: sale por la cola (candado e intento fijado), no desde aquí.
+            return {
+                'status': note.status,
+                'ncf': note.encf_number,
+                'credit_note_id': str(note.id),
+                'created': False,
+                'message': 'La anulación ya está en curso: la nota de crédito está en la cola de emisión',
+            }
         if nexconnect_invoice_id(note):
             return {
                 'status': note.dgii_status,

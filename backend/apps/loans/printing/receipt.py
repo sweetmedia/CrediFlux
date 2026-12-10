@@ -1,4 +1,6 @@
 """Recibo de pago: media carta (oficina) y ticket de 80 mm."""
+import logging
+
 from django.utils import timezone
 
 from apps.core.printing.context import letterhead
@@ -8,6 +10,8 @@ from apps.loans.printing import loan_status_label, nota_de_reparto
 from apps.loans.printing.impresiones import etiqueta_copia, imprimir_registrado
 from apps.loans.services.payment_allocation import politica_actual
 from apps.loans.services.payment_summary import balance_de_capital
+
+logger = logging.getLogger(__name__)
 
 PAYMENT_METHOD_LABELS = {
     'cash': 'Efectivo',
@@ -112,6 +116,15 @@ def fiscal_context(payment) -> dict | None:
     return contexto
 
 
+def _fiscal_sin_fallar(payment) -> dict | None:
+    """`fiscal_context` sin bloquear el recibo: si algo fiscal falla, sale sin bloque fiscal y se registra."""
+    try:
+        return fiscal_context(payment)
+    except Exception:
+        logger.exception('No se pudo armar el bloque del comprobante fiscal del recibo %s', payment.pk)
+        return None
+
+
 def receipt_context(payment, copia_n: int = 0, de_soporte: bool = False) -> dict:
     from django.db import connection
 
@@ -150,7 +163,7 @@ def receipt_context(payment, copia_n: int = 0, de_soporte: bool = False) -> dict
         'copia_n': copia_n,
         'copia_label': etiqueta_copia(copia_n),
         'de_soporte': de_soporte,
-        'fiscal': fiscal_context(payment),
+        'fiscal': _fiscal_sin_fallar(payment),
     }
 
 

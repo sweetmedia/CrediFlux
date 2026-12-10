@@ -1,6 +1,8 @@
 """
 DRF Serializers for the Billing app.
 """
+import logging
+
 from django.utils import timezone
 from rest_framework import serializers
 
@@ -9,6 +11,8 @@ from .services import solo_digitos
 from .models import (
     DigitalCertificate, FiscalSequence, Invoice, InvoiceItem, ECFSubmission
 )
+
+logger = logging.getLogger(__name__)
 
 # Estados locales en los que la DGII ya no va a cambiar nada.
 FINAL_INVOICE_STATUSES = {'accepted', 'conditionally_accepted', 'rejected', 'cancelled'}
@@ -337,9 +341,19 @@ class ECFProviderConfigSerializer(serializers.Serializer):
         if ya_activa and not attrs.get('api_key') and not attrs.get('ecf_provider'):
             return  # ya estaba verificada y ni el proveedor ni la clave cambian
         try:
-            rnc_emisor = solo_digitos(NexConnectClient(credentials).me().get('rnc'))
+            datos = NexConnectClient(credentials).me()
+            if not isinstance(datos, dict):
+                raise ValueError(f'respuesta de /v1/me que no es un objeto: {type(datos).__name__}')
+            rnc_emisor = solo_digitos(datos.get('rnc'))
         except (NexConnectError, ValueError) as e:
-            raise error(f'No se pudo verificar la API key con NexConnect: {e}')
+            # Texto corto para la UI; el detalle crudo (`HTTPSConnectionPool(...)`) solo al log.
+            logger.warning('No se pudo verificar la API key de NexConnect del tenant %s: %s', tenant.schema_name, e)
+            codigo = getattr(e, 'status_code', None)
+            if isinstance(e, NexConnectError) and codigo is None:
+                raise error('No se pudo conectar con NexConnect para verificar la API key; intente de nuevo.')
+            if codigo in (401, 403):
+                raise error('NexConnect no aceptó la API key: revísela.')
+            raise error('NexConnect no pudo verificar la API key en este momento; intente de nuevo.')
         if rnc_emisor and rnc_emisor != rnc_tenant:
             raise error(f'El RNC del emisor de la clave ({rnc_emisor}) no coincide con el RNC '
                         f'de la empresa ({rnc_tenant}).')

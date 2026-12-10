@@ -37,8 +37,13 @@ def test_manuales_del_mismo_pago_no_chocan(invoice_factory, cobro):
 
 
 def test_reverso_no_choca_con_el_comprobante_del_cobro(invoice_factory, cobro):
-    invoice_factory(payment=cobro, origin='cobro', status='queued')
-    invoice_factory(payment=cobro, origin='reverso', status='queued')
+    """La restricción «un comprobante vivo por cobro» solo mira el origen `cobro`: la E34 del reverso convive."""
+    del_cobro = invoice_factory(payment=cobro, origin='cobro', status='queued')
+    nota = invoice_factory(payment=cobro, origin='reverso', status='queued', ecf_type='34', reference_invoice=del_cobro)
+
+    vivos = Invoice.objects.filter(payment=cobro).exclude(status='cancelled')
+    assert set(vivos.values_list('origin', flat=True)) == {'cobro', 'reverso'}
+    assert vivos.count() == 2 and nota.reference_invoice_id == del_cobro.pk
 
 
 def test_queued_es_emitible_y_va_despues_de_draft():

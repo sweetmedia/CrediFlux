@@ -51,7 +51,14 @@ def _ambiente(ambiente):
     if ambiente:
         return ambiente
     from django.db import connection
-    return getattr(connection.tenant, 'dgii_environment', None) or 'testecf'
+    valor = getattr(connection.tenant, 'dgii_environment', None)
+    if valor is None:
+        # Dentro de `schema_context` (tareas) `connection.tenant` es un FakeTenant sin ese campo: se lee del
+        # tenant real, para que un tenant de producción no salga con la consulta de pruebas.
+        from apps.tenants.models import Tenant
+        valor = (Tenant.objects.filter(schema_name=connection.schema_name)
+                 .values_list('dgii_environment', flat=True).first())
+    return valor or 'testecf'
 
 
 def url_consulta(invoice, ambiente: str | None = None) -> str | None:

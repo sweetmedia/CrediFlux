@@ -61,13 +61,31 @@ def test_prestamo_sin_cronograma_usa_totales_del_pago(ecf_activo, cobro):
     assert invoice.total.amount == D('100.00')
 
 
-def test_lo_condonado_no_se_factura(ecf_activo, cobro_con_lineas):
-    pago = cobro_con_lineas('1000.00', '800.00', '0.00', condonado='200.00')
+def test_lo_condonado_no_se_factura(ecf_activo, auth_client, active_loan):
+    """Saldar por la API condona el interés de las cuotas futuras: la factura no lo incluye."""
+    from apps.loans.services.payment_allocation import atajos, open_installments, politica_del_prestamo
 
-    invoice = encolar_comprobante_de_cobro(pago)
+    from dateutil.relativedelta import relativedelta
 
-    assert invoice.total.amount == D('800.00')
-    assert sum(ln.interest_waived.amount for ln in pago.allocations.all()) == D('200.00')
+    active_loan.early_payoff_min_installments = 0  # sin mínimo: saldar condona todo el interés futuro
+    active_loan.save(update_fields=['early_payoff_min_installments'])
+    hoy = timezone.localdate()
+    for cuota in active_loan.payment_schedules.order_by('installment_number'):  # cuotas por vencer
+        cuota.due_date = hoy + relativedelta(months=cuota.installment_number)
+        cuota.save(update_fields=['due_date'])
+    cuotas = open_installments(active_loan, timezone.localdate())
+    interes_pendiente = sum((c.interes for c in cuotas), D('0'))
+    saldar = atajos(cuotas, politica_del_prestamo(active_loan))['saldar']
+
+    response = _alta(auth_client, active_loan, monto=str(saldar))
+
+    assert response.status_code == 201, response.content
+    invoice = Invoice.objects.get(payment_id=response.data['id'])
+    pago = invoice.payment
+    condonado = sum((ln.interest_waived.amount for ln in pago.allocations.all()), D('0'))
+    assert condonado > 0
+    assert invoice.total.amount == pago.interest_paid.amount + pago.late_fee_paid.amount
+    assert invoice.total.amount == interes_pendiente - condonado
 
 
 def test_cliente_con_rnc_es_e31_y_demas_e32(ecf_activo, cobro_factory, customer_factory, loan_factory):

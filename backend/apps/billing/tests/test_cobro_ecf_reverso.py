@@ -512,3 +512,81 @@ def test_e34_aceptada_deja_el_original_anulado(nx, con_intento, cobro):
     con_intento.refresh_from_db()
     assert nota.status == 'accepted'
     assert con_intento.status == 'cancelled'
+
+
+# --- M1: una fila en cola no se envía por fuera del protocolo de la cola ---------------------------
+
+def _emitir_a_mano(nx, invoice):
+    from apps.billing import views
+
+    from .test_nexconnect_invoice_flow import call, make_user
+
+    with mock.patch.object(views, 'current_tenant', return_value=nx.tenant), \
+            mock.patch.object(views.InvoiceViewSet, 'get_object', return_value=invoice):
+        return call(views.InvoiceViewSet, {'post': 'emit'}, user=make_user(), pk=str(invoice.id))
+
+
+def test_emitir_a_mano_un_reverso_con_el_original_en_transito_no_envia(nx, con_intento, cobro):
+    nota = anular_comprobante_de_cobro(cobro, 'x', nx.tenant)
+    session = nx.responder(_ok(ncf='E340000000005', ecf_type=34))
+
+    respuesta = _emitir_a_mano(nx, nota)
+
+    assert respuesta.status_code == 400, respuesta.data
+    assert session.calls == []
+    nota.refresh_from_db()
+    assert nota.status == 'queued' and nota.emit_attempts == 0
+
+
+def test_emitir_a_mano_un_reverso_con_el_original_rechazado_cancela_la_nota(nx, con_intento, cobro):
+    nota = anular_comprobante_de_cobro(cobro, 'x', nx.tenant)
+    Invoice.objects.filter(pk=con_intento.pk).update(status='rejected')
+    session = nx.responder(_ok(ncf='E340000000005', ecf_type=34))
+
+    respuesta = _emitir_a_mano(nx, nota)
+
+    assert respuesta.status_code == 400, respuesta.data
+    assert session.calls == []
+    nota.refresh_from_db()
+    assert nota.status == 'cancelled'
+
+
+def test_emitir_a_mano_un_reverso_con_el_original_aceptado_lo_envia(nx, con_intento, cobro):
+    nota = anular_comprobante_de_cobro(cobro, 'x', nx.tenant)
+    _enviar_original(con_intento)
+    nx.responder(_ok(ncf='E340000000005', ecf_type=34))
+
+    respuesta = _emitir_a_mano(nx, nota)
+
+    assert respuesta.status_code == 200, respuesta.data
+    nota.refresh_from_db()
+    assert nota.encf_number == 'E340000000005' and nota.emit_attempts == 1
+
+
+def test_submit_heredado_rechaza_una_fila_en_cola(nx, comprobante):
+    from apps.billing import views
+
+    from .test_nexconnect_invoice_flow import call, make_user
+
+    session = nx.responder(_ok())
+    with mock.patch.object(views, 'current_tenant', return_value=nx.tenant):
+        respuesta = call(views.ECFProviderViewSet, {'post': 'submit_invoice'}, user=make_user(),
+                         data={'invoice_id': str(comprobante.id)})
+
+    assert respuesta.status_code == 400, respuesta.data
+    assert session.calls == []
+    comprobante.refresh_from_db()
+    assert comprobante.status == 'queued' and comprobante.emit_attempts == 0
+
+
+def test_cancel_heredado_no_envia_la_nota_de_reverso_en_cola(nx, comprobante, cobro):
+    _enviar_original(comprobante)
+    nota = anular_comprobante_de_cobro(cobro, 'x', nx.tenant)
+    session = nx.responder(_ok(ncf='E340000000005', ecf_type=34))
+
+    resultado = NexConnectProvider(nx.tenant).cancel_invoice(comprobante, 'Otra razón')
+
+    assert session.calls == []
+    assert resultado['credit_note_id'] == str(nota.id) and resultado['created'] is False
+    nota.refresh_from_db()
+    assert nota.status == 'queued' and nota.emit_attempts == 0

@@ -50,6 +50,35 @@ def es_transitorio(error: ECFProviderError) -> bool:
     return False
 
 
+ERROR_INESPERADO = 'Error inesperado al enviar el comprobante; se reintentará.'
+
+
+def mensaje_de_error(error: ECFProviderError) -> str:
+    """Texto corto en español para `last_error` (lo ve la UI); el texto crudo queda solo en el log.
+
+    Red y 5xx no traen nada útil para el usuario (`HTTPSConnectionPool(...)`, HTML de un proxy); un 4xx sí trae
+    el motivo de NexConnect o de la DGII (p. ej. «RNC del comprador inválido») y se conserva.
+    """
+    causa = error.__cause__
+    if isinstance(causa, NexConnectError) and causa.status_code != 409:
+        codigo = causa.status_code
+        if codigo is None:
+            logger.warning('NexConnect sin conexión: %s', causa)
+            return 'Sin conexión con NexConnect; se reintentará.'
+        if codigo == 429:
+            return 'NexConnect 429: demasiadas peticiones seguidas; se reintentará.'
+        if codigo >= 500:
+            logger.warning('NexConnect %s: %s', codigo, causa)
+            return f'NexConnect {codigo}: el servicio no respondió bien; se reintentará.'
+    return str(error)
+
+
+def es_conflicto(error: ECFProviderError) -> bool:
+    """409 de NexConnect: ya recibió ese documento (misma Idempotency-Key) con otro cuerpo."""
+    causa = error.__cause__
+    return isinstance(causa, NexConnectError) and causa.status_code == 409
+
+
 def vencidos(ahora):
     """Facturas en cola cuyo próximo intento ya llegó, las más antiguas primero."""
     return Invoice.objects.filter(
@@ -103,10 +132,17 @@ def registrar_fallo(invoice_id, mensaje, ahora):
 def aplicar_error_envio(invoice, error, ahora) -> str:
     """Anota en la fila de la cola (con su candado) un error del proveedor al enviar.
 
-    Transitorio: deja `last_error` y reprograma ('reintento'). Definitivo: pasa a `rejected` con el motivo en
-    `last_error` y sale de la cola ('rechazado').
+    Transitorio: deja `last_error` y reprograma ('reintento'). Conflicto de idempotencia (409): el documento ya
+    existe en NexConnect, así que no se rechaza (Reemitir crearía otro con otra clave); queda en la cola sin
+    próximo intento automático y sale en «con problemas» ('conflicto'). Definitivo: pasa a `rejected` con el
+    motivo en `last_error` y sale de la cola ('rechazado').
     """
-    invoice.last_error = str(error)
+    invoice.last_error = mensaje_de_error(error)
+    if es_conflicto(error):
+        invoice.next_attempt_at = None
+        invoice.save(update_fields=['last_error', 'next_attempt_at', 'updated_at'])
+        logger.warning('e-CF en cola %s: conflicto de idempotencia en NexConnect', invoice.id)
+        return 'conflicto'
     if es_transitorio(error):
         invoice.next_attempt_at = ahora + espera_tras(invoice.emit_attempts)
         invoice.save(update_fields=['last_error', 'next_attempt_at', 'updated_at'])
@@ -176,19 +212,19 @@ def _enviar(invoice_id, tenant, intentos, ahora) -> str:
 ESPERA_ORIGINAL = timedelta(minutes=5)
 
 
-def _revisar_original(invoice_id, ahora):
+def _revisar_original(invoice_id, ahora, *, forzar=False):
     """Antes de enviar una E34 de reverso: ¿el comprobante original ya puede acreditarse?
 
     Devuelve `None` si hay que enviar (o la fila no es un reverso vencido), `'reintento'` si el original sigue
     en tránsito (se reprograma a 5 minutos SIN contar intento) y `'omitido'` si el original terminó rechazado o
-    anulado (la nota ya no tiene sentido y pasa a `cancelled`).
+    anulado (la nota ya no tiene sentido y pasa a `cancelled`). `forzar` no exige que la nota haya vencido
+    (emisión manual desde el endpoint `emit`).
     """
     with transaction.atomic():
-        nota = (
-            Invoice.objects.select_for_update(skip_locked=True)
-            .filter(pk=invoice_id, status='queued', origin='reverso', next_attempt_at__lte=ahora)
-            .first()
-        )
+        filtro = {'pk': invoice_id, 'status': 'queued', 'origin': 'reverso'}
+        if not forzar:
+            filtro['next_attempt_at__lte'] = ahora
+        nota = Invoice.objects.select_for_update(skip_locked=True).filter(**filtro).first()
         if nota is None:
             return None
         original = Invoice.objects.filter(pk=nota.reference_invoice_id).first()
@@ -230,7 +266,7 @@ def _cancelar_rechazado_de_cobro_revertido(original_id):
 
 
 def emitir_pendiente(invoice_id, tenant) -> str:
-    """Envía una factura en cola. Devuelve 'enviado' | 'reintento' | 'rechazado' | 'omitido'."""
+    """Envía una factura en cola. Devuelve 'enviado' | 'reintento' | 'rechazado' | 'conflicto' | 'omitido'."""
     ahora = timezone.now()
     espera = _revisar_original(invoice_id, ahora)
     if espera is not None:
@@ -242,5 +278,5 @@ def emitir_pendiente(invoice_id, tenant) -> str:
         return _enviar(invoice_id, tenant, intentos, ahora)
     except Exception as error:
         logger.exception('Error inesperado enviando el e-CF en cola %s', invoice_id)
-        registrar_fallo(invoice_id, f'{type(error).__name__}: {error}', ahora)
+        registrar_fallo(invoice_id, ERROR_INESPERADO, ahora)  # el detalle va en el log de arriba
         return 'reintento'

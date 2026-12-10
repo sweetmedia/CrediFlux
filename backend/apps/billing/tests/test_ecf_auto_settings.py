@@ -271,3 +271,30 @@ def test_mismo_proveedor_con_comprobantes_en_cola_no_es_cambio(client, ecf_tenan
     resp = client.patch(URL, {'ecf_provider': 'nexconnect', 'ecf_modo_emision': 'cierre_dia'}, format='json')
 
     assert resp.status_code == 200, resp.json()
+
+
+def test_fallo_de_red_al_verificar_la_clave_no_muestra_texto_crudo(client, ecf_tenant, monkeypatch):
+    """M3: el 400 de activación lleva un mensaje corto en español, no `HTTPSConnectionPool(...)`."""
+    from apps.billing.services.nexconnect.client import NexConnectError
+
+    def falla(self):
+        raise NexConnectError("Error de conexión con NexConnect: HTTPSConnectionPool(host='x', port=443)")
+
+    monkeypatch.setattr(NexConnectClient, 'me', falla)
+
+    resp = activar(client)
+
+    assert resp.status_code == 400
+    mensaje = resp.json()['ecf_auto_emision'][0]
+    assert 'HTTPSConnectionPool' not in mensaje
+    assert mensaje == 'No se pudo conectar con NexConnect para verificar la API key; intente de nuevo.'
+
+
+@pytest.mark.parametrize('respuesta', [['no', 'es', 'un', 'dict'], None, 'texto'])
+def test_me_que_no_devuelve_un_objeto_da_400_y_no_500(client, ecf_tenant, me, respuesta):
+    me.respuesta = respuesta
+
+    resp = activar(client)
+
+    assert resp.status_code == 400, resp.content
+    assert 'ecf_auto_emision' in resp.json()

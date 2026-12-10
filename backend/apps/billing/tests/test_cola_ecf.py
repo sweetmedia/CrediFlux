@@ -159,13 +159,20 @@ def test_error_400_pasa_a_rejected_con_motivo(nx, encolada):
     assert list(vencidos(T0 + timedelta(days=30))) == []
 
 
-def test_conflicto_409_pasa_a_rejected(nx, encolada):
+def test_conflicto_409_no_se_rechaza_ni_ofrece_reemitir(nx, encolada, auth_client):
+    """M2: el documento ya existe en NexConnect; reemitir crearía otro con otra clave. Queda en la cola,
+    sin próximo intento automático, con un error propio y en «con problemas» (solo Reintentar, misma clave)."""
     nx.responder(_error(409))
     with freeze_time(T0):
-        assert emitir_pendiente(encolada.id, nx.tenant) == 'rechazado'
+        assert emitir_pendiente(encolada.id, nx.tenant) == 'conflicto'
 
     encolada.refresh_from_db()
-    assert encolada.status == 'rejected' and 'idempotencia' in encolada.last_error
+    assert encolada.status == 'queued' and encolada.next_attempt_at is None
+    assert 'idempotencia' in encolada.last_error
+    assert encolada not in vencidos(T0 + timedelta(days=1))
+    pendientes = auth_client.get('/api/billing/invoices/pendientes/').json()
+    assert [f['id'] for f in pendientes['con_problemas']] == [str(encolada.id)]
+    assert pendientes['con_problemas'][0]['status'] == 'queued'
 
 
 def test_no_vencido_se_omite(nx, encolada):
@@ -308,7 +315,7 @@ def test_caida_tras_aceptar_nexconnect_no_cambia_cuerpo_ni_clave_al_dia_siguient
     encolada.refresh_from_db()
     assert encolada.status == 'queued' and encolada.emit_attempts == 1
     assert encolada.issue_date.isoformat() == '2026-12-09'
-    assert 'RuntimeError' in encolada.last_error and 'cae' in encolada.last_error
+    assert encolada.last_error == cola_ecf.ERROR_INESPERADO and 'RuntimeError' not in encolada.last_error
     assert encolada.next_attempt_at == T0 + timedelta(minutes=5)
 
     with freeze_time(T0 + timedelta(days=1)):
@@ -332,7 +339,7 @@ def test_excepcion_inesperada_reprograma_y_deja_el_error_visible(nx, encolada):
         deltas.append(encolada.next_attempt_at - ahora)
         ahora = encolada.next_attempt_at
     assert deltas == [timedelta(minutes=5), timedelta(minutes=15), timedelta(hours=1), timedelta(hours=6)]
-    assert encolada.emit_attempts == 4 and encolada.last_error == 'ValueError: x'
+    assert encolada.emit_attempts == 4 and encolada.last_error == cola_ecf.ERROR_INESPERADO
 
 
 @pytest.mark.parametrize('estado', ['weird_status', ''])
@@ -439,7 +446,7 @@ def test_emision_manual_de_factura_en_cola_con_excepcion_inesperada_reprograma_y
     assert response.status_code == 502 and 'reintentará' in response.data['error']
     encolada.refresh_from_db()
     assert encolada.status == 'queued' and encolada.emit_attempts == 1
-    assert encolada.last_error == 'ValueError: cae' and encolada.next_attempt_at == T0 + timedelta(minutes=5)
+    assert encolada.last_error == cola_ecf.ERROR_INESPERADO and encolada.next_attempt_at == T0 + timedelta(minutes=5)
 
 
 def test_tarea_emit_queued_invoice_omite_tenant_con_otro_proveedor(nx, encolada):
@@ -740,3 +747,24 @@ def test_barrido_sin_trabajo_no_escribe_info(nx, caplog):
         tasks.sweep_ecf_queue()
 
     assert [r for r in caplog.records if r.name == 'apps.billing.tasks' and r.levelno == logging.INFO] == []
+
+
+# ---------------------------------------------------------------- M3: errores cortos en español para la UI
+
+def test_error_de_red_deja_un_mensaje_corto_sin_texto_crudo(nx, encolada):
+    nx.responder(requests.ConnectionError("HTTPSConnectionPool(host='api.nexconnect.do', port=443): Max retries"))
+    with freeze_time(T0):
+        emitir_pendiente(encolada.id, nx.tenant)
+
+    encolada.refresh_from_db()
+    assert encolada.last_error == 'Sin conexión con NexConnect; se reintentará.'
+
+
+def test_error_5xx_deja_el_codigo_y_un_mensaje_corto(nx, encolada):
+    nx.responder(FakeResponse(503, text='<html>Service Unavailable</html>'))
+    with freeze_time(T0):
+        emitir_pendiente(encolada.id, nx.tenant)
+
+    encolada.refresh_from_db()
+    assert encolada.last_error == 'NexConnect 503: el servicio no respondió bien; se reintentará.'
+    assert '<html>' not in encolada.last_error
