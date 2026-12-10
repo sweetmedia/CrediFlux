@@ -267,6 +267,11 @@ Lo que haría redonda la experiencia vive en NexConnect, no en CrediFlux:
 2. Mostrar en NexFacturas el origen (`metadata.origen`, préstamo, recibo) en el detalle.
 3. CxC: no dejar saldo en documentos de contado emitidos por API, si la etapa 0 lo confirma.
 4. Búsqueda por eNCF/RNC en `GET /v1/invoices`.
+6. `GET /v1/me` no devuelve el RNC del emisor de la clave. Sin eso CrediFlux no puede
+   comprobar que la clave pertenece al RNC de la financiera: la validación de §5.1 ya está
+   escrita y queda inerte hasta que NexConnect exponga el campo.
+7. Corregir la secuencia E31 de la cuenta demo (la DGII de pruebas la rechaza con el código
+   145, «Fecha de vencimiento de secuencia inválida»), para poder probar el E31.
 5. Revisar que la clave de plataforma con `NexConnect-Account` elija el emisor de la cuenta
    conectada (la documentación lo dice; el código usa el emisor de la clave). Importa si
    CrediFlux pasa a una sola clave de plataforma en vez de una por financiera.
@@ -363,3 +368,29 @@ Casos de aceptación (cada uno es al menos una prueba):
 - Fecha de emisión distinta a la del cobro en reintentos tardíos.
 - Si un emisor electrónico debe seguir enviando el 607 por sus e-CF y cómo van los E32
   menores de RD$250,000.
+
+## 11. Resultados de la etapa 0 (10-dic-2026)
+
+Corrida con `manage.py ecf_probe` desde un tenant local contra `api.nexconnect.do`, con una
+clave de pruebas creada ese día en la organización demo «NexFacturas Demo» (emisor en
+sandbox, RNC de NexConnect), que envía a TesteCF. La clave necesita los permisos
+`invoices:emit` e `invoices:read`.
+
+| Caso | Resultado en TesteCF | Consecuencia |
+| --- | --- | --- |
+| E32 todo exento, interés 1,200 + mora 300, con identificación | Aceptado (E320000100023) | El comprobante de §5.3 es válido tal cual. |
+| E32 todo exento sin identificación del comprador | Aceptado (E320000100024) | Un cliente sin cédula no bloquea la emisión bajo RD$250,000. |
+| E32 exento por RD$260,000 con identificación | Aceptado condicional (E320000100025) | Sobre RD$250,000 va por la vía completa y pasa. «Aceptado condicional» cuenta como emitido. |
+| E32 con fecha de emisión de 3 días atrás | Aceptado (E320000100026) | La regla de fecha fija en el primer intento (§5.3) se mantiene. |
+| Mismo envío dos veces, misma clave de idempotencia | Mismo documento las dos veces (E320000100027) | El reintento es seguro: no duplica. |
+| E34 por el total sobre el primer E32 | Aceptado condicional (E340000100002) | El reverso de §5.6 funciona. |
+| E31 exento a un RNC | Rechazado, código 145 «Fecha de vencimiento de secuencia inválida» | No concluyente: es la secuencia E31 de la cuenta demo (sus dos E31 anteriores fallaron igual), no el contenido. Repetir cuando NexConnect la corrija. |
+
+Otros hallazgos:
+- El motivo de un rechazo de la DGII llega en `dgii_error_code` y `dgii_error_message` de la
+  respuesta de NexConnect; `last_error` debe tomarlo de ahí.
+- NexFacturas, CxC (`nexfacturas_cxc/services.py`, `facturas_cobrables`): entra toda factura
+  de venta viva que no tenga una regularización de contado. Un e-CF de CrediFlux figura con
+  saldo pendiente hasta que alguien lo regularice allí. Confirmado por código; es trabajo de
+  NexConnect (§5.10, punto 3).
+- Cada comprobante con identificación creó o reutilizó un cliente en la organización demo.
