@@ -249,7 +249,9 @@ def analizar_riesgo_cliente(customer_id: str) -> str:
     # Score compuesto. Con obligaciones en otra moneda la razón es parcial (le faltan esas
     # cuotas): el factor de deuda sale del puntaje y su peso se reparte entre los demás, y la
     # recomendación nunca aprueba con ella (las otras monedas piden revisión manual).
-    parcial = bool(otras_obligaciones)
+    # Sin ingreso la razón no se conoce (no es parcial): sigue el centinela de 100 % y el
+    # factor de deuda en 0, como siempre; sólo se añade el aviso de las otras monedas.
+    parcial = bool(otras_obligaciones) and monthly_income > 0
     payment_weight = 0.50
     employment_weight = 0.25
     debt_weight = 0.25
@@ -284,14 +286,16 @@ def analizar_riesgo_cliente(customer_id: str) -> str:
     obligaciones = [
         f"  • Obligaciones mensuales: {formato_monto(active_monthly_obligations, moneda_ingreso)}",
     ]
-    if parcial:
+    if otras_obligaciones:
         otras = ' · '.join(formato_monto(otras_obligaciones[m], m) for m in sorted(otras_obligaciones))
         obligaciones.append(f"  • Obligaciones en otras monedas (fuera de la razón): {otras}")
-        risk_level += " (preliminar)"
         recommendation += (
             f" Las obligaciones en otra moneda ({otras}) requieren revisión manual de la capacidad"
-            " de pago antes de decidir: el puntaje no incluye la razón deuda/ingreso."
+            " de pago antes de decidir"
+            + (": el puntaje no incluye la razón deuda/ingreso." if parcial else ".")
         )
+    if parcial:
+        risk_level += " (preliminar)"
         linea_ratio = (
             f"  • Ratio deuda/ingreso: {debt_ratio:.1f}% parcial (sin obligaciones en otra moneda);"
             " fuera del puntaje"

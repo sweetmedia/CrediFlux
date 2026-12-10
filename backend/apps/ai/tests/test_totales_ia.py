@@ -178,6 +178,20 @@ def test_analizar_riesgo_mixto_es_parcial_y_reparte_el_peso(viewer, tenant_schem
     assert 'US$ 300.00' in salida
 
 
+def test_analizar_riesgo_sin_ingreso_con_deuda_en_otra_moneda_no_es_parcial(viewer, tenant_schema):
+    # Sin ingreso la razón no se conoce (no es parcial): el factor de deuda sigue en 0 como antes.
+    cliente = _cliente_confiable(8, [('1200.00', 'USD', '900.00')])
+    cliente.monthly_income = None
+    cliente.save(update_fields=['monthly_income'])
+    salida = _llamar(viewer, tools.analizar_riesgo_cliente, cliente.customer_id)
+    # 100 × 0.5 + 100 × 0.25 + 0 × 0.25 = 75.
+    assert 'Puntaje total: 75/100 → Riesgo: 🟡 MODERADO' in salida
+    assert 'preliminar' not in salida and 'parcial' not in salida
+    assert 'Ratio deuda/ingreso: 100.0% (score: 0/100)' in salida
+    assert 'Obligaciones en otras monedas (fuera de la razón): US$ 900.00' in salida
+    assert 'revisión manual' in salida and 'US$ 900.00) requieren revisión manual' in salida
+
+
 def test_analizar_riesgo_solo_en_pesos_sigue_igual(viewer, tenant_schema):
     cliente = _cliente_confiable(7, [('10000.00', 'DOP', '25000.00')])
     salida = _llamar(viewer, tools.analizar_riesgo_cliente, cliente.customer_id)
