@@ -19,6 +19,7 @@ from apps.tenants.currency import simbolo_moneda
 
 TEMPLATE = 'printing/loans/statement.html'
 ACTIVE_STATUSES = ('active', 'approved', 'disbursed')
+DEFAULTED_STATUSES = ('defaulted',)
 ZERO = Decimal('0.00')
 
 
@@ -86,9 +87,11 @@ def totals_by_currency(blocks, default_currency) -> list[dict]:
     return sorted(totals.values(), key=lambda t: (t['moneda'] != default_currency, t['moneda']))
 
 
-def statement_context(customer) -> dict:
+def statement_context(customer, incluir_incumplidos: bool = False) -> dict:
+    """`incluir_incumplidos`: suma los préstamos en incumplimiento (`defaulted`); quien pide el estado lo elige."""
     today = timezone.localdate()
-    loans = customer.loans.filter(status__in=ACTIVE_STATUSES).order_by('created_at')
+    estados = ACTIVE_STATUSES + DEFAULTED_STATUSES if incluir_incumplidos else ACTIVE_STATUSES
+    loans = customer.loans.filter(status__in=estados).order_by('created_at')
     blocks = [_loan_block(loan, today) for loan in loans]
     address = ', '.join(p for p in (customer.address_line1, customer.city) if p)
     return {
@@ -101,10 +104,11 @@ def statement_context(customer) -> dict:
         'customer_id_number': customer.id_number or '',
         'customer_phone': str(customer.phone or ''),
         'customer_address': address,
+        'incluir_incumplidos': incluir_incumplidos,
         'blocks': blocks,
         'totals': totals_by_currency(blocks, connection.tenant.default_currency),
     }
 
 
-def render_statement(customer) -> bytes:
-    return render_pdf(TEMPLATE, statement_context(customer))
+def render_statement(customer, incluir_incumplidos: bool = False) -> bytes:
+    return render_pdf(TEMPLATE, statement_context(customer, incluir_incumplidos))

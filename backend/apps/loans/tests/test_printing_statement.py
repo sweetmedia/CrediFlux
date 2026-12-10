@@ -1,6 +1,7 @@
 """Estado de cuenta del cliente (WeasyPrint), mismas URLs que el de ReportLab."""
 from decimal import Decimal
 
+import pytest
 from moneyed import Money
 
 from apps.core.templatetags.printing import cedula, monto
@@ -90,3 +91,40 @@ def test_estado_cuenta_mora_es_la_pendiente(active_loan):
     assert 'MORA PENDIENTE' in texto.upper()
     # la cifra bruta (300 + 500) sigue en el pie de la tabla, junto a «Pagado»
     assert '800.00' in texto
+
+
+def _con_incumplido(customer_factory, loan_factory):
+    cliente = customer_factory()
+    vivo = loan_factory(customer=cliente, status='active', principal_amount=Money(Decimal('10000.00'), 'DOP'))
+    mora = loan_factory(customer=cliente, status='defaulted', principal_amount=Money(Decimal('5000.00'), 'DOP'))
+    return cliente, vivo, mora
+
+
+def test_estado_cuenta_por_defecto_no_incluye_incumplidos(customer_factory, loan_factory):
+    cliente, vivo, mora = _con_incumplido(customer_factory, loan_factory)
+    texto = _texto(cliente)
+    assert vivo.loan_number in texto and mora.loan_number not in texto
+    assert 'incluye los préstamos en incumplimiento' not in texto
+
+
+def test_estado_cuenta_con_incumplidos_los_muestra_con_su_estado_y_en_los_totales(customer_factory, loan_factory):
+    from apps.loans.printing.statement import render_statement, statement_context
+
+    cliente, vivo, mora = _con_incumplido(customer_factory, loan_factory)
+    texto = pdf_text(render_statement(cliente, incluir_incumplidos=True))
+
+    assert vivo.loan_number in texto and mora.loan_number in texto
+    assert 'En mora' in texto
+    assert 'incluye los préstamos en incumplimiento' in texto
+    total = statement_context(cliente, incluir_incumplidos=True)['totals'][0]
+    assert total['portfolio'] == Decimal('15000.00')
+    assert monto(Decimal('15000.00')) in texto
+
+
+@pytest.mark.parametrize('valor, incluye', [('1', True), ('true', True), ('0', False), ('quizas', False), ('', False)])
+def test_statement_endpoints_incluir_incumplidos(auth_client, customer_factory, loan_factory, valor, incluye):
+    cliente, vivo, mora = _con_incumplido(customer_factory, loan_factory)
+    for ruta in ('statement-pdf', 'statement-preview'):
+        response = auth_client.get(f'/api/loans/customers/{cliente.id}/{ruta}/?incluir_incumplidos={valor}')
+        assert response.status_code == 200
+        assert (mora.loan_number in pdf_text(response.content)) is incluye

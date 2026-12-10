@@ -4,6 +4,7 @@ import { ArrowLeft, FileText, MessageCircle, Pencil, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { useParams } from '@/lib/navigation';
 import Link from '@/lib/navigation/link';
+import { SplitButton } from '@/components/cf/SplitButton';
 import { KpiStrip, type KpiItem } from '@/components/cf/KpiStrip';
 import { StatusTabs } from '@/components/cf/StatusTabs';
 import { customersAPI, referencesAPI, type CustomerReference } from '@/lib/api/customers';
@@ -159,11 +160,11 @@ export default function CustomerDetailPage() {
   const paymentsTotal = paymentsSrc.data.count;
 
   /** Abre la ventana al hacer clic (si no, Safari/iOS la bloquea) y le pone el PDF al llegar. */
-  const abrirEstadoDeCuenta = async () => {
+  const abrirEstadoDeCuenta = async (incluirIncumplidos = false) => {
     const ventana = window.open('', '_blank');
     if (ventana) ventana.opener = null;
     try {
-      const blob = await customersAPI.getStatementPdf(id);
+      const blob = await customersAPI.getStatementPdf(id, incluirIncumplidos);
       const url = URL.createObjectURL(blob);
       if (ventana && !ventana.closed) {
         ventana.location.href = url;
@@ -266,6 +267,8 @@ export default function CustomerDetailPage() {
     );
   }
 
+  // La opción de incluir incumplidos se ofrece salvo que ya se sepa que ningún préstamo lo está.
+  const conIncumplidos = loansSrc.status !== 'ok' || loans.some((l) => l.status === 'defaulted');
   const nombre = customer.full_name || `${customer.first_name} ${customer.last_name}`.trim();
   const estado =
     customer.in_arrears && customer.status === 'active'
@@ -349,14 +352,21 @@ export default function CustomerDetailPage() {
               </a>
             ) : null}
             {can('customers.statement') ? (
-              <button
-                type="button"
-                className="cf-btn cf-btn--secondary"
-                onClick={() => void abrirEstadoDeCuenta()}
-              >
-                <FileText aria-hidden="true" />
-                Estado de cuenta
-              </button>
+              conIncumplidos ? (
+                <SplitButton
+                  onClick={() => void abrirEstadoDeCuenta()}
+                  menuLabel="Opciones del estado de cuenta"
+                  options={[{ label: 'Incluir préstamos en incumplimiento', onSelect: () => void abrirEstadoDeCuenta(true) }]}
+                >
+                  <FileText aria-hidden="true" />
+                  Estado de cuenta
+                </SplitButton>
+              ) : (
+                <button type="button" className="cf-btn cf-btn--secondary" onClick={() => void abrirEstadoDeCuenta()}>
+                  <FileText aria-hidden="true" />
+                  Estado de cuenta
+                </button>
+              )
             ) : null}
             {can('customers.edit') ? (
               <Link href={`/customers/${id}/edit`} className="cf-btn cf-btn--secondary">

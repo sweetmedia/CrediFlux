@@ -343,6 +343,14 @@ describe('ficha: totales por moneda', () => {
 });
 
 describe('ficha: carga, errores y mora', () => {
+  const prestamo = (over: Record<string, unknown>) => ({
+    id: 'l-x', currency: 'DOP', loan_number: 'LN-1', loan_type: 'personal', principal_amount: 10000, interest_rate: 5,
+    interest_type: 'flat', term_months: 6, payment_frequency: 'monthly', payment_amount: 2000,
+    outstanding_balance: 8000, total_paid: 2000, status: 'active', is_overdue: false, in_arrears: false,
+    days_overdue: 0, late_fees: 0, total_installments: 6, paid_installments: 1, created_at: '2026-01-01',
+    next_payment_date: '2099-05-15', ...over,
+  });
+
   it('si fallan los préstamos muestra el error con Reintentar, no «Sin préstamos»', async () => {
     const usuario = userEvent.setup();
     getCustomerLoans.mockRejectedValueOnce(new Error('red'));
@@ -395,6 +403,31 @@ describe('ficha: carga, errores y mora', () => {
     expect(open).toHaveBeenCalledWith('', '_blank');
     await waitFor(() => expect(ventana.location.href).toBe('blob:pdf'));
     expect(ventana.opener).toBeNull();
+    open.mockRestore();
+  });
+
+  it('sin préstamos en incumplimiento «Estado de cuenta» es un botón simple, sin menú', async () => {
+    getCustomerLoans.mockResolvedValue([prestamo({ id: 'l-1' })]);
+    montar('/customers/c-1');
+    await screen.findByRole('link', { name: 'LN-1' });
+    expect(screen.queryByRole('button', { name: /opciones del estado de cuenta/i })).toBeNull();
+  });
+
+  it('con un préstamo en incumplimiento el menú ofrece incluirlo y pide el estado con la opción', async () => {
+    const usuario = userEvent.setup();
+    const ventana = { opener: {}, closed: false, location: { href: '' }, close: vi.fn() };
+    const open = vi.spyOn(window, 'open').mockReturnValue(ventana as unknown as Window);
+    URL.createObjectURL = vi.fn(() => 'blob:pdf');
+    URL.revokeObjectURL = vi.fn();
+    getStatementPdf.mockResolvedValue(new Blob(['%PDF']));
+    getCustomerLoans.mockResolvedValue([prestamo({ id: 'l-1', status: 'defaulted' })]);
+    montar('/customers/c-1');
+    await usuario.click(await screen.findByRole('button', { name: /opciones del estado de cuenta/i }));
+    await usuario.click(screen.getByRole('button', { name: 'Incluir préstamos en incumplimiento' }));
+    await waitFor(() => expect(getStatementPdf).toHaveBeenLastCalledWith('c-1', true));
+
+    await usuario.click(screen.getByRole('button', { name: 'Estado de cuenta' }));
+    await waitFor(() => expect(getStatementPdf).toHaveBeenLastCalledWith('c-1', false));
     open.mockRestore();
   });
 

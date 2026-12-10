@@ -24,8 +24,8 @@
   <div>
     <div class="eb">Resumen al {{ as_of|date:"d/m/Y" }}</div>
     <dl class="kv" style="margin-top:4px">
-      <dt>Préstamos vigentes</dt><dd class="mono">{{ blocks|length }}</dd>
-      <dt>Cartera activa</dt><dd class="mono">{% for t in totals %}{{ t.portfolio|monto:t.moneda }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</dd>
+      <dt>{% if incluir_incumplidos %}Préstamos vigentes y en mora{% else %}Préstamos vigentes{% endif %}</dt><dd class="mono">{{ blocks|length }}</dd>
+      <dt>{% if incluir_incumplidos %}Cartera{% else %}Cartera activa{% endif %}</dt><dd class="mono">{% for t in totals %}{{ t.portfolio|monto:t.moneda }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</dd>
       <dt>Pagado a la fecha</dt><dd class="mono">{% for t in totals %}{{ t.paid|monto:t.moneda }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</dd>
       <dt>Mora pendiente</dt><dd class="mono">{% for t in totals %}{{ t.late_fee|monto:t.moneda }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</dd>
       <dt>Total pendiente</dt><dd class="mono"><b>{% for t in totals %}{{ t.pending|monto:t.moneda }}{% if not forloop.last %}<br>{% endif %}{% endfor %}</b></dd>
@@ -68,8 +68,9 @@
   {% endif %}
 </div>
 {% empty %}
-<p class="blk" style="font-size:11px">{{ customer_name }} no tiene préstamos activos a la fecha.</p>
+<p class="blk" style="font-size:11px">{{ customer_name }} no tiene préstamos {% if incluir_incumplidos %}activos ni en mora{% else %}activos{% endif %} a la fecha.</p>
 {% endfor %}
 
+{% if incluir_incumplidos %}<p class="note blk"><b>Este estado de cuenta incluye los préstamos en incumplimiento (en mora)</b>; entran en los totales del resumen.</p>{% endif %}
 <p class="note blk">Las cuotas vencidas se muestran en rojo. Este estado de cuenta es informativo; ante cualquier diferencia, verifique con la financiera.</p>
 {% endblock %}

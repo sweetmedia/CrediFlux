@@ -276,23 +276,27 @@ class CustomerViewSet(viewsets.ModelViewSet):
 
         return Response(stats)
 
-    def _statement_response(self, inline: bool):
+    def _statement_response(self, request, inline: bool):
         from apps.core.printing.render import pdf_response
 
         from .printing.statement import render_statement
 
         customer = self.get_object()
-        return pdf_response(render_statement(customer), f'estado_cuenta_{customer.customer_id}.pdf', inline=inline)
+        # ?incluir_incumplidos=1 suma los préstamos en incumplimiento; cualquier otro valor, no.
+        incluir = (request.query_params.get('incluir_incumplidos') or '').strip().lower() in ('1', 'true', 'si', 'sí')
+        return pdf_response(
+            render_statement(customer, incluir), f'estado_cuenta_{customer.customer_id}.pdf', inline=inline
+        )
 
     @action(detail=True, methods=['get'], url_path='statement-pdf')
     def statement_pdf(self, request, pk=None):
-        """Estado de cuenta del cliente en PDF (descarga)."""
-        return self._statement_response(inline=False)
+        """Estado de cuenta del cliente en PDF (descarga). ``?incluir_incumplidos=1`` suma los préstamos en mora."""
+        return self._statement_response(request, inline=False)
 
     @action(detail=True, methods=['get'], url_path='statement-preview')
     def statement_preview(self, request, pk=None):
         """Estado de cuenta del cliente en PDF (vista en el navegador)."""
-        return self._statement_response(inline=True)
+        return self._statement_response(request, inline=True)
 
 
 class CustomerDocumentViewSet(viewsets.ModelViewSet):

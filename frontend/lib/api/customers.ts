@@ -37,9 +37,10 @@ export const customersAPI = {
     return apiClient.patch<Customer>(`/api/loans/customers/${id}/`, data);
   },
 
-  /** Estado de cuenta en PDF (con el token de la sesión). */
-  async getStatementPdf(id: string): Promise<Blob> {
-    return apiClient.get<Blob>(`/api/loans/customers/${id}/statement-preview/`, { responseType: 'blob' });
+  /** Estado de cuenta en PDF (con el token de la sesión); `incluirIncumplidos` suma los préstamos en mora. */
+  async getStatementPdf(id: string, incluirIncumplidos = false): Promise<Blob> {
+    const q = incluirIncumplidos ? '?incluir_incumplidos=1' : '';
+    return apiClient.get<Blob>(`/api/loans/customers/${id}/statement-preview/${q}`, { responseType: 'blob' });
   },
 
   // Get customer by ID
