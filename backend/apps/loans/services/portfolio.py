@@ -286,13 +286,13 @@ def par(hoy: date, moneda: str) -> dict:
     }
 
 
-def eficiencia(inicio: date, fin: date, hoy: date | None = None, moneda: str | None = None) -> dict:
+def eficiencia(inicio: date, fin: date, hoy: date | None = None, *, moneda: str) -> dict:
     """Exigible y cobrado de `[inicio, fin]` y la eficiencia de cobro (cobrado ÷ exigible).
 
     `fin` no pasa de `hoy` (por defecto, la fecha local de la financiera). Una cuota que
     vence dentro del periodo cuenta lo que se debía al `inicio`; los pagos hechos dentro
     del periodo antes de su vencimiento cuentan como cobrado (ver el docstring del módulo).
-    Con `moneda`, sólo cuentan los préstamos en esa moneda.
+    Sólo cuentan los préstamos en `moneda` (un % nunca mezcla monedas).
     """
     fin = min(fin, hoy or timezone.localdate())
     if fin < inicio:

@@ -231,7 +231,7 @@ class ManagerDashboardView(APIView):
             datos['por_tipo'] = portfolio.por_tipo(hoy, moneda)
 
             if 'payments.view' in permisos:
-                datos['eficiencia'] = portfolio.eficiencia(inicio, fin, hoy, moneda)
+                datos['eficiencia'] = portfolio.eficiencia(inicio, fin, hoy, moneda=moneda)
                 datos['programado_vs_cobrado'] = portfolio.programado_vs_cobrado(hoy, moneda)
                 datos['recaudado_vs_desembolsado'] = portfolio.recaudado_vs_desembolsado(inicio, min(fin, hoy), moneda)
                 datos['cuotas_hoy'] = collections_desk.cuotas_hoy(hoy, moneda=moneda)
@@ -282,7 +282,7 @@ class CollectionsDashboardView(APIView):
         # Lo cobrado (eficiencia y cuotas de hoy cobradas) es dato de pagos: sólo con payments.view.
         if 'payments.view' in user_permissions(request.user):
             # Sin cartera asignada por cobrador, la eficiencia propia es la de la financiera.
-            eficiencia = portfolio.eficiencia(inicio, fin, hoy, moneda)
+            eficiencia = portfolio.eficiencia(inicio, fin, hoy, moneda=moneda)
             datos['eficiencia'] = eficiencia
             datos['eficiencia_financiera'] = eficiencia
             datos['cuotas_hoy'] = collections_desk.cuotas_hoy(hoy, moneda=moneda)

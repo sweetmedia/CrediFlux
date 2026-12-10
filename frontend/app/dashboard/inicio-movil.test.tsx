@@ -96,6 +96,14 @@ describe('Inicio móvil', () => {
     expect(screen.getByRole('link', { name: /Ramona Cruz/ })).toHaveAttribute('href', '/loans/l-2');
   });
 
+  it('«N cuotas por cobrar hoy» usa el conteo total de la API (todas las monedas), no las filas de la moneda elegida', async () => {
+    // 5 cuotas vencen hoy (entre RD$ y US$), 2 cobradas; las filas son sólo las 2 de la moneda elegida.
+    getManager.mockResolvedValue(COMPLETA);
+    montar();
+    const lead = await screen.findByText(/cuotas por cobrar hoy/);
+    expect(lead.closest('span')!.textContent).toBe('3 cuotas por cobrar hoy');
+  });
+
   it('usa el tema del DS (cf-root) para que el modo oscuro aplique', async () => {
     getManager.mockResolvedValue(COMPLETA);
     montar();

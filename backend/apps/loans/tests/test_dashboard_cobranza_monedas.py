@@ -88,8 +88,9 @@ def test_cuotas_de_hoy_y_eficiencia_son_de_la_moneda_elegida(prestamo, auth_clie
     dop = auth_client.get(URL).json()
     en_usd = auth_client.get(URL, {'moneda': 'USD'}).json()
 
-    assert dop['cuotas_hoy']['cuotas'] == 1 and [f['moneda'] for f in dop['cuotas_hoy']['filas']] == ['DOP']
-    assert en_usd['cuotas_hoy']['cuotas'] == 1 and [f['moneda'] for f in en_usd['cuotas_hoy']['filas']] == ['USD']
+    # El conteo es total; las filas (y los montos), de la moneda elegida.
+    assert dop['cuotas_hoy']['cuotas'] == 2 and [f['moneda'] for f in dop['cuotas_hoy']['filas']] == ['DOP']
+    assert en_usd['cuotas_hoy']['cuotas'] == 2 and [f['moneda'] for f in en_usd['cuotas_hoy']['filas']] == ['USD']
     assert en_usd['eficiencia'] == en_usd['eficiencia_financiera']
     assert en_usd['eficiencia']['exigible'] == '1240.00'
     assert dop['eficiencia']['exigible'] == '1240.00'

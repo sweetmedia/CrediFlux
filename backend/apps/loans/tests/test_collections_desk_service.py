@@ -252,7 +252,7 @@ def test_cuotas_hoy_con_cobradas(mesa):
     from apps.loans.services.collections_desk import cuotas_hoy
 
     m = mesa
-    resultado = cuotas_hoy(m['hoy'])
+    resultado = cuotas_hoy(m['hoy'], moneda='DOP')
     hora = timezone.localtime(m['pago_e'].created_at).time().replace(microsecond=0)
     assert resultado == {
         'total': D('2480.00'),
@@ -266,6 +266,26 @@ def test_cuotas_hoy_con_cobradas(mesa):
              'moneda': 'DOP', 'monto': D('1240.00'), 'cobrada_a': hora},
         ],
     }
+
+
+def test_cuotas_hoy_cuenta_todas_las_monedas_y_suma_solo_la_elegida(mesa):
+    """Los conteos son totales (no dependen de la moneda); los montos y las filas, de la elegida."""
+    from apps.loans.models import Loan
+    from apps.loans.services.collections_desk import cuotas_hoy
+
+    m = mesa
+    # La cuota cobrada hoy (la de E) pasa a ser de un préstamo en US$.
+    Loan.objects.filter(pk=m['E'].pk).update(principal_amount_currency='USD', outstanding_balance_currency='USD')
+
+    en_dop = cuotas_hoy(m['hoy'], moneda='DOP')
+    assert (en_dop['cuotas'], en_dop['cobradas']) == (2, 1)
+    assert (en_dop['total'], en_dop['cobrado']) == (D('1240.00'), D('0.00'))
+    assert [f['loan_id'] for f in en_dop['filas']] == [m['D'].id]
+
+    en_usd = cuotas_hoy(m['hoy'], moneda='USD')
+    assert (en_usd['cuotas'], en_usd['cobradas']) == (2, 1)
+    assert (en_usd['total'], en_usd['cobrado']) == (D('1240.00'), D('1240.00'))
+    assert [f['loan_id'] for f in en_usd['filas']] == [m['E'].id]
 
 
 @pytest.fixture
@@ -366,7 +386,7 @@ def test_sin_datos_todo_vacio(tenant_schema):
     assert sin_gestion(hoy) == [] and promesas_hoy(hoy) == [] and promesas_rotas_ayer(hoy) == []
     assert escalados(hoy) == []
     assert cola(hoy, 'DOP') == {'total': 0, 'en_juego': {}, 'filas': []}
-    assert cuotas_hoy(hoy) == {'total': D('0.00'), 'cobrado': D('0.00'), 'cuotas': 0, 'cobradas': 0, 'filas': []}
+    assert cuotas_hoy(hoy, moneda='DOP') == {'total': D('0.00'), 'cobrado': D('0.00'), 'cuotas': 0, 'cobradas': 0, 'filas': []}
     semana = gestiones_semana(hoy)
     assert len(semana['dias']) == 5 and all(d['gestiones'] == d['contactados'] == 0 for d in semana['dias'])
     assert (semana['gestiones'], semana['contactados'], semana['tasa_contacto']) == (0, 0, None)

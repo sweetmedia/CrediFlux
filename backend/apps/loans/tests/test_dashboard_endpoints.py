@@ -98,7 +98,7 @@ def test_manager_completo_para_gerente(mesa, solicitudes, api_client, user_facto
         'pct': str(par30['pct']), 'saldo': _dinero(par30['saldo']),
         'prestamos': par30['prestamos'], 'clientes': par30['clientes'],
     }
-    efi = portfolio.eficiencia(inicio, fin, hoy, 'DOP')
+    efi = portfolio.eficiencia(inicio, fin, hoy, moneda='DOP')
     assert data['eficiencia'] == {
         'exigible': _dinero(efi['exigible']), 'cobrado': _dinero(efi['cobrado']),
         'pct': None if efi['pct'] is None else str(efi['pct']),
@@ -137,7 +137,7 @@ def test_manager_completo_para_gerente(mesa, solicitudes, api_client, user_facto
     }
     assert data['promesas'] == {'hoy': 1, 'rotas_ayer': 1}
 
-    cuotas = collections_desk.cuotas_hoy(hoy)
+    cuotas = collections_desk.cuotas_hoy(hoy, moneda='DOP')
     assert data['cuotas_hoy']['total'] == _dinero(cuotas['total'])
     assert data['cuotas_hoy']['cuotas'] == cuotas['cuotas'] == 2
     assert data['cuotas_hoy']['cobradas'] == 1
@@ -227,7 +227,7 @@ def test_collections_completo(mesa, api_client, user_factory):  # noqa: F811
         'clave': 'week', 'inicio': lunes.isoformat(), 'fin': (lunes + timedelta(days=6)).isoformat(),
     }
     assert data['vencido'] == {'monto': {'DOP': '14480.00'}, 'cuotas': 12, 'prestamos': 6, 'prestamos_30': 4}
-    efi = portfolio.eficiencia(lunes, lunes + timedelta(days=6), hoy, 'DOP')
+    efi = portfolio.eficiencia(lunes, lunes + timedelta(days=6), hoy, moneda='DOP')
     esperado = {
         'exigible': _dinero(efi['exigible']), 'cobrado': _dinero(efi['cobrado']),
         'pct': None if efi['pct'] is None else str(efi['pct']),

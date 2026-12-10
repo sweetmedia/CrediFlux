@@ -93,9 +93,10 @@ def test_cuotas_de_hoy_se_filtran_por_moneda_y_cada_fila_lleva_la_suya(prestamo,
     dop = auth_client.get(URL).json()['cuotas_hoy']
     en_usd = auth_client.get(URL, {'moneda': 'USD'}).json()['cuotas_hoy']
 
-    assert dop['cuotas'] == 1 and dop['total'] == '1240.00'
+    # El conteo es total (las dos cuotas de hoy); el monto y las filas, de la moneda elegida.
+    assert dop['cuotas'] == 2 and dop['total'] == '1240.00'
     assert [f['moneda'] for f in dop['filas']] == ['DOP']
-    assert en_usd['cuotas'] == 1 and en_usd['total'] == '1240.00'
+    assert en_usd['cuotas'] == 2 and en_usd['total'] == '1240.00'
     assert [f['moneda'] for f in en_usd['filas']] == ['USD']
     assert en_usd['filas'][0]['loan_id'] == str(usd.id)
 

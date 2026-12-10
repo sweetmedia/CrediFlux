@@ -393,28 +393,31 @@ def cola(hoy: date, defecto: str, limite: int = 20) -> dict:
     return {'total': total, 'en_juego': columna(en_juego, 't'), 'filas': filas}
 
 
-def cuotas_hoy(hoy: date, limite: int = 50, moneda: str | None = None) -> dict:
+def cuotas_hoy(hoy: date, limite: int = 50, *, moneda: str) -> dict:
     """Cuotas no castigadas que vencen hoy: lo que valen, lo cobrado de ellas (líneas de pagos
     `completed`), cuántas están saldadas y, por fila, la hora del pago de hoy que la saldó.
 
-    Las filas (las primeras `limite`) van con las pendientes primero, de mayor a menor monto, y
-    cada una lleva la `moneda` de su préstamo. Con `moneda`, sólo cuentan las cuotas de
-    préstamos en esa moneda (los totales no mezclan monedas); sin ella, son todas.
+    Los conteos (`cuotas`, `cobradas`) son de todas las monedas; `total`, `cobrado` y las filas
+    sólo de los préstamos en `moneda` (los montos no mezclan monedas). Las filas (las primeras
+    `limite`) van con las pendientes primero, de mayor a menor monto, y cada una lleva la
+    `moneda` de su préstamo.
     """
     pago_de_hoy = (
         _lineas_completadas().filter(schedule=OuterRef('pk'), payment__payment_date=hoy)
         .order_by('-payment__created_at').values('payment__created_at')[:1]
     )
-    cuotas = _cuotas_con_cobro(moneda).filter(due_date=hoy).annotate(
+    todas = _cuotas_con_cobro().filter(due_date=hoy).annotate(
         _monto=monto_cuota_expr(),
         _cobrado=_suma_lineas_de_cuota(_total_linea()),
     )
-    totales = cuotas.aggregate(
-        total=Sum('_monto'), cobrado=Sum('_cobrado'),
+    # Una sola consulta: conteos de todas las monedas, montos sólo de `moneda`.
+    en_moneda = Q(loan__principal_amount_currency=moneda)
+    totales = todas.aggregate(
+        total=Sum('_monto', filter=en_moneda), cobrado=Sum('_cobrado', filter=en_moneda),
         cuotas=Count('pk'), cobradas=Count('pk', filter=Q(status='paid')),
     )
     filas = (
-        cuotas.select_related('loan__customer')
+        todas.filter(en_moneda).select_related('loan__customer')
         .annotate(
             _pago_hoy=Subquery(pago_de_hoy),
             _saldada=Case(When(status='paid', then=Value(1)), default=Value(0), output_field=IntegerField()),
