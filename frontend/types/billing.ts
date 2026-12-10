@@ -23,6 +23,7 @@ export type InvoiceStatus =
   | 'draft'
   | 'generated'
   | 'signed'
+  | 'queued'
   | 'submitted'
   | 'accepted'
   | 'conditionally_accepted'
@@ -33,6 +34,7 @@ export const INVOICE_STATUS_LABELS: Record<InvoiceStatus, string> = {
   draft: 'Borrador',
   generated: 'XML Generado',
   signed: 'Firmado',
+  queued: 'Por emitir',
   submitted: 'Enviado a DGII',
   accepted: 'Aceptado',
   conditionally_accepted: 'Aceptado Condicional',
@@ -44,6 +46,7 @@ export const INVOICE_STATUS_COLORS: Record<InvoiceStatus, string> = {
   draft: 'bg-slate-100 text-slate-700',
   generated: 'bg-blue-100 text-blue-700',
   signed: 'bg-indigo-100 text-indigo-700',
+  queued: 'bg-amber-100 text-amber-700',
   submitted: 'bg-yellow-100 text-yellow-700',
   accepted: 'bg-green-100 text-green-700',
   conditionally_accepted: 'bg-orange-100 text-orange-700',
@@ -134,6 +137,49 @@ export interface InvoiceItem {
 // e-CF providers (Tenant.ecf_provider)
 export type ECFProviderKey = 'nexconnect' | 'direct' | 'dgmax' | 'ef2' | 'none';
 
+export type InvoiceOrigin = 'manual' | 'cobro' | 'reverso';
+
+export const INVOICE_ORIGIN_LABELS: Record<InvoiceOrigin, string> = {
+  manual: 'Manual',
+  cobro: 'Por cobro',
+  reverso: 'Reverso de cobro',
+};
+
+/** Fila de «Por emitir» y «Con problemas» de `GET /api/billing/invoices/pendientes/`. */
+export interface PendienteFactura {
+  id: string;
+  encf_number: string | null;
+  ecf_type: ECFType;
+  origin: InvoiceOrigin;
+  status: InvoiceStatus;
+  total: string;
+  total_currency: string;
+  emit_attempts: number;
+  next_attempt_at: string | null;
+  last_error: string;
+  payment: { id: string; payment_number: string } | null;
+  loan: { id: string; numero: string } | null;
+  customer: { id: string; nombre: string } | null;
+}
+
+/** Cobro completado que debería tener comprobante y no lo tiene. */
+export interface PendienteCobro {
+  id: string;
+  payment_number: string;
+  payment_date: string;
+  facturable: string;
+  moneda: string;
+  motivo: 'otra_moneda' | 'sin_comprobante';
+}
+
+export interface PendientesEcf {
+  por_emitir: PendienteFactura[];
+  con_problemas: PendienteFactura[];
+  sin_comprobante: PendienteCobro[];
+  /** Con problemas + sin comprobante (no incluye por emitir). */
+  total: number;
+}
+
 export interface InvoiceCreditNote {
   id: string;
   ecf_type: ECFType;
@@ -152,6 +198,8 @@ export interface Invoice {
   security_code: string;
   status: InvoiceStatus;
   status_display: string;
+  /** Quién originó el comprobante: el usuario, un cobro o el reverso de un cobro. */
+  origin?: InvoiceOrigin;
   /** Flujo de emisión: 'nexconnect' = Emitir en un paso; 'direct' = XML → Firmar → Enviar. */
   ecf_provider: ECFProviderKey;
   /** La DGII ya resolvió la factura (aceptada, condicional, rechazada o anulada). */

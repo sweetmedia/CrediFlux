@@ -8,6 +8,8 @@ import {
   ECFProviderConfig,
   ECFProviderConfigUpdate,
   ECFProviderStatus,
+  PendienteFactura,
+  PendientesEcf,
 } from '@/types/billing';
 import { PaginatedResponse } from '@/types';
 
@@ -21,6 +23,7 @@ export const billingAPI = {
     search?: string;
     status?: string;
     ecf_type?: string;
+    origin?: string;
     ordering?: string;
   }): Promise<PaginatedResponse<Invoice>> {
     const queryParams = new URLSearchParams();
@@ -111,6 +114,27 @@ export const billingAPI = {
     message: string;
   }> {
     return apiClient.post('/api/billing/ecf-provider/cancel/', { invoice_id: id, reason });
+  },
+
+  // e-CF por cobro: pendientes, contador del menú y acciones
+  async getPendientes(): Promise<PendientesEcf> {
+    return apiClient.get<PendientesEcf>('/api/billing/invoices/pendientes/');
+  },
+
+  async getPendientesContador(): Promise<{ total: number }> {
+    return apiClient.get<{ total: number }>('/api/billing/invoices/pendientes/contador/');
+  },
+
+  async reintentarComprobante(id: string): Promise<PendienteFactura> {
+    return apiClient.post<PendienteFactura>(`/api/billing/invoices/${id}/reintentar/`);
+  },
+
+  async reemitirComprobante(id: string): Promise<PendienteFactura> {
+    return apiClient.post<PendienteFactura>(`/api/billing/invoices/${id}/reemitir/`);
+  },
+
+  async generarComprobanteDeCobro(payment: string): Promise<PendienteFactura> {
+    return apiClient.post<PendienteFactura>('/api/billing/invoices/generar-de-cobro/', { payment });
   },
 
   // Get invoice submissions history

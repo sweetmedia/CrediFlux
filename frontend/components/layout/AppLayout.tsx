@@ -10,6 +10,7 @@ import { Loader2 } from 'lucide-react';
 import { SimplePageTransition } from '@/components/PageTransition';
 import { AIChatBubble } from '@/components/AIChatBubble';
 import { useCan } from '@/lib/permissions';
+import { usePendientesEcfContador } from '@/hooks/usePendientesEcf';
 import { esPaginaPublica } from './public-pages';
 import './shell.css';
 import '@/components/mobile/mobile.css';
@@ -37,6 +38,7 @@ export function AppLayout({ children }: AppLayoutProps) {
   const pathname = usePathname();
   const { isAuthenticated, isLoading } = useAuth();
   const can = useCan();
+  const pendientes = usePendientesEcfContador();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const isMobile = useIsMobile();
   // Con el teclado abierto la barra inferior taparía el botón del formulario.
@@ -147,14 +149,14 @@ export function AppLayout({ children }: AppLayoutProps) {
           />
         )}
 
-        <Sidebar drawer={isMobile} isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} />
+        <Sidebar drawer={isMobile} isOpen={sidebarOpen} onClose={() => setSidebarOpen(false)} pendientes={pendientes} />
 
         <div className={isMobile ? (conBarraInferior ? 'm-content' : undefined) : 'ml-[240px]'}>
           {isMobile ? <MobileTopBar onMenu={() => setSidebarOpen(true)} /> : <Header />}
           <SimplePageTransition>{children}</SimplePageTransition>
         </div>
 
-        {conBarraInferior && <MobileNav onMore={() => setSidebarOpen(true)} />}
+        {conBarraInferior && <MobileNav onMore={() => setSidebarOpen(true)} pendientes={pendientes} />}
 
         {/* El backend exige ai.access en el chat; sin él, ni se ofrece. */}
         {can('ai.access') && <AIChatBubble />}
