@@ -7,12 +7,13 @@
 <div class="th-row"><span>Hasta</span><span>{% if closed_at %}{{ closed_at|date:"d/m H:i" }}{% else %}N/D{% endif %}</span></div>
 <div class="th-row"><span>Cajero</span><span>{{ cashier_name }}</span></div>
 <div class="th-rule"></div>
-<div class="th-row"><span>Fondo inicial</span><span>{{ opening_balance|num }}</span></div>
-<div class="th-row"><span>+ Entradas ({{ inflow_count }})</span><span>{{ total_inflows|num }}</span></div>
-<div class="th-row"><span>- Salidas ({{ outflow_count }})</span><span>{{ total_outflows|num }}</span></div>
-<div class="th-row" style="font-weight:700"><span>= Esperado</span><span>{{ expected_balance|num }}</span></div>
-<div class="th-row"><span>Contado</span><span>{{ counted_balance|num }}</span></div>
-<div class="th-c" style="margin:4px 0;font-weight:700">DIFERENCIA {{ difference|num }}{% if cuadra %} · CUADRA{% endif %}</div>
+<div class="th-row"><span>Fondo inicial</span><span>{{ opening_balance|monto:moneda }}</span></div>
+<div class="th-row"><span>+ Entradas ({{ inflow_count }})</span><span>{{ total_inflows|monto:moneda }}</span></div>
+<div class="th-row"><span>- Salidas ({{ outflow_count }})</span><span>{{ total_outflows|monto:moneda }}</span></div>
+<div class="th-row" style="font-weight:700"><span>= Esperado</span><span>{{ expected_balance|monto:moneda }}</span></div>
+<div class="th-row"><span>Contado</span><span>{{ counted_balance|monto:moneda }}</span></div>
+<div class="th-c" style="margin:4px 0;font-weight:700">DIFERENCIA {{ difference|monto:moneda }}{% if cuadra %} · CUADRA{% endif %}</div>
+{% if otras_monedas %}<div style="font-size:10px;margin-top:4px">Otras monedas en caja: {{ otras_monedas }} (no cuentan en este cuadre)</div>{% endif %}
 {% if denomination_lines %}
 <div class="th-rule"></div>
 {% for line in denomination_lines %}<div class="mono" style="font-size:10.5px">{{ line }}</div>

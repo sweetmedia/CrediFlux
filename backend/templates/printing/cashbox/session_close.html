@@ -7,7 +7,7 @@
     <dt>Caja</dt><dd>{{ register_name }}</dd>
     <dt>Cajero</dt><dd>{{ cashier_name }}</dd>
     {% if supervisor_name %}<dt>Cierra</dt><dd>{{ supervisor_name }}</dd>{% endif %}
-    <dt>Apertura</dt><dd class="mono">{{ opened_at|date:"d/m/Y H:i" }} · fondo {{ opening_balance|rd }}</dd>
+    <dt>Apertura</dt><dd class="mono">{{ opened_at|date:"d/m/Y H:i" }} · fondo {{ opening_balance|monto:moneda }}</dd>
     <dt>Cierre</dt><dd class="mono">{% if closed_at %}{{ closed_at|date:"d/m/Y H:i" }}{% else %}N/D{% endif %}</dd>
   </dl>
   <dl class="kv" style="margin:0">
@@ -22,14 +22,15 @@
     <div class="eb">Resumen</div>
     <table class="pt">
       <tbody class="mono">
-        <tr><td style="font-family:var(--font-body)">Fondo inicial</td><td class="r">{{ opening_balance|num }}</td></tr>
-        <tr><td style="font-family:var(--font-body)">+ Entradas ({{ inflow_count }})</td><td class="r">{{ total_inflows|num }}</td></tr>
-        <tr><td style="font-family:var(--font-body)">− Salidas ({{ outflow_count }})</td><td class="r">{{ total_outflows|num }}</td></tr>
-        <tr style="font-weight:600"><td style="font-family:var(--font-body)">= Efectivo esperado</td><td class="r">{{ expected_balance|num }}</td></tr>
-        <tr><td style="font-family:var(--font-body)">Efectivo contado</td><td class="r">{{ counted_balance|num }}</td></tr>
-        <tr style="font-weight:600"><td style="font-family:var(--font-body)">Diferencia</td><td class="r">{{ difference|num }}</td></tr>
+        <tr><td style="font-family:var(--font-body)">Fondo inicial</td><td class="r">{{ opening_balance|monto:moneda }}</td></tr>
+        <tr><td style="font-family:var(--font-body)">+ Entradas ({{ inflow_count }})</td><td class="r">{{ total_inflows|monto:moneda }}</td></tr>
+        <tr><td style="font-family:var(--font-body)">− Salidas ({{ outflow_count }})</td><td class="r">{{ total_outflows|monto:moneda }}</td></tr>
+        <tr style="font-weight:600"><td style="font-family:var(--font-body)">= Efectivo esperado</td><td class="r">{{ expected_balance|monto:moneda }}</td></tr>
+        <tr><td style="font-family:var(--font-body)">Efectivo contado</td><td class="r">{{ counted_balance|monto:moneda }}</td></tr>
+        <tr style="font-weight:600"><td style="font-family:var(--font-body)">Diferencia</td><td class="r">{{ difference|monto:moneda }}</td></tr>
       </tbody>
     </table>
+    {% if otras_monedas %}<p class="note" style="margin-top:8px">Otras monedas en caja: {{ otras_monedas }} (no cuentan en este cuadre)</p>{% endif %}
     {% if cuadra %}<div style="margin:12px 0 4px"><span class="stamp" style="position:static;display:inline-block">CUADRA</span></div>{% endif %}
     {% if inflow_categories %}
     <div class="eb" style="margin-top:12px">Entradas por concepto</div>
@@ -42,12 +43,14 @@
     <div class="eb">Arqueo por denominación</div>
     {% if denominations %}
     <table class="pt">
-      <thead><tr><th>Denominación</th><th class="r">Cant.</th><th class="r">RD$</th></tr></thead>
+      <thead><tr><th>Denominación</th><th class="r">Cant.</th><th class="r">{{ simbolo }}</th></tr></thead>
       <tbody class="mono">
         {% for d in denominations %}{% if d.count %}<tr><td>{{ d.label }}</td><td class="r">{{ d.count }}</td><td class="r">{{ d.amount|num }}</td></tr>{% endif %}{% endfor %}
       </tbody>
       <tfoot class="mono"><tr><td colspan="2" style="font-family:var(--font-body)">Total contado</td><td class="r">{{ denominations_total|num }}</td></tr></tfoot>
     </table>
+    {% elif arqueo_no_aplica %}
+    <p class="note">El arqueo por denominaciones sólo aplica a pesos dominicanos (RD$). El efectivo contado de esta caja está en {{ simbolo }}.</p>
     {% else %}
     <p class="note">No se registró el conteo por denominación de este cierre.</p>
     {% endif %}
@@ -57,7 +60,7 @@
 {% if outflow_rows %}
 <div class="blk">
   <div class="eb">Egresos del turno</div>
-  <table class="pt"><thead><tr><th>Hora</th><th>Concepto</th><th>Registró</th><th class="r">RD$</th></tr></thead>
+  <table class="pt"><thead><tr><th>Hora</th><th>Concepto</th><th>Registró</th><th class="r">{{ simbolo }}</th></tr></thead>
   <tbody>
     {% for r in outflow_rows %}<tr><td class="mono">{{ r.time|date:"H:i" }}</td><td>{{ r.description }} <span style="color:var(--ink-3)">· {{ r.category }}</span></td><td>{{ r.recorded_by }}</td><td class="r mono">{{ r.amount|num }}</td></tr>{% endfor %}
   </tbody>

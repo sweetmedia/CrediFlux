@@ -1,6 +1,5 @@
 """Cierre de caja (WeasyPrint): carta y ticket de 80 mm, y el resumen de sesión que los alimenta."""
 import io
-from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -9,7 +8,7 @@ from pypdf import PdfReader
 from rest_framework.test import APIClient
 
 from apps.cashbox.models import CashMovement, CashRegister, CashSession, DenominationCount
-from apps.core.templatetags.printing import num, rd
+from apps.core.templatetags.printing import monto, num
 from apps.core.tests.printing_utils import pdf_text
 
 pytestmark = pytest.mark.django_db
@@ -64,9 +63,9 @@ def test_session_summary_conserva_claves_y_valores(session, cashier):
     assert response.status_code == 200
     data = response.json()
     assert list(data) == [
-        'session_id', 'register', 'status', 'opened_at', 'closed_at', 'opening_balance', 'total_inflows',
-        'total_outflows', 'expected_balance', 'closing_balance', 'difference', 'inflows_by_category',
-        'outflows_by_category', 'movement_count',
+        'session_id', 'register', 'status', 'currency', 'opened_at', 'closed_at', 'opening_balance',
+        'total_inflows', 'total_outflows', 'expected_balance', 'closing_balance', 'difference',
+        'inflows_by_category', 'outflows_by_category', 'otras_monedas', 'movement_count',
     ]
     assert data['session_id'] == str(session.id)
     assert data['register'] == 'Caja Principal'
@@ -137,7 +136,7 @@ def test_cierre_ticket_80mm(session):
     texto = pdf_text(pdf)
     assert 'CIERRE DE CAJA' in texto.upper()
     assert 'Caja Principal' in texto
-    assert rd(Decimal('10000.10')) in texto or num(Decimal('10000.10')) in texto
+    assert monto(Decimal('10000.10')) in texto or num(Decimal('10000.10')) in texto
     assert num(Decimal('48700.25')) in texto
     assert num(Decimal('48000.00')) in texto
     assert '700.25' in texto
@@ -213,3 +212,70 @@ def test_cierre_imprime_el_esperado_guardado_y_cae_al_recalculado(session):
     texto = pdf_text(_pdf(session))
     assert num(Decimal('48700.25')) in texto and '700.25' in texto
 
+
+
+def _sesion_cerrada(tenant_schema, cashier, moneda, codigo, *, con_arqueo=False):
+    from moneyed import Money
+
+    caja = CashRegister.objects.create(name=f'Caja {moneda}', code=codigo)
+    s = CashSession.objects.create(
+        register=caja, cashier=cashier, opening_balance=Money(Decimal('1000.00'), moneda), status='open',
+    )
+    CashMovement.objects.create(
+        session=s, movement_type='inflow', category='loan_payment', amount=Money(Decimal('500.00'), moneda),
+        description='Cobro', recorded_by=cashier,
+    )
+    CashMovement.objects.create(
+        session=s, movement_type='outflow', category='expense', amount=Money(Decimal('200.00'), moneda),
+        description='Gasto menor', recorded_by=cashier,
+    )
+    otra = 'DOP' if moneda != 'DOP' else 'USD'
+    CashMovement.objects.create(
+        session=s, movement_type='inflow', category='loan_payment', amount=Money(Decimal('100.00'), otra),
+        description='Cobro en otra moneda', recorded_by=cashier,
+    )
+    CashMovement.objects.create(
+        session=s, movement_type='outflow', category='expense', amount=Money(Decimal('30.00'), otra),
+        description='Gasto en otra moneda', recorded_by=cashier,
+    )
+    s.closing_balance = Money(Decimal('1300.00'), moneda)
+    s.expected_balance = Money(Decimal('1300.00'), moneda)
+    s.difference = Money(Decimal('0.00'), moneda)
+    s.closed_at = timezone.now()
+    s.closed_by = cashier
+    s.status = 'closed'
+    s.save()
+    if con_arqueo:
+        DenominationCount.objects.create(session=s, count_type='closing', bills_2000=1, bills_1000=1)
+    return s
+
+
+def test_cierre_en_usd_usa_su_simbolo_y_avisa_de_otras_monedas(tenant_schema, cashier):
+    s = _sesion_cerrada(tenant_schema, cashier, 'USD', 'CAJA-USD-01', con_arqueo=True)
+    for formato in ('carta', 'ticket'):
+        texto = pdf_text(_pdf(s, formato))
+        assert 'US$ 1,000.00' in texto and 'US$ 1,300.00' in texto
+        assert 'RD$' not in texto.replace('RD$ 70.00', '').replace('(RD$)', '')  # sólo el neto de la otra moneda
+        assert 'Otras monedas en caja: RD$ 70.00 (no cuentan en este cuadre)' in texto.replace('\n', ' ')
+        assert 'Cobro en otra moneda' not in texto
+
+
+def test_cierre_en_usd_no_imprime_el_arqueo_dominicano(tenant_schema, cashier):
+    s = _sesion_cerrada(tenant_schema, cashier, 'USD', 'CAJA-USD-02', con_arqueo=True)
+    texto = ' '.join(pdf_text(_pdf(s)).split())
+    assert 'sólo aplica a pesos dominicanos' in texto
+    assert '2,000' not in texto
+    assert not any(w.startswith('2000x') for w in pdf_text(_pdf(s, 'ticket')).split())
+
+
+def test_cierre_en_pesos_conserva_arqueo_y_muestra_otras_monedas(tenant_schema, cashier):
+    s = _sesion_cerrada(tenant_schema, cashier, 'DOP', 'CAJA-DOP-02', con_arqueo=True)
+    texto = ' '.join(pdf_text(_pdf(s)).split())
+    assert 'RD$ 1,300.00' in texto
+    assert 'Otras monedas en caja: US$ 70.00 (no cuentan en este cuadre)' in texto
+    assert 'sólo aplica a pesos dominicanos' not in texto
+    assert '2,000' in texto  # arqueo por denominación
+
+
+def test_cierre_sin_otras_monedas_no_dice_nada(session):
+    assert 'Otras monedas' not in pdf_text(_pdf(session))

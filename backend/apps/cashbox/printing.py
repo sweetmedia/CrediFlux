@@ -7,6 +7,8 @@ from django.utils import timezone
 
 from apps.core.printing.context import letterhead
 from apps.core.printing.render import render_pdf
+from apps.core.templatetags.printing import monto_texto
+from apps.tenants.currency import simbolo_moneda
 
 from .models import CashMovement
 
@@ -18,7 +20,8 @@ ZERO = Decimal('0.00')
 CLOSED_STATUSES = ('closed', 'reconciled')
 CATEGORY_LABELS = dict(CashMovement._meta.get_field('category').choices)
 
-# (campo de DenominationCount, etiqueta de la carta, valor en RD$), de mayor a menor.
+# (campo de DenominationCount, etiqueta de la carta, valor en RD$), de mayor a menor. Son billetes y
+# monedas dominicanos: sólo se imprimen en una sesión en pesos (DOP).
 DENOMINATIONS = (
     ('bills_2000', '2,000', 2000),
     ('bills_1000', '1,000', 1000),
@@ -32,6 +35,7 @@ DENOMINATIONS = (
     ('coins_1', '1 (moneda)', 1),
 )
 TICKET_DENOMINATIONS_PER_LINE = 3
+MONEDA_ARQUEO = 'DOP'
 
 
 def _amount(value) -> Decimal:
@@ -106,9 +110,11 @@ def close_context(session) -> dict:
             for c in by_category[kind]
         ]
 
+    moneda = summary['currency']
     count = session.denomination_counts.filter(count_type='closing').order_by('-id').first()
+    arqueo_no_aplica = bool(count) and moneda != MONEDA_ARQUEO
     denominations = []
-    if count:
+    if count and not arqueo_no_aplica:
         denominations = [
             {'label': label, 'value': value, 'count': getattr(count, field), 'amount': Decimal(getattr(count, field) * value)}
             for field, label, value in DENOMINATIONS
@@ -118,6 +124,10 @@ def close_context(session) -> dict:
         'doc_type': 'Cierre de caja',
         'doc_number': f'{session.register.code}-{opened:%y%m%d}',
         'session': session,
+        'moneda': moneda,
+        'simbolo': simbolo_moneda(moneda),
+        # Neto de cada otra moneda en caja, como en la pantalla («−€ 30.00 · US$ 70.00»); no entra en el cuadre.
+        'otras_monedas': ' · '.join(monto_texto(Decimal(v), m) for m, v in summary['otras_monedas'].items()),
         'register_name': session.register.name,
         'cashier_name': _name(session.cashier),
         'supervisor_name': _name(session.closed_by),
@@ -146,7 +156,8 @@ def close_context(session) -> dict:
             for m in outflows
         ],
         'denominations': denominations,
-        'denominations_total': Decimal(count.total) if count else ZERO,
+        'denominations_total': Decimal(count.total) if count and not arqueo_no_aplica else ZERO,
+        'arqueo_no_aplica': arqueo_no_aplica,
         'denomination_lines': _ticket_denomination_lines(denominations),
         'closing_notes': session.closing_notes,
     }
