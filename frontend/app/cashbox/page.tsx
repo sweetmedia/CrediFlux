@@ -570,7 +570,7 @@ export default function CashboxPage() {
               {summary && Object.keys(summary.otras_monedas ?? {}).length > 0 && (
                 <Alert>
                   <AlertDescription>
-                    {`Cobros en otras monedas: ${formatMontos(summary.otras_monedas, monedaSesion, { decimales: 2 })}, no cuentan en este cuadre`}
+                    {`Otras monedas en caja: ${formatMontos(summary.otras_monedas, monedaSesion, { decimales: 2 })} (no cuentan en este cuadre)`}
                   </AlertDescription>
                 </Alert>
               )}

@@ -47,8 +47,17 @@ describe('cierre de caja con cobros en otra moneda', () => {
   it('avisa de los cobros en US$ y el esperado sólo cuenta RD$', async () => {
     vi.mocked(cashboxAPI.getSessionSummary).mockResolvedValue(resumen({ USD: '100.00' }));
     await abrirCierre();
-    expect(screen.getByText('Cobros en otras monedas: US$ 100.00, no cuentan en este cuadre')).toBeInTheDocument();
+    expect(screen.getByText('Otras monedas en caja: US$ 100.00 (no cuentan en este cuadre)')).toBeInTheDocument();
     expect(screen.getAllByText('RD$ 1,500.00').length).toBeGreaterThan(0);
+  });
+
+  it('muestra el neto en caja de cada otra moneda, también si es negativo', async () => {
+    vi.mocked(cashboxAPI.getSessionSummary).mockResolvedValue(resumen({ USD: '70.00', EUR: '-30.00' }));
+    await abrirCierre();
+    expect(
+      screen.getByText('Otras monedas en caja: −€ 30.00 · US$ 70.00 (no cuentan en este cuadre)'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Cobros en otras monedas/)).not.toBeInTheDocument();
   });
 
   it('una sesión sólo en pesos no muestra aviso', async () => {

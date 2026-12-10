@@ -39,6 +39,15 @@ describe('607: pagos en otra moneda', () => {
     expect(screen.getByText(/US\$ 150\.00/)).toBeInTheDocument();
   });
 
+  it('con un solo pago en otra moneda el aviso va en singular', async () => {
+    get.mockResolvedValue(respuesta({ cantidad: 1, montos: { USD: '100.00' } }));
+    await generar();
+    expect(
+      screen.getByText('1 pago en otra moneda no se incluye; requiere conversión a DOP (US$ 100.00).'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/pagos en otra moneda/)).not.toBeInTheDocument();
+  });
+
   it('un período sólo en pesos no muestra aviso', async () => {
     get.mockResolvedValue(respuesta({ cantidad: 0, montos: {} }));
     await generar();

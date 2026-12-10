@@ -52,6 +52,36 @@ def test_cobro_en_usd_no_entra_en_el_esperado_y_sale_aparte(cliente, sesion_dop)
     assert resp.json()["otras_monedas"] == {"USD": "100.00"}
 
 
+def test_cierre_y_resumen_con_entrada_y_salida_en_usd_dan_el_neto_aparte(cliente, sesion_dop):
+    _mov(sesion_dop, "inflow", "500.00", "DOP")
+    _mov(sesion_dop, "inflow", "100.00", "USD")
+    _mov(sesion_dop, "outflow", "30.00", "USD", "loan_disbursement")
+
+    resumen = cliente.get(f"/api/cashbox/sessions/{sesion_dop.id}/summary/").json()
+    assert resumen["expected_balance"] == 1500.0
+    assert resumen["total_inflows"] == 500.0 and resumen["total_outflows"] == 0.0
+    assert resumen["otras_monedas"] == {"USD": "70.00"}
+
+    resp = cliente.post(f"/api/cashbox/sessions/{sesion_dop.id}/close/", {"closing_balance": "1500.00"}, format="json")
+    assert resp.status_code == 200, resp.content
+    sesion_dop.refresh_from_db()
+    assert sesion_dop.expected_balance == Money(Decimal("1500.00"), "DOP")
+    assert sesion_dop.difference == Money(Decimal("0.00"), "DOP")
+    assert resp.json()["otras_monedas"] == {"USD": "70.00"}
+
+
+def test_cierre_con_salida_neta_en_usd_no_descuadra(cliente, sesion_dop):
+    _mov(sesion_dop, "inflow", "20.00", "USD")
+    _mov(sesion_dop, "outflow", "50.00", "USD", "loan_disbursement")
+
+    resp = cliente.post(f"/api/cashbox/sessions/{sesion_dop.id}/close/", {"closing_balance": "1000.00"}, format="json")
+    assert resp.status_code == 200, resp.content
+    sesion_dop.refresh_from_db()
+    assert sesion_dop.expected_balance == Money(Decimal("1000.00"), "DOP")
+    assert sesion_dop.difference == Money(Decimal("0.00"), "DOP")
+    assert resp.json()["otras_monedas"] == {"USD": "-30.00"}
+
+
 def test_totales_de_la_sesion_sin_otras_monedas(sesion_dop):
     _mov(sesion_dop, "inflow", "500.00", "DOP")
     _mov(sesion_dop, "inflow", "100.00", "USD")

@@ -133,7 +133,7 @@ class CashSession(UUIDModel, AuditModel):
 
     @property
     def otras_monedas(self):
-        """Montos: entradas menos salidas de cada moneda distinta de la de la sesión.
+        """Montos: neto en caja (entradas menos salidas) de cada moneda distinta de la de la sesión.
 
         No entran en el esperado ni en la diferencia del cierre (no se convierte entre monedas).
         """
