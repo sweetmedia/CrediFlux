@@ -14,6 +14,7 @@ import { useConfirm } from '@/components/ui/confirm-dialog';
 import type {
   DGIIEnvironment,
   ECFProviderConfig,
+  ECFModoEmision,
   ECFProviderConfigUpdate,
   ECFProviderKey,
   ECFProviderStatus,
@@ -45,6 +46,17 @@ const AMBIENTES: { valor: DGIIEnvironment; etiqueta: string; nombre: string }[] 
 /** Proveedores que ya no se ofrecen pero una financiera puede tener guardados. */
 const ANTIGUOS: Partial<Record<ECFProviderKey, string>> = { dgmax: 'DGMax.do', ef2: 'EF2' };
 
+const MODOS_EMISION: { valor: ECFModoEmision; etiqueta: string }[] = [
+  { valor: 'inmediato', etiqueta: 'Al momento' },
+  { valor: 'cierre_dia', etiqueta: 'Al cierre del día' },
+];
+
+/** Errores de campo que la pantalla muestra junto a su control (el resto va a la alerta general). */
+const CAMPOS_PROPIOS = ['api_key', 'ecf_provider', 'dgii_environment', 'ecf_auto_emision', 'ecf_modo_emision', 'ecf_hora_cierre'];
+
+/** `23:00:00` → `23:00` (lo que entiende `<input type="time">`). */
+const hhmm = (hora: string) => hora.slice(0, 5);
+
 const PREFIJO_KEY = /^nxc_(test|live)_/;
 
 const esOfrecido = (k: ECFProviderKey): k is Ofrecido => k === 'nexconnect' || k === 'direct' || k === 'none';
@@ -69,6 +81,12 @@ function horaDe(iso: string): string {
   const hoy = new Date();
   const mismoDia = d.toDateString() === hoy.toDateString();
   return mismoDia ? `hoy ${hora}` : `${d.toLocaleDateString('es-DO', { day: '2-digit', month: '2-digit' })} ${hora}`;
+}
+
+function fechaDe(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString('es-DO', { day: '2-digit', month: '2-digit', year: 'numeric' });
 }
 
 function FilaDato({ etiqueta, valor, mono, ultima }: { etiqueta: string; valor: string; mono?: boolean; ultima?: boolean }) {
@@ -130,6 +148,9 @@ export default function ECFSettingsPage() {
   const [proveedor, setProveedor] = useState<Ofrecido | null>(null);
   const [ambiente, setAmbiente] = useState<DGIIEnvironment>('testecf');
   const [reemplazando, setReemplazando] = useState(false);
+  const [autoActiva, setAutoActiva] = useState(false);
+  const [modoEmision, setModoEmision] = useState<ECFModoEmision>('inmediato');
+  const [horaCierre, setHoraCierre] = useState('23:00');
   const [apiKey, setApiKey] = useState('');
   const [errores, setErrores] = useState<Record<string, string>>({});
   const [errorGeneral, setErrorGeneral] = useState('');
@@ -142,6 +163,9 @@ export default function ECFSettingsPage() {
     setConfig(c);
     setProveedor(esOfrecido(c.ecf_provider) ? c.ecf_provider : null);
     setAmbiente(c.dgii_environment);
+    setAutoActiva(c.ecf_auto_emision);
+    setModoEmision(c.ecf_modo_emision);
+    setHoraCierre(hhmm(c.ecf_hora_cierre));
     setApiKey('');
     setReemplazando(false);
   };
@@ -166,8 +190,14 @@ export default function ECFSettingsPage() {
 
   // La key sólo se ve (y sólo cuenta y se manda) con NexConnect elegido.
   const llave = proveedor === 'nexconnect' ? apiKey.trim() : '';
+  const autoSucia =
+    !!config &&
+    (autoActiva !== config.ecf_auto_emision ||
+      modoEmision !== config.ecf_modo_emision ||
+      (modoEmision === 'cierre_dia' && horaCierre !== hhmm(config.ecf_hora_cierre)));
   const sucio =
-    !!config && ((proveedor !== null && proveedor !== config.ecf_provider) || ambiente !== config.dgii_environment || !!llave);
+    !!config &&
+    ((proveedor !== null && proveedor !== config.ecf_provider) || ambiente !== config.dgii_environment || !!llave || autoSucia);
 
   useAvisoSalida(sucio && puedeEditar, () =>
     confirmar({
@@ -188,7 +218,7 @@ export default function ECFSettingsPage() {
       toast.success(mensaje);
     } catch (err) {
       const porCampo = erroresDeCampo(err);
-      const propios = ['api_key', 'ecf_provider', 'dgii_environment'].filter((k) => porCampo[k]);
+      const propios = CAMPOS_PROPIOS.filter((k) => porCampo[k]);
       if (propios.length) setErrores(porCampo);
       else setErrorGeneral(getApiErrorMessage(err, 'No se pudo guardar la configuración'));
     } finally {
@@ -207,6 +237,11 @@ export default function ECFSettingsPage() {
     if (proveedor !== config.ecf_provider) update.ecf_provider = proveedor;
     if (ambiente !== config.dgii_environment) update.dgii_environment = ambiente;
     if (llave) update.api_key = llave;
+    if (autoSucia) {
+      update.ecf_auto_emision = autoActiva;
+      update.ecf_modo_emision = modoEmision;
+      update.ecf_hora_cierre = horaCierre || hhmm(config.ecf_hora_cierre);
+    }
 
     if (update.ecf_provider) {
       const nombre = PROVEEDORES.find((p) => p.valor === proveedor)?.nombre ?? proveedor;
@@ -390,7 +425,7 @@ export default function ECFSettingsPage() {
           ) : null}
 
           {esNexConnect ? (
-            <section className="cf-sec" style={{ borderBottom: 0 }} aria-labelledby="ecf-key-t">
+            <section className="cf-sec" aria-labelledby="ecf-key-t">
               <div className="cf-sec__head">
                 <div className="cf-sec__eyebrow">03</div>
                 <h2 id="ecf-key-t" className="cf-sec__title">API key de NexConnect</h2>
@@ -463,6 +498,71 @@ export default function ECFSettingsPage() {
               </p>
             </section>
           ) : null}
+
+          <section className="cf-sec" style={{ borderBottom: 0 }} aria-labelledby="ecf-auto-t">
+            <div className="cf-sec__head">
+              <div className="cf-sec__eyebrow">04</div>
+              <h2 id="ecf-auto-t" className="cf-sec__title">Emisión automática por cobro</h2>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className="cf-toggle" htmlFor="ecf-auto">
+                <input
+                  id="ecf-auto"
+                  type="checkbox"
+                  checked={autoActiva}
+                  disabled={bloqueado}
+                  aria-invalid={errores.ecf_auto_emision ? true : undefined}
+                  aria-describedby={['ecf-auto-texto', errores.ecf_auto_emision ? 'ecf-auto-error' : ''].filter(Boolean).join(' ')}
+                  onChange={(e) => {
+                    setAutoActiva(e.target.checked);
+                    setErrores((prev) => ({ ...prev, ecf_auto_emision: '' }));
+                  }}
+                />
+                <span className="cf-toggle__track" aria-hidden="true" />
+                <span className="text-[14px] font-medium text-forest-900">Emitir un comprobante automáticamente por cada cobro</span>
+              </label>
+              {config.ecf_auto_emision && config.ecf_auto_desde ? (
+                <span className="text-[12px] text-sage-600">Activa desde {fechaDe(config.ecf_auto_desde)}</span>
+              ) : null}
+            </div>
+            <p id="ecf-auto-texto" className="mt-3 text-[12px] leading-relaxed text-sage-600">
+              Cada cobro genera un comprobante por los intereses y la mora. El capital no se factura. No facture a mano esos mismos cobros en NexFacturas.
+            </p>
+            {errores.ecf_auto_emision ? (
+              <p id="ecf-auto-error" role="alert" className="mt-3 text-[13px] font-medium text-flame-700">{errores.ecf_auto_emision}</p>
+            ) : null}
+            <div className="mt-5 grid grid-cols-1 gap-x-6 gap-y-5 sm:grid-cols-[minmax(0,260px)_minmax(0,160px)]">
+              <Field id="ecf-modo" label="Cuándo se emite" error={errores.ecf_modo_emision}>
+                <select
+                  className="cf-select-line"
+                  value={modoEmision}
+                  disabled={bloqueado}
+                  onChange={(e) => {
+                    setModoEmision(e.target.value as ECFModoEmision);
+                    setErrores((prev) => ({ ...prev, ecf_modo_emision: '', ecf_hora_cierre: '' }));
+                  }}
+                >
+                  {MODOS_EMISION.map((m) => (
+                    <option key={m.valor} value={m.valor}>{m.etiqueta}</option>
+                  ))}
+                </select>
+              </Field>
+              {modoEmision === 'cierre_dia' ? (
+                <Field id="ecf-hora" label="Hora de cierre" error={errores.ecf_hora_cierre}>
+                  <input
+                    type="time"
+                    className="cf-input cf-mono"
+                    value={horaCierre}
+                    disabled={bloqueado}
+                    onChange={(e) => {
+                      setHoraCierre(e.target.value);
+                      setErrores((prev) => ({ ...prev, ecf_hora_cierre: '' }));
+                    }}
+                  />
+                </Field>
+              ) : null}
+            </div>
+          </section>
         </div>
 
         <aside className="col-span-12 space-y-6 lg:col-span-4">

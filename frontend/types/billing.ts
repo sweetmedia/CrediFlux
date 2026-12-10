@@ -263,6 +263,8 @@ export interface ECFProviderChoice<T extends string = string> {
   label: string;
 }
 
+export type ECFModoEmision = 'inmediato' | 'cierre_dia';
+
 export interface ECFProviderConfig {
   ecf_provider: ECFProviderKey;
   dgii_environment: DGIIEnvironment;
@@ -272,6 +274,13 @@ export interface ECFProviderConfig {
   /** null si no hay key o no es de NexConnect. */
   is_test_key: boolean | null;
   webhook_registered: boolean;
+  /** Emisión automática del e-CF de cada cobro (interés y mora). */
+  ecf_auto_emision: boolean;
+  ecf_modo_emision: ECFModoEmision;
+  /** `HH:MM:SS`, hora local de la empresa del lote del día (modo `cierre_dia`). */
+  ecf_hora_cierre: string;
+  /** Solo lectura: desde cuándo está activa; null si nunca se activó. */
+  ecf_auto_desde: string | null;
   ecf_provider_choices: ECFProviderChoice<ECFProviderKey>[];
   dgii_environment_choices: ECFProviderChoice<DGIIEnvironment>[];
 }
@@ -282,6 +291,10 @@ export interface ECFProviderConfigUpdate {
   /** Solo escritura: nunca vuelve en la respuesta. */
   api_key?: string;
   clear_api_key?: boolean;
+  ecf_auto_emision?: boolean;
+  ecf_modo_emision?: ECFModoEmision;
+  /** `HH:MM` o `HH:MM:SS`. */
+  ecf_hora_cierre?: string;
 }
 
 export interface ECFProviderStatus {
