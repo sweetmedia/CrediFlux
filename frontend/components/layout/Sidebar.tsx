@@ -8,12 +8,15 @@ import { GlobalSearch } from '@/components/search';
 import { ChevronDown, LogOut, Search } from 'lucide-react';
 import { activeHref, NAV_GROUPS, visibleNavGroups } from './nav';
 import { useCan } from '@/lib/permissions';
+import { etiquetaPendientes } from '@/hooks/usePendientesEcf';
 
 interface SidebarProps {
   /** En móvil es un cajón: cerrado sale del orden de tabulación (inert). */
   drawer?: boolean;
   isOpen?: boolean;
   onClose?: () => void;
+  /** Comprobantes e-CF que piden atención (junto a Facturación); 0 no se muestra. */
+  pendientes?: number;
 }
 
 export const ROLE_LABELS: Record<string, string> = {
@@ -37,7 +40,19 @@ function readCollapsed(): Record<string, boolean> {
   }
 }
 
-export function Sidebar({ drawer = false, isOpen = false, onClose }: SidebarProps) {
+/** Contador del menú: la cifra se ve; la etiqueta accesible dice qué cuenta. */
+function InsigniaPendientes({ n }: { n: number }) {
+  return (
+    <>
+      <span className="nav-badge" aria-hidden="true">
+        {n}
+      </span>
+      <span className="sr-only">{etiquetaPendientes(n)}</span>
+    </>
+  );
+}
+
+export function Sidebar({ drawer = false, isOpen = false, onClose, pendientes = 0 }: SidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
   const { user, tenant, logout } = useAuth();
@@ -145,6 +160,7 @@ export function Sidebar({ drawer = false, isOpen = false, onClose }: SidebarProp
                     onClick={() => toggle(g.id, g.collapsedByDefault)}
                   >
                     <span>{g.label}</span>
+                    {g.id === 'facturacion' && closed && pendientes > 0 && <InsigniaPendientes n={pendientes} />}
                     <ChevronDown className="nav-group-chevron h-2.5 w-2.5" strokeWidth={2.5} aria-hidden="true" />
                   </button>
                 ) : (
@@ -164,6 +180,7 @@ export function Sidebar({ drawer = false, isOpen = false, onClose }: SidebarProp
                       >
                         <Icon className="h-[15px] w-[15px]" strokeWidth={1.75} aria-hidden="true" />
                         <span>{label}</span>
+                        {href === '/billing/pendientes' && pendientes > 0 && <InsigniaPendientes n={pendientes} />}
                       </Link>
                     ))}
                   </div>

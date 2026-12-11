@@ -39,7 +39,8 @@ vi.mock('@/lib/api/client', async (orig) => ({
   ...(await orig<typeof import('@/lib/api/client')>()),
   apiClient: { get: (...a: unknown[]) => apiGet(...a), post: vi.fn() },
 }));
-vi.mock('@/lib/api/billing', () => ({ billingAPI: { createInvoice: vi.fn() } }));
+const getInvoices = vi.fn();
+vi.mock('@/lib/api/billing', () => ({ billingAPI: { createInvoice: vi.fn(), getInvoices: (...a: unknown[]) => getInvoices(...a) } }));
 
 vi.mock('@/lib/contexts/AuthContext', () => ({
   useAuth: () => ({ isAuthenticated: true, isLoading: false, user: { id: 7 }, tenant: { id: 3 } }),
@@ -219,6 +220,7 @@ beforeEach(() => {
   getContracts.mockResolvedValue({ count: 1, next: null, previous: null, results: [] });
   getLogs.mockResolvedValue({ count: 0, next: null, previous: null, results: [] });
   apiGet.mockResolvedValue({ results: [] });
+  getInvoices.mockResolvedValue({ count: 0, next: null, previous: null, results: [] });
 });
 
 describe('lista de préstamos', () => {
@@ -433,6 +435,82 @@ describe('expediente del préstamo', () => {
     montar('/loans/l-1');
     await screen.findByRole('button', { name: /^aprobar/i });
     expect(document.body.textContent).not.toMatch(/1969|1970|Invalid Date|NaN/);
+  });
+});
+
+const FACTURA = (o: Record<string, unknown>) => ({
+  id: 'inv-1', encf_number: 'E310000000012', ecf_type: '31', ecf_type_display: 'Factura de Crédito Fiscal',
+  comprador_razon_social: 'Carlos Díaz', comprador_rnc: '', total: '3700.00', total_currency: 'DOP',
+  status: 'accepted', status_display: 'Aceptado', origin: 'cobro', issue_date: '2026-04-10',
+  dgii_status: '', dgii_submitted_at: null, created_at: '2026-04-10T14:41:00', payment: 'p-1', payment_number: 'RC-04418', ...o,
+});
+
+describe('préstamo: comprobantes fiscales', () => {
+  const irAPagos = async () => {
+    const usuario = userEvent.setup();
+    montar('/loans/l-1');
+    await usuario.click(await screen.findByRole('tab', { name: /pagos/i }));
+    return usuario;
+  };
+
+  it('lista los comprobantes del préstamo, ordenable, con enlace al cobro', async () => {
+    getInvoices.mockImplementation(async (f: { origin?: string }) => ({
+      count: 1, next: null, previous: null,
+      results: f.origin === 'cobro'
+        ? [FACTURA({}), FACTURA({ id: 'inv-3', encf_number: 'E320000000020', ecf_type: '32', total: '900.00', issue_date: '2026-05-10', payment: 'p-2', payment_number: 'RC-04500', status: 'queued', status_display: 'Por emitir' })]
+        : [FACTURA({ id: 'inv-2', encf_number: 'E340000000003', ecf_type: '34', origin: 'reverso', issue_date: '2026-04-12', status_display: 'Aceptado' })],
+    }));
+    await irAPagos();
+    const seccion = (await screen.findByRole('heading', { name: 'Comprobantes fiscales' })).closest('section') as HTMLElement;
+    expect(getInvoices).toHaveBeenCalledWith(expect.objectContaining({ loan: 'l-1', origin: 'cobro' }));
+    expect(getInvoices).toHaveBeenCalledWith(expect.objectContaining({ loan: 'l-1', origin: 'reverso' }));
+    const tabla = await within(seccion).findByRole('table');
+    const filas = within(tabla).getAllByRole('row');
+    expect(filas).toHaveLength(4);
+    expect(within(tabla).getByText('E310000000012')).toBeInTheDocument();
+    expect(within(tabla).getByText('Por emitir')).toBeInTheDocument();
+    expect(within(within(tabla).getByText('E340000000003').closest('tr') as HTMLElement).getByText(/Nota de crédito/)).toBeInTheDocument();
+    expect(within(tabla).getAllByRole('link', { name: 'RC-04418' })[0]).toHaveAttribute('href', '/payments/p-1');
+    for (const h of ['Fecha', 'e-NCF', 'Tipo', 'Cobro', 'Monto', 'Estado']) {
+      expect(within(tabla).getByRole('button', { name: new RegExp(h, 'i') })).toHaveClass('cf-sort');
+    }
+  });
+
+  it('pide hasta 500 por origen y, si hay más, dice cuántos muestra de cuántos', async () => {
+    getInvoices.mockImplementation(async (f: { origin?: string }) => ({
+      count: f.origin === 'cobro' ? 620 : 1, next: null, previous: null,
+      results: f.origin === 'cobro'
+        ? [FACTURA({}), FACTURA({ id: 'inv-3', encf_number: 'E320000000020', payment: 'p-2', payment_number: 'RC-04500' })]
+        : [FACTURA({ id: 'inv-2', encf_number: 'E340000000003', ecf_type: '34', origin: 'reverso' })],
+    }));
+    await irAPagos();
+    const seccion = (await screen.findByRole('heading', { name: 'Comprobantes fiscales' })).closest('section') as HTMLElement;
+    expect(getInvoices).toHaveBeenCalledWith(expect.objectContaining({ origin: 'cobro', page_size: 500 }));
+    expect(getInvoices).toHaveBeenCalledWith(expect.objectContaining({ origin: 'reverso', page_size: 500 }));
+    expect(await within(seccion).findByText('Mostrando 3 de 621')).toBeInTheDocument();
+  });
+
+  it('con todos los comprobantes cargados no muestra el aviso de cuántos', async () => {
+    getInvoices.mockImplementation(async (f: { origin?: string }) => ({
+      count: f.origin === 'cobro' ? 1 : 0, next: null, previous: null, results: f.origin === 'cobro' ? [FACTURA({})] : [],
+    }));
+    await irAPagos();
+    const seccion = (await screen.findByRole('heading', { name: 'Comprobantes fiscales' })).closest('section') as HTMLElement;
+    await within(seccion).findByRole('table');
+    expect(within(seccion).queryByText(/^Mostrando/)).not.toBeInTheDocument();
+  });
+
+  it('sin comprobantes lo dice', async () => {
+    await irAPagos();
+    expect(await screen.findByText(/Sin comprobantes fiscales/)).toBeInTheDocument();
+  });
+
+  it('sin billing.view no aparece la sección ni se piden los comprobantes', async () => {
+    permisos.negar.add('billing.view');
+    await irAPagos();
+    await screen.findByText(/Sin pagos/);
+    expect(screen.queryByRole('heading', { name: 'Comprobantes fiscales' })).not.toBeInTheDocument();
+    expect(getInvoices).not.toHaveBeenCalled();
   });
 });
 

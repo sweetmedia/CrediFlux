@@ -12,6 +12,8 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { guarantorsAPI, loansAPI, type LoanGuarantor } from '@/lib/api/loans';
 import { auditAPI, type AuditLog } from '@/lib/api/audit';
+import { billingAPI } from '@/lib/api/billing';
+import type { Invoice } from '@/types/billing';
 import { apiFieldErrors } from '@/lib/api/errors';
 import { useCan } from '@/lib/permissions';
 import { useIsMobile } from '@/components/layout/useIsMobile';
@@ -22,7 +24,7 @@ import { useSource } from '../../customers/[id]/use-source';
 import { SourceGate } from '../../customers/[id]/tabs';
 import { LOAN_LABELS } from '../new/schema';
 import { FREQUENCY_LABEL, LOAN_TYPE_LABEL, METHOD_DESC, amount, cuandoVence, diasHasta, fecha, loanBadge, money, tasa } from '../format';
-import { ActivityPanel, AmortizationPanel, DocumentsPanel, GuaranteesPanel, PaymentsPanel, WaiversPanel } from './tabs';
+import { ActivityPanel, AmortizationPanel, ComprobantesPanel, DocumentsPanel, GuaranteesPanel, PaymentsPanel, WaiversPanel } from './tabs';
 import PrestamoMovil, { type AccionPrestamo, type PrestamoDetalle } from './PrestamoMovil';
 
 type Tab = 'amort' | 'pays' | 'guar' | 'docs' | 'act';
@@ -90,6 +92,21 @@ export default function LoanDetailPage() {
 
   const key = `${id}:${version}`;
   const paymentsSrc = useSource<LoanPayment[]>(can('payments.view') ? async () => (await loansAPI.getLoanPayments(id)) ?? [] : null, [], key);
+  const invoicesSrc = useSource<{ items: Invoice[]; total: number }>(
+    can('billing.view')
+      ? async () => {
+          // 500 es el máximo que admite la API por página; si hay más, el panel dice cuántos muestra.
+          const [cobros, reversos] = await Promise.all([
+            billingAPI.getInvoices({ loan: id, origin: 'cobro', page_size: 500 }),
+            billingAPI.getInvoices({ loan: id, origin: 'reverso', page_size: 500 }),
+          ]);
+          const items = [...(cobros.results ?? []), ...(reversos.results ?? [])];
+          return { items, total: Math.max(items.length, (cobros.count ?? 0) + (reversos.count ?? 0)) };
+        }
+      : null,
+    { items: [], total: 0 },
+    key,
+  );
   const guarantorsSrc = useSource<LoanGuarantor[]>(async () => guarantorsAPI.list(id), [], key);
   const logsSrc = useSource<AuditLog[]>(
     can('settings.audit') ? async () => (await auditAPI.getLogs({ object_id: id, page_size: 30 })).results ?? [] : null,
@@ -548,6 +565,12 @@ export default function LoanDetailPage() {
                     <PaymentsPanel payments={paymentsSrc.data} cuotaDe={cuotaDe} />
                   )
                 : null}
+              {tab === 'pays' && invoicesSrc.status === 'ok' ? <ComprobantesPanel invoices={invoicesSrc.data.items} total={invoicesSrc.data.total} /> : null}
+              {tab === 'pays' && invoicesSrc.status === 'error' ? (
+                <div className="mt-8">
+                  <SourceGate compact status="error" what="los comprobantes fiscales" onRetry={invoicesSrc.retry} denied="" />
+                </div>
+              ) : null}
               {tab === 'guar' ? (
                 <GuaranteesPanel
                   collaterals={loan.collaterals ?? []}

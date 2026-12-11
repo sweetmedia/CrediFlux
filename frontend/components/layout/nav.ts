@@ -6,7 +6,7 @@
 import {
   Banknote, BarChart3, Bell, Calculator, CheckSquare, ClipboardCheck, DollarSign, FilePlus,
   FileSignature, FileSpreadsheet, FileText, Hash, LayoutDashboard, List, MapPin, MessageSquare,
-  PenLine, Phone, Receipt, Settings, Shield, Sparkles, UserCog, Users, type LucideIcon,
+  PenLine, Phone, Receipt, ReceiptText, Settings, Shield, Sparkles, UserCog, Users, type LucideIcon,
 } from 'lucide-react';
 
 /*
@@ -61,6 +61,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     id: 'facturacion', label: 'Facturación', collapsible: true, collapsedByDefault: true, items: [
       { href: '/billing', label: 'Facturas e-CF', icon: Receipt, permission: 'billing.view' },
+      { href: '/billing/pendientes', label: 'Pendientes e-CF', icon: ReceiptText, permission: 'billing.view' },
       { href: '/billing/sequences', label: 'Secuencias e-NCF', icon: Hash, permission: 'billing.view' },
       { href: '/billing/certificates', label: 'Certificados', icon: Shield, permission: 'billing.view' },
       { href: '/billing/dgii-reports', label: 'Reportes DGII', icon: FileSpreadsheet, permission: 'billing.reports' },

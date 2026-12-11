@@ -33,6 +33,7 @@ import {
   InvoiceStatus,
   INVOICE_STATUS_LABELS,
   INVOICE_STATUS_COLORS,
+  INVOICE_ORIGIN_LABELS,
   ECF_TYPE_LABELS,
   ECFType,
 } from '@/types/billing';
@@ -51,6 +52,7 @@ export default function BillingPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [ecfTypeFilter, setEcfTypeFilter] = useState('');
+  const [originFilter, setOriginFilter] = useState('');
   const [ordering, setOrdering] = useState('-issue_date');
   const [showFilters, setShowFilters] = useState(false);
 
@@ -64,7 +66,7 @@ export default function BillingPage() {
     if (isAuthenticated) {
       loadInvoices();
     }
-  }, [isAuthenticated, currentPage, searchTerm, statusFilter, ecfTypeFilter, ordering]);
+  }, [isAuthenticated, currentPage, searchTerm, statusFilter, ecfTypeFilter, originFilter, ordering]);
 
   const loadInvoices = async () => {
     try {
@@ -77,6 +79,7 @@ export default function BillingPage() {
       if (searchTerm) params.search = searchTerm;
       if (statusFilter) params.status = statusFilter;
       if (ecfTypeFilter) params.ecf_type = ecfTypeFilter;
+      if (originFilter) params.origin = originFilter;
 
       const response = await billingAPI.getInvoices(params);
       setInvoices(response.results || []);
@@ -142,6 +145,12 @@ export default function BillingPage() {
             </p>
           </div>
           <div className="flex gap-2">
+            <Link href="/billing/pendientes">
+              <Button variant="outline">
+                <Clock className="mr-2 h-4 w-4" />
+                Pendientes e-CF
+              </Button>
+            </Link>
             <Link href="/billing/sequences">
               <Button variant="outline">
                 <Receipt className="mr-2 h-4 w-4" />
@@ -253,7 +262,7 @@ export default function BillingPage() {
             </div>
 
             {showFilters && (
-              <div className="grid grid-cols-3 gap-4 pt-4 border-t border-slate-200">
+              <div className="grid grid-cols-2 gap-4 pt-4 border-t border-slate-200 md:grid-cols-4">
                 <div className="space-y-2">
                   <Label className="text-sm font-medium text-slate-700">Estado</Label>
                   <Select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setCurrentPage(1); }}>
@@ -261,6 +270,7 @@ export default function BillingPage() {
                     <option value="draft">Borrador</option>
                     <option value="generated">XML Generado</option>
                     <option value="signed">Firmado</option>
+                    <option value="queued">Por emitir</option>
                     <option value="submitted">Enviado</option>
                     <option value="accepted">Aceptado</option>
                     <option value="conditionally_accepted">Aceptado Condicional</option>
@@ -276,6 +286,15 @@ export default function BillingPage() {
                     <option value="32">32 - Consumo</option>
                     <option value="33">33 - Nota de Débito</option>
                     <option value="34">34 - Nota de Crédito</option>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label className="text-sm font-medium text-slate-700">Origen</Label>
+                  <Select value={originFilter} onChange={(e) => { setOriginFilter(e.target.value); setCurrentPage(1); }}>
+                    <option value="">Todos</option>
+                    <option value="manual">{INVOICE_ORIGIN_LABELS.manual}</option>
+                    <option value="cobro">{INVOICE_ORIGIN_LABELS.cobro}</option>
+                    <option value="reverso">{INVOICE_ORIGIN_LABELS.reverso}</option>
                   </Select>
                 </div>
                 <div className="space-y-2">
@@ -317,7 +336,7 @@ export default function BillingPage() {
                 No se encontraron facturas
               </h3>
               <p className="text-slate-600">
-                {searchTerm || statusFilter || ecfTypeFilter
+                {searchTerm || statusFilter || ecfTypeFilter || originFilter
                   ? 'Intenta ajustar los filtros de búsqueda'
                   : 'Comienza creando tu primera factura electrónica'}
               </p>

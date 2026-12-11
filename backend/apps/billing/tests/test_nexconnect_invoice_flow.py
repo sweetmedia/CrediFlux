@@ -5,7 +5,9 @@ Sin base de datos, como en ``test_nexconnect``: ``get_object`` devuelve una
 Invoice sin guardar, ``save`` y ``ECFSubmission.objects.create`` parcheados, y
 NexConnect simulado con ``FakeSession``.
 """
+import contextlib
 import uuid
+from datetime import time
 from types import SimpleNamespace
 from unittest import mock
 
@@ -36,7 +38,9 @@ NOTE_UUID = uuid.UUID('99999999-8888-7777-6666-555555555555')
 def make_tenant(**overrides):
     fields = dict(ecf_provider='nexconnect', dgii_environment='testecf',
                   ecf_provider_api_key=encrypt_secret(TEST_KEY),
-                  nexconnect_webhook_id='', save=mock.Mock())
+                  nexconnect_webhook_id='', save=mock.Mock(),
+                  ecf_auto_emision=False, ecf_modo_emision='inmediato',
+                  ecf_hora_cierre=time(23, 0), ecf_auto_desde=None)
     fields.update(overrides)
     return SimpleNamespace(**fields)
 
@@ -106,6 +110,14 @@ class EmitEndpointTests(TenantPatchMixin, SimpleTestCase):
         patcher = mock.patch.object(views.InvoiceViewSet, 'get_object', return_value=self.invoice)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # Sin base de datos: el candado de la factura (cubierto en test_cola_ecf) devuelve la misma instancia.
+        patcher = mock.patch.object(views, 'bloquear_factura', side_effect=self._sin_candado)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    @contextlib.contextmanager
+    def _sin_candado(self, invoice):
+        yield invoice
 
     def emit(self):
         return call(views.InvoiceViewSet, {'post': 'emit'}, pk=str(self.invoice.id))
@@ -328,6 +340,10 @@ class ProviderConfigEndpointTests(TenantPatchMixin, SimpleTestCase):
     def setUp(self):
         self.tenant = make_tenant(ecf_provider_api_key=None)
         self.use_tenant(self.tenant)
+        # Sin base de datos: la cola está vacía (el caso con cola, contra la BD, en test_ecf_auto_settings).
+        patcher = mock.patch('apps.billing.serializers.hay_comprobantes_en_cola', return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def get(self, user=None):
         return call(views.ECFProviderViewSet, {'get': 'config'}, method='get', user=user)

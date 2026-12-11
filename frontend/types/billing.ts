@@ -23,6 +23,7 @@ export type InvoiceStatus =
   | 'draft'
   | 'generated'
   | 'signed'
+  | 'queued'
   | 'submitted'
   | 'accepted'
   | 'conditionally_accepted'
@@ -33,6 +34,7 @@ export const INVOICE_STATUS_LABELS: Record<InvoiceStatus, string> = {
   draft: 'Borrador',
   generated: 'XML Generado',
   signed: 'Firmado',
+  queued: 'Por emitir',
   submitted: 'Enviado a DGII',
   accepted: 'Aceptado',
   conditionally_accepted: 'Aceptado Condicional',
@@ -44,6 +46,7 @@ export const INVOICE_STATUS_COLORS: Record<InvoiceStatus, string> = {
   draft: 'bg-slate-100 text-slate-700',
   generated: 'bg-blue-100 text-blue-700',
   signed: 'bg-indigo-100 text-indigo-700',
+  queued: 'bg-amber-100 text-amber-700',
   submitted: 'bg-yellow-100 text-yellow-700',
   accepted: 'bg-green-100 text-green-700',
   conditionally_accepted: 'bg-orange-100 text-orange-700',
@@ -134,6 +137,51 @@ export interface InvoiceItem {
 // e-CF providers (Tenant.ecf_provider)
 export type ECFProviderKey = 'nexconnect' | 'direct' | 'dgmax' | 'ef2' | 'none';
 
+export type InvoiceOrigin = 'manual' | 'cobro' | 'reverso';
+
+export const INVOICE_ORIGIN_LABELS: Record<InvoiceOrigin, string> = {
+  manual: 'Manual',
+  cobro: 'Por cobro',
+  reverso: 'Reverso de cobro',
+};
+
+/** Fila de «Por emitir» y «Con problemas» de `GET /api/billing/invoices/pendientes/`. */
+export interface PendienteFactura {
+  id: string;
+  encf_number: string | null;
+  ecf_type: ECFType;
+  origin: InvoiceOrigin;
+  status: InvoiceStatus;
+  total: string;
+  total_currency: string;
+  emit_attempts: number;
+  next_attempt_at: string | null;
+  last_error: string;
+  payment: { id: string; payment_number: string } | null;
+  loan: { id: string; numero: string } | null;
+  customer: { id: string; nombre: string } | null;
+}
+
+/** Cobro completado que debería tener comprobante y no lo tiene. */
+export interface PendienteCobro {
+  id: string;
+  payment_number: string;
+  payment_date: string;
+  facturable: string;
+  moneda: string;
+  motivo: 'otra_moneda' | 'sin_comprobante';
+  /** Factura hecha a mano enlazada al cobro que aún no se emitió (se abre en vez de crear otra). */
+  borrador: string | null;
+}
+
+export interface PendientesEcf {
+  por_emitir: PendienteFactura[];
+  con_problemas: PendienteFactura[];
+  sin_comprobante: PendienteCobro[];
+  /** Con problemas + sin comprobante (no incluye por emitir). */
+  total: number;
+}
+
 export interface InvoiceCreditNote {
   id: string;
   ecf_type: ECFType;
@@ -152,6 +200,8 @@ export interface Invoice {
   security_code: string;
   status: InvoiceStatus;
   status_display: string;
+  /** Quién originó el comprobante: el usuario, un cobro o el reverso de un cobro. */
+  origin?: InvoiceOrigin;
   /** Flujo de emisión: 'nexconnect' = Emitir en un paso; 'direct' = XML → Firmar → Enviar. */
   ecf_provider: ECFProviderKey;
   /** La DGII ya resolvió la factura (aceptada, condicional, rechazada o anulada). */
@@ -168,6 +218,8 @@ export interface Invoice {
   // Links
   loan: string | null;
   payment: string | null;
+  /** Sólo en el listado: número del recibo del cobro. */
+  payment_number?: string | null;
   customer: string;
   reference_invoice: string | null;
   // Dates
@@ -263,6 +315,8 @@ export interface ECFProviderChoice<T extends string = string> {
   label: string;
 }
 
+export type ECFModoEmision = 'inmediato' | 'cierre_dia';
+
 export interface ECFProviderConfig {
   ecf_provider: ECFProviderKey;
   dgii_environment: DGIIEnvironment;
@@ -272,6 +326,13 @@ export interface ECFProviderConfig {
   /** null si no hay key o no es de NexConnect. */
   is_test_key: boolean | null;
   webhook_registered: boolean;
+  /** Emisión automática del e-CF de cada cobro (interés y mora). */
+  ecf_auto_emision: boolean;
+  ecf_modo_emision: ECFModoEmision;
+  /** `HH:MM:SS`, hora local de la empresa del lote del día (modo `cierre_dia`). */
+  ecf_hora_cierre: string;
+  /** Solo lectura: desde cuándo está activa; null si nunca se activó. */
+  ecf_auto_desde: string | null;
   ecf_provider_choices: ECFProviderChoice<ECFProviderKey>[];
   dgii_environment_choices: ECFProviderChoice<DGIIEnvironment>[];
 }
@@ -282,6 +343,10 @@ export interface ECFProviderConfigUpdate {
   /** Solo escritura: nunca vuelve en la respuesta. */
   api_key?: string;
   clear_api_key?: boolean;
+  ecf_auto_emision?: boolean;
+  ecf_modo_emision?: ECFModoEmision;
+  /** `HH:MM` o `HH:MM:SS`. */
+  ecf_hora_cierre?: string;
 }
 
 export interface ECFProviderStatus {

@@ -7,6 +7,7 @@ import { MEstado, MRow } from '@/components/mobile';
 import { DataTable } from '@/components/ui/data-table';
 import type { AuditLog } from '@/lib/api/audit';
 import type { LoanGuarantor } from '@/lib/api/loans';
+import { INVOICE_STATUS_LABELS, type Invoice } from '@/types/billing';
 import { formatDisplayIDNumber } from '@/lib/utils/id-formatter';
 import { simboloMoneda } from '@/lib/utils/currency';
 import type { Collateral, LateFeeWaiver, LoanPayment, LoanSchedule } from '@/types';
@@ -278,6 +279,83 @@ export function PaymentsPanel({ payments, cuotaDe }: { payments: LoanPayment[]; 
     <div className="cf-table-scroll">
       <DataTable columns={columns} data={payments} initialSort={{ id: 'fecha', desc: true }} />
     </div>
+  );
+}
+
+/** Comprobantes fiscales del préstamo: los de cada cobro y las notas de crédito de los reversos. */
+export function ComprobantesPanel({ invoices, total = invoices.length }: { invoices: Invoice[]; total?: number }) {
+  const columns = useMemo<ColumnDef<Invoice, any>[]>(
+    () => [
+      {
+        id: 'fecha',
+        header: 'Fecha',
+        accessorKey: 'issue_date',
+        meta: { type: 'date' },
+        cell: ({ getValue }) => <span className="cf-mono whitespace-nowrap">{fechaCelda(getValue())}</span>,
+      },
+      {
+        id: 'encf',
+        header: 'e-NCF',
+        accessorFn: (i) => i.encf_number ?? '',
+        cell: ({ getValue }) => <span className="cf-mono whitespace-nowrap">{getValue() || '—'}</span>,
+      },
+      {
+        id: 'tipo',
+        header: 'Tipo',
+        accessorFn: (i) => (i.origin === 'reverso' ? `Nota de crédito E${i.ecf_type}` : `E${i.ecf_type}`),
+        cell: ({ getValue }) => <span className="whitespace-nowrap">{getValue()}</span>,
+      },
+      {
+        id: 'cobro',
+        header: 'Cobro',
+        accessorFn: (i) => i.payment_number ?? '',
+        cell: ({ row, getValue }) =>
+          row.original.payment ? (
+            <Link href={`/payments/${row.original.payment}`} className="cf-mono hover:underline">
+              {getValue()}
+            </Link>
+          ) : (
+            <span className="cf-mono">—</span>
+          ),
+      },
+      {
+        id: 'monto',
+        header: 'Monto',
+        accessorFn: (i) => Number(i.total),
+        meta: { type: 'num' },
+        cell: ({ row }) => <span className="cf-amount">{money(row.original.total, row.original.total_currency || 'DOP', 2)}</span>,
+      },
+      {
+        id: 'estado',
+        header: 'Estado',
+        accessorFn: (i) => INVOICE_STATUS_LABELS[i.status] ?? i.status_display ?? i.status,
+        cell: ({ row, getValue }) => (
+          <span className={`cf-badge ${['accepted', 'conditionally_accepted'].includes(row.original.status) ? 'cf-badge--activo' : row.original.status === 'rejected' ? 'cf-badge--vencido' : 'cf-badge--pendiente'}`}>
+            {getValue()}
+          </span>
+        ),
+      },
+    ],
+    [],
+  );
+  return (
+    <section className="mt-10" aria-labelledby="comprobantes-fiscales">
+      <h2 id="comprobantes-fiscales" className="cf-sec__title mb-3">
+        Comprobantes fiscales
+      </h2>
+      {invoices.length ? (
+        <>
+          <div className="cf-table-scroll">
+            <DataTable columns={columns} data={invoices} initialSort={{ id: 'fecha', desc: true }} />
+          </div>
+          {total > invoices.length ? (
+            <p className="mt-2 text-[12px] text-sage-600">{`Mostrando ${invoices.length} de ${total}`}</p>
+          ) : null}
+        </>
+      ) : (
+        <p className="text-[12px] text-sage-600">Sin comprobantes fiscales: los cobros con interés o mora los generan al registrarse.</p>
+      )}
+    </section>
   );
 }
 

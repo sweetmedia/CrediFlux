@@ -2,9 +2,12 @@
 API ViewSets for the Billing app.
 """
 import logging
+from datetime import timedelta
+
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
+from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
@@ -22,6 +25,16 @@ from .serializers import (
     FiscalSequenceSerializer,
     InvoiceListSerializer, InvoiceDetailSerializer, InvoiceCreateSerializer,
     ECFSubmissionSerializer, ECFProviderConfigSerializer,
+    pendiente_de_cobro, pendiente_de_factura,
+)
+from .services import conciliacion
+from .services.cobro_ecf import (
+    MOTIVOS, CancelacionNoAplica, ReemisionNoAplica, SinReemision, agendar_envio, cancelar_en_cola,
+    encolar_comprobante_de_cobro, motivo_sin_comprobante, reemitir,
+)
+from .services.cola_ecf import (
+    ERROR_INESPERADO, INTENTOS_AVISO, bloquear_factura, cerrar_envio_correcto, fijar_intento, registrar_error_envio,
+    registrar_fallo, revisar_original,
 )
 from .services.ecf_generator import ECFGenerator
 from .services.ecf_signer import ECFSigner, ECFSignerError
@@ -32,6 +45,9 @@ from .services.ecf_provider import (
 from .services.nexconnect.provider import PROVIDER_KEY as NEXCONNECT, nexconnect_invoice_id
 
 logger = logging.getLogger(__name__)
+
+COLA_ATRASADA = timedelta(minutes=30)
+REVERSO_ESPERANDO = timedelta(hours=24)
 
 DRAFT_ONLY_ERROR = 'Solo facturas en borrador pueden modificarse'
 
@@ -105,7 +121,8 @@ class InvoiceViewSet(viewsets.ModelViewSet):
     - Flujo NexConnect (``tenant.ecf_provider == 'nexconnect'``): emitir y
       actualizar estado. El flujo directo queda bloqueado para esos tenants.
     """
-    queryset = Invoice.objects.all()
+    queryset = Invoice.objects.select_related('payment')
+    filterset_fields = ['origin', 'status', 'ecf_type', 'loan']
     permission_classes = [IsAuthenticated, CanManageBilling]
     permission_codes = {
         'list': 'billing.view',
@@ -121,6 +138,13 @@ class InvoiceViewSet(viewsets.ModelViewSet):
         'emit': 'billing.submit',
         'refresh_status': 'billing.submit',
         'submissions': 'billing.view',
+        'xml': 'billing.view',
+        'pendientes': 'billing.view',
+        'contador_pendientes': 'billing.view',
+        'reintentar': 'billing.submit',
+        'reemitir': 'billing.submit',
+        'cancelar': 'billing.submit',
+        'generar_de_cobro': 'billing.create',
     }
 
     def _refuse_direct_flow(self):
@@ -381,10 +405,40 @@ class InvoiceViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        era_cola = invoice.status == 'queued'
+        if era_cola and invoice.origin == 'reverso':
+            # Como en la cola: la nota de reverso sólo sale cuando su original ya puede acreditarse.
+            espera = revisar_original(invoice.pk, timezone.now(), forzar=True)
+            if espera == 'reintento':
+                return Response({'error': 'El comprobante original aún no tiene respuesta de la DGII; la nota de '
+                                          'crédito sale sola cuando la tenga.'},
+                                status=status.HTTP_400_BAD_REQUEST)
+            if espera == 'omitido':
+                return Response({'error': 'El comprobante original ya está rechazado o anulado: la nota de crédito '
+                                          'se canceló.'},
+                                status=status.HTTP_400_BAD_REQUEST)
+        if era_cola:
+            # Fija issue_date y cuenta el intento antes de enviar: un reintento posterior de la cola
+            # manda el mismo cuerpo bajo la misma Idempotency-Key.
+            fijar_intento(invoice.pk, tenant, forzar=True)
+        # Mismo candado que la cola: el proveedor se llama a lo sumo una vez por factura.
         try:
-            result = get_ecf_provider(tenant).submit_invoice(invoice)
+            with bloquear_factura(invoice) as invoice:
+                en_cola = invoice.status == 'queued'
+                result = get_ecf_provider(tenant).submit_invoice(invoice)
+                if en_cola:
+                    cerrar_envio_correcto(invoice)
         except ECFProviderError as e:
+            if era_cola:
+                registrar_error_envio(invoice.pk, e, timezone.now())
             return Response({'error': str(e)}, status=provider_error_status(e))
+        except Exception as e:
+            if not era_cola:
+                raise
+            logger.exception('Error inesperado en la emisión manual del e-CF en cola %s', invoice.pk)
+            registrar_fallo(invoice.pk, ERROR_INESPERADO, timezone.now())  # el detalle va en el log de arriba
+            return Response({'error': 'Error inesperado al emitir; el comprobante sigue en cola y se reintentará.'},
+                            status=status.HTTP_502_BAD_GATEWAY)
 
         return Response({
             'message': result.get('message'),
@@ -392,6 +446,124 @@ class InvoiceViewSet(viewsets.ModelViewSet):
             'ncf': result.get('ncf'),
             'invoice': InvoiceDetailSerializer(invoice, context={'tenant': tenant}).data,
         })
+
+    # --- Pendientes de e-CF por cobro ---------------------------------------------------------------
+
+    def _pendientes(self):
+        """(por_emitir, con_problemas, sin_comprobante) del tenant actual; orden estable."""
+        base = Invoice.objects.select_related('payment', 'loan', 'customer')
+        ahora = timezone.now()
+        en_cola = Q(status='queued')
+        # Una cola que no avanza también es un problema: muchos intentos, sin próximo intento, un envío vencido
+        # hace más de 30 minutos (el barrido corre cada 5) o una nota de reverso que lleva más de un día esperando.
+        atascado = (
+            Q(emit_attempts__gte=INTENTOS_AVISO)
+            | Q(next_attempt_at__isnull=True)  # sin próximo intento (p. ej. conflicto de idempotencia, 409)
+            | Q(next_attempt_at__lt=ahora - COLA_ATRASADA)
+            | Q(origin='reverso', created_at__lt=ahora - REVERSO_ESPERANDO)
+        )
+        por_emitir = base.filter(en_cola & ~atascado).order_by('next_attempt_at', 'created_at', 'id')
+        con_problemas = base.filter(
+            Q(status='rejected', origin__in=('cobro', 'reverso')) | (en_cola & atascado)
+        ).order_by('created_at', 'id')
+        sin_comprobante = conciliacion.cobros_sin_comprobante(current_tenant())
+        return por_emitir, con_problemas, sin_comprobante
+
+    @action(detail=False, methods=['get'], url_path='pendientes')
+    def pendientes(self, request):
+        """Comprobantes de cobro por emitir, con problemas, y cobros sin comprobante.
+
+        `total` es lo que pide atención (con problemas + sin comprobante), igual que el contador del menú.
+        """
+        por_emitir, con_problemas, sin_comprobante = self._pendientes()
+        con_problemas = [pendiente_de_factura(i) for i in con_problemas]
+        sin_comprobante = [pendiente_de_cobro(p) for p in sin_comprobante]
+        return Response({
+            'por_emitir': [pendiente_de_factura(i) for i in por_emitir],
+            'con_problemas': con_problemas,
+            'sin_comprobante': sin_comprobante,
+            'total': len(con_problemas) + len(sin_comprobante),
+        })
+
+    @action(detail=False, methods=['get'], url_path='pendientes/contador')
+    def contador_pendientes(self, request):
+        """Contador del menú: comprobantes con problemas + cobros sin comprobante."""
+        _, con_problemas, sin_comprobante = self._pendientes()
+        return Response({'total': con_problemas.count() + sin_comprobante.count()})
+
+    @action(detail=True, methods=['post'])
+    def reintentar(self, request, pk=None):
+        """Adelanta el envío de un comprobante en cola: el próximo intento es ya (no cuenta como intento)."""
+        invoice = self.get_object()
+        tenant = current_tenant()
+        with bloquear_factura(invoice) as invoice:
+            if invoice.status != 'queued':
+                return Response({'error': 'Solo se puede reintentar un comprobante en cola.'},
+                                status=status.HTTP_400_BAD_REQUEST)
+            invoice.next_attempt_at = timezone.now()
+            invoice.save(update_fields=['next_attempt_at', 'updated_at'])
+            agendar_envio(invoice, tenant)
+        return Response(pendiente_de_factura(Invoice.objects.select_related('payment', 'loan', 'customer')
+                                             .get(pk=invoice.pk)))
+
+    @action(detail=True, methods=['post'])
+    def reemitir(self, request, pk=None):
+        """Reemite un comprobante de cobro rechazado: cancela el rechazado y encola uno nuevo con datos frescos."""
+        invoice = self.get_object()
+        try:
+            nuevo = reemitir(invoice, current_tenant())
+        except ReemisionNoAplica as e:
+            return Response({'error': str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        if isinstance(nuevo, SinReemision):
+            # 200 (no 201): no se creó nada; el rechazado quedó cancelado y `message` explica por qué.
+            return Response({**pendiente_de_factura(nuevo.invoice), 'message': nuevo.mensaje})
+        return Response(pendiente_de_factura(nuevo), status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'])
+    def cancelar(self, request, pk=None):
+        """Saca de la cola un comprobante que no avanza. Con intentos hechos (o una nota de reverso) pide
+        `confirmar: true` y `motivo`; 409 si se está enviando en este momento."""
+        invoice = self.get_object()
+        try:
+            cancelado = cancelar_en_cola(
+                invoice, str(request.data.get('motivo') or ''),
+                confirmar=request.data.get('confirmar') is True, usuario=request.user,
+            )
+        except CancelacionNoAplica as e:
+            codigo = status.HTTP_409_CONFLICT if e.code == 'envio_en_curso' else status.HTTP_400_BAD_REQUEST
+            return Response({'error': str(e), 'code': e.code}, status=codigo)
+        return Response(pendiente_de_factura(Invoice.objects.select_related('payment', 'loan', 'customer')
+                                             .get(pk=cancelado.pk)))
+
+    @action(detail=False, methods=['post'], url_path='generar-de-cobro')
+    def generar_de_cobro(self, request):
+        """Genera el comprobante que faltaba de un cobro (salta solo la regla de `ecf_auto_desde`)."""
+        from apps.loans.models import LoanPayment
+
+        tenant = current_tenant()
+        try:
+            payment = LoanPayment.objects.filter(pk=request.data.get('payment')).first()
+        except (DjangoValidationError, ValueError, TypeError):  # id que no es un UUID
+            payment = None
+        if payment is None:
+            return Response({'error': 'El cobro indicado no existe.'}, status=status.HTTP_404_NOT_FOUND)
+
+        motivo = motivo_sin_comprobante(payment, tenant, ignorar_desde=True)
+        if motivo is not None:
+            return Response({'error': MOTIVOS[motivo], 'code': motivo}, status=status.HTTP_400_BAD_REQUEST)
+        inicio = timezone.now()
+        try:
+            with transaction.atomic():  # savepoint: una carrera con otra petición no deja la transacción rota
+                invoice = encolar_comprobante_de_cobro(payment, tenant, ignorar_desde=True)
+        except IntegrityError:  # otra petición creó el comprobante vivo del cobro en paralelo
+            invoice = Invoice.objects.filter(payment=payment, origin='cobro').exclude(status='cancelled').first()
+            inicio = None
+        if invoice is None:
+            return Response({'error': 'El cobro ya no genera comprobante.', 'code': 'no_genera'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        nuevo = inicio is not None and invoice.created_at >= inicio
+        return Response(pendiente_de_factura(invoice),
+                        status=status.HTTP_201_CREATED if nuevo else status.HTTP_200_OK)
 
     @action(detail=True, methods=['post'], url_path='refresh-status')
     def refresh_status(self, request, pk=None):
@@ -422,6 +594,17 @@ class InvoiceViewSet(viewsets.ModelViewSet):
         submissions = invoice.submissions.all()
         serializer = ECFSubmissionSerializer(submissions, many=True)
         return Response(serializer.data)
+
+    @action(detail=True, methods=['get'])
+    def xml(self, request, pk=None):
+        """Descarga el XML firmado del comprobante (`<e-NCF>.xml`); 404 si aún no lo tiene."""
+        invoice = self.get_object()
+        if not invoice.signed_xml:
+            return Response({'error': 'El comprobante aún no tiene XML firmado.'}, status=status.HTTP_404_NOT_FOUND)
+        nombre = (invoice.encf_number or str(invoice.id)).replace('"', '')
+        respuesta = HttpResponse(invoice.signed_xml, content_type='application/xml')
+        respuesta['Content-Disposition'] = f'attachment; filename="{nombre}.xml"'
+        return respuesta
 
 
 class ECFSubmissionViewSet(viewsets.ReadOnlyModelViewSet):
@@ -507,6 +690,10 @@ class ECFProviderViewSet(viewsets.ViewSet):
             invoice = Invoice.objects.get(id=invoice_id)
         except Invoice.DoesNotExist:
             return Response({'error': 'Factura no encontrada'}, status=status.HTTP_404_NOT_FOUND)
+        if invoice.status == 'queued':
+            # Sin el candado ni el intento fijado de la cola, un reintento podría mandar otro cuerpo.
+            return Response({'error': 'El comprobante está en la cola de emisión: use Emitir o Reintentar.'},
+                            status=status.HTTP_400_BAD_REQUEST)
 
         try:
             provider = get_ecf_provider()

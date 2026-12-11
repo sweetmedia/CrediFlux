@@ -1,6 +1,7 @@
 """
 Views and viewsets for loan module
 """
+import logging
 import re
 
 from rest_framework import viewsets, status, filters
@@ -63,6 +64,8 @@ from .locks import (
 from .disbursement import (
     apply_disbursement, calculate_payment_amount, check_disbursable, generate_payment_schedule,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _moneda_defecto(request):
@@ -1800,6 +1803,7 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
         send_whatsapp = request.data.get('send_whatsapp', False)
         phone = request.data.get('phone')
 
+        from apps.billing.services.cobro_ecf import encolar_sin_fallar
         from apps.cashbox.services import record_payment_inflow
 
         from .services.payment_allocation import MontoExcedido, politica_del_prestamo, repartir_pago
@@ -1827,6 +1831,7 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
 
             reconcile_loan_from_payments(loan)
             record_payment_inflow(payment, request.user)
+            encolar_sin_fallar(payment)
 
         # Send WhatsApp receipt — either explicitly requested or auto-enabled
         whatsapp = {'sent': False, 'error': None}
@@ -2002,8 +2007,23 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
                 cash_refund_movements=[str(m.id) for m in refunds],
                 authorized_by={'id': authorizer.id, 'name': authorizer.get_full_name()},
             )
+            self._anular_comprobante(payment, reason, getattr(request, 'tenant', None))
 
         return Response({'message': 'Pago reversado exitosamente'})
+
+    @staticmethod
+    def _anular_comprobante(payment, reason, tenant):
+        """Anula el comprobante e-CF del cobro o encola su nota de crédito; lo fiscal nunca hace fallar el reverso.
+
+        Corre en un savepoint propio y sin red: el envío de la nota lo hace la cola después de confirmar.
+        """
+        from apps.billing.services.cobro_ecf import anular_comprobante_de_cobro
+
+        try:
+            with transaction.atomic():
+                anular_comprobante_de_cobro(payment, reason, tenant)
+        except Exception:
+            logger.exception('No se pudo anular el comprobante e-CF del pago %s', payment.pk)
 
 
 class LoanScheduleViewSet(viewsets.ReadOnlyModelViewSet):

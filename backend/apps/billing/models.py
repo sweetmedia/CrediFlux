@@ -205,6 +205,33 @@ class Invoice(UUIDModel, AuditModel):
         help_text='Estado actual de la factura'
     )
 
+    # Cola de emisión automática (un comprobante por cobro)
+    ORIGIN_CHOICES = [
+        ('manual', 'Manual'),
+        ('cobro', 'Cobro'),
+        ('reverso', 'Reverso de cobro'),
+    ]
+    origin = models.CharField(
+        max_length=10,
+        choices=ORIGIN_CHOICES,
+        default='manual',
+        db_index=True,
+        help_text='Quién originó el comprobante: el usuario, un cobro o el reverso de un cobro'
+    )
+    emit_attempts = models.PositiveSmallIntegerField(
+        default=0,
+        help_text='Intentos de emisión hechos desde la cola'
+    )
+    next_attempt_at = models.DateTimeField(
+        null=True, blank=True,
+        db_index=True,
+        help_text='Cuándo vuelve a intentarse la emisión desde la cola'
+    )
+    last_error = models.TextField(
+        blank=True, default='',
+        help_text='Último error de emisión desde la cola'
+    )
+
     # Datos del emisor (snapshot al momento de emisión)
     emisor_rnc = models.CharField(
         max_length=11,
@@ -338,6 +365,13 @@ class Invoice(UUIDModel, AuditModel):
             models.Index(fields=['ecf_type']),
             models.Index(fields=['issue_date']),
             models.Index(fields=['dgii_trackid']),
+        ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=['payment'],
+                condition=models.Q(origin='cobro') & ~models.Q(status='cancelled'),
+                name='billing_un_comprobante_vivo_por_cobro',
+            ),
         ]
 
     def __str__(self):

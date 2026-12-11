@@ -1,4 +1,5 @@
 import { apiClient } from './client';
+import { descargarPdf } from './download';
 import {
   Invoice,
   InvoiceCreate,
@@ -8,6 +9,8 @@ import {
   ECFProviderConfig,
   ECFProviderConfigUpdate,
   ECFProviderStatus,
+  PendienteFactura,
+  PendientesEcf,
 } from '@/types/billing';
 import { PaginatedResponse } from '@/types';
 
@@ -21,6 +24,9 @@ export const billingAPI = {
     search?: string;
     status?: string;
     ecf_type?: string;
+    origin?: string;
+    loan?: string;
+    page_size?: number;
     ordering?: string;
   }): Promise<PaginatedResponse<Invoice>> {
     const queryParams = new URLSearchParams();
@@ -31,6 +37,15 @@ export const billingAPI = {
     }
     return apiClient.get<PaginatedResponse<Invoice>>(
       `/api/billing/invoices/?${queryParams.toString()}`
+    );
+  },
+
+  /** Descarga el XML firmado (`<e-NCF>.xml`); con el cliente autenticado, que renueva el token. */
+  async downloadXml(id: string, encf?: string | null): Promise<void> {
+    await descargarPdf(
+      `/api/billing/invoices/${id}/xml/`,
+      `${encf || id}.xml`,
+      'No se pudo descargar el XML del comprobante.',
     );
   },
 
@@ -111,6 +126,33 @@ export const billingAPI = {
     message: string;
   }> {
     return apiClient.post('/api/billing/ecf-provider/cancel/', { invoice_id: id, reason });
+  },
+
+  // e-CF por cobro: pendientes, contador del menú y acciones
+  async getPendientes(): Promise<PendientesEcf> {
+    return apiClient.get<PendientesEcf>('/api/billing/invoices/pendientes/');
+  },
+
+  async getPendientesContador(): Promise<{ total: number }> {
+    return apiClient.get<{ total: number }>('/api/billing/invoices/pendientes/contador/');
+  },
+
+  async reintentarComprobante(id: string): Promise<PendienteFactura> {
+    return apiClient.post<PendienteFactura>(`/api/billing/invoices/${id}/reintentar/`);
+  },
+
+  /** 201: el comprobante nuevo en cola. 200 con `message`: ya no había nada que reemitir y el rechazado se canceló. */
+  async reemitirComprobante(id: string): Promise<PendienteFactura & { message?: string }> {
+    return apiClient.post<PendienteFactura & { message?: string }>(`/api/billing/invoices/${id}/reemitir/`);
+  },
+
+  /** Saca de la cola un comprobante que no avanza; con intentos hechos o una nota de reverso pide confirmación y motivo. */
+  async cancelarComprobante(id: string, datos: { confirmar?: boolean; motivo?: string } = {}): Promise<PendienteFactura> {
+    return apiClient.post<PendienteFactura>(`/api/billing/invoices/${id}/cancelar/`, datos);
+  },
+
+  async generarComprobanteDeCobro(payment: string): Promise<PendienteFactura> {
+    return apiClient.post<PendienteFactura>('/api/billing/invoices/generar-de-cobro/', { payment });
   },
 
   // Get invoice submissions history

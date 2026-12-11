@@ -76,6 +76,7 @@ DGII_SERVICES = {
 # ============================================================
 INVOICE_STATUS_CHOICES = [
     ('draft', 'Borrador'),
+    ('queued', 'Por emitir'),
     ('generated', 'XML Generado'),
     ('signed', 'Firmado'),
     ('submitted', 'Enviado a DGII'),

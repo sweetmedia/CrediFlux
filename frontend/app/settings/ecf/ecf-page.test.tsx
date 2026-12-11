@@ -23,6 +23,10 @@ const CONFIG: ECFProviderConfig = {
   api_key_hint: 'nxc_live_••••4f2a',
   is_test_key: false,
   webhook_registered: true,
+  ecf_auto_emision: false,
+  ecf_modo_emision: 'inmediato',
+  ecf_hora_cierre: '23:00:00',
+  ecf_auto_desde: null,
   ecf_provider_choices: [
     { value: 'nexconnect', label: 'NexConnect' },
     { value: 'direct', label: 'DGII directo' },
@@ -199,5 +203,137 @@ describe('Facturación electrónica', () => {
     await user.click(screen.getByRole('button', { name: 'Guardar' }));
     await user.click(await screen.findByRole('button', { name: 'Cambiar proveedor' }));
     await waitFor(() => expect(api.updateProviderConfig).toHaveBeenCalledWith({ ecf_provider: 'direct' }));
+  });
+
+  it.each([
+    ['nexconnect', ['01', '02', '03', '04']],
+    ['direct', ['01', '02', '03']],
+    ['none', ['01', '02']],
+  ])('con %s las secciones visibles se numeran sin saltos', async (proveedor, numeros) => {
+    api.getProviderConfig.mockResolvedValue({ ...CONFIG, ecf_provider: proveedor });
+    const { container } = montar();
+    await screen.findByRole('heading', { name: 'Facturación electrónica' });
+    await waitFor(() =>
+      expect([...container.querySelectorAll('.cf-sec__eyebrow')].map((e) => e.textContent)).toEqual(numeros),
+    );
+  });
+
+  it('cambiar de proveedor con comprobantes por emitir muestra el 400 del servidor', async () => {
+    const user = userEvent.setup();
+    const msg = 'Hay comprobantes por emitir; espere a que salgan o cancélelos antes de cambiar de proveedor.';
+    api.updateProviderConfig.mockRejectedValue(error400({ ecf_provider: [msg] }));
+    montar();
+    await screen.findByText('nxc_live_••••4f2a');
+    await user.click(radio('DGII directo'));
+    await user.click(screen.getByRole('button', { name: 'Guardar' }));
+    await user.click(await screen.findByRole('button', { name: 'Cambiar proveedor' }));
+    expect(await screen.findByText(msg)).toBeInTheDocument();
+  });
+
+  describe('Emisión automática por cobro', () => {
+    const TEXTO_FIJO =
+      'Cada cobro genera un comprobante por los intereses y la mora. El capital no se factura. No facture a mano esos mismos cobros en NexFacturas.';
+    const interruptor = () => screen.getByRole('checkbox', { name: 'Emitir un comprobante automáticamente por cada cobro' });
+
+    it('el interruptor refleja el valor del servidor y muestra el texto fijo', async () => {
+      api.getProviderConfig.mockResolvedValue({ ...CONFIG, ecf_auto_emision: true, ecf_auto_desde: '2026-12-10T15:00:00Z' });
+      montar();
+      await screen.findByText('nxc_live_••••4f2a');
+      expect(screen.getByRole('heading', { name: 'Emisión automática por cobro' })).toBeInTheDocument();
+      expect(interruptor()).toBeChecked();
+      expect(screen.getByText(TEXTO_FIJO)).toBeInTheDocument();
+      expect(screen.getByText(/^Activa desde 10\/12\/2026$/)).toBeInTheDocument();
+    });
+
+    it('apagada no dice desde cuándo y el interruptor está apagado', async () => {
+      montar();
+      await screen.findByText('nxc_live_••••4f2a');
+      expect(interruptor()).not.toBeChecked();
+      expect(screen.queryByText(/Activa desde/)).not.toBeInTheDocument();
+    });
+
+    it('la hora de cierre solo aparece en modo «Al cierre del día»', async () => {
+      const user = userEvent.setup();
+      montar();
+      await screen.findByText('nxc_live_••••4f2a');
+      const modo = screen.getByRole('combobox', { name: 'Cuándo se emite' });
+      expect(modo).toHaveValue('inmediato');
+      expect(screen.getByRole('option', { name: 'Al momento' })).toBeInTheDocument();
+      expect(screen.queryByLabelText('Hora de cierre')).not.toBeInTheDocument();
+      await user.selectOptions(modo, 'cierre_dia');
+      expect(screen.getByLabelText('Hora de cierre')).toHaveValue('23:00');
+      await user.selectOptions(modo, 'inmediato');
+      expect(screen.queryByLabelText('Hora de cierre')).not.toBeInTheDocument();
+    });
+
+    it('activar manda el PATCH con los tres campos', async () => {
+      const user = userEvent.setup();
+      api.updateProviderConfig.mockResolvedValue({ ...CONFIG, ecf_auto_emision: true, ecf_auto_desde: '2026-12-10T15:00:00Z' });
+      montar();
+      await screen.findByText('nxc_live_••••4f2a');
+      await user.click(interruptor());
+      await user.click(screen.getByRole('button', { name: 'Guardar' }));
+      await waitFor(() =>
+        expect(api.updateProviderConfig).toHaveBeenCalledWith({
+          ecf_auto_emision: true,
+          ecf_modo_emision: 'inmediato',
+          ecf_hora_cierre: '23:00',
+        }),
+      );
+      expect(toast.success).toHaveBeenCalled();
+      expect(await screen.findByText(/^Activa desde /)).toBeInTheDocument();
+    });
+
+    it('un 400 de RNC distinto sale junto al interruptor, enlazado con aria-describedby', async () => {
+      const user = userEvent.setup();
+      const msg = 'El RNC del emisor de la clave (131000000) no coincide con el RNC de la empresa (101000000).';
+      api.updateProviderConfig.mockRejectedValue(error400({ ecf_auto_emision: [msg] }));
+      montar();
+      await screen.findByText('nxc_live_••••4f2a');
+      await user.click(interruptor());
+      await user.click(screen.getByRole('button', { name: 'Guardar' }));
+      const aviso = await screen.findByText(msg);
+      expect(interruptor()).toHaveAttribute('aria-invalid', 'true');
+      expect(interruptor().getAttribute('aria-describedby') ?? '').toContain(aviso.id);
+      expect(aviso.id).not.toBe('');
+      expect(screen.queryByText(/No se guardaron los cambios/)).not.toBeInTheDocument();
+      expect(toast.success).not.toHaveBeenCalled();
+    });
+
+    it('cambiar de proveedor con la emisión activa: el 400 se ve junto al interruptor, sin texto crudo', async () => {
+      const user = userEvent.setup();
+      const msg = 'La emisión automática sólo está disponible con NexConnect. Desactive primero la «emisión automática».';
+      api.getProviderConfig.mockResolvedValue({ ...CONFIG, ecf_auto_emision: true, ecf_auto_desde: '2026-12-10T15:00:00Z' });
+      api.updateProviderConfig.mockRejectedValue(error400({ ecf_auto_emision: [msg] }));
+      montar();
+      await screen.findByText('nxc_live_••••4f2a');
+      await user.click(radio('DGII directo'));
+      await user.click(screen.getByRole('button', { name: 'Guardar' }));
+      await user.click(await screen.findByRole('button', { name: 'Cambiar proveedor' }));
+      expect(await screen.findByText(msg)).toBeInTheDocument();
+      expect(screen.getAllByText(msg)).toHaveLength(1);
+      expect(screen.queryByText(/No se guardaron los cambios/)).not.toBeInTheDocument();
+    });
+
+    it('quitar la key con la emisión activa: el 400 se ve junto al interruptor', async () => {
+      const user = userEvent.setup();
+      const msg = 'Configure la API key de NexConnect antes de activar la emisión automática. Desactive primero la «emisión automática».';
+      api.getProviderConfig.mockResolvedValue({ ...CONFIG, ecf_auto_emision: true });
+      api.updateProviderConfig.mockRejectedValue(error400({ ecf_auto_emision: [msg] }));
+      montar();
+      await screen.findByText('nxc_live_••••4f2a');
+      await user.click(screen.getByRole('button', { name: 'Quitar' }));
+      await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Quitar API key' }));
+      expect(await screen.findByText(msg)).toBeInTheDocument();
+      expect(screen.getAllByText(msg)).toHaveLength(1);
+    });
+
+    it('sin billing.config el interruptor y el modo están deshabilitados', async () => {
+      sesion.negar.add('billing.config');
+      montar();
+      await screen.findByText('nxc_live_••••4f2a');
+      expect(interruptor()).toBeDisabled();
+      expect(screen.getByRole('combobox', { name: 'Cuándo se emite' })).toBeDisabled();
+    });
   });
 });

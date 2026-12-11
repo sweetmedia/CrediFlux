@@ -1,4 +1,6 @@
 """Recibo de pago: media carta (oficina) y ticket de 80 mm."""
+import logging
+
 from django.utils import timezone
 
 from apps.core.printing.context import letterhead
@@ -8,6 +10,8 @@ from apps.loans.printing import loan_status_label, nota_de_reparto
 from apps.loans.printing.impresiones import etiqueta_copia, imprimir_registrado
 from apps.loans.services.payment_allocation import politica_actual
 from apps.loans.services.payment_summary import balance_de_capital
+
+logger = logging.getLogger(__name__)
 
 PAYMENT_METHOD_LABELS = {
     'cash': 'Efectivo',
@@ -73,6 +77,54 @@ def _lines(payment) -> list[dict]:
     return lines
 
 
+def fiscal_context(payment) -> dict | None:
+    """Bloque fiscal del recibo: `None` si el cobro no tiene comprobante (p. ej. capital puro).
+
+    `aceptado`: e-NCF, código de seguridad y QR de consulta; `anulado`: el comprobante ya no es vigente (cobro
+    revertido con nota aceptada o comprobante cancelado); `en_proceso`: aún sin e-NCF aceptado (en cola,
+    enviado o rechazado a la espera de reemisión). El QR va incrustado (sin llamadas de red).
+    """
+    import base64
+    import io
+
+    import qrcode
+
+    from apps.billing.services.cobro_ecf import comprobante_fiscal_de
+
+    fiscal = comprobante_fiscal_de(payment)
+    if fiscal is None or fiscal['status'] == 'draft':
+        return None
+    nota = fiscal['nota_credito']
+    # Un cobro revertido cuya nota sigue en cola muestra el original como aceptado hasta que la nota se acepta.
+    anulado = fiscal['status'] == 'cancelled' or (nota is not None and nota['status'] in ('accepted', 'conditionally_accepted'))
+    contexto = {
+        'estado': 'en_proceso', 'encf': fiscal['encf_number'], 'codigo_seguridad': fiscal['security_code'],
+        'url_consulta': fiscal['url_consulta'], 'qr_data_uri': None,
+    }
+    if anulado:
+        contexto['estado'] = 'anulado'
+        contexto['url_consulta'] = None
+    elif fiscal['status'] in ('accepted', 'conditionally_accepted'):
+        contexto['estado'] = 'aceptado'
+        if fiscal['url_consulta']:
+            qr = qrcode.QRCode(box_size=6, border=1, error_correction=qrcode.constants.ERROR_CORRECT_M)
+            qr.add_data(fiscal['url_consulta'])
+            qr.make(fit=True)
+            salida = io.BytesIO()
+            qr.make_image(fill_color='black', back_color='white').save(salida, format='PNG')
+            contexto['qr_data_uri'] = 'data:image/png;base64,' + base64.b64encode(salida.getvalue()).decode()
+    return contexto
+
+
+def _fiscal_sin_fallar(payment) -> dict | None:
+    """`fiscal_context` sin bloquear el recibo: si algo fiscal falla, sale sin bloque fiscal y se registra."""
+    try:
+        return fiscal_context(payment)
+    except Exception:
+        logger.exception('No se pudo armar el bloque del comprobante fiscal del recibo %s', payment.pk)
+        return None
+
+
 def receipt_context(payment, copia_n: int = 0, de_soporte: bool = False) -> dict:
     from django.db import connection
 
@@ -111,6 +163,7 @@ def receipt_context(payment, copia_n: int = 0, de_soporte: bool = False) -> dict
         'copia_n': copia_n,
         'copia_label': etiqueta_copia(copia_n),
         'de_soporte': de_soporte,
+        'fiscal': _fiscal_sin_fallar(payment),
     }
 
 

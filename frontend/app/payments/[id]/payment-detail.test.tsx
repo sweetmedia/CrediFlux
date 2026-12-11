@@ -18,6 +18,9 @@ vi.mock('@/lib/api/loans', () => ({
   },
 }));
 
+const downloadXml = vi.fn();
+vi.mock('@/lib/api/billing', () => ({ billingAPI: { downloadXml: (...a: unknown[]) => downloadXml(...a) } }));
+
 const getLogs = vi.fn();
 vi.mock('@/lib/api/audit', () => ({ auditAPI: { getLogs: (...a: unknown[]) => getLogs(...a) } }));
 
@@ -110,6 +113,7 @@ beforeEach(() => {
   getReceiptPreview.mockReset().mockResolvedValue(new Blob(['%PDF'], { type: 'application/pdf' }));
   reversePayment.mockReset();
   getReverseAuthorizers.mockReset().mockResolvedValue([{ id: 7, full_name: 'Ana Dueña', role_label: 'Dueño' }]);
+  downloadXml.mockReset().mockResolvedValue(undefined);
   getLogs.mockReset().mockResolvedValue({ count: 2, next: null, previous: null, results: LOGS });
 });
 
@@ -322,5 +326,115 @@ describe('detalle del pago', () => {
     expect(await screen.findByText('No se pudo abrir el pago')).toBeInTheDocument();
     await usuario.click(screen.getByRole('button', { name: 'Reintentar' }));
     expect(await screen.findByRole('heading', { level: 1, name: 'RC-04418' })).toBeInTheDocument();
+  });
+});
+
+const COMPROBANTE = {
+  id: 'inv-1',
+  ecf_type: '31',
+  encf_number: 'E310000000012',
+  status: 'accepted',
+  status_display: 'Aceptado',
+  security_code: 'AB12CD',
+  total: '3700.00',
+  url_consulta: 'https://ecf.dgii.gov.do/consulta?encf=E310000000012',
+  nota_credito: null,
+};
+
+describe('detalle del pago: comprobante fiscal', () => {
+  const bloque = async () => (await screen.findByRole('heading', { name: 'Comprobante fiscal' })).closest('section') as HTMLElement;
+
+  it('aceptado: e-NCF, tipo, estado, código de seguridad y enlace a la DGII', async () => {
+    getPayment.mockResolvedValue({ ...PAGO, comprobante_fiscal: COMPROBANTE });
+    montar();
+    const b = await bloque();
+    expect(within(b).getByText('E310000000012')).toBeInTheDocument();
+    expect(within(b).getByText(/Factura de Crédito Fiscal/)).toBeInTheDocument();
+    expect(within(b).getByText('Aceptado')).toHaveClass('cf-badge');
+    expect(within(b).getByText('AB12CD')).toBeInTheDocument();
+    const enlace = within(b).getByRole('link', { name: 'Consultar en la DGII' });
+    expect(enlace).toHaveAttribute('href', COMPROBANTE.url_consulta);
+    expect(enlace).toHaveAttribute('target', '_blank');
+    expect(enlace).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
+  it('«Descargar XML» baja el XML con el cliente autenticado', async () => {
+    getPayment.mockResolvedValue({ ...PAGO, comprobante_fiscal: COMPROBANTE });
+    montar();
+    const b = await bloque();
+    await userEvent.setup().click(within(b).getByRole('button', { name: 'Descargar XML' }));
+    expect(downloadXml).toHaveBeenCalledWith('inv-1', 'E310000000012');
+  });
+
+  it('si el XML aún no existe (404) lo dice con un aviso claro', async () => {
+    downloadXml.mockRejectedValue(new Error('El comprobante aún no tiene XML firmado.'));
+    getPayment.mockResolvedValue({ ...PAGO, comprobante_fiscal: COMPROBANTE });
+    montar();
+    const b = await bloque();
+    await userEvent.setup().click(within(b).getByRole('button', { name: 'Descargar XML' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('El comprobante aún no tiene XML firmado.'));
+  });
+
+  it('sin permiso de facturación no ofrece el XML pero sí los datos', async () => {
+    permisos.negar.add('billing.view');
+    getPayment.mockResolvedValue({ ...PAGO, comprobante_fiscal: COMPROBANTE });
+    montar();
+    const b = await bloque();
+    expect(within(b).getByText('E310000000012')).toBeInTheDocument();
+    expect(within(b).queryByRole('button', { name: 'Descargar XML' })).not.toBeInTheDocument();
+  });
+
+  it('sin enlace de consulta no muestra «Consultar en la DGII»', async () => {
+    getPayment.mockResolvedValue({ ...PAGO, comprobante_fiscal: { ...COMPROBANTE, url_consulta: null } });
+    montar();
+    const b = await bloque();
+    expect(within(b).queryByRole('link', { name: 'Consultar en la DGII' })).not.toBeInTheDocument();
+  });
+
+  it.each(['queued', 'signed', 'submitted'])('%s: «Comprobante fiscal en proceso», sin XML ni consulta', async (status) => {
+    getPayment.mockResolvedValue({
+      ...PAGO,
+      comprobante_fiscal: { ...COMPROBANTE, status, status_display: 'x', encf_number: null, url_consulta: null },
+    });
+    montar();
+    const b = await bloque();
+    expect(within(b).getByText('Comprobante fiscal en proceso')).toBeInTheDocument();
+    expect(within(b).queryByRole('button', { name: 'Descargar XML' })).not.toBeInTheDocument();
+    expect(within(b).queryByRole('link', { name: 'Consultar en la DGII' })).not.toBeInTheDocument();
+  });
+
+  it('rechazado: lo dice y lleva a Pendientes e-CF', async () => {
+    getPayment.mockResolvedValue({ ...PAGO, comprobante_fiscal: { ...COMPROBANTE, status: 'rejected', status_display: 'Rechazado', url_consulta: null } });
+    montar();
+    const b = await bloque();
+    expect(within(b).getByText(/fue rechazado por la DGII/)).toBeInTheDocument();
+    expect(within(b).getByRole('link', { name: /pendientes/i })).toHaveAttribute('href', '/billing/pendientes');
+    expect(within(b).queryByRole('button', { name: 'Descargar XML' })).not.toBeInTheDocument();
+  });
+
+  it('anulado: lo muestra como anulado junto con la nota de crédito', async () => {
+    getPayment.mockResolvedValue({
+      ...PAGO,
+      status: 'reversed',
+      comprobante_fiscal: {
+        ...COMPROBANTE,
+        status: 'cancelled',
+        status_display: 'Anulado',
+        nota_credito: { id: 'inv-2', encf_number: 'E340000000003', status: 'accepted' },
+      },
+    });
+    montar();
+    const b = await bloque();
+    expect(within(b).getByText('Anulado')).toHaveClass('cf-badge');
+    expect(within(b).getByText(/Nota de crédito/)).toBeInTheDocument();
+    expect(within(b).getByText('E340000000003')).toBeInTheDocument();
+  });
+
+  it('sin comprobante no hay bloque', async () => {
+    getPayment.mockResolvedValue({ ...PAGO, comprobante_fiscal: null });
+    montar();
+    await screen.findByRole('heading', { level: 1, name: 'RC-04418' });
+    expect(screen.queryByRole('heading', { name: 'Comprobante fiscal' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Comprobante fiscal en proceso')).not.toBeInTheDocument();
   });
 });

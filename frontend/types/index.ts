@@ -292,6 +292,19 @@ export interface LateFeeWaiver {
 }
 
 // Loan Payment Types
+/** Comprobante fiscal de un cobro (`comprobante_fiscal` del detalle del pago). */
+export interface ComprobanteFiscalCobro {
+  id: string;
+  ecf_type: string;
+  encf_number: string | null;
+  status: string;
+  status_display: string;
+  security_code: string;
+  total: string;
+  url_consulta: string | null;
+  nota_credito: { id: string; encf_number: string | null; status: string } | null;
+}
+
 export interface LoanPayment {
   id: string;
   payment_number: string;
@@ -330,6 +343,10 @@ export interface LoanPayment {
   efecto?: PaymentEffect;
   /** Sólo en el detalle: veces que el cliente imprimió el recibo y la última (las de soporte no cuentan). */
   impresiones?: { count: number; ultima: { por: string; en: string } | null };
+  /** Sólo en el detalle: interés + mora cobrados (lo que un comprobante puede facturar). */
+  facturable?: string;
+  /** Sólo en el detalle: el e-CF del cobro (propio o una factura hecha a mano), o null si no tiene. */
+  comprobante_fiscal?: ComprobanteFiscalCobro | null;
   created_at: string;
   updated_at: string;
 }

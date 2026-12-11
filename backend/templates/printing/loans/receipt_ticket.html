@@ -22,6 +22,13 @@
 <div class="th-rule"></div>
 <div class="th-row"><span>Nuevo balance</span><span>{{ new_balance|monto:moneda }}</span></div>
 {% if served_by %}<div class="th-row"><span>Atendió</span><span>{{ served_by }}</span></div>{% endif %}
+{% if fiscal %}<div class="th-rule"></div>
+{% if fiscal.estado == 'aceptado' %}<div class="th-c mono" style="font-size:9.5px">e-NCF {{ fiscal.encf }}</div>
+{% if fiscal.codigo_seguridad %}<div class="th-c mono" style="font-size:9px">Código de seguridad {{ fiscal.codigo_seguridad }}</div>{% endif %}
+{% if fiscal.qr_data_uri %}<div class="th-c"><img src="{{ fiscal.qr_data_uri }}" alt="QR de consulta DGII" style="width:90px;height:90px"></div>{% endif %}
+{% elif fiscal.estado == 'anulado' %}<div class="th-c mono" style="font-size:9.5px">Comprobante fiscal anulado{% if fiscal.encf %} · {{ fiscal.encf }}{% endif %}</div>
+{% else %}<div class="th-c mono" style="font-size:9.5px">Comprobante fiscal en proceso</div>
+{% endif %}{% endif %}
 <div class="th-rule"></div>
 <div class="th-c" style="margin-top:10px">_______________________</div>
 <div class="th-c mono" style="font-size:9px">Firma del cliente</div>

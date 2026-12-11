@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppearanceProvider } from '@/lib/design-system/AppearanceProvider';
@@ -12,6 +13,8 @@ const auth = vi.hoisted(() => ({
   logout: vi.fn(),
 }));
 
+const getPendientesContador = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/api/billing', () => ({ billingAPI: { getPendientesContador } }));
 vi.mock('@/lib/contexts/AuthContext', () => ({ useAuth: () => auth }));
 vi.mock('@/components/AIChatBubble', () => ({ AIChatBubble: () => <div data-testid="ai-bubble" /> }));
 
@@ -19,6 +22,8 @@ let movil = false;
 
 beforeEach(() => {
   movil = false;
+  getPendientesContador.mockReset();
+  getPendientesContador.mockResolvedValue({ total: 0 });
   auth.isAuthenticated = true;
   auth.user.permissions = ['customers.view', 'loans.view', 'ai.access'];
   vi.stubGlobal('matchMedia', (q: string) => ({
@@ -50,7 +55,11 @@ function montar(ruta: string) {
     ],
     { initialEntries: [ruta] },
   );
-  render(<RouterProvider router={router} />);
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
   return router;
 }
 
@@ -156,6 +165,53 @@ describe('AppLayout en escritorio', () => {
     expect(document.querySelector('[data-bottom-nav]')).not.toBeInTheDocument();
     expect(screen.getByRole('navigation', { name: 'Navegación principal' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Clientes' })).toHaveAttribute('aria-current', 'page');
+  });
+});
+
+describe('contador de comprobantes con problemas', () => {
+  it('con permiso de facturación y 3 pendientes se ve junto a Pendientes e-CF con etiqueta accesible', async () => {
+    auth.user.permissions = ['billing.view'];
+    getPendientesContador.mockResolvedValue({ total: 3 });
+    montar('/dashboard');
+    // El grupo Facturación está plegado: el contador sale en su cabecera.
+    const grupo = await screen.findByRole('button', { name: /Facturación/ });
+    expect(await within(grupo).findByText('3 comprobantes con problemas')).toBeInTheDocument();
+    fireEvent.click(grupo);
+    const enlace = screen.getByRole('link', { name: /Pendientes e-CF/ });
+    expect(within(enlace).getByText('3 comprobantes con problemas')).toBeInTheDocument();
+    expect(enlace).toHaveAttribute('href', '/billing/pendientes');
+  });
+
+  it('un solo pendiente dice «1 comprobante con problemas»', async () => {
+    auth.user.permissions = ['billing.view'];
+    getPendientesContador.mockResolvedValue({ total: 1 });
+    montar('/dashboard');
+    expect(await screen.findByText('1 comprobante con problemas')).toBeInTheDocument();
+  });
+
+  it('con 0 no se muestra', async () => {
+    auth.user.permissions = ['billing.view'];
+    montar('/dashboard');
+    await waitFor(() => expect(getPendientesContador).toHaveBeenCalled());
+    expect(screen.queryByText(/con problemas/)).not.toBeInTheDocument();
+  });
+
+  it('sin permiso de facturación no se pide el contador', async () => {
+    auth.user.permissions = ['customers.view'];
+    getPendientesContador.mockResolvedValue({ total: 3 });
+    montar('/dashboard');
+    await act(async () => {});
+    expect(getPendientesContador).not.toHaveBeenCalled();
+    expect(screen.queryByText(/con problemas/)).not.toBeInTheDocument();
+  });
+
+  it('en móvil el contador sale en Más, con etiqueta accesible', async () => {
+    movil = true;
+    auth.user.permissions = ['billing.view'];
+    getPendientesContador.mockResolvedValue({ total: 3 });
+    montar('/dashboard');
+    const mas = await within(barraInferior()!).findByRole('link', { name: /Más/ });
+    expect(await within(mas).findByText('3 comprobantes con problemas')).toBeInTheDocument();
   });
 });
 

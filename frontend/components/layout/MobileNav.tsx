@@ -6,6 +6,7 @@ import { useAuth } from '@/lib/contexts/AuthContext';
 import { GlobalSearch } from '@/components/search';
 import { activeHref } from './nav';
 import { UserMenu } from './UserMenu';
+import { etiquetaPendientes } from '@/hooks/usePendientesEcf';
 
 /** Barra superior móvil (ShellMobile): menú, empresa, búsqueda y usuario con el tema dentro (D8). */
 export function MobileTopBar({ onMenu }: { onMenu: () => void }) {
@@ -36,7 +37,7 @@ const TABS = [
 ];
 
 /** Barra inferior: Inicio, Clientes, Cobrar (central), Préstamos, Más. */
-export function MobileNav({ onMore }: { onMore: () => void }) {
+export function MobileNav({ onMore, pendientes = 0 }: { onMore: () => void; pendientes?: number }) {
   const pathname = usePathname();
   const current = activeHref(pathname, [...TABS.map((t) => t.href), '/payments/new']);
   const tab = ({ href, label, icon: Icon }: (typeof TABS)[number]) => (
@@ -64,8 +65,16 @@ export function MobileNav({ onMore }: { onMore: () => void }) {
           onMore();
         }}
       >
-        <MoreHorizontal className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+        <span className="m-nav__icon">
+          <MoreHorizontal className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+          {pendientes > 0 && (
+            <span className="m-nav__badge" aria-hidden="true">
+              {pendientes}
+            </span>
+          )}
+        </span>
         Más
+        {pendientes > 0 && <span className="sr-only">{etiquetaPendientes(pendientes)}</span>}
       </a>
     </nav>
   );

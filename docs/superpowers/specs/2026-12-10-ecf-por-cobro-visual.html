@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>e-CF por cobro</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:var(--font-sans,system-ui,sans-serif);color:var(--foreground);line-height:1.45;font-size:14px}
+  h1{font-size:22px;margin:0 0 6px;letter-spacing:-.01em}
+  h2{font-size:16px;margin:0 0 4px}
+  h3{font-size:13px;margin:0 0 6px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted-foreground);font-weight:600}
+  p{margin:0 0 8px}
+  .lead{color:var(--muted-foreground);max-width:62ch}
+  section{margin:0 0 30px}
+  .n{display:inline-block;font-family:var(--font-mono,monospace);font-size:12px;color:var(--muted-foreground);margin-right:6px}
+  .box{background:var(--card);border:1px solid var(--border);border-radius:var(--radius,8px);padding:14px 16px}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+  @media(max-width:560px){.grid2,.grid3{grid-template-columns:1fr}}
+  .mono{font-family:var(--font-mono,monospace);font-variant-numeric:tabular-nums}
+  .muted{color:var(--muted-foreground)}
+  .small{font-size:12.5px}
+  .tag{display:inline-block;font-size:11.5px;padding:1px 7px;border-radius:999px;border:1px solid var(--border);white-space:nowrap}
+  .ok{color:var(--success);border-color:var(--success)}
+  .warn{color:var(--warning);border-color:var(--warning)}
+  .bad{color:var(--destructive);border-color:var(--destructive)}
+  .info{color:var(--info);border-color:var(--info)}
+  ul{margin:0;padding-left:18px}
+  li{margin:0 0 4px}
+
+  /* reparto del cobro */
+  .bar{display:flex;height:44px;border-radius:var(--radius,8px);overflow:hidden;border:1px solid var(--border);margin:10px 0 6px}
+  .bar div{display:flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:600;white-space:nowrap;overflow:hidden}
+  .cap{flex:4000;background:var(--secondary);color:var(--muted-foreground)}
+  .int{flex:1200;background:var(--chart-2);color:var(--background)}
+  .mor{flex:300;min-width:78px;background:var(--chart-4);color:var(--background)}
+  .split{display:flex;gap:10px;margin-top:10px;flex-wrap:wrap}
+  .split .box{flex:1 1 200px}
+  .big{font-size:22px;font-weight:600}
+
+  /* flujo */
+  .flow{display:flex;flex-direction:column;gap:0}
+  .step{display:grid;grid-template-columns:34px 1fr;gap:10px;align-items:start}
+  .dot{width:26px;height:26px;border-radius:50%;border:1.5px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;background:var(--card);margin-left:4px}
+  .rail{grid-column:1;width:1.5px;background:var(--border);height:14px;margin-left:16.5px}
+  .step .box{margin:0}
+  .fork{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+  @media(max-width:560px){.fork{grid-template-columns:1fr}}
+  .fork>div{border:1px dashed var(--border);border-radius:var(--radius,8px);padding:8px 10px}
+
+  /* arquitectura */
+  .arch{display:flex;flex-direction:column;align-items:center;gap:0}
+  .node{width:100%;max-width:440px;text-align:center}
+  .arrow{font-size:12px;color:var(--muted-foreground);padding:5px 0;text-align:center}
+  .shared{width:100%;border:1.5px solid var(--primary);border-radius:var(--radius,8px);padding:12px}
+  .shared .grid2{margin-top:8px}
+
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--border);vertical-align:top}
+  th{font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted-foreground);font-weight:600}
+  tr:last-child td{border-bottom:0}
+  .stages{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+  @media(max-width:560px){.stages{grid-template-columns:1fr}}
+  .stage{border:1px solid var(--border);border-radius:var(--radius,8px);padding:9px 10px;background:var(--card)}
+  .stage b{display:block;font-size:12px;color:var(--muted-foreground);font-family:var(--font-mono,monospace)}
+</style>
+</head>
+<body>
+
+<section>
+  <h1>e-CF automático por cobro</h1>
+  <p class="lead">Cada cobro de préstamo genera solo su comprobante fiscal electrónico por la parte que es ingreso de la financiera. El capital nunca se factura. Así la financiera queda en regla con la DGII sin trabajo manual.</p>
+</section>
+
+<section>
+  <h3><span class="n">1</span>Qué se factura de un cobro</h3>
+  <div class="box">
+    <div class="muted small">Cobro recibido · <span class="mono">RD$ 5,500</span></div>
+    <div class="bar">
+      <div class="cap">Capital 4,000</div>
+      <div class="int">Interés 1,200</div>
+      <div class="mor">Mora 300</div>
+    </div>
+    <div class="split">
+      <div class="box">
+        <div class="muted small">Recibo de pago (interno)</div>
+        <div class="big mono">RD$ 5,500</div>
+        <div class="small muted">Sale al instante, como hoy.</div>
+      </div>
+      <div class="box">
+        <div class="muted small">Comprobante fiscal (e-CF)</div>
+        <div class="big mono">RD$ 1,500</div>
+        <div class="small muted">Interés + mora · ITBIS 0 (exento)</div>
+      </div>
+      <div class="box">
+        <div class="muted small">No se factura</div>
+        <div class="big mono">RD$ 4,000</div>
+        <div class="small muted">Capital devuelto. Tampoco lo condonado.</div>
+      </div>
+    </div>
+    <p class="small muted" style="margin:10px 0 0">Abono solo a capital → no hay comprobante. Cliente con RNC → E31 (crédito fiscal). Cualquier otro → E32 (consumo).</p>
+  </div>
+</section>
+
+<section>
+  <h3><span class="n">2</span>El recorrido de un cobro</h3>
+  <div class="flow">
+    <div class="step"><div class="dot">1</div><div class="box"><b>El cajero registra el cobro.</b> Se guarda el cobro y, en la misma operación, el comprobante «Por emitir». Si uno se guarda, el otro también: nada se pierde.</div></div>
+    <div class="rail"></div>
+    <div class="step"><div class="dot">2</div><div class="box"><b>El recibo sale de inmediato.</b> El cobro nunca espera ni falla por lo fiscal.</div></div>
+    <div class="rail"></div>
+    <div class="step"><div class="dot">3</div><div class="box"><b>Se envía a NexConnect.</b> La financiera elige cuándo:
+      <div class="fork">
+        <div><span class="tag info">Al momento</span><div class="small" style="margin-top:4px">Segundos después del cobro. El cliente ve su e-NCF casi enseguida.</div></div>
+        <div><span class="tag info">Al cierre del día</span><div class="small" style="margin-top:4px">Todo sale a la hora fijada (23:00). Un cobro revertido el mismo día no llega a la DGII.</div></div>
+      </div>
+    </div></div>
+    <div class="rail"></div>
+    <div class="step"><div class="dot">4</div><div class="box"><b>NexConnect firma y la DGII responde.</b>
+      <div style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap">
+        <span class="tag ok">Aceptado → e-NCF en el recibo y el cobro</span>
+        <span class="tag bad">Rechazado → visible con motivo, se corrige y reemite</span>
+        <span class="tag warn">Sin conexión → reintenta solo (5 min, 15, 1 h, cada 6 h)</span>
+      </div>
+    </div></div>
+    <div class="rail"></div>
+    <div class="step"><div class="dot">5</div><div class="box"><b>Conciliación.</b> Una lista que debe estar vacía: cobros con interés o mora sin comprobante. Si aparece uno, se emite desde ahí.</div></div>
+  </div>
+</section>
+
+<section>
+  <h3><span class="n">3</span>Si se revierte un cobro</h3>
+  <div class="grid3">
+    <div class="box"><span class="tag">Aún no enviado</span><p class="small" style="margin-top:8px">Se cancela el pendiente. La DGII nunca lo ve.</p></div>
+    <div class="box"><span class="tag">Ya enviado o aceptado</span><p class="small" style="margin-top:8px">Sale una nota de crédito (E34) por el total, enlazada al original.</p></div>
+    <div class="box"><span class="tag">Rechazado</span><p class="small" style="margin-top:8px">Se cancela. No hay nada que anular.</p></div>
+  </div>
+  <p class="small muted" style="margin-top:8px">Revertir nunca falla por lo fiscal.</p>
+</section>
+
+<section>
+  <h3><span class="n">4</span>Cómo se conectan los sistemas</h3>
+  <div class="arch">
+    <div class="box node"><b>CrediFlux</b><div class="small muted">Préstamos, cobros y reparto capital / interés / mora.<br>Decide qué y cuánto se factura.</div></div>
+    <div class="arrow">↓ una sola conexión · clave por financiera</div>
+    <div class="shared">
+      <div style="text-align:center"><b>NexConnect</b> <span class="muted small">· un mismo backend, un mismo registro de factura</span></div>
+      <div class="grid2">
+        <div class="box" style="text-align:center"><b>API</b><div class="small muted">Firma, secuencias de e-NCF, envío a la DGII</div></div>
+        <div class="box" style="text-align:center"><b>NexFacturas</b><div class="small muted">Ve los mismos comprobantes: lista, CxC, reportes</div></div>
+      </div>
+    </div>
+    <div class="arrow">↓</div>
+    <div class="box node"><b>DGII</b><div class="small muted">Valida y acepta o rechaza cada e-CF</div></div>
+  </div>
+  <p class="small muted" style="margin-top:10px">El diagrama original mostraba dos integraciones. Es una: lo que CrediFlux emite ya aparece en NexFacturas, sin sincronizar y sin riesgo de doble emisión.</p>
+</section>
+
+<section>
+  <h3><span class="n">5</span>Qué deja en regla y qué no</h3>
+  <div class="box" style="padding:4px 8px">
+  <table>
+    <tr><th>Obligación</th><th>Estado</th><th>Cómo</th></tr>
+    <tr><td>Comprobante por cada cobro de interés y mora</td><td><span class="tag ok">Este proyecto</span></td><td>Automático, uno por cobro</td></tr>
+    <tr><td>No facturar capital</td><td><span class="tag ok">Este proyecto</span></td><td>Solo entran interés y mora</td></tr>
+    <tr><td>Intereses exentos de ITBIS</td><td><span class="tag ok">Este proyecto</span></td><td>Líneas exentas, ITBIS 0</td></tr>
+    <tr><td>Comprobante electrónico (Ley 32-23)</td><td><span class="tag ok">Este proyecto</span></td><td>e-CF vía NexConnect</td></tr>
+    <tr><td>Anular al revertir</td><td><span class="tag ok">Este proyecto</span></td><td>Nota de crédito E34</td></tr>
+    <tr><td>Formato 607 y 608</td><td><span class="tag info">No aplica</span></td><td>La DGII responde que el emisor 100 % electrónico no los envía. Confirmar con contador.</td></tr>
+    <tr><td>Formato 606 (compras y gastos)</td><td><span class="tag warn">Fuera</span></td><td>Sigue obligatorio. Vive en NexFacturas, no en CrediFlux.</td></tr>
+    <tr><td>Declaraciones (IT-1, ISR, anticipos)</td><td><span class="tag warn">Fuera</span></td><td>Las presenta el contador; los e-CF le dan la base.</td></tr>
+    <tr><td>Comisiones, gastos de cierre, seguros</td><td><span class="tag warn">Después</span></td><td>CrediFlux aún no los registra por separado; su ITBIS puede no ser exento.</td></tr>
+    <tr><td>Habilitarse como emisor electrónico</td><td><span class="tag warn">Requisito</span></td><td>Cada financiera con su RNC y certificado, por NexConnect.</td></tr>
+  </table>
+  </div>
+</section>
+
+<section>
+  <h3><span class="n">6</span>Etapas</h3>
+  <div class="stages">
+    <div class="stage"><b>0</b>Prueba en el ambiente de pruebas de la DGII con las cuentas demo</div>
+    <div class="stage"><b>1</b>Modelo, ajustes y encolado al cobrar</div>
+    <div class="stage"><b>2</b>Envío, barrido y reintentos</div>
+    <div class="stage"><b>3</b>Reverso y nota de crédito</div>
+    <div class="stage"><b>4</b>Pantallas y conciliación</div>
+  </div>
+  <p class="small muted" style="margin-top:8px">La etapa 0 va primero: si la DGII no acepta un E32 todo exento o una fecha atrasada, el diseño cambia antes de construir.</p>
+</section>
+
+<section style="margin-bottom:0">
+  <h3><span class="n">7</span>Antes de encenderlo en una financiera real</h3>
+  <div class="box">
+    <ul>
+      <li>Un contador valida: mora facturada junto al interés, reverso en otro mes, retención de ISR cuando el cliente es empresa, y que no aplica el 607.</li>
+      <li>Las fuentes de la DGII usadas son respuestas de su foro de ayuda, no normas.</li>
+      <li>La emisión viene apagada; cada financiera la activa con su clave y su RNC.</li>
+    </ul>
+  </div>
+</section>
+
+</body>
+</html>

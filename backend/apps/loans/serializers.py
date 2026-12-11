@@ -1,6 +1,7 @@
 """
 Serializers for loan module
 """
+import logging
 import re
 from decimal import Decimal
 
@@ -22,6 +23,8 @@ from .policy import (
     LOAN_LIFECYCLE_FIELDS, LOAN_LOCKED_FIELDS, LOAN_TERM_FIELDS, OPEN_CONTRACT_MESSAGE,
     get_policy_tenant, loan_has_open_contract, loan_terms_locked, validate_origination,
 )
+
+logger = logging.getLogger(__name__)
 
 # `id_number` del cliente: sin caracteres que una hoja de cálculo interprete (=, +, @...).
 ID_NUMBER_RE = re.compile(r'^[A-Za-z0-9 -]+$')
@@ -530,9 +533,29 @@ class LoanPaymentDetailSerializer(LoanPaymentSerializer):
     allocations = serializers.SerializerMethodField()
     efecto = serializers.SerializerMethodField()
     impresiones = serializers.SerializerMethodField()
+    comprobante_fiscal = serializers.SerializerMethodField()
+    facturable = serializers.SerializerMethodField()
 
     class Meta(LoanPaymentSerializer.Meta):
-        fields = LoanPaymentSerializer.Meta.fields + ['allocations', 'efecto', 'impresiones']
+        fields = LoanPaymentSerializer.Meta.fields + [
+            'allocations', 'efecto', 'impresiones', 'comprobante_fiscal', 'facturable',
+        ]
+
+    def get_comprobante_fiscal(self, obj):
+        """El e-CF del cobro (`None` si no tiene): e-NCF, estado, código de seguridad, consulta y nota de crédito."""
+        from apps.billing.services.cobro_ecf import comprobante_fiscal_de
+
+        try:
+            return comprobante_fiscal_de(obj)
+        except Exception:  # lo fiscal nunca rompe la lectura del cobro
+            logger.exception('No se pudo leer el comprobante fiscal del pago %s', obj.pk)
+            return None
+
+    def get_facturable(self, obj):
+        """Interés + mora cobrados: lo que un comprobante puede facturar (nunca el capital)."""
+        from apps.billing.services.cobro_ecf import montos_facturables
+
+        return f'{sum(montos_facturables(obj).values()):.2f}'
 
     def get_impresiones(self, obj):
         """Cuántas veces imprimió el cliente el recibo y la última: `{count, ultima: {por, en} | None}`.
@@ -665,6 +688,8 @@ class LoanPaymentCreateSerializer(SignedFilesModelSerializer):
         from django.utils import timezone
         from moneyed import Money
 
+        from apps.billing.services.cobro_ecf import encolar_sin_fallar
+
         from .services.payment_allocation import (
             MontoExcedido,
             allocate,
@@ -684,7 +709,10 @@ class LoanPaymentCreateSerializer(SignedFilesModelSerializer):
         validated_data.setdefault('payment_date', timezone.localdate())
 
         if not loan.payment_schedules.exists():
-            return super().create({**validated_data, **self._sin_cronograma(loan, amount, currency)})
+            payment = super().create({**validated_data, **self._sin_cronograma(loan, amount, currency)})
+            if payment.status == 'completed':
+                encolar_sin_fallar(payment)
+            return payment
 
         politica = politica_del_prestamo(loan, self.context.get('request'))
         cuotas = open_installments(loan, validated_data['payment_date'])
@@ -709,6 +737,7 @@ class LoanPaymentCreateSerializer(SignedFilesModelSerializer):
         if payment.status == 'completed':
             guardar_reparto(payment, reparto)
             reconcile_loan_from_payments(loan)
+            encolar_sin_fallar(payment)
         return payment
 
     @staticmethod
