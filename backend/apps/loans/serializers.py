@@ -1,6 +1,7 @@
 """
 Serializers for loan module
 """
+import logging
 import re
 from decimal import Decimal
 
@@ -22,6 +23,8 @@ from .policy import (
     LOAN_LIFECYCLE_FIELDS, LOAN_LOCKED_FIELDS, LOAN_TERM_FIELDS, OPEN_CONTRACT_MESSAGE,
     get_policy_tenant, loan_has_open_contract, loan_terms_locked, validate_origination,
 )
+
+logger = logging.getLogger(__name__)
 
 # `id_number` del cliente: sin caracteres que una hoja de cálculo interprete (=, +, @...).
 ID_NUMBER_RE = re.compile(r'^[A-Za-z0-9 -]+$')
@@ -542,7 +545,11 @@ class LoanPaymentDetailSerializer(LoanPaymentSerializer):
         """El e-CF del cobro (`None` si no tiene): e-NCF, estado, código de seguridad, consulta y nota de crédito."""
         from apps.billing.services.cobro_ecf import comprobante_fiscal_de
 
-        return comprobante_fiscal_de(obj)
+        try:
+            return comprobante_fiscal_de(obj)
+        except Exception:  # lo fiscal nunca rompe la lectura del cobro
+            logger.exception('No se pudo leer el comprobante fiscal del pago %s', obj.pk)
+            return None
 
     def get_facturable(self, obj):
         """Interés + mora cobrados: lo que un comprobante puede facturar (nunca el capital)."""

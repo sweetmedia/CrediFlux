@@ -4,8 +4,11 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { toast } from 'sonner';
 import Link from '@/lib/navigation/link';
 import { PageHeader } from '@/components/cf/PageHeader';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { DataTable } from '@/components/ui/data-table';
 import { ErrorState } from '@/components/ui/error-state';
+import { Field } from '@/components/ui/field';
+import { Textarea } from '@/components/ui/textarea';
 import { billingAPI } from '@/lib/api/billing';
 import { apiFieldErrors } from '@/lib/api/errors';
 import { useCan } from '@/lib/permissions';
@@ -23,14 +26,17 @@ function fechaHora(iso: string | null | undefined): string {
   return `${fechaCelda(dia)} · ${hora}`;
 }
 
-/** El mensaje en español del backend en un 400 (`{error}`); cualquier otro fallo, un texto fijo. */
+/** El mensaje en español del backend en un 400 o un 409 (`{error}`); cualquier otro fallo, un texto fijo. */
 function mensajeDeError(err: unknown, porDefecto: string): string {
   const response = (err as { response?: { status?: number; data?: { error?: unknown } } } | null)?.response;
-  if (response?.status === 400 && typeof response.data?.error === 'string' && response.data.error.trim()) {
+  if ((response?.status === 400 || response?.status === 409) && typeof response.data?.error === 'string' && response.data.error.trim()) {
     return response.data.error;
   }
   return response ? porDefecto : apiFieldErrors(err, {}).summary ?? porDefecto;
 }
+
+/** Igual que el backend: con intentos hechos o una nota de reverso, cancelar pide confirmación y motivo. */
+const pideMotivo = (f: PendienteFactura) => f.emit_attempts > 0 || f.origin === 'reverso';
 
 const num = (v: string | null | undefined) => (v === null || v === undefined ? null : Number(v));
 
@@ -62,6 +68,8 @@ export default function PendientesEcfPage() {
   const puedeEnviar = can('billing.submit');
   const puedeCrear = can('billing.create');
   const [ocupados, setOcupados] = useState<Set<string>>(new Set());
+  const [porCancelar, setPorCancelar] = useState<PendienteFactura | null>(null);
+  const [motivo, setMotivo] = useState('');
 
   const pendientes = useQuery({ queryKey: PENDIENTES_ECF_KEY, queryFn: () => billingAPI.getPendientes() });
   const data = pendientes.data;
@@ -96,6 +104,13 @@ export default function PendientesEcfPage() {
       // Sin objeto (cobro revertido, factura a mano, original anulado): el backend canceló el rechazado y dice por qué.
       (r) => r.message || 'Se creó un comprobante nuevo en cola.',
       'No se pudo reemitir el comprobante.',
+    );
+  const cancelar = (f: PendienteFactura) =>
+    ejecutar(
+      f.id,
+      () => billingAPI.cancelarComprobante(f.id, pideMotivo(f) ? { confirmar: true, motivo: motivo.trim() } : {}),
+      'Comprobante cancelado.',
+      'No se pudo cancelar el comprobante.',
     );
   const generar = (c: PendienteCobro) =>
     ejecutar(c.id, () => billingAPI.generarComprobanteDeCobro(c.id), 'Comprobante generado.', 'No se pudo generar el comprobante.');
@@ -171,9 +186,14 @@ export default function PendientesEcfPage() {
           const ocupado = ocupados.has(f.id);
           if (f.status === 'queued') {
             return (
-              <button type="button" className="cf-btn cf-btn--secondary cf-btn--sm" disabled={ocupado} onClick={() => void reintentar(f)}>
-                Reintentar
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className="cf-btn cf-btn--secondary cf-btn--sm" disabled={ocupado} onClick={() => void reintentar(f)}>
+                  Reintentar
+                </button>
+                <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" disabled={ocupado} onClick={() => setPorCancelar(f)}>
+                  Cancelar
+                </button>
+              </div>
             );
           }
           if (f.status === 'rejected') {
@@ -199,9 +219,22 @@ export default function PendientesEcfPage() {
         meta: { type: 'date' },
         cell: ({ row }) => <span className="cf-mono whitespace-nowrap">{fechaHora(row.original.next_attempt_at)}</span>,
       },
+      {
+        id: 'acciones',
+        header: 'Acciones',
+        meta: { sortable: false },
+        cell: ({ row }) =>
+          puedeEnviar ? (
+            <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" disabled={ocupados.has(row.original.id)} onClick={() => setPorCancelar(row.original)}>
+              Cancelar
+            </button>
+          ) : (
+            <span className="cf-table__sub">—</span>
+          ),
+      },
     ];
     return { problemas, porEmitir };
-    // reintentar/reemitir sólo dependen de `ocupados` y del cliente de consultas.
+    // reintentar/reemitir sólo dependen de `ocupados` y del cliente de consultas; cancelar abre el diálogo.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [puedeEnviar, ocupados]);
 
@@ -237,6 +270,14 @@ export default function PendientesEcfPage() {
         meta: { sortable: false },
         cell: ({ row }) => {
           const c = row.original;
+          if (c.borrador) {
+            // Ya hay una factura a mano sin emitir para este cobro: se abre esa, no se crea otra.
+            return (
+              <Link href={`/billing/${encodeURIComponent(c.borrador)}`} className="cf-btn cf-btn--secondary cf-btn--sm">
+                Abrir borrador
+              </Link>
+            );
+          }
           if (c.motivo === 'otra_moneda') {
             if (!puedeCrear) return <span className="cf-table__sub">Emitir a mano</span>;
             return (
@@ -261,6 +302,48 @@ export default function PendientesEcfPage() {
 
   return (
     <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8">
+      <ConfirmDialog
+        open={porCancelar !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPorCancelar(null);
+            setMotivo('');
+          }
+        }}
+        title="¿Cancelar este comprobante?"
+        description={
+          !porCancelar
+            ? undefined
+            : porCancelar.origin === 'reverso'
+              ? 'Esta nota de crédito acredita un comprobante ya emitido. Si la cancelas, ese comprobante queda sin anular: tendrás que anularlo a mano desde la factura.'
+              : porCancelar.emit_attempts > 0
+                ? 'Este comprobante ya se intentó enviar y puede existir en NexConnect o en la DGII. Verifícalo en NexFacturas antes de cancelarlo: si existe y generas otro para el mismo cobro, quedará duplicado.'
+                : 'Todavía no se ha enviado. El cobro volverá a «Cobros sin comprobante», desde donde puedes generarlo de nuevo.'
+        }
+        customer={
+          porCancelar
+            ? `${porCancelar.customer?.nombre ?? 'Sin cliente'} · ${money(porCancelar.total, porCancelar.total_currency)}`
+            : null
+        }
+        confirmLabel="Cancelar comprobante"
+        cancelLabel="Volver"
+        variant="destructive"
+        confirmDisabled={!!porCancelar && pideMotivo(porCancelar) && !motivo.trim()}
+        onConfirm={async () => {
+          if (porCancelar) await cancelar(porCancelar);
+        }}
+      >
+        {porCancelar && pideMotivo(porCancelar) ? (
+          <Field label="Motivo" required>
+            <Textarea
+              value={motivo}
+              onChange={(e) => setMotivo(e.target.value)}
+              rows={3}
+              placeholder="Ej.: verificado en NexFacturas, el documento no existe"
+            />
+          </Field>
+        ) : null}
+      </ConfirmDialog>
       <div className="mx-auto max-w-[1400px] min-w-0">
         <PageHeader
           eyebrow="Facturación"

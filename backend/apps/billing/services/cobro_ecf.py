@@ -96,6 +96,11 @@ def agendar_envio(invoice, tenant) -> None:
     transaction.on_commit(_agendar)
 
 
+def candado_ocupado(error: OperationalError) -> bool:
+    """Si el `OperationalError` es el de `select_for_update(nowait=True)` con la fila tomada (55P03)."""
+    return getattr(error.__cause__, 'pgcode', None) == '55P03'
+
+
 MOTIVOS = {
     'emision_apagada': 'La emisión automática de comprobantes está apagada.',
     'aun_no_activa': 'El cobro es anterior a la activación de la emisión automática.',
@@ -228,7 +233,9 @@ def anular_comprobante_de_cobro(payment, motivo: str, tenant=None):
                     .order_by('created_at')
                     .first()
                 )
-        except OperationalError:
+        except OperationalError as error:
+            if not candado_ocupado(error):
+                raise
             # Bloqueado por un envío en curso: está en tránsito. Se encola la E34, que espera a que se resuelva.
             original = (
                 Invoice.objects.filter(payment=payment, origin='cobro')
@@ -322,6 +329,72 @@ def nota_de_reverso_en_cola(original, motivo, tenant):
     if nota.next_attempt_at <= ahora:
         agendar_envio(nota, tenant)
     return nota
+
+
+class CancelacionNoAplica(Exception):
+    """El comprobante no se puede cancelar; `code` distingue el motivo para la UI."""
+
+    def __init__(self, mensaje: str, code: str):
+        super().__init__(mensaje)
+        self.code = code
+
+
+SOLO_EN_COLA = 'Solo se puede cancelar un comprobante en cola.'
+ENVIO_EN_CURSO = 'El comprobante se está enviando ahora mismo; inténtalo de nuevo en un momento.'
+FALTA_CONFIRMAR = ('Este comprobante pudo haber llegado a NexConnect o acredita un comprobante ya emitido: '
+                   'para cancelarlo hay que confirmar e indicar el motivo.')
+
+
+def requiere_confirmacion(invoice) -> bool:
+    """Cancelar pide confirmación y motivo si ya hubo intentos de envío o si es una nota de reverso.
+
+    Con intentos hechos el documento puede existir ya en NexConnect (la respuesta se perdió, o un 409): al
+    cancelarlo aquí deja de seguirse. Una nota de reverso acredita un comprobante ya emitido: sin ella, ese
+    comprobante queda sin anular y hay que anularlo a mano.
+    """
+    return invoice.emit_attempts > 0 or invoice.origin == 'reverso'
+
+
+def cancelar_en_cola(invoice, motivo: str = '', *, confirmar: bool = False, usuario=None):
+    """Saca de la cola un comprobante que no avanza (p. ej. un 409 o un proveedor que se va a cambiar).
+
+    Solo para filas `queued`. Si `requiere_confirmacion`, exige `confirmar` y un `motivo`, que queda en
+    `last_error` junto al último error. No llama a la red y no espera el candado de un envío en curso. Al
+    cancelar un comprobante de cobro, sus notas de reverso en cola que nunca se enviaron se cancelan también
+    (ya no hay nada que acreditar); el cobro vuelve a «sin comprobante» si sigue completado.
+    """
+    from apps.billing.models import Invoice
+
+    motivo = (motivo or '').strip()
+    with transaction.atomic():
+        try:
+            with transaction.atomic():
+                actual = Invoice.objects.select_for_update(nowait=True).filter(pk=invoice.pk).first()
+        except OperationalError as error:
+            if not candado_ocupado(error):
+                raise
+            raise CancelacionNoAplica(ENVIO_EN_CURSO, 'envio_en_curso') from error
+        if actual is None or actual.status != 'queued':
+            raise CancelacionNoAplica(SOLO_EN_COLA, 'no_en_cola')
+        if requiere_confirmacion(actual):
+            if not confirmar or not motivo:
+                raise CancelacionNoAplica(FALTA_CONFIRMAR, 'requiere_confirmacion')
+        partes = ['Cancelado a mano' + (f': {motivo}' if motivo else '') + '.']
+        if actual.last_error:
+            partes.append(f'Último error: {actual.last_error}')
+        actual.status = 'cancelled'
+        actual.next_attempt_at = None
+        actual.last_error = ' '.join(partes)
+        actual.save(update_fields=['status', 'next_attempt_at', 'last_error', 'updated_at'])
+        if actual.origin == 'cobro':
+            notas = Invoice.objects.select_for_update(skip_locked=True).filter(
+                reference_invoice=actual, origin='reverso', status='queued', emit_attempts=0)
+            for nota in notas:
+                _cancelar(nota)
+        logger.warning('e-CF en cola %s cancelado a mano por %s (intentos: %s, origen: %s): %s',
+                       actual.id, getattr(usuario, 'pk', None), actual.emit_attempts, actual.origin,
+                       motivo or 'sin motivo')
+        return actual
 
 
 class ReemisionNoAplica(Exception):

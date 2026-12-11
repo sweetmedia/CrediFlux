@@ -427,7 +427,7 @@ def test_generar_de_cobro_carrera_devuelve_el_comprobante_vivo_con_200(ecf_activ
     assert respuesta.json()['id'] == str(Invoice.objects.get(payment=cobro, origin='cobro').id)
 
 
-@pytest.mark.parametrize('accion', ['reintentar', 'reemitir'])
+@pytest.mark.parametrize('accion', ['reintentar', 'reemitir', 'cancelar'])
 def test_reintentar_y_reemitir_sin_billing_submit_dan_403(
         ecf_activo, api_client, user_factory, tenant_schema, cobro, accion):
     invoice = encolar_comprobante_de_cobro(cobro)
@@ -686,3 +686,130 @@ def test_factura_a_mano_cubre_el_cobro_solo_si_ya_se_emitio(ecf_activo, cobro, i
     invoice_factory(payment=cobro, status=estado, origin='manual')
 
     assert (cobro not in cobros_sin_comprobante(ecf_activo)) is cubre
+
+
+# --- cancelar un comprobante en cola -------------------------------------------------------------
+
+def _con_intentos(invoice, n=3, error='NexConnect 409: el documento ya existe con otro contenido'):
+    Invoice.objects.filter(pk=invoice.pk).update(emit_attempts=n, last_error=error, next_attempt_at=None)
+    invoice.refresh_from_db()
+    return invoice
+
+
+def test_cancelar_sin_intentos_es_libre_y_el_cobro_vuelve_a_sin_comprobante(ecf_activo, auth_client, cobro):
+    invoice = encolar_comprobante_de_cobro(cobro)
+
+    respuesta = auth_client.post(f'{BASE}{invoice.id}/cancelar/', {}, format='json')
+
+    assert respuesta.status_code == 200, respuesta.content
+    assert respuesta.json()['status'] == 'cancelled'
+    invoice.refresh_from_db()
+    assert invoice.status == 'cancelled' and invoice.next_attempt_at is None
+    assert invoice.last_error == 'Cancelado a mano.'
+    pendientes = auth_client.get(f'{BASE}pendientes/').json()
+    assert str(invoice.id) not in _ids(pendientes['por_emitir']) | _ids(pendientes['con_problemas'])
+    assert _ids(pendientes['sin_comprobante']) == {str(cobro.id)}
+
+
+@pytest.mark.parametrize('cuerpo', [{}, {'confirmar': True}, {'confirmar': True, 'motivo': '   '},
+                                    {'motivo': 'ya existe'}, {'confirmar': 'true', 'motivo': 'ya existe'}])
+def test_cancelar_con_intentos_exige_confirmar_y_motivo(ecf_activo, auth_client, cobro, cuerpo):
+    invoice = _con_intentos(encolar_comprobante_de_cobro(cobro))
+
+    respuesta = auth_client.post(f'{BASE}{invoice.id}/cancelar/', cuerpo, format='json')
+
+    assert respuesta.status_code == 400 and respuesta.json()['code'] == 'requiere_confirmacion'
+    invoice.refresh_from_db()
+    assert invoice.status == 'queued' and invoice.last_error.startswith('NexConnect 409')
+
+
+def test_cancelar_con_intentos_confirmado_guarda_el_motivo_y_el_ultimo_error(ecf_activo, auth_client, cobro):
+    invoice = _con_intentos(encolar_comprobante_de_cobro(cobro))
+
+    respuesta = auth_client.post(f'{BASE}{invoice.id}/cancelar/',
+                                 {'confirmar': True, 'motivo': ' Verificado en NexFacturas: no existe '}, format='json')
+
+    assert respuesta.status_code == 200, respuesta.content
+    invoice.refresh_from_db()
+    assert invoice.status == 'cancelled' and invoice.emit_attempts == 3
+    assert invoice.last_error == ('Cancelado a mano: Verificado en NexFacturas: no existe. '
+                                  'Último error: NexConnect 409: el documento ya existe con otro contenido')
+
+
+def test_cancelar_atascado_permite_cambiar_de_proveedor(ecf_activo, auth_client, cobro):
+    """El hallazgo que motivó la acción: una fila atascada ya no deja al tenant sin salida."""
+    invoice = _con_intentos(encolar_comprobante_de_cobro(cobro))
+    assert Invoice.objects.filter(status='queued').exists()
+
+    auth_client.post(f'{BASE}{invoice.id}/cancelar/', {'confirmar': True, 'motivo': 'cambio de proveedor'},
+                     format='json')
+
+    assert not Invoice.objects.filter(status='queued').exists()
+
+
+@pytest.mark.parametrize('estado', ['rejected', 'accepted', 'submitted', 'cancelled', 'draft'])
+def test_cancelar_solo_si_esta_en_cola(ecf_activo, auth_client, cobro, estado):
+    invoice = encolar_comprobante_de_cobro(cobro)
+    Invoice.objects.filter(pk=invoice.pk).update(status=estado, next_attempt_at=None)
+
+    respuesta = auth_client.post(f'{BASE}{invoice.id}/cancelar/', {'confirmar': True, 'motivo': 'x'}, format='json')
+
+    assert respuesta.status_code == 400 and respuesta.json()['code'] == 'no_en_cola'
+    invoice.refresh_from_db()
+    assert invoice.status == estado
+
+
+def test_cancelar_con_un_envio_en_curso_da_409_y_no_toca_la_fila(ecf_activo, auth_client, cobro):
+    from .test_cobro_ecf_reverso import _original_bloqueado
+
+    invoice = encolar_comprobante_de_cobro(cobro)
+
+    with _original_bloqueado():
+        respuesta = auth_client.post(f'{BASE}{invoice.id}/cancelar/', {}, format='json')
+
+    assert respuesta.status_code == 409 and respuesta.json()['code'] == 'envio_en_curso'
+    invoice.refresh_from_db()
+    assert invoice.status == 'queued'
+
+
+def test_cancelar_una_nota_de_reverso_siempre_pide_confirmacion(nx, auth_client, cobro):  # noqa: F811
+    original = encolar_comprobante_de_cobro(cobro, nx.tenant)
+    Invoice.objects.filter(pk=original.pk).update(status='accepted', encf_number='E320000000001',
+                                                  next_attempt_at=None, emit_attempts=1)
+    nota = anular_comprobante_de_cobro(cobro, 'Pago duplicado', nx.tenant)
+    assert nota.origin == 'reverso' and nota.emit_attempts == 0
+
+    sin_confirmar = auth_client.post(f'{BASE}{nota.id}/cancelar/', {}, format='json')
+    confirmado = auth_client.post(f'{BASE}{nota.id}/cancelar/',
+                                  {'confirmar': True, 'motivo': 'Se anula a mano'}, format='json')
+
+    assert sin_confirmar.status_code == 400 and sin_confirmar.json()['code'] == 'requiere_confirmacion'
+    assert confirmado.status_code == 200, confirmado.content
+    nota.refresh_from_db()
+    original.refresh_from_db()
+    assert nota.status == 'cancelled' and original.status == 'accepted'  # el original no se toca
+
+
+def test_cancelar_el_comprobante_cancela_su_nota_de_reverso_sin_enviar(nx, auth_client, cobro):  # noqa: F811
+    original = _con_intentos(encolar_comprobante_de_cobro(cobro, nx.tenant))
+    nota = anular_comprobante_de_cobro(cobro, 'Pago duplicado', nx.tenant)
+    assert nota.pk != original.pk and nota.status == 'queued'
+
+    respuesta = auth_client.post(f'{BASE}{original.id}/cancelar/',
+                                 {'confirmar': True, 'motivo': 'No existe en NexConnect'}, format='json')
+
+    assert respuesta.status_code == 200, respuesta.content
+    nota.refresh_from_db()
+    assert nota.status == 'cancelled'
+
+
+# --- cobros sin comprobante con un borrador a mano -----------------------------------------------
+
+def test_sin_comprobante_indica_el_borrador_a_mano_enlazado(ecf_activo, auth_client, cobro, invoice_factory):
+    sin_borrador = auth_client.get(f'{BASE}pendientes/').json()['sin_comprobante'][0]
+    borrador = invoice_factory(payment=cobro, status='draft', ecf_type='32')
+
+    con_borrador = auth_client.get(f'{BASE}pendientes/').json()['sin_comprobante'][0]
+
+    assert sin_borrador['id'] == str(cobro.id) and sin_borrador['borrador'] is None
+    assert con_borrador['id'] == str(cobro.id) and con_borrador['borrador'] == str(borrador.id)

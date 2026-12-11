@@ -146,6 +146,11 @@ export const billingAPI = {
     return apiClient.post<PendienteFactura & { message?: string }>(`/api/billing/invoices/${id}/reemitir/`);
   },
 
+  /** Saca de la cola un comprobante que no avanza; con intentos hechos o una nota de reverso pide confirmación y motivo. */
+  async cancelarComprobante(id: string, datos: { confirmar?: boolean; motivo?: string } = {}): Promise<PendienteFactura> {
+    return apiClient.post<PendienteFactura>(`/api/billing/invoices/${id}/cancelar/`, datos);
+  },
+
   async generarComprobanteDeCobro(payment: string): Promise<PendienteFactura> {
     return apiClient.post<PendienteFactura>('/api/billing/invoices/generar-de-cobro/', { payment });
   },

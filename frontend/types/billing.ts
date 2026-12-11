@@ -170,6 +170,8 @@ export interface PendienteCobro {
   facturable: string;
   moneda: string;
   motivo: 'otra_moneda' | 'sin_comprobante';
+  /** Factura hecha a mano enlazada al cobro que aún no se emitió (se abre en vez de crear otra). */
+  borrador: string | null;
 }
 
 export interface PendientesEcf {

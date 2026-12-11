@@ -226,3 +226,15 @@ def test_ambiente_dentro_de_schema_context_es_el_del_tenant(tenant_schema):
     finally:
         tenant_schema.dgii_environment = original
         tenant_schema.save(update_fields=['dgii_environment'])
+
+
+def test_un_fallo_fiscal_no_impide_leer_el_detalle_del_cobro(auth_client, cobro_con_lineas, invoice_factory, caplog):
+    from unittest import mock
+
+    pago = cobro_con_lineas('2000.00', '1000.00', '500.00')
+    _comprobante(invoice_factory, pago)
+    with mock.patch('apps.billing.services.cobro_ecf.comprobante_fiscal_de', side_effect=RuntimeError('cae')):
+        data = _detalle(auth_client, pago)
+
+    assert data['comprobante_fiscal'] is None and data['facturable'] == '1500.00'
+    assert any('comprobante fiscal' in r.getMessage() for r in caplog.records)

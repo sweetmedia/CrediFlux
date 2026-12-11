@@ -212,7 +212,7 @@ def _enviar(invoice_id, tenant, intentos, ahora) -> str:
 ESPERA_ORIGINAL = timedelta(minutes=5)
 
 
-def _revisar_original(invoice_id, ahora, *, forzar=False):
+def revisar_original(invoice_id, ahora, *, forzar=False):
     """Antes de enviar una E34 de reverso: ¿el comprobante original ya puede acreditarse?
 
     Devuelve `None` si hay que enviar (o la fila no es un reverso vencido), `'reintento'` si el original sigue
@@ -268,7 +268,7 @@ def _cancelar_rechazado_de_cobro_revertido(original_id):
 def emitir_pendiente(invoice_id, tenant) -> str:
     """Envía una factura en cola. Devuelve 'enviado' | 'reintento' | 'rechazado' | 'conflicto' | 'omitido'."""
     ahora = timezone.now()
-    espera = _revisar_original(invoice_id, ahora)
+    espera = revisar_original(invoice_id, ahora)
     if espera is not None:
         return espera
     intentos = fijar_intento(invoice_id, tenant, ahora=ahora)

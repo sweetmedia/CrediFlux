@@ -256,6 +256,11 @@ def test_cobro_revertido_con_intentos_sigue_su_curso(nx, con_intento, cobro):
         assert emitir_pendiente(con_intento.id, nx.tenant) == 'enviado'
 
 
+class _CandadoOcupado(Exception):
+    """Lo que psycopg2 lanza con `nowait` y la fila tomada (`LockNotAvailable`)."""
+    pgcode = '55P03'
+
+
 def _original_bloqueado():
     """Simula que `_enviar` tiene la fila del original bloqueada (la llamada a NexConnect está en curso)."""
     from django.db import OperationalError
@@ -264,7 +269,7 @@ def _original_bloqueado():
 
     def falso(*args, **kwargs):
         if kwargs.get('nowait'):
-            raise OperationalError('could not obtain lock on row in relation "billing_invoice"')
+            raise OperationalError('could not obtain lock on row in relation "billing_invoice"') from _CandadoOcupado()
         return real(*args, **kwargs)
 
     return mock.patch.object(Invoice.objects, 'select_for_update', side_effect=falso)
@@ -590,3 +595,20 @@ def test_cancel_heredado_no_envia_la_nota_de_reverso_en_cola(nx, comprobante, co
     assert resultado['credit_note_id'] == str(nota.id) and resultado['created'] is False
     nota.refresh_from_db()
     assert nota.status == 'queued' and nota.emit_attempts == 0
+
+
+def test_reverso_con_otro_error_de_base_de_datos_no_se_trata_como_candado(nx, comprobante, cobro):
+    """Solo el 55P03 (fila tomada) significa «en tránsito»; cualquier otro error operacional sube."""
+    from django.db import OperationalError
+
+    real = Invoice.objects.select_for_update
+
+    def falso(*args, **kwargs):
+        if kwargs.get('nowait'):
+            raise OperationalError('server closed the connection unexpectedly')
+        return real(*args, **kwargs)
+
+    with mock.patch.object(Invoice.objects, 'select_for_update', side_effect=falso), \
+            pytest.raises(OperationalError):
+        anular_comprobante_de_cobro(cobro, 'x', nx.tenant)
+    assert not _notas(comprobante).exists()

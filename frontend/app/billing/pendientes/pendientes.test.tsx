@@ -9,12 +9,14 @@ const getPendientes = vi.fn();
 const reintentarComprobante = vi.fn();
 const reemitirComprobante = vi.fn();
 const generarComprobanteDeCobro = vi.fn();
+const cancelarComprobante = vi.fn();
 vi.mock('@/lib/api/billing', () => ({
   billingAPI: {
     getPendientes: (...a: unknown[]) => getPendientes(...a),
     reintentarComprobante: (...a: unknown[]) => reintentarComprobante(...a),
     reemitirComprobante: (...a: unknown[]) => reemitirComprobante(...a),
     generarComprobanteDeCobro: (...a: unknown[]) => generarComprobanteDeCobro(...a),
+    cancelarComprobante: (...a: unknown[]) => cancelarComprobante(...a),
   },
 }));
 
@@ -50,6 +52,7 @@ const cobro = (over: Partial<PendienteCobro>): PendienteCobro => ({
   facturable: '420.50',
   moneda: 'DOP',
   motivo: 'sin_comprobante',
+  borrador: null,
   ...over,
 });
 
@@ -97,6 +100,7 @@ beforeEach(() => {
   reintentarComprobante.mockResolvedValue(factura({}));
   reemitirComprobante.mockResolvedValue(factura({}));
   generarComprobanteDeCobro.mockResolvedValue(factura({}));
+  cancelarComprobante.mockResolvedValue(factura({ status: 'cancelled' }));
 });
 
 describe('/billing/pendientes', () => {
@@ -248,5 +252,83 @@ describe('/billing/pendientes', () => {
     getPendientes.mockRejectedValue({ response: { status: 500, data: 'x' } });
     montar();
     expect(await screen.findByText('No se pudieron cargar los pendientes')).toBeInTheDocument();
+  });
+
+  it('Cancelar un comprobante sin intentos pide solo confirmar y no manda motivo', async () => {
+    const user = userEvent.setup();
+    montar();
+    await screen.findByText('Sin conexión con la DGII');
+    await user.click(within(fila(tabla('Por emitir'), 'E320000000010')).getByRole('button', { name: 'Cancelar' }));
+    const dialogo = await screen.findByRole('alertdialog', { name: '¿Cancelar este comprobante?' });
+    expect(within(dialogo).getByText(/Todavía no se ha enviado/)).toBeInTheDocument();
+    expect(within(dialogo).queryByRole('textbox')).not.toBeInTheDocument();
+    await user.click(within(dialogo).getByRole('button', { name: 'Cancelar comprobante' }));
+    await waitFor(() => expect(cancelarComprobante).toHaveBeenCalledWith('i-10', {}));
+    await waitFor(() => expect(getPendientes).toHaveBeenCalledTimes(2));
+    expect(toast.success).toHaveBeenCalledWith('Comprobante cancelado.');
+  });
+
+  it('Cancelar uno con intentos avisa del duplicado y exige el motivo antes de confirmar', async () => {
+    const user = userEvent.setup();
+    montar();
+    await screen.findByText('Sin conexión con la DGII');
+    await user.click(within(fila(tabla('Con problemas'), 'E320000000002')).getByRole('button', { name: 'Cancelar' }));
+    const dialogo = await screen.findByRole('alertdialog');
+    expect(within(dialogo).getByText(/puede existir en NexConnect/)).toBeInTheDocument();
+    expect(within(dialogo).getByText('Luis Gómez · RD$ 900.00')).toBeInTheDocument();
+    const confirmar = within(dialogo).getByRole('button', { name: 'Cancelar comprobante' });
+    expect(confirmar).toBeDisabled();
+    await user.type(within(dialogo).getByRole('textbox'), '  No existe en NexFacturas ');
+    expect(confirmar).toBeEnabled();
+    await user.click(confirmar);
+    await waitFor(() =>
+      expect(cancelarComprobante).toHaveBeenCalledWith('i-2', { confirmar: true, motivo: 'No existe en NexFacturas' }),
+    );
+  });
+
+  it('«Volver» cierra el diálogo sin cancelar nada y un rechazado no ofrece Cancelar', async () => {
+    const user = userEvent.setup();
+    montar();
+    await screen.findByText('Sin conexión con la DGII');
+    const problemas = tabla('Con problemas');
+    expect(within(fila(problemas, 'E320000000003')).queryByRole('button', { name: 'Cancelar' })).not.toBeInTheDocument();
+    await user.click(within(fila(problemas, 'E320000000002')).getByRole('button', { name: 'Cancelar' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Volver' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(cancelarComprobante).not.toHaveBeenCalled();
+  });
+
+  it('un 409 al cancelar muestra el mensaje del backend', async () => {
+    const user = userEvent.setup();
+    cancelarComprobante.mockRejectedValue({ response: { status: 409, data: { error: 'El comprobante se está enviando ahora mismo; inténtalo de nuevo en un momento.' } } });
+    montar();
+    await screen.findByText('Sin conexión con la DGII');
+    await user.click(within(fila(tabla('Por emitir'), 'E320000000010')).getByRole('button', { name: 'Cancelar' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancelar comprobante' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('El comprobante se está enviando ahora mismo; inténtalo de nuevo en un momento.'));
+  });
+
+  it('sin billing.submit no hay Cancelar en ninguna tabla', async () => {
+    permisos.negar = new Set(['billing.submit']);
+    montar();
+    await screen.findByText('Sin conexión con la DGII');
+    expect(screen.queryByRole('button', { name: 'Cancelar' })).not.toBeInTheDocument();
+  });
+
+  it('un cobro con borrador a mano ofrece «Abrir borrador» en vez de generar o emitir otro', async () => {
+    getPendientes.mockResolvedValue({
+      ...DATOS,
+      sin_comprobante: [
+        cobro({ id: 'p-9', payment_number: 'PAG-0009', borrador: 'inv-77' }),
+        cobro({ id: 'p-8', payment_number: 'PAG-0008', moneda: 'USD', motivo: 'otra_moneda', borrador: 'inv-78' }),
+      ],
+    });
+    montar();
+    await screen.findByText('Sin conexión con la DGII');
+    const sin = tabla('Cobros sin comprobante');
+    expect(within(fila(sin, 'PAG-0009')).getByRole('link', { name: 'Abrir borrador' })).toHaveAttribute('href', '/billing/inv-77');
+    expect(within(fila(sin, 'PAG-0008')).getByRole('link', { name: 'Abrir borrador' })).toHaveAttribute('href', '/billing/inv-78');
+    expect(within(sin).queryByRole('button', { name: 'Generar comprobante' })).not.toBeInTheDocument();
+    expect(within(sin).queryByRole('link', { name: 'Emitir a mano' })).not.toBeInTheDocument();
   });
 });

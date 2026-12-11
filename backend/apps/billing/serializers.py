@@ -482,7 +482,12 @@ def pendiente_de_cobro(payment) -> dict:
     """Fila de la vista de pendientes: un cobro completado que debería tener comprobante y no lo tiene."""
     from .services.cobro_ecf import MONEDA_FACTURABLE, montos_facturables
 
+    from .services.conciliacion import SIN_EMITIR, comprobantes_vivos_del_cobro
+
     moneda = payment.amount.currency.code
+    # Factura a mano enlazada que aún no salió: no cubre el cobro, pero tampoco se puede crear otra.
+    borrador = (comprobantes_vivos_del_cobro(payment).exclude(origin='cobro')
+                .filter(status__in=SIN_EMITIR).order_by('-created_at').values_list('id', flat=True).first())
     return {
         'id': str(payment.id),
         'payment_number': payment.payment_number,
@@ -490,4 +495,5 @@ def pendiente_de_cobro(payment) -> dict:
         'facturable': str(sum(montos_facturables(payment).values())),
         'moneda': moneda,
         'motivo': 'otra_moneda' if moneda != MONEDA_FACTURABLE else 'sin_comprobante',
+        'borrador': str(borrador) if borrador else None,
     }

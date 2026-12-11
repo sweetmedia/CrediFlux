@@ -29,11 +29,12 @@ from .serializers import (
 )
 from .services import conciliacion
 from .services.cobro_ecf import (
-    MOTIVOS, ReemisionNoAplica, SinReemision, agendar_envio, encolar_comprobante_de_cobro, motivo_sin_comprobante, reemitir,
+    MOTIVOS, CancelacionNoAplica, ReemisionNoAplica, SinReemision, agendar_envio, cancelar_en_cola,
+    encolar_comprobante_de_cobro, motivo_sin_comprobante, reemitir,
 )
 from .services.cola_ecf import (
-    ERROR_INESPERADO, INTENTOS_AVISO, _revisar_original, bloquear_factura, cerrar_envio_correcto, fijar_intento, registrar_error_envio,
-    registrar_fallo,
+    ERROR_INESPERADO, INTENTOS_AVISO, bloquear_factura, cerrar_envio_correcto, fijar_intento, registrar_error_envio,
+    registrar_fallo, revisar_original,
 )
 from .services.ecf_generator import ECFGenerator
 from .services.ecf_signer import ECFSigner, ECFSignerError
@@ -142,6 +143,7 @@ class InvoiceViewSet(viewsets.ModelViewSet):
         'contador_pendientes': 'billing.view',
         'reintentar': 'billing.submit',
         'reemitir': 'billing.submit',
+        'cancelar': 'billing.submit',
         'generar_de_cobro': 'billing.create',
     }
 
@@ -406,7 +408,7 @@ class InvoiceViewSet(viewsets.ModelViewSet):
         era_cola = invoice.status == 'queued'
         if era_cola and invoice.origin == 'reverso':
             # Como en la cola: la nota de reverso sólo sale cuando su original ya puede acreditarse.
-            espera = _revisar_original(invoice.pk, timezone.now(), forzar=True)
+            espera = revisar_original(invoice.pk, timezone.now(), forzar=True)
             if espera == 'reintento':
                 return Response({'error': 'El comprobante original aún no tiene respuesta de la DGII; la nota de '
                                           'crédito sale sola cuando la tenga.'},
@@ -516,6 +518,22 @@ class InvoiceViewSet(viewsets.ModelViewSet):
             # 200 (no 201): no se creó nada; el rechazado quedó cancelado y `message` explica por qué.
             return Response({**pendiente_de_factura(nuevo.invoice), 'message': nuevo.mensaje})
         return Response(pendiente_de_factura(nuevo), status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'])
+    def cancelar(self, request, pk=None):
+        """Saca de la cola un comprobante que no avanza. Con intentos hechos (o una nota de reverso) pide
+        `confirmar: true` y `motivo`; 409 si se está enviando en este momento."""
+        invoice = self.get_object()
+        try:
+            cancelado = cancelar_en_cola(
+                invoice, str(request.data.get('motivo') or ''),
+                confirmar=request.data.get('confirmar') is True, usuario=request.user,
+            )
+        except CancelacionNoAplica as e:
+            codigo = status.HTTP_409_CONFLICT if e.code == 'envio_en_curso' else status.HTTP_400_BAD_REQUEST
+            return Response({'error': str(e), 'code': e.code}, status=codigo)
+        return Response(pendiente_de_factura(Invoice.objects.select_related('payment', 'loan', 'customer')
+                                             .get(pk=cancelado.pk)))
 
     @action(detail=False, methods=['post'], url_path='generar-de-cobro')
     def generar_de_cobro(self, request):

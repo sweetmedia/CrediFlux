@@ -7,7 +7,7 @@ area: Facturación
 ## Changelog
 
 - **Facturación** — Cada cobro de préstamo puede generar solo su comprobante fiscal electrónico (e-CF) por los intereses y la mora, nunca por el capital; se activa en Configuración › Facturación electrónica y se elige si sale al momento o al cierre del día.
-- **Facturación** — Nueva pantalla «Pendientes e-CF» con los comprobantes con problemas, los cobros sin comprobante y los que están por emitir, con un contador en el menú y las acciones Reintentar, Reemitir y Generar comprobante.
+- **Facturación** — Nueva pantalla «Pendientes e-CF» con los comprobantes con problemas, los cobros sin comprobante y los que están por emitir, con un contador en el menú y las acciones Reintentar, Reemitir, Cancelar y Generar comprobante. Cancelar saca de la cola un comprobante que no avanza; si ya se intentó enviar pide confirmación y el motivo.
 - **Facturación** — Mientras haya comprobantes por emitir no se puede cambiar de proveedor ni quitar la API key; los cobros en otra moneda se facturan a mano desde «Emitir a mano» en Pendientes e-CF y salen de la lista cuando esa factura se emite.
 - **Pagos** — Al revertir un cobro su comprobante se anula solo: si aún no había salido se cancela y, si ya estaba en la DGII, se emite la nota de crédito por el total.
 - **Pagos** — El detalle del cobro y el recibo impreso muestran el e-NCF, el código de seguridad y el código QR para consultarlo en la DGII; al registrar un cobro se ve cuánto se va a facturar.
@@ -26,6 +26,7 @@ CrediFlux ahora puede emitir el comprobante fiscal electrónico de cada cobro si
 - Campos del tenant `ecf_auto_emision`, `ecf_modo_emision`, `ecf_hora_cierre`, `ecf_auto_desde`; con la emisión activa no se puede cambiar de proveedor ni borrar la clave.
 - El `SafeFetcher` de los impresos deja pasar sólo `data:image/png;base64,` con la firma PNG y 64 KB como mucho (el QR del recibo, generado con `qrcode`).
 - Lo fiscal nunca tumba el cobro ni el reverso: encolar va en un savepoint propio y el agendado tras el commit no espera al broker (`apply_async(retry=False)`); el barrido (con candado en caché y `expire_seconds`) acredita los cobros revertidos cuyo paso fiscal falló, consulta escalonado por antigüedad y no registra consultas sin cambio de estado.
+- `POST /api/billing/invoices/{id}/cancelar/` (`billing.submit`): solo filas en cola; con intentos hechos o una nota de reverso exige `confirmar` y `motivo` (queda en `last_error`); 409 si el envío está en curso. Es la salida de un 409 de idempotencia o de un cambio de proveedor con la cola atascada.
 - Comando `ecf_probe` para probar contra TesteCF con una clave de pruebas; resultados en la spec `docs/superpowers/specs/2026-12-10-ecf-por-cobro-design.md` §11.
 - Pendiente fuera de esta rama: NexConnect no expone el RNC en `/v1/me` (la validación de RNC al activar queda inerte) y las facturas de contado emitidas por API salen con saldo pendiente en CxC de NexFacturas.
 - Despliegue: sin dependencias nuevas; correr las migraciones y `python manage.py setup_periodic_tasks` para registrar el barrido de la cola. Validar con el contador antes de activar en una financiera real.
