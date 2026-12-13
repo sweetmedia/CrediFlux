@@ -48,7 +48,8 @@ test('proyecto → mapa → venta canónica → balance en PDF → pago por Zell
 
   // Balance de cuotas: el backend responde un PDF.
   const pdf = page.waitForResponse((r) => /\/balance\.pdf/.test(r.url()) && r.request().method() === 'GET');
-  await page.getByRole('button', { name: 'Balance de cuotas', exact: true }).click();
+  await page.getByRole('button', { name: 'Imprimir', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Balance de cuotas', exact: true }).click();
   const respuesta = await pdf;
   expect(respuesta.status()).toBe(200);
   expect(respuesta.headers()['content-type']).toContain('application/pdf');

@@ -6,7 +6,6 @@ import { CancelSaleDialog } from '@/components/constructora/CancelSaleDialog';
 import { ConstructoraPage } from '@/components/constructora/ConstructoraPage';
 import { KpiStrip, type KpiItem } from '@/components/constructora/KpiStrip';
 import { MoneyText } from '@/components/constructora/MoneyText';
-import { PdfButtons } from '@/components/constructora/PdfButtons';
 import { PlanRevisions } from '@/components/constructora/PlanRevisions';
 import { PlanTable } from '@/components/constructora/PlanTable';
 import { SendBalanceDialog } from '@/components/constructora/SendBalanceDialog';
@@ -77,7 +76,7 @@ function SaleBody({ sale, today }: { sale: SaleDetail; today: string }) {
         </Alert>
       )}
 
-      <dl className="-mt-2 mb-8 flex flex-wrap gap-x-8 gap-y-3 text-[13px]" aria-label="Datos de la venta">
+      <dl className="mb-8 mt-6 flex flex-wrap gap-x-8 gap-y-3 text-[13px]" aria-label="Datos de la venta">
         <Fact label="Estado">
           <StatusBadge kind="sale" value={sale.status} />
           {sale.status === 'separada' && sale.hold_expires_on && (
@@ -112,16 +111,6 @@ function SaleBody({ sale, today }: { sale: SaleDetail; today: string }) {
         </div>
 
         <aside className="col-span-12 min-w-0 space-y-6 lg:col-span-4">
-          <section className="cf-card" style={{ padding: 22 }} aria-labelledby="im-t">
-            <h2 id="im-t" className="font-mono text-[10px] uppercase tracking-widest text-forest-900">Imprimir</h2>
-            <div className="mt-3">
-              <PdfButtons items={[
-                { label: 'Balance de cuotas', path: constructoraAPI.balancePdfUrl(sale.id) },
-                { label: 'Estado del cliente', path: constructoraAPI.statementPdfUrl(sale.id) },
-              ]} />
-            </div>
-          </section>
-
           <SalePromiseBlock sale={sale} canEdit={canEditSale} today={today} />
           <SaleNoticesBlock sale={sale} canEdit={canEditSale} canSettings={can('constructora.settings')} />
 

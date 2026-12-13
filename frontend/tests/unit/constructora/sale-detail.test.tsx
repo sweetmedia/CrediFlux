@@ -28,7 +28,7 @@ vi.mock('@/lib/api/constructora', () => ({
 import SaleDetailPage from '@/app/constructora/sales/[id]/page';
 import { constructoraAPI } from '@/lib/api/constructora';
 import { customersAPI } from '@/lib/api/customers';
-import { openFile, openPdf } from '@/lib/api/download';
+import { downloadPdf, openFile, openPdf } from '@/lib/api/download';
 import { paymentsAPI } from '@/lib/api/loans';
 import { toast } from 'sonner';
 
@@ -261,15 +261,26 @@ describe('Venta — impresos', () => {
   it('«Balance de cuotas» abre el PDF con el JWT', async () => {
     show();
     await loaded();
-    fireEvent.click(screen.getByRole('button', { name: 'Balance de cuotas' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Imprimir' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Balance de cuotas' }));
     await waitFor(() => expect(openPdf).toHaveBeenCalledWith('/api/constructora/sales/sale-42/balance.pdf'));
+  });
+
+  it('«Descargar» del menú baja el PDF y el menú se cierra', async () => {
+    show();
+    await loaded();
+    fireEvent.click(screen.getByRole('button', { name: 'Imprimir' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Descargar Estado del cliente' }));
+    await waitFor(() => expect(downloadPdf).toHaveBeenCalledWith('/api/constructora/sales/sale-42/statement.pdf', 'statement.pdf'));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 
   it('un PDF que responde un error de JSON sale en un aviso con el detalle', async () => {
     vi.mocked(openPdf).mockRejectedValueOnce(new Error('No tienes permiso para ver esta venta.'));
     show();
     await loaded();
-    fireEvent.click(screen.getByRole('button', { name: 'Estado del cliente' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Imprimir' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Estado del cliente' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('No tienes permiso para ver esta venta.'));
   });
 });

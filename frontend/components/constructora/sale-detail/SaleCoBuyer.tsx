@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { Plus } from 'lucide-react';
 import { CustomerPicker } from '@/components/constructora/CustomerPicker';
 import { useConstructoraMutation } from '@/hooks/useConstructora';
 import { constructoraAPI } from '@/lib/api/constructora';
@@ -40,7 +41,7 @@ export function SaleCoBuyer({ sale, canEdit }: { sale: SaleDetail; canEdit: bool
   }
   if (!canEdit) return <span className="text-sage-600">—</span>;
   if (!adding) {
-    return <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" onClick={() => setAdding(true)}>Agregar co-comprador</button>;
+    return <button type="button" className="cf-btn cf-btn--secondary cf-btn--sm" onClick={() => setAdding(true)}><Plus aria-hidden="true" />Agregar co-comprador</button>;
   }
   return (
     <div className="w-full max-w-sm">
