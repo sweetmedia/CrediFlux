@@ -326,7 +326,7 @@ describe('Vendedores — ficha', () => {
     detail();
     const ventas = await within(await screen.findByRole('region', { name: /Ventas/ })).findByRole('table');
     expect(within(ventas).getAllByRole('columnheader').map((h) => h.textContent?.trim())).toEqual(
-      ['Comprador', 'Proyecto / unidad', 'Precio', 'Pagado', 'Pendiente', 'Estado'],
+      ['Venta', 'Proyecto / unidad', 'Precio', 'Pagado', 'Pendiente', 'Estado'],
     );
     const s = sale();
     expect(within(ventas).getByRole('link', { name: s.project_name })).toHaveAttribute('href', `/constructora/projects/${s.project}`);

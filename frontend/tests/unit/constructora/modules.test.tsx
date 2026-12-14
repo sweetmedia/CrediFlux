@@ -144,7 +144,7 @@ describe('<ConstructoraPage>', () => {
     expect(hijoMontado).not.toHaveBeenCalled();
   });
 
-  it('con módulo y permiso pone el marco cf-root, la cabecera y los hijos', () => {
+  it('con módulo y permiso pone el lienzo de la app (cf-root cf-screen), la cabecera y los hijos', () => {
     setAuth({ permissions: ['constructora.sales.view'] });
     const { container } = render(
       <MemoryRouter>
@@ -159,7 +159,7 @@ describe('<ConstructoraPage>', () => {
         </ConstructoraPage>
       </MemoryRouter>,
     );
-    expect(container.querySelector('div.cf-root')).not.toBeNull();
+    expect(container.querySelector('main.cf-root.cf-screen')).not.toBeNull();
     expect(container.querySelector('.cf-page-header')).not.toBeNull();
     expect(screen.getByRole('heading', { name: 'Ventas' })).toBeInTheDocument();
     expect(screen.getByText('Todas las ventas')).toBeInTheDocument();

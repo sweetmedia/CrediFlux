@@ -25,9 +25,9 @@ export function ConstructoraPage({ permission, eyebrow, title, description, acti
   // Sesión vieja sin `modules`: se espera al refresh antes de decidir (ni «No encontrado» ni hijos).
   if (pending) {
     return (
-      <div className="cf-root p-6" role="status" aria-busy="true">
-        Cargando…
-      </div>
+      <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8">
+        <p role="status" aria-busy="true">Cargando…</p>
+      </main>
     );
   }
 
@@ -35,25 +35,28 @@ export function ConstructoraPage({ permission, eyebrow, title, description, acti
 
   if (!can(permission)) {
     return (
-      <div className="cf-root p-6">
+      <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8">
         <Alert>
           <AlertDescription>No tienes permiso para ver esta sección.</AlertDescription>
         </Alert>
-      </div>
+      </main>
     );
   }
 
   return (
-    <div className="cf-root min-w-0 p-4 sm:p-6 lg:p-8">
-      <header className="cf-page-header flex-wrap max-sm:items-start">
-        <div>
-          {eyebrow && <div className="cf-page-header__eyebrow">{eyebrow}</div>}
-          <h1 className="cf-page-header__title">{title}</h1>
-          {description && <p className="cf-page-header__desc">{description}</p>}
-        </div>
-        {actions && <div className="cf-page-header__actions max-w-full flex-wrap">{actions}</div>}
-      </header>
-      {children}
-    </div>
+    // El mismo lienzo que el resto de la app (`cf-screen`: fondo crema con trama) y su ancho máximo.
+    <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8">
+      <div className="mx-auto min-w-0 max-w-[1400px]">
+        <header className="cf-page-header flex-wrap max-sm:items-start">
+          <div>
+            {eyebrow && <div className="cf-page-header__eyebrow">{eyebrow}</div>}
+            <h1 className="cf-page-header__title">{title}</h1>
+            {description && <p className="cf-page-header__desc">{description}</p>}
+          </div>
+          {actions && <div className="cf-page-header__actions max-w-full flex-wrap">{actions}</div>}
+        </header>
+        {children}
+      </div>
+    </main>
   );
 }

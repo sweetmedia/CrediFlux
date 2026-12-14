@@ -138,7 +138,9 @@ describe('Ventas — lista', () => {
     show();
     expect(await screen.findByText('externo')).toBeInTheDocument();
     expect(screen.getByText('y Pedro Pérez')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'VT-2025-0042' })).toHaveAttribute('href', '/constructora/sales/sale-42');
+    // La venta es una sola celda: el comprador enlaza al detalle y debajo va el número.
+    expect(screen.getByRole('link', { name: 'María Fernández' })).toHaveAttribute('href', '/constructora/sales/sale-42');
+    expect(screen.getByText('VT-2025-0042')).toBeInTheDocument();
   });
 
   it('Exportar descarga con los filtros puestos (sin page_size)', async () => {

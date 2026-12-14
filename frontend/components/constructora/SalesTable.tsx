@@ -21,35 +21,23 @@ function HoldNote({ sale }: { sale: Sale }) {
 
 /**
  * Lista de ventas: se ordena por cualquier columna; montos y fechas con su tipo.
- * `compact` (ficha del vendedor): el número va bajo el comprador, lo atrasado bajo lo pendiente, la
- * próxima fecha bajo el estado y no sale el vendedor, para que quepa sin barra horizontal.
+ * La venta es una sola celda (comprador y, debajo, su número). `compact` (ficha del vendedor): además
+ * lo atrasado va bajo lo pendiente, la próxima fecha bajo el estado y no sale el vendedor.
  */
 export function SalesTable({ sales, today, compact = false }: { sales: Sale[]; today: string; compact?: boolean }) {
   const columns = useMemo<ColumnDef<Sale, any>[]>(() => {
     const overdueNote = (s: Sale) => `${s.overdue_count} ${s.overdue_count === 1 ? 'cuota' : 'cuotas'}`;
     const all: ColumnDef<Sale, any>[] = [
       {
+        // Una sola celda para la venta: el comprador (enlace a la venta) y debajo su número. Se ordena por número.
         id: 'number',
         header: 'Venta',
         accessorFn: (s) => s.number,
         cell: ({ row: { original: s } }) => (
-          <Link href={`/constructora/sales/${encodeURIComponent(s.id)}`} className="cf-mono font-medium text-forest-900 hover:underline">{s.number}</Link>
-        ),
-        meta: { type: 'text' },
-      },
-      {
-        id: 'customer',
-        header: 'Comprador',
-        accessorFn: (s) => s.customer_name,
-        cell: ({ row: { original: s } }) => (
           <div>
-            {compact ? (
-              <Link href={`/constructora/sales/${encodeURIComponent(s.id)}`} className="block font-medium text-forest-900 hover:underline">{s.customer_name}</Link>
-            ) : (
-              <span className="block font-medium text-forest-900">{s.customer_name}</span>
-            )}
+            <Link href={`/constructora/sales/${encodeURIComponent(s.id)}`} className="block font-medium text-forest-900 hover:underline">{s.customer_name}</Link>
             {s.co_buyer_detail && <span className="cf-table__sub">y {s.co_buyer_detail.name}</span>}
-            {compact && <span className="cf-table__sub cf-mono">{s.number}</span>}
+            <span className="cf-table__sub cf-mono whitespace-nowrap">{s.number}</span>
           </div>
         ),
         meta: { type: 'text' },
@@ -148,7 +136,7 @@ export function SalesTable({ sales, today, compact = false }: { sales: Sale[]; t
         meta: { type: 'text' },
       },
     ];
-    const hidden = compact ? ['number', 'overdue', 'next_due', 'seller'] : [];
+    const hidden = compact ? ['overdue', 'next_due', 'seller'] : [];
     return all.filter((c) => !hidden.includes(c.id as string));
   }, [today, compact]);
 
@@ -157,7 +145,7 @@ export function SalesTable({ sales, today, compact = false }: { sales: Sale[]; t
       <DataTable
         columns={columns}
         data={sales}
-        initialSort={{ id: compact ? 'customer' : 'number', desc: !compact }}
+        initialSort={{ id: 'number', desc: true }}
         empty={<p className="py-4 text-center text-[13px] text-sage-600">No hay ventas en esta vista.</p>}
       />
     </div>
