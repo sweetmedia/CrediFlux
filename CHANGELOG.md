@@ -10,6 +10,41 @@ Lo que el usuario no nota (pruebas, refactors, planes y diseños) va plegado al 
 
 ---
 
+## v1.3.0 — 14 de diciembre de 2026
+
+### Nuevo
+
+- **Constructora** — Módulo nuevo y opcional para constructoras e inmobiliarias: se enciende por empresa y, apagado, no aparece en el menú ni cambia nada de préstamos. <!-- constructora -->
+- **Proyectos** — Proyectos con torres, tipos de unidad, fotos, plano y precio por piso; mapa de unidades con su estado (disponible, bloqueada, vendida) e inventario. <!-- constructora -->
+- **Ventas** — Venta de una unidad con plan de pagos del inicial (separación, firma, cuotas, pagos adicionales y saldo a la entrega), co-comprador, borradores y promesa de compraventa en PDF. <!-- constructora -->
+- **Pagos** — Pagos en RD$ o US$ con la tasa del día (Divisa o manual), Zelle, comprobante adjunto, depósitos por confirmar y anulación con el código de un dueño o administrador. <!-- constructora -->
+- **Plan de pagos** — El plan se puede reacomodar por tramos o cuota por cuota, y queda el historial de versiones. <!-- constructora -->
+- **Prospectos** — Lista de prospectos con asignación al equipo; una solicitud desde la web crea el prospecto y avisa por correo y WhatsApp. <!-- constructora -->
+- **Comisiones y vendedores** — Comisión por venta según la regla del proyecto, pago individual o en lote con comprobante, y ficha de cada vendedor (del equipo o externo, sin usuario). <!-- constructora -->
+- **Impresos y avisos** — Balance de cuotas, estado del cliente, recibo de pago y comprobante de comisión en PDF; aviso al comprador por correo o WhatsApp al recibir un pago y recordatorio antes del vencimiento. <!-- constructora -->
+- **Página pública** — Página de disponibilidad del proyecto, con galería y formulario de solicitud, y una API pública con clave para la web de la constructora. <!-- constructora -->
+
+### Mejorado
+
+- **Recibo de pago** — El recibo de oficina sale en carta (ya no en media carta); el ticket de 80 mm sigue disponible para la impresora térmica. <!-- impresos-tamanos -->
+- **Imprimir** — Cada botón de imprimir trae su menú de tamaños, Carta o Ticket 80 mm: recibo, balance de cuotas, tabla de amortización, comprobante de desembolso, compromiso de pago y cierre de caja. <!-- impresos-tamanos -->
+- **Constructora** — El recibo de pago, el balance de cuotas y el comprobante de comisión también salen en ticket de 80 mm. <!-- impresos-tamanos -->
+
+<details>
+<summary>Interno</summary>
+
+- App `apps.constructora` (módulo por tenant con `Tenant.modules` y `ModuleEnabled`), 65 códigos de permiso, matriz de autorización por ruta y barrido 404 con el módulo apagado.
+- API pública `/api/public/v1/` con `X-CrediFlux-Key`, CORS por orígenes del tenant y topes por clave, IP y tenant; guía en `docs/constructora/api-publica.md`, despliegue en `docs/constructora/despliegue.md`.
+- Tasa de referencia de divisa.do en el schema `public` (`DIVISA_API_KEY` sólo en el entorno), cuentas y movimientos de banco en caja, autorización TOTP común (`apps/users/totp_authorization`).
+- `SellerProfile`: ventas y comisiones apuntan al vendedor, no al usuario. Comando `constructora_demo` (con `--produccion` sólo entra en la empresa de demostración).
+- Frontend en `app/constructora/**`, `app/settings/constructora` y `/disponibilidad`; e2e `tests/e2e/constructora.spec.ts`. Tablas densas dentro de un recuadro llevan `cf-table-box`.
+- Queda sin ejecutar el Plan 4 (una cuenta con varias empresas). Rama `feat/constructora`, de 7a95babe a b834a4d9.
+- `?formato=carta|ticket` en `amortization-pdf`, `disbursement-ticket`, `promise-ticket` (estas dos siguen en ticket si no viene) y en los PDF de Constructora (`balance.pdf`, `receipt.pdf` de pago y de comisión); `media-carta` se sigue aceptando en el recibo y sale en carta.
+- Los tickets de Constructora usan la base de ticket de préstamos (WeasyPrint, `printing/constructora/*.html`); los de carta siguen en ReportLab.
+- Contrato, pagaré, intimación, estado de cuenta, estado del cliente, promesa y simulación siguen sólo en carta. Commits 44aae1fd y b740b02d.
+
+</details>
+
 ## v1.2.0 — 10 de diciembre de 2026
 
 ### Mejorado

@@ -42,6 +42,25 @@ export const TIPO_LABEL: Record<Tipo, string> = {
 
 /** Más reciente primero. Dentro de una versión, el orden es el de lectura. */
 export const NOVEDADES: Novedad[] = [
+  // ── 2026-12-14 · v1.3.0 ───────────────────────────────────────────────────
+  {
+    id: 'constructora',
+    fecha: '2026-12-14',
+    version: '1.3.0',
+    area: 'Constructora',
+    tipo: 'nuevo',
+    texto:
+      'CrediFlux ahora también sirve para constructoras: un módulo opcional, que se enciende por empresa, lleva los proyectos y sus unidades, las ventas con su plan de pagos del inicial, los pagos en pesos o dólares con la tasa del día, los prospectos, las comisiones de los vendedores y los impresos del comprador. Trae además una página pública de disponibilidad para compartir con los clientes.',
+  },
+  {
+    id: 'impresos-tamanos',
+    fecha: '2026-12-14',
+    version: '1.3.0',
+    area: 'Impresos',
+    tipo: 'mejora',
+    texto:
+      'Todo lo que se imprime en caja ahora deja elegir el tamaño: carta para archivar o ticket de 80 mm para la impresora térmica. El recibo de oficina pasa a carta, y el desembolso, el compromiso de pago y la tabla de amortización ganan el tamaño que les faltaba.',
+  },
   // ── 2026-12-10 · v1.2.0 ───────────────────────────────────────────────────
   {
     id: 'impresos',
