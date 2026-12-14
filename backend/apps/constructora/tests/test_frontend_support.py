@@ -529,9 +529,18 @@ def test_demo_trae_tres_proyectos_mas_y_no_duplica(settings, constructora_on, te
     assert {str(u.list_price.currency) for u in Unit.objects.filter(building__project=proyectos['ALT1'])} == {'DOP'}
 
     ventas = Sale.objects.exclude(unit__building__project=proyectos['GAB3'])
-    assert ventas.count() == 5 and not ventas.filter(notify_buyer=True).exists()
-    assert set(ventas.values_list('status', flat=True)) == {'activa'}
+    assert ventas.count() == 9 and not ventas.filter(notify_buyer=True).exists()
+    assert ventas.filter(status='activa').count() == 5
     assert Unit.objects.filter(building__project=proyectos['ALT1'], status='vendida').count() == 3
+
+    # Cuatro quedan «separadas por confirmar»: dos sin pagar y dos con el depósito sin confirmar.
+    separadas = ventas.filter(status='separada')
+    assert separadas.count() == 4
+    assert Unit.objects.filter(sales__in=separadas, status='bloqueada').count() == 4
+    hoy = timezone.localdate()
+    assert all(0 < (hoy - s.reservation_date).days < 10 for s in separadas)
+    por_confirmar = SalePayment.objects.filter(sale__in=separadas, status='completado')
+    assert por_confirmar.count() == 2 and not any(p.deposit_confirmed for p in por_confirmar)
     assert not Sale.objects.filter(unit__building__project=proyectos['VJ2']).exists()
 
     atrasada = ventas.get(unit__number='104')

@@ -10,7 +10,7 @@ Se puede repetir: lo que ya existe se reutiliza.
 La venta pasa por los mismos servicios que la API (plan, alta, pagos, confirmación del depósito),
 no se arma a mano. Nunca avisa al comprador: el proyecto y la venta quedan con avisos apagados.
 """
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal as D
 
 from django.conf import settings
@@ -71,6 +71,8 @@ DOP_RATE = D('62.50')
 # Cada venta: unidad, comprador, quién vende ('equipo' = el usuario de la demo, 'externo' = el
 # vendedor sin usuario), fechas del plan, número de cuotas y cuántas van pagadas ('al_dia' = todas
 # las vencidas a hoy). Separación y firma se pagan si su fecha ya pasó.
+# Con `hold` la venta se queda `separada` (sale en «Separadas por confirmar»): 'sin_pago' no ha pagado
+# la separación; 'deposito' la transfirió y falta confirmar el depósito. Se separó hace `days_ago` días.
 EXTERNAL_SELLER = dict(
     name='Rafael Tejada', kind=SellerProfile.Kind.EXTERNO, id_type='cedula', id_number='001-0000077-1',
     phone='809-555-0177', email='rafael.tejada@example.com', bank_name='Banreservas',
@@ -111,6 +113,15 @@ EXTRA_PROJECTS = [
                 paid=0,                                           # recién separada: la firma aún no vence
                 customer=('001-0000053-2', 'María Fernanda', 'Rosario Díaz', 'F', date(1991, 6, 15), '+18095550153'),
             ),
+            # Separadas por confirmar: fechas relativas a hoy para que no nazcan vencidas.
+            dict(
+                building='Torre B', unit='203', seller='equipo', installments=15, days_ago=2, hold='sin_pago',
+                customer=('001-0000056-5', 'Ramón Emilio', 'Vargas Lora', 'M', date(1982, 7, 19), '+18095550156'),
+            ),
+            dict(
+                building='Torre A', unit='402', seller='externo', installments=15, days_ago=4, hold='deposito',
+                customer=('001-0000057-3', 'Altagracia', 'Mejía Suero', 'F', date(1977, 12, 2), '+18095550157'),
+            ),
         ],
         leads=[
             ('Pedro Guzmán', '809-555-0161', 'pedro.guzman@example.com', Lead.Source.WEB, Lead.Status.NUEVO,
@@ -147,6 +158,14 @@ EXTRA_PROJECTS = [
                 reservation_date=date(2026, 9, 14), signing_date=date(2026, 10, 14), first_due=date(2026, 11, 30),
                 paid='al_dia',
                 customer=('001-0000055-7', 'Carolina', 'Jiménez Polanco', 'F', date(1989, 3, 27), '+18095550155'),
+            ),
+            dict(
+                building='Torre 1', unit='301', seller='equipo', installments=24, days_ago=9, hold='sin_pago',
+                customer=('001-0000058-1', 'Daniel', 'Hernández Paulino', 'M', date(1993, 5, 30), '+18095550158'),
+            ),
+            dict(
+                building='Torre 1', unit='605', seller='equipo', installments=24, days_ago=1, hold='deposito',
+                customer=('001-0000059-9', 'Patricia', 'Liriano Báez', 'F', date(1986, 10, 11), '+18095550159'),
             ),
         ],
         leads=[
@@ -316,7 +335,7 @@ class Command(BaseCommand):
             self._pay(sale, item, account, min(item.due_date, today), user)
         return True
 
-    def _pay(self, sale, item, account, when, user):
+    def _pay(self, sale, item, account, when, user, confirm=True):
         """Paga el ítem completo por transferencia a la cuenta (en pesos, a la tasa de la demo) y confirma el depósito."""
         amount = Money(item.amount.amount, sale.currency)
         rate = None
@@ -329,7 +348,8 @@ class Command(BaseCommand):
             sale=sale, amount=amount, date=when, method='transfer', destination='banco', bank_account=account,
             reference=f'DEMO-{item.kind}-{item.order}', rate=rate, item_ids=[item.pk], user=user,
         )
-        confirm_deposit(payment, user)
+        if confirm:
+            confirm_deposit(payment, user)
 
     def _leads(self, project, user) -> int:
         for name, phone, email, source, status, message in [
@@ -424,6 +444,14 @@ class Command(BaseCommand):
                 created_by=user, updated_by=user,
             ),
         )
+        today = timezone.localdate()
+        hold = data.get('hold')
+        if hold:
+            reserved = today - timedelta(days=data['days_ago'])
+            data = dict(
+                data, reservation_date=reserved, signing_date=reserved + timedelta(days=30),
+                first_due=reserved + timedelta(days=60), paid=0,
+            )
         price = unit.list_price.amount
         lines = build_plan(
             price=price, initial_pct=spec['initial_pct'], reservation=spec['reservation'], signing=spec['signing'],
@@ -438,8 +466,11 @@ class Command(BaseCommand):
         )
         Sale.objects.filter(pk=sale.pk).update(notify_buyer=False)
 
-        today = timezone.localdate()
         items = list(sale.items.order_by('order'))
+        if hold:
+            if hold == 'deposito':                # transfirió la separación; el depósito sigue sin confirmar
+                self._pay(sale, items[0], account, data['reservation_date'], user, confirm=False)
+            return True
         cuotas = [i for i in items if i.kind == 'cuota']
         paid = [i for i in cuotas if i.due_date <= today] if data['paid'] == 'al_dia' else cuotas[:data['paid']]
         to_pay = [i for i in items if i.kind in ('separacion', 'firma') and i.due_date <= today] + paid
