@@ -32,7 +32,7 @@ export function PlanEditor({ currency, initial, lines, onChange }: PlanEditorPro
 
   return (
     <div>
-      <div className="relative overflow-x-auto rounded border border-forest-900/10 bg-white">
+      <div className="relative cf-table-box overflow-x-auto rounded border border-forest-900/10 bg-white">
         <table className="cf-table cf-table--dense">
           <thead>
             <tr>

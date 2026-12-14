@@ -120,7 +120,7 @@ export function PlanTable({ items, currency, today }: PlanTableProps) {
           ))}
         </div>
       </div>
-      <div className="relative overflow-x-auto rounded border border-forest-900/10 bg-white" role="tabpanel">
+      <div className="relative cf-table-box overflow-x-auto rounded border border-forest-900/10 bg-white" role="tabpanel">
         <DataTable
           columns={columns}
           data={rows}

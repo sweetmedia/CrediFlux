@@ -16,7 +16,7 @@ export function ReplanCompare({ currency, before, after, base }: ReplanComparePr
   const rows = compareRows(before, after ?? before, base, (amount) => formatMoneyIn(amount, currency));
   const cell = (lines: string[]) => lines.map((l, i) => <div key={i} className="cf-mono whitespace-nowrap">{l}</div>);
   return (
-    <div className="relative overflow-x-auto rounded border border-forest-900/10 bg-white">
+    <div className="relative cf-table-box overflow-x-auto rounded border border-forest-900/10 bg-white">
       <div className="border-b border-forest-900/[0.06] px-6 pb-4 pt-5">
         <h3 className="font-mono text-[10px] uppercase tracking-widest text-sage-600">Antes y después</h3>
       </div>

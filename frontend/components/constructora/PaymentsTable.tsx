@@ -196,7 +196,7 @@ export function PaymentsTable({ payments, currency, items, onVoid, onConfirmDepo
   }, [items, currency, busy, onVoid, onConfirmDeposit, onVoucher]);
 
   return (
-    <div className="relative overflow-x-auto rounded border border-forest-900/10 bg-white">
+    <div className="relative cf-table-box overflow-x-auto rounded border border-forest-900/10 bg-white">
       <DataTable
         columns={columns}
         data={payments}

@@ -74,7 +74,7 @@ function LeadsOf({ leads }: { leads: Lead[] }) {
     { id: 'status', header: 'Estado', accessorFn: (l) => l.status, cell: ({ row: { original: l } }) => <StatusBadge kind="lead" value={l.status} />, meta: { type: 'text' } },
   ], []);
   return (
-    <div className="relative overflow-x-auto rounded border border-forest-900/10 bg-white">
+    <div className="relative cf-table-box overflow-x-auto rounded border border-forest-900/10 bg-white">
       <DataTable columns={columns} data={leads} initialSort={{ id: 'created', desc: true }} empty={<p className="py-4 text-center text-[13px] text-sage-600">No tiene prospectos asignados.</p>} />
     </div>
   );
@@ -140,7 +140,7 @@ function SellerBody({ seller }: { seller: Seller }) {
               ? <p className="cf-error" role="alert">{constructoraError(salesQ.error, 'No se pudieron cargar las ventas.')}</p>
               : sales.length === 0
                 ? <p className="rounded border border-dashed border-forest-900/25 px-5 py-6 text-[13px] text-sage-600">{salesQ.isLoading ? 'Cargando…' : 'Todavía no tiene ventas.'}</p>
-                : <div className="relative overflow-x-auto rounded border border-forest-900/10 bg-white"><SalesTable sales={sales} today={localIsoDate(now)} compact /></div>}
+                : <div className="relative cf-table-box overflow-x-auto rounded border border-forest-900/10 bg-white"><SalesTable sales={sales} today={localIsoDate(now)} compact /></div>}
           </Section>
           {canCommissions && (
             <Section id="sc-t" title="Comisiones" count={commissionsQ.data?.count} link={{ href: `/constructora/commissions?seller=${seller.id}`, label: 'Gestionar en Comisiones' }}>

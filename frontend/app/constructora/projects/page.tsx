@@ -192,8 +192,8 @@ function ProjectsContent({ canManage, canSales, canCreateSale, canCancel, canCon
             <p className="mt-1 text-[13px] text-sage-600">
               La suma de las tarjetas de arriba{totals.length > 1 ? ', una fila por moneda: dólares y pesos no se suman entre sí' : ''}.
             </p>
-            <div className="mt-3 overflow-x-auto rounded border border-forest-900/10 bg-white">
-              <table className="cf-table cf-table--dense [&_td:last-child]:!pr-5 [&_th:first-child]:!pl-5 [&_th:last-child]:!pr-5">
+            <div className="mt-3 cf-table-box overflow-x-auto rounded border border-forest-900/10 bg-white">
+              <table className="cf-table cf-table--dense">
                 <thead>
                   <tr>
                     <th scope="col">Moneda</th>

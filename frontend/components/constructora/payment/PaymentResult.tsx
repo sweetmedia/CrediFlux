@@ -44,7 +44,7 @@ export function PaymentResult({ sale, payment }: { sale: SaleDetail; payment: Sa
       </dl>
 
       <h3 className="mt-8 mb-3 font-mono text-[10px] uppercase tracking-widest text-forest-900">Cómo se aplicó</h3>
-      <div className="relative overflow-x-auto rounded border border-forest-900/10 bg-white">
+      <div className="relative cf-table-box overflow-x-auto rounded border border-forest-900/10 bg-white">
         <table className="cf-table cf-table--dense">
           <thead><tr><th scope="col">Vencimiento</th><th scope="col" className="cf-num">Se aplicó</th></tr></thead>
           <tbody>

@@ -117,7 +117,7 @@ function SellersBody({ adding, onAdded }: { adding: boolean; onAdded: () => void
           { label: 'Ventas vigentes', value: sellers.reduce((sum, s) => sum + s.active_sales, 0) },
         ]} />
       </div>
-      <div className="relative mt-10 overflow-x-auto rounded border border-forest-900/10 bg-white">
+      <div className="relative mt-10 cf-table-box overflow-x-auto rounded border border-forest-900/10 bg-white">
         <DataTable
           columns={columns}
           data={sellers}

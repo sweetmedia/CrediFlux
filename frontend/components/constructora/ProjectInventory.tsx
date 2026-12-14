@@ -112,7 +112,7 @@ export function ProjectInventory({ projectId, units, buildings, unitTypes, moreB
           <button type="button" className="cf-btn cf-btn--primary" onClick={() => setDialog({ kind: 'building' })}>Nuevo edificio</button>
         </div>
         {!!moreBuildings && <p className="mb-3 text-[12px] text-sage-600">Mostrando {buildings.length} de {moreBuildings}</p>}
-        <div className="relative overflow-x-auto rounded border border-forest-900/10 bg-white">
+        <div className="relative cf-table-box overflow-x-auto rounded border border-forest-900/10 bg-white">
           <DataTable columns={buildingColumns} data={buildings} initialSort={{ id: 'name', desc: false }}
             empty={<p className="py-4 text-center text-[13px] text-sage-600">Todavía no hay edificios.</p>} />
         </div>
@@ -127,7 +127,7 @@ export function ProjectInventory({ projectId, units, buildings, unitTypes, moreB
           <button type="button" className="cf-btn cf-btn--primary" onClick={() => setDialog({ kind: 'type' })}>Nuevo tipo</button>
         </div>
         {!!moreTypes && <p className="mb-3 text-[12px] text-sage-600">Mostrando {unitTypes.length} de {moreTypes}</p>}
-        <div className="relative overflow-x-auto rounded border border-forest-900/10 bg-white">
+        <div className="relative cf-table-box overflow-x-auto rounded border border-forest-900/10 bg-white">
           <DataTable columns={typeColumns} data={unitTypes} initialSort={{ id: 'name', desc: false }}
             empty={<p className="py-4 text-center text-[13px] text-sage-600">Todavía no hay tipos de unidad.</p>} />
         </div>
