@@ -10,6 +10,19 @@ Lo que el usuario no nota (pruebas, refactors, planes y diseños) va plegado al 
 
 ---
 
+## v1.3.2 — 14 de diciembre de 2026
+
+### Corregido
+
+- **Constructora** — «Copiar link de disponibilidad» ya no copia un enlace que abre «el enlace no es válido» cuando la empresa aún no tiene clave pública: avisa y lleva a crearla. En Configuración el botón dice «Crear clave» mientras no haya una. <!-- link-disponibilidad-sin-clave -->
+
+<details>
+<summary>Interno</summary>
+
+- `app/constructora/projects/[id]/page.tsx`: sin `public_key` no se copia nada (aviso con acción a `/settings/constructora#cs-api`). `PublicApiSection`: «Crear clave» y diálogo propio cuando no hay clave anterior.
+
+</details>
+
 ## v1.3.1 — 14 de diciembre de 2026
 
 ### Corregido

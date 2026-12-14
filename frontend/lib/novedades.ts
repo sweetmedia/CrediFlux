@@ -42,6 +42,16 @@ export const TIPO_LABEL: Record<Tipo, string> = {
 
 /** Más reciente primero. Dentro de una versión, el orden es el de lectura. */
 export const NOVEDADES: Novedad[] = [
+  // ── 2026-12-14 · v1.3.2 ───────────────────────────────────────────────────
+  {
+    id: 'link-disponibilidad-sin-clave',
+    fecha: '2026-12-14',
+    version: '1.3.2',
+    area: 'Constructora',
+    tipo: 'corregido',
+    texto:
+      'Si la constructora todavía no tenía su clave pública, el botón «Copiar link de disponibilidad» copiaba un enlace que no abría. Ahora avisa que falta la clave y lleva a Configuración, donde se crea con un clic.',
+  },
   // ── 2026-12-14 · v1.3.1 ───────────────────────────────────────────────────
   {
     id: 'recarga-version-nueva',
