@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Loader2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Loader2, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import Image from '@/components/ui/image';
@@ -15,6 +15,9 @@ import type { Project, ProjectPhoto } from '@/types/constructora';
  * (hasta 12), cambiar el pie, mover con «Subir»/«Bajar» (funcionan con teclado) y quitar. Las URLs
  * vienen firmadas (se cargan con `<img>` sin JWT) y caducan: al volver a pedir el proyecto se renuevan.
  */
+/** Botón de icono sobre la foto (mover o quitar): aparece al pasar el cursor o al enfocar con el teclado. */
+const TOOL = 'flex h-7 w-7 items-center justify-center rounded bg-white/95 text-forest-900 shadow-sm hover:bg-white disabled:opacity-40 [&_svg]:h-3.5 [&_svg]:w-3.5';
+
 export function ProjectGallery({ project, canManage }: { project: Project; canManage: boolean }) {
   const photos = [...project.photos].sort((a, b) => a.order - b.order);
   const [removing, setRemoving] = useState<ProjectPhoto | null>(null);
@@ -99,7 +102,7 @@ export function ProjectGallery({ project, canManage }: { project: Project; canMa
           {photos.map((photo, index) => {
             const label = photo.caption || `foto ${index + 1}`;
             return (
-              <li key={photo.id} className="w-[200px]">
+              <li key={photo.id} className="group w-[200px]">
                 <div className="relative">
                   <GalleryImage
                     src={photo.url}
@@ -111,19 +114,19 @@ export function ProjectGallery({ project, canManage }: { project: Project; canMa
                       Portada
                     </span>
                   )}
+                  {canManage && (
+                    <div className="absolute right-1.5 top-1.5 flex gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100">
+                      <button type="button" className={TOOL} disabled={pending || index === 0} title="Mover antes"
+                        aria-label={`Subir ${label} una posición`} onClick={() => move(index, -1)}><ChevronLeft aria-hidden="true" /></button>
+                      <button type="button" className={TOOL} disabled={pending || index === photos.length - 1} title="Mover después"
+                        aria-label={`Bajar ${label} una posición`} onClick={() => move(index, 1)}><ChevronRight aria-hidden="true" /></button>
+                      <button type="button" className={`${TOOL} hover:text-flame-700`} disabled={pending} title="Quitar"
+                        aria-label={`Quitar ${label}`} onClick={() => setRemoving(photo)}><Trash2 aria-hidden="true" /></button>
+                    </div>
+                  )}
                 </div>
                 {canManage ? (
-                  <>
-                    <CaptionField photo={photo} projectId={project.id} disabled={pending} />
-                    <div className="mt-2 flex flex-wrap gap-1">
-                      <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" disabled={pending || index === 0}
-                        aria-label={`Subir ${label} una posición`} onClick={() => move(index, -1)}>Subir</button>
-                      <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" disabled={pending || index === photos.length - 1}
-                        aria-label={`Bajar ${label} una posición`} onClick={() => move(index, 1)}>Bajar</button>
-                      <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" disabled={pending}
-                        aria-label={`Quitar ${label}`} onClick={() => setRemoving(photo)}>Quitar</button>
-                    </div>
-                  </>
+                  <CaptionField photo={photo} projectId={project.id} disabled={pending} />
                 ) : (
                   photo.caption && <p className="mt-1 text-[12px] text-sage-600">{photo.caption}</p>
                 )}
@@ -133,7 +136,7 @@ export function ProjectGallery({ project, canManage }: { project: Project; canMa
         </ul>
       )}
       <p className="mt-2 text-[12px] text-sage-600">
-        La primera foto es la portada de la galería. Los planos van por tipo de unidad.
+        La primera foto es la portada de la galería. {canManage ? 'Pasa el cursor sobre una foto para moverla o quitarla. ' : ''}Los planos van por tipo de unidad.
       </p>
 
       <ConfirmDialog
