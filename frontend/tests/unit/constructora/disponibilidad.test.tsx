@@ -142,6 +142,15 @@ describe('/disponibilidad: proyectos y mapa', () => {
     expect(screen.queryByText(/en miles/)).not.toBeInTheDocument();
   });
 
+  it('la ficha lista habitaciones, baños, área y piso, cada dato en su renglón', async () => {
+    api.units.mockResolvedValue({ project: project(), units: [unit({ bedrooms: 1, bathrooms: '1.5' })] });
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: /302/ }));
+    const panel = await screen.findByRole('region', { name: /Unidad seleccionada/ });
+    const filas = within(within(panel).getByRole('list', { name: 'Características' })).getAllByRole('listitem').map((li) => li.textContent);
+    expect(filas).toEqual(['Habitación1', 'Baños1.5', 'Área96.40 m²', 'Piso3']);
+  });
+
   it('el precio sale con el símbolo de su moneda; con price null no se inventa', async () => {
     api.units.mockResolvedValue({ project: project(), units: [unit({ price: null }), unit({ id: 'u9', number: '303', price: null })] });
     show();
