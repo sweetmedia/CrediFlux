@@ -14,6 +14,7 @@ import type { ComponentType } from 'react';
 import { createBrowserRouter, type RouteObject } from 'react-router';
 import RootLayout from './layout';
 import NotFound from './not-found';
+import RouteError from './route-error';
 
 type PageModule = { default: ComponentType };
 
@@ -50,6 +51,8 @@ export const router = createBrowserRouter([
   ...rutasDev,
   {
     element: <RootLayout />,
+    // Un chunk que ya no existe tras publicar una versión recarga solo; lo demás, pantalla propia.
+    errorElement: <RouteError />,
     // Primera carga mientras llega el chunk de la página.
     HydrateFallback: () => null,
     children: [...rutas, { path: '*', Component: NotFound }],
