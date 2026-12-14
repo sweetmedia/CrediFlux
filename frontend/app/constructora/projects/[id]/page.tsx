@@ -235,7 +235,7 @@ function ProjectDetail({ project, canManage, canSales, canCreateSale }: {
             </section>
           </div>
 
-          <aside className="col-span-12 min-w-0 space-y-6 xl:col-span-3" aria-label="Ficha de la unidad">
+          <aside className="col-span-12 min-w-0 space-y-6 xl:sticky xl:top-20 xl:col-span-3 xl:max-h-[calc(100vh-6rem)] xl:self-start xl:overflow-y-auto" aria-label="Ficha de la unidad">
             {selected ? (
               <UnitPanel
                 key={selected.id}
