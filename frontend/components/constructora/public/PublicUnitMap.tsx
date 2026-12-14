@@ -33,7 +33,8 @@ export function PublicUnitMap({ units, selectedId, onSelect }: {
               <span className="font-display text-[14px] font-semibold text-forest-900">{name}</span>
               <span className="cf-mono text-[11px] text-sage-600">{free} {free === 1 ? 'disponible' : 'disponibles'}</span>
             </div>
-            <div data-map-scroll className="relative overflow-x-auto pb-1">
+            {/* El relleno deja sitio al marco de la unidad elegida (4 px por fuera), que el recorte del scroll cortaba; el margen negativo conserva la alineación. */}
+            <div data-map-scroll className="relative -m-1.5 overflow-x-auto p-1.5">
             <div className="space-y-1" style={{ minWidth: 28 + columns.length * 48 }}>
               {floors.map((floor) => (
                 <div key={floor} className="flex items-stretch gap-1">
