@@ -72,8 +72,9 @@ button.nav-group-header:hover { color: rgba(255, 255, 255, 0.6); }
   display: grid; place-items: center; width: 48px; height: 48px; margin-top: -18px; border-radius: 14px;
   background: rgb(var(--bg-sun-500)); color: rgb(var(--fg-forest-900)); box-shadow: 0 6px 16px rgba(22, 51, 0, 0.18);
 }
-/* Contenido por encima de la barra inferior. */
-.m-content { padding-bottom: calc(88px + env(safe-area-inset-bottom)); }
+/* Contenido por encima de la barra inferior y del asistente (64px), que flota encima:
+   la última fila de una lista se puede subir hasta que el globo no tape su saldo. */
+.m-content { padding-bottom: calc(152px + env(safe-area-inset-bottom)); }
 /* El asistente flota por encima de la barra inferior, no sobre "Más". */
 [data-bottom-nav] .cf-ai-bubble { bottom: calc(88px + env(safe-area-inset-bottom)); }
 [data-bottom-nav] .cf-ai-panel { bottom: calc(152px + env(safe-area-inset-bottom)); }

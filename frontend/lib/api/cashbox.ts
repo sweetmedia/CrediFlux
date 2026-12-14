@@ -4,6 +4,8 @@
 import { apiClient } from './client';
 import type { PaginatedResponse } from '@/types';
 import type { BankAccount } from '@/types/constructora';
+import type { Montos } from '@/lib/utils/montos';
+import { descargarPdf } from './download';
 
 export interface CashRegister {
   id: string;
@@ -22,6 +24,8 @@ export interface CashSession {
   cashier: string;
   cashier_name: string;
   opened_at: string;
+  /** Código ISO de la moneda del objeto (USD, DOP…). */
+  currency: string;
   opening_balance: number;
   opening_notes: string;
   closed_at: string | null;
@@ -33,6 +37,8 @@ export interface CashSession {
   status_display: string;
   total_inflows: number;
   total_outflows: number;
+  /** Entradas menos salidas en cada moneda distinta de la de la sesión: no cuentan en el cuadre. */
+  otras_monedas: Montos;
 }
 
 export interface CashMovement {
@@ -42,6 +48,8 @@ export interface CashMovement {
   type_display: string;
   category: string;
   category_display: string;
+  /** Código ISO de la moneda del objeto (USD, DOP…). */
+  currency: string;
   amount: number;
   description: string;
   reference: string;
@@ -54,6 +62,8 @@ export interface SessionSummary {
   session_id: string;
   register: string;
   status: string;
+  /** Moneda de la sesión: la única que cuentan los totales, el esperado y la diferencia. */
+  currency: string;
   opened_at: string;
   closed_at: string | null;
   opening_balance: number;
@@ -64,6 +74,8 @@ export interface SessionSummary {
   difference: number | null;
   inflows_by_category: { category: string; total: number }[];
   outflows_by_category: { category: string; total: number }[];
+  /** Movimientos en otra moneda, aparte del cuadre (`{}` si no hay). */
+  otras_monedas: Montos;
   movement_count: number;
 }
 
@@ -97,6 +109,15 @@ export const cashboxAPI = {
 
   async closeSession(sessionId: string, data: { closing_balance: number; closing_notes?: string }): Promise<CashSession> {
     return apiClient.post<CashSession>(`/api/cashbox/sessions/${sessionId}/close/`, data);
+  },
+
+  /** Cierre de caja en PDF (carta o ticket de 80 mm). Sólo sesiones cerradas. */
+  async downloadClosePdf(sessionId: string, formato: 'carta' | 'ticket' = 'carta'): Promise<void> {
+    await descargarPdf(
+      `/api/cashbox/sessions/${sessionId}/close-pdf/?formato=${formato}`,
+      `cierre_caja_${sessionId}.pdf`,
+      'Error al descargar el cierre de caja',
+    );
   },
 
   async getSessionSummary(sessionId: string): Promise<SessionSummary> {

@@ -1,761 +1,571 @@
-import { useState, useEffect } from 'react';
-import { useRouter, useParams } from '@/lib/navigation';
+import { useCallback, useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { useSource } from './use-source';
+import { ArrowLeft, FileText, MessageCircle, Pencil, Plus } from 'lucide-react';
+import { toast } from 'sonner';
+import { useParams } from '@/lib/navigation';
 import Link from '@/lib/navigation/link';
-import { useAuth } from '@/lib/contexts/AuthContext';
+import { SplitButton } from '@/components/cf/SplitButton';
+import { KpiStrip, type KpiItem } from '@/components/cf/KpiStrip';
+import { StatusTabs } from '@/components/cf/StatusTabs';
+import { customersAPI, referencesAPI, type CustomerReference } from '@/lib/api/customers';
+import { paymentsAPI, schedulesAPI } from '@/lib/api/loans';
+import { contractsAPI, type Contract } from '@/lib/api/contracts';
+import { auditAPI, type AuditLog } from '@/lib/api/audit';
+import { apiFieldErrors } from '@/lib/api/errors';
 import { useConfig } from '@/lib/contexts/ConfigContext';
-import { customersAPI } from '@/lib/api/customers';
-import { contractsAPI } from '@/lib/api/contracts';
-import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import {
-  Loader2,
-  ArrowLeft,
-  User,
-  Mail,
-  Phone,
-  MessageCircle,
-  MapPin,
-  Briefcase,
-  IdCard,
-  FileText,
-  CreditCard,
-  Plus,
-  Edit,
-  AlertCircle,
-  FileCheck,
-  Eye,
-} from 'lucide-react';
-import { CustomerDocuments } from '@/components/documents';
+import { useCan } from '@/lib/permissions';
 import { formatDisplayIDNumber } from '@/lib/utils/id-formatter';
+import { simboloMoneda } from '@/lib/utils/currency';
+import type { Customer, LoanPayment, LoanSchedule } from '@/types';
+import { CUSTOMER_LABELS, EMPLOYMENT_OPTIONS, HOUSING_OPTIONS, MARITAL_OPTIONS, RELATIONSHIP_OPTIONS, labelOf } from '../new/schema';
+import { CUSTOMER_STATUS, LOAN_STATUS, amount, diasHasta, edad, fecha, iniciales, money, telRD, waNumber } from '../format';
+import {
+  ActivityPanel,
+  ContractsPanel,
+  DocumentsPanel,
+  LoansPanel,
+  NotesPanel,
+  PaymentsPanel,
+  SourceGate,
+  type CustomerLoan,
+} from './tabs';
+import { resumenCartera, kpiMontos } from './resumen';
+import { totalPorMoneda, formatMontos } from '@/lib/utils/montos';
+import ClienteMovil from './ClienteMovil';
+import { useIsMobile } from '@/components/layout/useIsMobile';
 
-interface Customer {
-  id: string;
-  customer_id: string;
-  first_name: string;
-  last_name: string;
-  middle_name?: string;
-  full_name: string;
-  date_of_birth: string;
-  gender?: string;
-  email: string;
-  phone: string;
-  alternate_phone?: string;
-  address_line1: string;
-  address_line2?: string;
-  city: string;
-  state: string;
-  country: string;
-  postal_code: string;
-  id_type: string;
-  id_number: string;
-  id_expiry_date?: string;
-  employment_status?: string;
-  employer_name?: string;
-  occupation?: string;
-  monthly_income?: number;
-  credit_score?: number;
-  status: string;
-  notes?: string;
-  total_loans: number;
-  active_loans: number;
-  created_at: string;
-  updated_at: string;
+type Tab = 'loans' | 'payments' | 'docs' | 'contracts' | 'activity' | 'notes';
+
+interface Detail extends Customer {
+  in_arrears?: boolean;
+  guarantor_of?: { customer_id: string; customer_name: string; loan_id?: string; loan_number?: string; status?: string }[];
 }
 
-interface Loan {
-  id: string;
-  loan_number: string;
-  loan_type: string;
-  principal_amount: number;
-  interest_rate: number;
-  term_months: number;
-  payment_frequency: string;
-  disbursement_date?: string;
-  status: string;
-  outstanding_balance: number;
-  total_paid: number;
-  days_overdue?: number;
+function Fila({ label, children, mono }: { label: string; children: ReactNode; mono?: boolean }) {
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd className={mono ? 'font-mono tabular-nums' : undefined}>{children}</dd>
+    </div>
+  );
 }
 
-interface Contract {
-  id: string;
-  contract_number: string;
-  loan: string;
-  loan_number: string;
-  status: 'draft' | 'pending_signature' | 'signed' | 'active' | 'completed' | 'cancelled';
-  customer_signed_at?: string;
-  officer_signed_at?: string;
-  generated_at: string;
-  is_fully_signed: boolean;
-  template_name?: string;
+function Rail({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <section>
+      <div className="cf-rail-h">
+        <span>{title}</span>
+        {action}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function scoreKpi(score: number | null | undefined): KpiItem {
+  if (!score) return { label: 'Score crediticio', value: '—', hint: 'sin score registrado' };
+  return {
+    label: 'Score crediticio',
+    value: (
+      <>
+        {score} <span className="cf-kpi__of">/ 850</span>
+      </>
+    ),
+    hint: (
+      <span className="cf-score" style={{ '--cf-score': `${Math.max(0, Math.min(100, ((score - 300) / 550) * 100))}%` } as CSSProperties}>
+        <span />
+      </span>
+    ),
+  };
 }
 
 export default function CustomerDetailPage() {
-  const router = useRouter();
+  const monedaDefecto = useConfig().config.currency;
   const params = useParams();
-  const customerId = params.id as string;
-  const { isAuthenticated, isLoading: authLoading } = useAuth();
-  const { config } = useConfig();
+  const id = params.id as string;
+  const can = useCan();
+  const movil = useIsMobile();
 
-  const [customer, setCustomer] = useState<Customer | null>(null);
-  const [loans, setLoans] = useState<Loan[]>([]);
-  const [contracts, setContracts] = useState<Contract[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string>('');
+  const [customer, setCustomer] = useState<Detail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>('loans');
 
-  // Redirect to login if not authenticated
-  useEffect(() => {
-    if (!authLoading && !isAuthenticated) {
-      router.push('/login');
-    }
-  }, [authLoading, isAuthenticated, router]);
+  const verPrestamos = can('loans.view');
+  const verPagos = can('payments.view');
+  const verContratos = can('contracts.view');
+  const verBitacora = can('settings.audit');
 
-  // Load customer data
-  useEffect(() => {
-    if (isAuthenticated && customerId) {
-      loadCustomerData();
-    }
-  }, [isAuthenticated, customerId]);
-
-  const loadCustomerData = async () => {
+  const cargarCliente = useCallback(async () => {
     try {
-      setIsLoading(true);
-      setError('');
+      setCustomer((await customersAPI.getCustomer(id)) as Detail);
+    } catch (err) {
+      setError(apiFieldErrors(err, {}).summary ?? 'No se pudo cargar el cliente.');
+    }
+  }, [id]);
 
-      const [customerData, loansData] = await Promise.all([
-        customersAPI.getCustomer(customerId),
-        customersAPI.getCustomerLoans(customerId).catch(() => []),
-      ]);
+  useEffect(() => {
+    setError(null);
+    void cargarCliente();
+  }, [cargarCliente]);
 
-      setCustomer(customerData);
-      setLoans(loansData);
+  // Cada fuente con su estado: un fallo se ve como error con «Reintentar», no como lista vacía.
+  const loansSrc = useSource<CustomerLoan[]>(
+    verPrestamos ? async () => (await customersAPI.getCustomerLoans(id)) as unknown as CustomerLoan[] : null,
+    [],
+    id,
+  );
+  const loans = loansSrc.data;
+  const resumen = useMemo(() => resumenCartera(loans), [loans]);
+  const abiertos = resumen.abiertos;
+  const loansKey = `${id}:${loansSrc.status}:${loans.map((l) => l.id).join(',')}`;
 
-      // Load contracts for all customer loans
-      if (loansData && loansData.length > 0) {
-        try {
-          const allContracts = await Promise.all(
-            loansData.map(loan =>
-              contractsAPI.getContracts({ loan: loan.id }).then(response => response.results || [])
-            )
-          );
-          // Flatten the array of arrays and filter only signed/active/completed contracts
-          const customerContracts = allContracts.flat().filter(contract =>
-            ['signed', 'active', 'completed'].includes(contract.status)
-          );
-          setContracts(customerContracts);
-        } catch (contractErr) {
-          console.error('Error loading contracts:', contractErr);
-          // Don't show error to user, just log it
+  const schedulesSrc = useSource<Record<string, LoanSchedule[]>>(
+    loansSrc.status === 'ok'
+      ? async () =>
+          Object.fromEntries(
+            await Promise.all(
+              abiertos.map(async (l) => [l.id, (await schedulesAPI.getSchedules({ loan: l.id, page_size: 500 })).results ?? []] as const),
+            ),
+          )
+      : null,
+    {},
+    loansKey,
+  );
+  const contractsSrc = useSource<Contract[]>(
+    verContratos && loansSrc.status === 'ok'
+      ? async () => (await Promise.all(loans.map(async (l) => (await contractsAPI.getContracts({ loan: l.id })).results ?? []))).flat()
+      : null,
+    [],
+    loansKey,
+  );
+  const paymentsSrc = useSource<{ results: LoanPayment[]; count: number }>(
+    verPagos
+      ? async () => {
+          const r = await paymentsAPI.getPayments({ loan__customer: id, page_size: 50 });
+          return { results: r.results ?? [], count: r.count ?? 0 };
         }
+      : null,
+    { results: [], count: 0 },
+    id,
+  );
+  const referencesSrc = useSource<CustomerReference[]>(async () => (await referencesAPI.list(id)) ?? [], [], id);
+  const logsSrc = useSource<AuditLog[]>(
+    verBitacora ? async () => (await auditAPI.getLogs({ object_id: id, page_size: 30 })).results ?? [] : null,
+    [],
+    id,
+  );
+  const payments = paymentsSrc.data.results;
+  // Los contratos se piden por préstamo: sin préstamos cargados, manda el estado de los préstamos.
+  const contratosStatus = !verContratos ? 'denied' : loansSrc.status !== 'ok' ? loansSrc.status : contractsSrc.status;
+  const paymentsTotal = paymentsSrc.data.count;
+
+  /** Abre la ventana al hacer clic (si no, Safari/iOS la bloquea) y le pone el PDF al llegar. */
+  const abrirEstadoDeCuenta = async (incluirIncumplidos = false) => {
+    const ventana = window.open('', '_blank');
+    if (ventana) ventana.opener = null;
+    try {
+      const blob = await customersAPI.getStatementPdf(id, incluirIncumplidos);
+      const url = URL.createObjectURL(blob);
+      if (ventana && !ventana.closed) {
+        ventana.location.href = url;
+      } else {
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `estado-de-cuenta-${customer?.customer_id ?? id}.pdf`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        toast.info('El navegador no abrió otra pestaña: el estado de cuenta se descargó.');
       }
-    } catch (err: any) {
-      console.error('Error loading customer:', err);
-      setError('Error al cargar los datos del cliente');
-    } finally {
-      setIsLoading(false);
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch {
+      ventana?.close();
+      toast.error('No se pudo abrir el estado de cuenta.');
     }
   };
 
-  const formatCurrency = (amount: number) => {
-    return `${config.currency_symbol}${amount.toLocaleString('en-US', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2
-    })}`;
-  };
+  const kpis = useMemo<KpiItem[]>(() => {
+    const { exposicion, pagado, proxima, dias } = resumen;
+    const score = customer?.credit_score;
+    const conPagos = loans.filter((l) => Number(l.total_paid) > 0).length;
 
-  const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString('es-ES', {
-      year: 'numeric',
-      month: 'long',
-      day: 'numeric',
-    });
-  };
+    if (loansSrc.status !== 'ok') {
+      const hint =
+        loansSrc.status === 'loading' ? 'Cargando…' : loansSrc.status === 'error' ? 'No se pudieron cargar los préstamos' : 'Sin permiso para ver préstamos';
+      return [
+        { label: 'Exposición actual', value: '—', hint },
+        { label: 'Pagado acumulado', value: '—', hint },
+        { label: 'Próxima cuota', value: '—', hint },
+        { label: 'Puntualidad', value: '—', hint: 'todavía no se mide en CrediFlux' },
+        scoreKpi(customer?.credit_score),
+      ];
+    }
+    return [
+      {
+        label: 'Exposición actual',
+        ...kpiMontos(exposicion, monedaDefecto),
+        hint: abiertos.length ? `${abiertos.length} ${abiertos.length === 1 ? 'préstamo activo' : 'préstamos activos'}` : 'sin préstamos activos',
+      },
+      {
+        label: 'Pagado acumulado',
+        ...kpiMontos(pagado, monedaDefecto),
+        hint: paymentsSrc.status === 'ok' && paymentsTotal ? `en ${paymentsTotal} pagos · ${conPagos} ${conPagos === 1 ? 'préstamo' : 'préstamos'}` : undefined,
+      },
+      proxima
+        ? {
+            label: 'Próxima cuota',
+            currency: simboloMoneda(proxima.currency),
+            value: amount(proxima.payment_amount),
+            tone: dias < 0 ? 'overdue' : undefined,
+            hint: `${fecha(proxima.next_payment_date)} · ${dias < 0 ? `vencida hace ${-dias} ${-dias === 1 ? 'día' : 'días'}` : dias === 0 ? 'hoy' : `en ${dias} ${dias === 1 ? 'día' : 'días'}`}`,
+          }
+        : { label: 'Próxima cuota', value: '—', hint: 'sin cuotas pendientes' },
+      { label: 'Puntualidad', value: '—', hint: 'todavía no se mide en CrediFlux' },
+      scoreKpi(score),
+    ];
+  }, [abiertos, resumen, loans, loansSrc.status, customer?.credit_score, verPagos, paymentsTotal, monedaDefecto]);
 
-  const getStatusBadge = (status: string) => {
-    const statusStyles: Record<string, string> = {
-      active: 'bg-green-50 text-green-700 border-green-200',
-      inactive: 'bg-gray-50 text-gray-700 border-gray-200',
-      blacklisted: 'bg-red-50 text-red-700 border-red-200',
-      pending: 'bg-yellow-50 text-yellow-700 border-yellow-200',
-      approved: 'bg-blue-50 text-blue-700 border-blue-200',
-      paid: 'bg-gray-50 text-gray-700 border-gray-200',
-      defaulted: 'bg-red-50 text-red-700 border-red-200',
-    };
-
-    const statusLabels: Record<string, string> = {
-      active: 'Activo',
-      inactive: 'Inactivo',
-      blacklisted: 'Lista Negra',
-      pending: 'Pendiente',
-      approved: 'Aprobado',
-      paid: 'Pagado',
-      defaulted: 'Moroso',
-    };
-
+  if (error && !customer) {
     return (
-      <span
-        className={`inline-flex items-center rounded-full px-3 py-1 text-sm font-medium border ${
-          statusStyles[status] || 'bg-gray-50 text-gray-700 border-gray-200'
-        }`}
-      >
-        {statusLabels[status] || status}
-      </span>
-    );
-  };
-
-  const getLoanTypeBadge = (type: string) => {
-    const typeLabels: Record<string, string> = {
-      personal: 'Personal',
-      auto: 'Auto',
-      mortgage: 'Hipoteca',
-      business: 'Empresarial',
-      other: 'Otro',
-    };
-
-    return typeLabels[type] || type;
-  };
-
-  const calculateTotalBalance = () => {
-    return loans.reduce((sum, loan) => sum + (loan.outstanding_balance || 0), 0);
-  };
-
-  const calculateTotalPaid = () => {
-    return loans.reduce((sum, loan) => sum + (loan.total_paid || 0), 0);
-  };
-
-  const getContractStatusBadge = (status: string) => {
-    const statusStyles: Record<string, string> = {
-      draft: 'bg-slate-100 text-slate-800 border-slate-200',
-      pending_signature: 'bg-yellow-100 text-yellow-800 border-yellow-200',
-      signed: 'bg-blue-100 text-blue-800 border-blue-200',
-      active: 'bg-green-100 text-green-800 border-green-200',
-      completed: 'bg-purple-100 text-purple-800 border-purple-200',
-      cancelled: 'bg-red-100 text-red-800 border-red-200',
-    };
-
-    const statusLabels: Record<string, string> = {
-      draft: 'Borrador',
-      pending_signature: 'Pendiente Firma',
-      signed: 'Firmado',
-      active: 'Activo',
-      completed: 'Completado',
-      cancelled: 'Cancelado',
-    };
-
-    return (
-      <span
-        className={`inline-flex items-center rounded-full px-3 py-1 text-xs font-medium border ${
-          statusStyles[status] || 'bg-gray-50 text-gray-700 border-gray-200'
-        }`}
-      >
-        {statusLabels[status] || status}
-      </span>
-    );
-  };
-
-  // Show loading state while checking authentication
-  if (authLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-blue-600" />
-      </div>
+      <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8">
+        <div className="mx-auto max-w-[1400px]">
+          <div role="alert" className="cf-empty">
+            <p className="cf-empty__title">No se pudo abrir el cliente</p>
+            <p className="cf-empty__text">{error}</p>
+            <div className="cf-empty__actions">
+              <Link href="/customers" className="cf-btn cf-btn--secondary">
+                Volver a clientes
+              </Link>
+            </div>
+          </div>
+        </div>
+      </main>
     );
   }
 
+  if (!customer) {
+    return (
+      <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8" aria-busy="true">
+        <p className="mx-auto max-w-[1400px] py-16 text-center text-[13px] text-sage-600">Cargando cliente…</p>
+      </main>
+    );
+  }
+
+  if (movil) {
+    return (
+      <ClienteMovil
+        customer={customer}
+        loans={loans}
+        loansStatus={loansSrc.status}
+        onRetryLoans={loansSrc.retry}
+        resumen={resumen}
+        canEdit={can('customers.edit')}
+        canCreateLoan={can('loans.create')}
+        canStatement={can('customers.statement')}
+        onEstadoCuenta={() => void abrirEstadoDeCuenta()}
+      />
+    );
+  }
+
+  // La opción de incluir incumplidos se ofrece salvo que ya se sepa que ningún préstamo lo está.
+  const conIncumplidos = loansSrc.status !== 'ok' || loans.some((l) => l.status === 'defaulted');
+  const nombre = customer.full_name || `${customer.first_name} ${customer.last_name}`.trim();
+  const estado =
+    customer.in_arrears && customer.status === 'active'
+      ? { label: 'En mora', badge: 'cf-badge--mora' }
+      : CUSTOMER_STATUS[customer.status] ?? { label: customer.status, badge: 'cf-badge--inactivo' };
+  const oficial = abiertos.find((l) => l.loan_officer_name)?.loan_officer_name;
+  const whatsapp = waNumber(customer.alternate_phone || customer.phone);
+  // Cuota / ingreso: sólo con las cuotas en la moneda del ingreso (sin ese dato, la por defecto).
+  const monedaIngreso = customer.monthly_income_currency ?? monedaDefecto;
+  const cuotas = totalPorMoneda(abiertos, (l) => l.currency, (l) => l.payment_amount);
+  const cuotaMensual = Number(cuotas[monedaIngreso] ?? 0);
+  const cuotasOtraMoneda = Object.fromEntries(Object.entries(cuotas).filter(([c, v]) => c !== monedaIngreso && Number(v) !== 0));
+  const ingreso = Number(customer.monthly_income || 0);
+  const ratio = ingreso > 0 && cuotaMensual > 0 ? (cuotaMensual / ingreso) * 100 : null;
+  // Las cuotas en otra moneda se ven aunque no haya razón (no hay cuotas en la moneda del ingreso).
+  const hayOtraMoneda = Object.keys(cuotasOtraMoneda).length > 0;
+  const years = edad(customer.date_of_birth);
+  const docs = customer.documents ?? [];
+
+  const tabs = [
+    { id: 'loans', label: 'Préstamos', count: loansSrc.status === 'ok' ? loans.length : undefined },
+    { id: 'payments', label: 'Pagos', count: paymentsSrc.status === 'ok' ? paymentsTotal : undefined },
+    { id: 'docs', label: 'Documentos', count: docs.length },
+    { id: 'contracts', label: 'Contratos', count: contractsSrc.status === 'ok' ? contractsSrc.data.length : undefined },
+    { id: 'activity', label: 'Actividad' },
+    { id: 'notes', label: 'Notas' },
+  ];
+
   return (
-    <div className="min-h-screen bg-[#f6f8f7] p-4 py-8 md:p-6">
-      <div className="mx-auto max-w-7xl space-y-6">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-          <div>
-            <div className="mb-3 flex items-center gap-3">
-              <Link href="/customers">
-                <Button variant="outline" size="sm" className="bg-white">
-                  <ArrowLeft className="mr-2 h-4 w-4" />
-                  Volver
-                </Button>
-              </Link>
-              <div className="inline-flex items-center gap-2 rounded-full border border-[#d7e2db] bg-white px-3 py-1 text-xs font-medium text-[#486152]">
-                <User className="h-3.5 w-3.5" />
-                Perfil del cliente
+    <main className="cf-root cf-screen min-h-[calc(100dvh-56px)] px-4 py-8 sm:px-8">
+      <div className="mx-auto max-w-[1400px] min-w-0">
+        <Link href="/customers" className="inline-flex items-center gap-1.5 text-[12px] text-sage-600 hover:text-forest-900 transition-colors mb-5">
+          <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
+          Clientes
+        </Link>
+
+        <header className="cf-client-head cf-rule-b">
+          <div className="flex items-end gap-5 min-w-0">
+            <span className="cf-avatar cf-avatar--sage cf-client-head__avatar" aria-hidden="true">
+              {iniciales(nombre)}
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-3 mb-3 font-mono text-[10px] uppercase tracking-widest text-sage-600">
+                <span>{customer.customer_id}</span>
+                <span className="h-px w-6 bg-forest-900/20" aria-hidden="true" />
+                <span>Cliente desde {fecha(customer.created_at)}</span>
+              </div>
+              <div className="flex items-baseline gap-3 flex-wrap">
+                <h1 className="cf-client-head__name">{nombre}</h1>
+                {customer.nickname ? <span className="text-[15px] text-sage-600">«{customer.nickname}»</span> : null}
+                <span className={`cf-badge ${estado.badge}`}>{estado.label}</span>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-sage-700">
+                <span className="font-mono tabular-nums">{formatDisplayIDNumber(customer.id_number, customer.id_type)}</span>
+                {customer.phone ? (
+                  <>
+                    <span className="text-sage-300" aria-hidden="true">·</span>
+                    <span className="font-mono tabular-nums">{telRD(customer.alternate_phone || customer.phone)}</span>
+                  </>
+                ) : null}
+                {customer.city ? (
+                  <>
+                    <span className="text-sage-300" aria-hidden="true">·</span>
+                    <span>{customer.city}</span>
+                  </>
+                ) : null}
+                {oficial ? (
+                  <>
+                    <span className="text-sage-300" aria-hidden="true">·</span>
+                    <span>Oficial: {oficial}</span>
+                  </>
+                ) : null}
               </div>
             </div>
-            <h1 className="text-3xl font-semibold tracking-tight text-[#163300]">
-              Cliente y relación crediticia
-            </h1>
-            <p className="mt-2 max-w-2xl text-sm text-slate-600">
-              Vista central del cliente, sus préstamos, contratos y documentos.
-            </p>
           </div>
-          {customer && (
-            <div className="flex flex-wrap gap-2">
-              <Link href={`/customers/${customerId}/edit`}>
-                <Button variant="outline" className="bg-white">
-                  <Edit className="mr-2 h-4 w-4" />
-                  Editar cliente
-                </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {whatsapp ? (
+              <a href={`https://wa.me/${whatsapp}`} target="_blank" rel="noopener noreferrer" className="cf-btn cf-btn--secondary" title="Escribir por WhatsApp">
+                <MessageCircle aria-hidden="true" />
+                WhatsApp
+              </a>
+            ) : null}
+            {can('customers.statement') ? (
+              conIncumplidos ? (
+                <SplitButton
+                  onClick={() => void abrirEstadoDeCuenta()}
+                  menuLabel="Opciones del estado de cuenta"
+                  options={[{ label: 'Incluir préstamos en incumplimiento', onSelect: () => void abrirEstadoDeCuenta(true) }]}
+                >
+                  <FileText aria-hidden="true" />
+                  Estado de cuenta
+                </SplitButton>
+              ) : (
+                <button type="button" className="cf-btn cf-btn--secondary" onClick={() => void abrirEstadoDeCuenta()}>
+                  <FileText aria-hidden="true" />
+                  Estado de cuenta
+                </button>
+              )
+            ) : null}
+            {can('customers.edit') ? (
+              <Link href={`/customers/${id}/edit`} className="cf-btn cf-btn--secondary">
+                <Pencil aria-hidden="true" />
+                Editar
               </Link>
-              <Link href={`/loans/new?customer=${customerId}`}>
-                <Button className="bg-[#163300] hover:bg-[#0f2400]">
-                  <Plus className="mr-2 h-4 w-4" />
-                  Nuevo préstamo
-                </Button>
+            ) : null}
+            {can('loans.create') ? (
+              <Link href={`/loans/new?customer=${id}`} className="cf-btn cf-btn--primary">
+                <Plus aria-hidden="true" />
+                Nuevo préstamo
               </Link>
-            </div>
-          )}
+            ) : null}
+          </div>
+        </header>
+
+        <div className="py-8 cf-rule-b">
+          <KpiStrip items={kpis} />
         </div>
 
-        {error && (
-          <Alert variant="destructive">
-            <AlertDescription>{error}</AlertDescription>
-          </Alert>
-        )}
-
-        {isLoading ? (
-          <div className="flex flex-col items-center justify-center py-16">
-            <Loader2 className="mb-4 h-10 w-10 animate-spin text-[#163300]" />
-            <p className="text-sm text-slate-600">Cargando información del cliente...</p>
-          </div>
-        ) : customer ? (
-          <div className="space-y-6">
-            <Card className="overflow-hidden border-[#d7e2db] shadow-none">
-              <CardContent className="p-0">
-                <div className="border-b border-[#d7e2db] bg-gradient-to-r from-[#163300] via-[#244508] to-[#325c10] px-6 py-6 text-white">
-                  <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
-                    <div className="flex items-start gap-4">
-                      <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-white/15 bg-white/10">
-                        <User className="h-8 w-8" />
-                      </div>
-                      <div>
-                        <p className="text-sm text-white/70">Cliente</p>
-                        <h2 className="mt-1 text-3xl font-semibold">{customer.full_name}</h2>
-                        <div className="mt-3 flex flex-wrap items-center gap-3 text-sm text-white/80">
-                          <span>ID interno: {customer.customer_id}</span>
-                          <span>•</span>
-                          <span>{formatDisplayIDNumber(customer.id_number, customer.id_type)}</span>
-                        </div>
-                        <div className="mt-4">{getStatusBadge(customer.status)}</div>
-                      </div>
-                    </div>
-
-                    <div className="grid gap-3 sm:grid-cols-2 lg:min-w-[360px] lg:grid-cols-3">
-                      <div className="rounded-2xl border border-white/10 bg-white/10 p-4 backdrop-blur-sm">
-                        <p className="text-xs uppercase tracking-wide text-white/65">Préstamos</p>
-                        <p className="mt-2 text-3xl font-semibold">{customer.total_loans}</p>
-                        <p className="mt-1 text-xs text-white/70">Historial total</p>
-                      </div>
-                      <div className="rounded-2xl border border-white/10 bg-white/10 p-4 backdrop-blur-sm">
-                        <p className="text-xs uppercase tracking-wide text-white/65">Activos</p>
-                        <p className="mt-2 text-3xl font-semibold">{customer.active_loans}</p>
-                        <p className="mt-1 text-xs text-white/70">Préstamos en curso</p>
-                      </div>
-                      <div className="rounded-2xl border border-white/10 bg-white/10 p-4 backdrop-blur-sm sm:col-span-2 lg:col-span-1">
-                        <p className="text-xs uppercase tracking-wide text-white/65">Balance</p>
-                        <p className="mt-2 text-xl font-semibold">{formatCurrency(calculateTotalBalance())}</p>
-                        <p className="mt-1 text-xs text-white/70">Exposición actual</p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid gap-4 bg-white px-6 py-5 md:grid-cols-2 xl:grid-cols-4">
-                  <div className="rounded-2xl border border-[#e7ece8] bg-[#fbfcfb] p-4">
-                    <p className="text-xs uppercase tracking-wide text-slate-500">Email</p>
-                    <a href={`mailto:${customer.email}`} className="mt-2 block text-sm font-medium text-[#163300] hover:underline break-all">
-                      {customer.email}
-                    </a>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <a href={`mailto:${customer.email}`}>
-                        <Button size="sm" variant="outline" className="h-8 bg-white text-xs">
-                          <Mail className="mr-1.5 h-3.5 w-3.5" />
-                          Email
-                        </Button>
-                      </a>
-                    </div>
-                  </div>
-                  <div className="rounded-2xl border border-[#e7ece8] bg-[#fbfcfb] p-4">
-                    <p className="text-xs uppercase tracking-wide text-slate-500">Teléfono</p>
-                    <a href={`tel:${customer.phone}`} className="mt-2 block text-sm font-medium text-[#163300] hover:underline">
-                      {customer.phone}
-                    </a>
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      <a href={`tel:${customer.phone}`}>
-                        <Button size="sm" variant="outline" className="h-8 bg-white text-xs">
-                          <Phone className="mr-1.5 h-3.5 w-3.5" />
-                          Llamar
-                        </Button>
-                      </a>
-                      <a href={`https://wa.me/${customer.phone.replace(/\D/g, '')}`} target="_blank" rel="noopener noreferrer">
-                        <Button size="sm" variant="outline" className="h-8 bg-white text-xs">
-                          <MessageCircle className="mr-1.5 h-3.5 w-3.5" />
-                          WhatsApp
-                        </Button>
-                      </a>
-                    </div>
-                  </div>
-                  <div className="rounded-2xl border border-[#e7ece8] bg-[#fbfcfb] p-4">
-                    <p className="text-xs uppercase tracking-wide text-slate-500">Pagado acumulado</p>
-                    <p className="mt-2 text-lg font-semibold text-emerald-700">{formatCurrency(calculateTotalPaid())}</p>
-                  </div>
-                  <div className="rounded-2xl border border-[#e7ece8] bg-[#fbfcfb] p-4">
-                    <p className="text-xs uppercase tracking-wide text-slate-500">Score crediticio</p>
-                    <p className="mt-2 text-lg font-semibold text-slate-900">{customer.credit_score || '—'}</p>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            <div className="grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
-              <div className="space-y-6">
-                <Card className="border-[#d7e2db] shadow-none">
-                  <CardHeader className="pb-4">
-                    <CardTitle className="text-base text-[#163300]">Resumen del cliente</CardTitle>
-                    <CardDescription>
-                      Datos personales, contacto e identificación en una sola vista.
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent className="space-y-6">
-                    <div className="grid gap-4 md:grid-cols-2">
-                      <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                        <div className="mb-3 flex items-center gap-2 text-[#163300]">
-                          <User className="h-4 w-4" />
-                          <p className="text-sm font-medium">Información personal</p>
-                        </div>
-                        <div className="grid gap-3 text-sm">
-                          <div>
-                            <p className="text-xs text-slate-500">Nombre completo</p>
-                            <p className="font-medium text-slate-900">{customer.full_name}</p>
-                          </div>
-                          <div>
-                            <p className="text-xs text-slate-500">Fecha de nacimiento</p>
-                            <p className="font-medium text-slate-900">{formatDate(customer.date_of_birth)}</p>
-                          </div>
-                          <div>
-                            <p className="text-xs text-slate-500">Género</p>
-                            <p className="font-medium text-slate-900">
-                              {customer.gender
-                                ? customer.gender === 'M'
-                                  ? 'Masculino'
-                                  : customer.gender === 'F'
-                                  ? 'Femenino'
-                                  : 'Otro'
-                                : 'No especificado'}
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                        <div className="mb-3 flex items-center gap-2 text-[#163300]">
-                          <IdCard className="h-4 w-4" />
-                          <p className="text-sm font-medium">Identificación</p>
-                        </div>
-                        <div className="grid gap-3 text-sm">
-                          <div>
-                            <p className="text-xs text-slate-500">Tipo de documento</p>
-                            <p className="font-medium text-slate-900">
-                              {customer.id_type === 'cedula'
-                                ? 'Cédula'
-                                : customer.id_type === 'passport'
-                                ? 'Pasaporte'
-                                : 'Licencia de conducir'}
-                            </p>
-                          </div>
-                          <div>
-                            <p className="text-xs text-slate-500">Número</p>
-                            <p className="font-medium text-slate-900">{formatDisplayIDNumber(customer.id_number, customer.id_type)}</p>
-                          </div>
-                          <div>
-                            <p className="text-xs text-slate-500">Vencimiento</p>
-                            <p className="font-medium text-slate-900">
-                              {customer.id_expiry_date ? formatDate(customer.id_expiry_date) : 'No registrado'}
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                        <div className="mb-3 flex items-center gap-2 text-[#163300]">
-                          <Mail className="h-4 w-4" />
-                          <p className="text-sm font-medium">Contacto</p>
-                        </div>
-                        <div className="grid gap-3 text-sm">
-                          <div>
-                            <p className="text-xs text-slate-500">Email</p>
-                            <p className="font-medium text-slate-900 break-all">{customer.email}</p>
-                          </div>
-                          <div>
-                            <p className="text-xs text-slate-500">Teléfono principal</p>
-                            <p className="font-medium text-slate-900">{customer.phone}</p>
-                          </div>
-                          <div>
-                            <p className="text-xs text-slate-500">Teléfono alternativo</p>
-                            <p className="font-medium text-slate-900">{customer.alternate_phone || 'No registrado'}</p>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                        <div className="mb-3 flex items-center gap-2 text-[#163300]">
-                          <MapPin className="h-4 w-4" />
-                          <p className="text-sm font-medium">Dirección</p>
-                        </div>
-                        <div className="grid gap-3 text-sm">
-                          <div>
-                            <p className="font-medium text-slate-900">{customer.address_line1}</p>
-                            {customer.address_line2 && <p className="text-slate-700">{customer.address_line2}</p>}
-                          </div>
-                          <div>
-                            <p className="text-slate-700">{customer.city}, {customer.state} {customer.postal_code}</p>
-                            <p className="font-medium text-slate-900">{customer.country}</p>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    {(customer.employment_status || customer.employer_name || customer.occupation || customer.monthly_income) && (
-                      <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                        <div className="mb-3 flex items-center gap-2 text-[#163300]">
-                          <Briefcase className="h-4 w-4" />
-                          <p className="text-sm font-medium">Información laboral y capacidad</p>
-                        </div>
-                        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4 text-sm">
-                          <div>
-                            <p className="text-xs text-slate-500">Estado laboral</p>
-                            <p className="font-medium text-slate-900 capitalize">{customer.employment_status?.replace('_', ' ') || 'No registrado'}</p>
-                          </div>
-                          <div>
-                            <p className="text-xs text-slate-500">Empleador</p>
-                            <p className="font-medium text-slate-900">{customer.employer_name || 'No registrado'}</p>
-                          </div>
-                          <div>
-                            <p className="text-xs text-slate-500">Ocupación</p>
-                            <p className="font-medium text-slate-900">{customer.occupation || 'No registrada'}</p>
-                          </div>
-                          <div>
-                            <p className="text-xs text-slate-500">Ingreso mensual</p>
-                            <p className="font-medium text-slate-900">{customer.monthly_income ? formatCurrency(customer.monthly_income) : 'No registrado'}</p>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </CardContent>
-                </Card>
-
-                {customer.notes && (
-                  <Card className="border-[#d7e2db] shadow-none">
-                    <CardHeader>
-                      <CardTitle className="text-base text-[#163300]">Notas internas</CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                      <p className="whitespace-pre-wrap text-sm leading-6 text-slate-700">{customer.notes}</p>
-                    </CardContent>
-                  </Card>
-                )}
-
-                <Card className="border-[#d7e2db] shadow-none">
-                  <CardHeader>
-                    <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                      <div>
-                        <CardTitle className="flex items-center gap-2 text-[#163300]">
-                          <CreditCard className="h-5 w-5" />
-                          Préstamos ({loans.length})
-                        </CardTitle>
-                        <CardDescription>
-                          Exposición crediticia y desempeño de este cliente.
-                        </CardDescription>
-                      </div>
-                      <Link href={`/loans/new?customer=${customerId}`}>
-                        <Button size="sm" className="bg-[#163300] hover:bg-[#0f2400]">
-                          <Plus className="mr-2 h-4 w-4" />
-                          Nuevo préstamo
-                        </Button>
-                      </Link>
-                    </div>
-                  </CardHeader>
-                  <CardContent>
-                    {loans.length === 0 ? (
-                      <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-6 py-10 text-center">
-                        <CreditCard className="mx-auto mb-3 h-12 w-12 text-slate-400" />
-                        <p className="text-sm text-slate-600">Este cliente todavía no tiene préstamos registrados.</p>
-                      </div>
-                    ) : (
-                      <div className="space-y-3">
-                        {loans.map((loan) => (
-                          <div
-                            key={loan.id}
-                            className="cursor-pointer rounded-2xl border border-slate-200 bg-white p-4 transition hover:border-[#163300]/15 hover:bg-slate-50"
-                            onClick={() => router.push(`/loans/${loan.id}`)}
-                          >
-                            <div className="space-y-4">
-                              <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-                                <div className="min-w-0 flex-1">
-                                  <div className="mb-2 flex flex-wrap items-center gap-2">
-                                    <h4 className="text-base font-semibold text-slate-900">{loan.loan_number}</h4>
-                                    {getStatusBadge(loan.status)}
-                                  </div>
-                                  <p className="text-sm text-slate-600">
-                                    {getLoanTypeBadge(loan.loan_type)} • {loan.payment_frequency} • {loan.term_months} meses • {loan.interest_rate}% mensual
-                                  </p>
-                                  <p className="mt-1 text-xs text-slate-500">Desembolsado: {loan.disbursement_date ? formatDate(loan.disbursement_date) : '—'}</p>
-                                </div>
-                              </div>
-
-                              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                                  <p className="text-xs text-slate-500">Monto</p>
-                                  <p className="mt-1 font-semibold text-slate-900">{formatCurrency(loan.principal_amount)}</p>
-                                </div>
-                                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                                  <p className="text-xs text-slate-500">Pagado</p>
-                                  <p className="mt-1 font-semibold text-emerald-700">{formatCurrency(loan.total_paid || 0)}</p>
-                                </div>
-                                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                                  <p className="text-xs text-slate-500">Balance</p>
-                                  <p className="mt-1 font-semibold text-orange-600">{formatCurrency(loan.outstanding_balance)}</p>
-                                </div>
-                                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                                  <p className="text-xs text-slate-500">Mora</p>
-                                  <p className={`mt-1 font-semibold ${loan.days_overdue && loan.days_overdue > 0 ? 'text-red-600' : 'text-slate-900'}`}>
-                                    {loan.days_overdue && loan.days_overdue > 0 ? `${loan.days_overdue} días` : 'Al día'}
-                                  </p>
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </CardContent>
-                </Card>
-              </div>
-
-              <div className="space-y-6">
-                <Card className="border-[#d7e2db] shadow-none">
-                  <CardHeader>
-                    <CardTitle className="text-base text-[#163300]">Contratos ({contracts.length})</CardTitle>
-                    <CardDescription>
-                      Documentos contractuales asociados al cliente.
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent>
-                    {contracts.length === 0 ? (
-                      <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-6 py-8">
-                        <div className="flex flex-col items-center text-center">
-                          <FileCheck className="mb-3 h-10 w-10 text-slate-400" />
-                          <p className="text-sm font-medium text-slate-900">No hay contratos firmados todavía</p>
-                          <p className="mt-1 max-w-sm text-sm text-slate-600">
-                            Cuando este cliente tenga préstamos con contratos generados y firmados, aparecerán aquí.
-                          </p>
-                          <div className="mt-4 flex flex-wrap justify-center gap-2">
-                            <Link href={`/loans/new?customer=${customerId}`}>
-                              <Button size="sm" className="bg-[#163300] hover:bg-[#0f2400]">
-                                <Plus className="mr-2 h-4 w-4" />
-                                Crear préstamo
-                              </Button>
-                            </Link>
-                            <Link href="/contracts">
-                              <Button size="sm" variant="outline" className="bg-white">
-                                <Eye className="mr-2 h-4 w-4" />
-                                Ver contratos
-                              </Button>
-                            </Link>
-                          </div>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="space-y-3">
-                        {contracts.map((contract) => (
-                          <div key={contract.id} className="rounded-2xl border border-slate-200 bg-white p-4">
-                            <div className="flex flex-col gap-3">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <h4 className="font-semibold text-slate-900">{contract.contract_number}</h4>
-                                {getContractStatusBadge(contract.status)}
-                                {contract.is_fully_signed && (
-                                  <span className="inline-flex items-center gap-1 rounded-full border border-green-200 bg-green-100 px-2 py-1 text-xs font-medium text-green-800">
-                                    <FileCheck className="h-3 w-3" />
-                                    Completamente firmado
-                                  </span>
-                                )}
-                              </div>
-                              <p className="text-sm text-slate-600">
-                                Préstamo: {contract.loan_number}
-                                {contract.template_name && ` • ${contract.template_name}`}
-                              </p>
-                              <div className="grid gap-2 text-xs text-slate-500 sm:grid-cols-2">
-                                <span>Generado: {formatDate(contract.generated_at)}</span>
-                                <span>Cliente: {contract.customer_signed_at ? formatDate(contract.customer_signed_at) : 'Pendiente'}</span>
-                                <span>Oficial: {contract.officer_signed_at ? formatDate(contract.officer_signed_at) : 'Pendiente'}</span>
-                              </div>
-                              <div>
-                                <Link href={`/contracts/${contract.id}`}>
-                                  <Button variant="outline" size="sm" className="bg-white">
-                                    <Eye className="mr-2 h-4 w-4" />
-                                    Ver contrato
-                                  </Button>
-                                </Link>
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </CardContent>
-                </Card>
-
-                <Card className="border-[#d7e2db] shadow-none">
-                  <CardHeader>
-                    <CardTitle className="text-base text-[#163300]">Documentos</CardTitle>
-                    <CardDescription>
-                      Gestión documental del expediente del cliente.
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent>
-                    <CustomerDocuments customerId={customerId} canManage={true} />
-                  </CardContent>
-                </Card>
-
-                <Card className="border-[#d7e2db] shadow-none">
-                  <CardHeader>
-                    <CardTitle className="text-base text-[#163300]">Información del sistema</CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    <div className="grid gap-4 text-sm sm:grid-cols-2">
-                      <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                        <p className="text-xs text-slate-500">Fecha de registro</p>
-                        <p className="mt-1 font-medium text-slate-900">{formatDate(customer.created_at)}</p>
-                      </div>
-                      <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                        <p className="text-xs text-slate-500">Última actualización</p>
-                        <p className="mt-1 font-medium text-slate-900">{formatDate(customer.updated_at)}</p>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              </div>
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-10 pt-8">
+          <section className="lg:col-span-2 min-w-0">
+            <div className="max-w-full overflow-x-auto">
+              <StatusTabs label="Secciones del cliente" tabs={tabs} value={tab} onChange={(t) => setTab(t as Tab)} />
             </div>
-          </div>
-        ) : (
-          <Card className="border-[#d7e2db] shadow-none">
-            <CardContent className="py-12 text-center">
-              <AlertCircle className="mx-auto mb-3 h-12 w-12 text-slate-400" />
-              <p className="text-slate-600">Cliente no encontrado</p>
-              <Link href="/customers">
-                <Button className="mt-4" variant="outline">
-                  <ArrowLeft className="mr-2 h-4 w-4" />
-                  Volver a clientes
-                </Button>
-              </Link>
-            </CardContent>
-          </Card>
-        )}
+            <div role="tabpanel" aria-label={tabs.find((t) => t.id === tab)?.label} className="pt-6">
+              {tab === 'loans'
+                ? loansSrc.status !== 'ok' ? (
+                    <SourceGate status={loansSrc.status} what="los préstamos" onRetry={loansSrc.retry} denied="Su usuario no tiene permiso para ver préstamos." />
+                  ) : (
+                    <LoansPanel
+                      customerId={id}
+                      loans={loans}
+                      schedules={schedulesSrc.data}
+                      schedulesStatus={schedulesSrc.status}
+                      onRetrySchedules={schedulesSrc.retry}
+                      canCreateLoan={can('loans.create')}
+                      canPay={can('payments.create')}
+                    />
+                  )
+                : null}
+              {tab === 'payments'
+                ? paymentsSrc.status !== 'ok' ? (
+                    <SourceGate status={paymentsSrc.status} what="los pagos" onRetry={paymentsSrc.retry} denied="Su usuario no tiene permiso para ver pagos." />
+                  ) : <PaymentsPanel payments={payments} total={paymentsTotal} />
+                : null}
+              {tab === 'docs' ? (
+                <DocumentsPanel customerId={id} documents={docs} canUpload={can('customers.edit')} onUploaded={() => void cargarCliente()} />
+              ) : null}
+              {tab === 'contracts'
+                ? contratosStatus !== 'ok' ? (
+                    <SourceGate
+                      status={contratosStatus}
+                      what="los contratos"
+                      onRetry={loansSrc.status === 'error' ? loansSrc.retry : contractsSrc.retry}
+                      denied="Su usuario no tiene permiso para ver contratos."
+                    />
+                  ) : <ContractsPanel contracts={contractsSrc.data} />
+                : null}
+              {tab === 'activity'
+                ? logsSrc.status !== 'ok' ? (
+                    <SourceGate status={logsSrc.status} what="la actividad" onRetry={logsSrc.retry} denied="La bitácora la ven quienes tienen acceso a auditoría." />
+                  ) : <ActivityPanel logs={logsSrc.data} labels={CUSTOMER_LABELS} />
+                : null}
+              {tab === 'notes' ? (
+                <NotesPanel
+                  customerId={id}
+                  notes={customer.notes ?? ''}
+                  canEdit={can('customers.edit')}
+                  onSaved={(notes) => setCustomer((c) => (c ? { ...c, notes } : c))}
+                />
+              ) : null}
+            </div>
+          </section>
+
+          <aside className="space-y-9 min-w-0">
+            <Rail
+              title="Datos personales"
+              action={can('customers.edit') ? <Link href={`/customers/${id}/edit`}>Editar</Link> : undefined}
+            >
+              <dl className="cf-dl">
+                <Fila label="Cédula" mono>
+                  {formatDisplayIDNumber(customer.id_number, customer.id_type)}
+                </Fila>
+                {customer.date_of_birth ? (
+                  <Fila label="Nacimiento">
+                    <span className="font-mono">{fecha(customer.date_of_birth)}</span>
+                    {years !== null ? <span className="text-sage-600"> · {years} años</span> : null}
+                  </Fila>
+                ) : null}
+                {customer.marital_status ? <Fila label="Estado civil">{labelOf(MARITAL_OPTIONS, customer.marital_status)}</Fila> : null}
+                {customer.alternate_phone ? <Fila label="Celular" mono>{telRD(customer.alternate_phone)}</Fila> : null}
+                {customer.phone ? <Fila label="Teléfono" mono>{telRD(customer.phone)}</Fila> : null}
+                {customer.email ? (
+                  <Fila label="Correo">
+                    <span className="break-all">{customer.email}</span>
+                  </Fila>
+                ) : null}
+                <Fila label="Dirección">
+                  {[customer.address_line1, customer.sector, customer.city].filter(Boolean).join(', ') || '—'}
+                </Fila>
+              </dl>
+            </Rail>
+
+            <Rail title="Laboral y capacidad">
+              <dl className="cf-dl">
+                {customer.occupation ? <Fila label="Ocupación">{customer.occupation}</Fila> : null}
+                {customer.employer_name ? <Fila label="Empleador">{customer.employer_name}</Fila> : null}
+                {customer.employment_status ? (
+                  <Fila label="Situación">{labelOf(EMPLOYMENT_OPTIONS, customer.employment_status)}</Fila>
+                ) : null}
+                {customer.supervisor_name ? <Fila label="Supervisor">{customer.supervisor_name}</Fila> : null}
+                {customer.housing_type ? <Fila label="Vivienda">{labelOf(HOUSING_OPTIONS, customer.housing_type)}</Fila> : null}
+                <Fila label="Ingreso mensual" mono>
+                  {ingreso > 0 ? money(ingreso, monedaIngreso, 0) : '—'}
+                </Fila>
+              </dl>
+              {ratio !== null || hayOtraMoneda ? (
+                <div className="mt-4">
+                  {ratio !== null ? (
+                    <>
+                      <div className="flex justify-between text-[11px] mb-1.5">
+                        <span className="text-sage-600">Cuota / ingreso</span>
+                        <span className="font-mono font-medium tabular-nums text-forest-700">{ratio.toLocaleString('es-DO', { maximumFractionDigits: 1 })}%</span>
+                      </div>
+                      <div className="cf-meter" aria-hidden="true">
+                        <span style={{ width: `${Math.min(100, ratio)}%` }} />
+                      </div>
+                    </>
+                  ) : null}
+                  <p className="mt-1.5 text-[11px] text-sage-600">
+                    Cuotas de préstamos activos:{' '}
+                    {cuotaMensual > 0 ? (
+                      <span className="font-mono tabular-nums">{money(cuotaMensual, monedaIngreso, 0)}</span>
+                    ) : null}
+                    {hayOtraMoneda ? (
+                      <span className="font-mono tabular-nums">
+                        {cuotaMensual > 0 ? ' + ' : ''}
+                        {formatMontos(cuotasOtraMoneda, monedaDefecto)} en otra moneda
+                      </span>
+                    ) : null}
+                  </p>
+                </div>
+              ) : null}
+            </Rail>
+
+            {customer.guarantor_of?.length ? (
+              <Rail title="Garante de otros clientes">
+                {customer.guarantor_of.map((g) => {
+                  const st = g.status ? LOAN_STATUS[g.status] : undefined;
+                  return (
+                    <Link
+                      key={`${g.customer_id}-${g.loan_id ?? ''}`}
+                      href={g.loan_id ? `/loans/${g.loan_id}` : `/customers/${g.customer_id}`}
+                      className="cf-guarantee"
+                    >
+                      <span className="cf-avatar cf-avatar--md cf-avatar--sage" aria-hidden="true">
+                        {iniciales(g.customer_name)}
+                      </span>
+                      <span className="flex-1 min-w-0">
+                        <span className="block text-[13px] font-medium">{g.customer_name}</span>
+                        {g.loan_number ? <span className="block font-mono text-[10px] text-sage-600">{g.loan_number}</span> : null}
+                      </span>
+                      {st ? <span className={`cf-badge ${st.badge}`}>{st.label}</span> : null}
+                    </Link>
+                  );
+                })}
+              </Rail>
+            ) : null}
+
+            <Rail title="Referencias">
+              <SourceGate compact status={referencesSrc.status} what="las referencias" onRetry={referencesSrc.retry} denied="" />
+              {referencesSrc.status !== 'ok' ? null : referencesSrc.data.length ? (
+                <dl className="cf-dl">
+                  {referencesSrc.data.map((r) => (
+                    <Fila key={r.id} label={r.full_name}>
+                      <span className="text-sage-600">{labelOf(RELATIONSHIP_OPTIONS, r.relationship) || r.relationship_display} · </span>
+                      <span className="font-mono">{telRD(r.phone)}</span>
+                    </Fila>
+                  ))}
+                </dl>
+              ) : (
+                <p className="pt-3 text-[12px] text-sage-600">Sin referencias registradas.</p>
+              )}
+            </Rail>
+
+            <Rail title="Sistema">
+              <dl className="cf-dl">
+                <Fila label="Registrado" mono>
+                  {fecha(customer.created_at)}
+                </Fila>
+                <Fila label="Actualizado" mono>
+                  {fecha(customer.updated_at)}
+                </Fila>
+              </dl>
+            </Rail>
+          </aside>
+        </div>
       </div>
-    </div>
+    </main>
   );
 }

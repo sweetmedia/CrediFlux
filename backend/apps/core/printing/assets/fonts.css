@@ -1,0 +1,20 @@
+/* Fuentes de los impresos. La familia se define sólo aquí (variables --font-*).
+   ABC Whyte: licencia de prueba, decisión de Juan (5-dic-2026). EB Garamond: OFL (fonts/EBGaramond-OFL.txt). */
+@font-face{font-family:'ABC Whyte';src:url('fonts/ABCWhyte-Regular-Trial.woff2') format('woff2');font-weight:400;font-style:normal}
+@font-face{font-family:'ABC Whyte';src:url('fonts/ABCWhyte-Medium-Trial.woff2') format('woff2');font-weight:500;font-style:normal}
+@font-face{font-family:'ABC Whyte';src:url('fonts/ABCWhyte-Bold-Trial.woff2') format('woff2');font-weight:700;font-style:normal}
+@font-face{font-family:'ABC Whyte';src:url('fonts/ABCWhyte-Black-Trial.woff2') format('woff2');font-weight:900;font-style:normal}
+@font-face{font-family:'ABC Whyte Mono';src:url('fonts/ABCWhyteMonoInktrapVariable-Trial.woff2') format('woff2');font-weight:400;font-style:normal;font-variation-settings:'wght' 400}
+@font-face{font-family:'ABC Whyte Mono';src:url('fonts/ABCWhyteMonoInktrapVariable-Trial.woff2') format('woff2');font-weight:500;font-style:normal;font-variation-settings:'wght' 500}
+@font-face{font-family:'ABC Whyte Mono';src:url('fonts/ABCWhyteMonoInktrapVariable-Trial.woff2') format('woff2');font-weight:700;font-style:normal;font-variation-settings:'wght' 700}
+@font-face{font-family:'EB Garamond';src:url('fonts/EBGaramond-Variable.ttf') format('truetype');font-weight:400;font-style:normal;font-variation-settings:'wght' 400}
+@font-face{font-family:'EB Garamond';src:url('fonts/EBGaramond-Variable.ttf') format('truetype');font-weight:700;font-style:normal;font-variation-settings:'wght' 700}
+@font-face{font-family:'EB Garamond';src:url('fonts/EBGaramond-Italic-Variable.ttf') format('truetype');font-weight:400;font-style:italic;font-variation-settings:'wght' 400}
+@font-face{font-family:'EB Garamond';src:url('fonts/EBGaramond-Italic-Variable.ttf') format('truetype');font-weight:700;font-style:italic;font-variation-settings:'wght' 700}
+
+:root{
+  --font-display:'ABC Whyte',Helvetica,Arial,sans-serif;
+  --font-body:'ABC Whyte',Helvetica,Arial,sans-serif;
+  --font-mono:'ABC Whyte Mono','Courier New',monospace;
+  --font-legal:'EB Garamond',Georgia,serif;
+}

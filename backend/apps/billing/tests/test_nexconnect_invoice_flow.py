@@ -342,7 +342,7 @@ class ProviderConfigEndpointTests(TenantPatchMixin, SimpleTestCase):
         self.assertEqual(data['dgii_environment'], 'testecf')
         self.assertFalse(data['has_api_key'])
         self.assertIsNone(data['is_test_key'])
-        self.assertIn({'value': 'direct', 'label': 'DGII Directo (certificado propio)'},
+        self.assertIn({'value': 'direct', 'label': 'DGII directo'},
                       data['ecf_provider_choices'])
         self.assertEqual([c['value'] for c in data['dgii_environment_choices']], ['testecf', 'certecf', 'ecf'])
 
@@ -396,7 +396,15 @@ class ProviderConfigEndpointTests(TenantPatchMixin, SimpleTestCase):
         # Leer sí puede cualquiera autenticado.
         self.assertEqual(self.get(user=make_user()).status_code, 200)
 
+    def setUp_sin_facturas(self):
+        # Estos tests no tocan la base: el «último e-CF» se simula vacío.
+        patcher = mock.patch.object(views.Invoice, 'objects')
+        objects = patcher.start()
+        self.addCleanup(patcher.stop)
+        objects.exclude.return_value.exclude.return_value.order_by.return_value.only.return_value.first.return_value = None
+
     def test_provider_status_tests_the_tenant_connection(self):
+        self.setUp_sin_facturas()
         self.tenant.ecf_provider_api_key = encrypt_secret(TEST_KEY)
         client, _ = make_client(FakeResponse(200, {'legal_name': 'Prestamos SRL'}))
         with mock.patch.object(views, 'get_ecf_provider',
@@ -407,6 +415,7 @@ class ProviderConfigEndpointTests(TenantPatchMixin, SimpleTestCase):
         self.assertEqual(response.data['organization'], 'Prestamos SRL')
 
     def test_provider_status_without_key(self):
+        self.setUp_sin_facturas()
         response = call(views.ECFProviderViewSet, {'get': 'provider_status'}, method='get')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['status'], 'not_configured')

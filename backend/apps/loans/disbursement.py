@@ -9,7 +9,7 @@ y genera el cronograma; quien llama lo envuelve en una transacción.
 from django.utils import timezone
 from rest_framework import serializers
 
-from .policy import validate_approval, validate_disbursement
+from .policy import get_policy_tenant, validate_approval, validate_disbursement
 
 # Estados de contrato con los que se puede desembolsar (lista positiva).
 DISBURSABLE_CONTRACT_STATUSES = ('pending_signature', 'signed', 'active')
@@ -37,7 +37,7 @@ def check_disbursable(loan, user, request=None):
     Llamar dentro de una transacción, con el préstamo ya bloqueado: el contrato se bloquea aquí.
     """
     if loan.status != 'approved':
-        raise serializers.ValidationError({'error': 'Only approved loans can be disbursed'})
+        raise serializers.ValidationError({'error': 'Sólo se pueden desembolsar préstamos aprobados.'})
 
     # La política de aprobación se vuelve a aplicar: el préstamo que sale es el de hoy.
     validate_approval(loan, request)
@@ -75,8 +75,14 @@ def check_disbursable(loan, user, request=None):
 
 
 def apply_disbursement(loan, contract):
-    """Activa el préstamo y su contrato y genera el cronograma (llamar dentro de una transacción)."""
+    """Activa el préstamo y su contrato y genera el cronograma (llamar dentro de una transacción).
+
+    El préstamo toma el mínimo de cuotas al saldar del texto del contrato desembolsado.
+    """
+    from .services.contracts import minimo_saldar_del_texto
+
     loan.status = 'active'
+    loan.early_payoff_min_installments = minimo_saldar_del_texto(contract.content)
     loan.disbursement_date = timezone.localdate()
     loan.outstanding_balance = loan.principal_amount
     loan.save()
@@ -88,25 +94,20 @@ def apply_disbursement(loan, contract):
     generate_payment_schedule(loan)
 
 
+# Acumulados de una cuota que nacen en cero (en la moneda del préstamo, no en el default DOP).
+SCHEDULE_ZERO_FIELDS = ('paid_amount', 'late_fee_amount', 'late_fee_paid', 'interest_waived', 'late_fee_waived')
+
+
 def generate_payment_schedule(loan):
     """
     Genera el cronograma con el mismo cálculo que la calculadora
     (`apps.loans.amortization`): tasa MENSUAL, período = mes / divisor.
     """
-    from dateutil.relativedelta import relativedelta
     from moneyed import Money
 
-    from .amortization import build_installments, number_of_payments
+    from .amortization import build_installments, number_of_payments, primer_pago_sugerido, schedule_due_dates
     from .models import LoanSchedule
 
-    frequency_map = {
-        'daily': {'days': 1},
-        'weekly': {'weeks': 1},
-        'biweekly': {'weeks': 2},
-        'monthly': {'months': 1},
-        'quarterly': {'months': 3},
-    }
-    period_delta = frequency_map.get(loan.payment_frequency, {'months': 1})
     currency = loan.principal_amount.currency
 
     num_payments = number_of_payments(loan.term_months, loan.payment_frequency)
@@ -118,18 +119,25 @@ def generate_payment_schedule(loan):
         getattr(loan, 'interest_type', 'fixed'),
     )
 
-    current_date = loan.first_payment_date or loan.disbursement_date
+    first_date = loan.first_payment_date
+    if first_date is None:
+        tenant = get_policy_tenant()
+        first_date = primer_pago_sugerido(
+            loan.disbursement_date, loan.payment_frequency, getattr(tenant, 'default_grace_period_days', 0),
+        )
+    due_dates = schedule_due_dates(first_date, loan.payment_frequency, len(rows))
     schedules = []
-    for i, row in enumerate(rows, start=1):
+    for i, (row, due_date) in enumerate(zip(rows, due_dates), start=1):
         schedules.append(LoanSchedule.objects.create(
             loan=loan,
             installment_number=i,
-            due_date=current_date,
+            due_date=due_date,
             total_amount=Money(row['payment'], currency),
             principal_amount=Money(row['principal'], currency),
             interest_amount=Money(row['interest'], currency),
+            # Los acumulados arrancan en cero en la moneda del préstamo (el default es DOP).
+            **{campo: Money(0, currency) for campo in SCHEDULE_ZERO_FIELDS},
         ))
-        current_date = current_date + relativedelta(**period_delta)
 
     # Vencimiento = fecha de la última cuota (antes quedaba un período después)
     if schedules:

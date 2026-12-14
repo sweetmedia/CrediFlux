@@ -238,7 +238,7 @@ class APIClient {
     return response.data;
   }
 
-  /** GET que devuelve la respuesta completa (cabeceras incluidas), p. ej. para descargar un PDF. */
+  /** Como `get`, pero devuelve la respuesta completa (cabeceras incluidas, p. ej. Content-Disposition). */
   async getResponse<T>(url: string, config?: AxiosRequestConfig): Promise<AxiosResponse<T>> {
     return this.client.get<T>(url, config);
   }

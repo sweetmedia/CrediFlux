@@ -3,6 +3,8 @@ import { apiClient } from './client';
 export interface Tenant {
   id: number;
   name: string;
+  /** 2FA obligatoria para dueño y administradores (sólo lectura; la cambia la plataforma). */
+  require_2fa?: boolean;
   schema_name: string;
   business_name: string;
   tax_id?: string;
@@ -25,17 +27,17 @@ export interface Tenant {
 
   // Loan Configuration
   default_interest_rate?: number;
-  min_interest_rate?: number;
-  max_interest_rate?: number;
+  min_interest_rate?: number | null;
+  max_interest_rate?: number | null;
   min_loan_amount?: number;
   min_loan_amount_currency?: string;
-  max_loan_amount?: number;
+  max_loan_amount?: number | null;
   max_loan_amount_currency?: string;
   default_loan_term_months?: number;
   min_loan_term_months?: number;
   max_loan_term_months?: number;
   default_payment_frequency?: 'daily' | 'weekly' | 'biweekly' | 'monthly';
-  default_loan_type?: 'personal' | 'business' | 'mortgage' | 'auto' | 'education';
+  default_loan_type?: 'personal' | 'business' | 'mortgage' | 'auto' | 'student';
   require_collateral_default?: boolean;
   collateral_required_above?: number;
   collateral_required_above_currency?: string;
@@ -43,6 +45,11 @@ export interface Tenant {
   auto_approval_max_amount?: number;
   auto_approval_max_amount_currency?: string;
   default_grace_period_days?: number;
+  payment_concept_order?: string;
+  payment_allocation_mode?: 'por_cuota' | 'por_concepto';
+  payment_excess_mode?: 'abono_ultimas' | 'adelantar_cuotas';
+  /** Cláusula del pagaré: al saldar antes del plazo, las primeras N cuotas pendientes se cobran completas (0–60). */
+  early_payoff_min_installments?: number;
   require_disbursement_approval?: boolean;
   allow_partial_disbursement?: boolean;
 
@@ -66,6 +73,8 @@ export interface Tenant {
   default_currency?: string;
   allow_multiple_currencies?: boolean;
   supported_currencies?: string[];
+  /** Montos de la política de cada moneda que no es la de por defecto («500.00» o null). */
+  currency_limits?: Record<string, Partial<Record<string, string | null>>>;
 
   // Document Requirements
   require_id_document?: boolean;
@@ -78,8 +87,6 @@ export interface Tenant {
   enhanced_verification_documents?: string[];
 
   // Additional Loan Settings
-  allow_early_repayment?: boolean;
-  early_repayment_penalty?: number;
   require_guarantor?: boolean;
   guarantor_required_above?: number;
   guarantor_required_above_currency?: string;
@@ -120,6 +127,12 @@ export interface Tenant {
   imap_username?: string;
   imap_password?: string;
   imap_use_ssl?: boolean;
+
+  // Secretos: el API no los devuelve, sólo si hay uno guardado.
+  has_whatsapp_token?: boolean;
+  has_whatsapp_verify_token?: boolean;
+  has_smtp_password?: boolean;
+  has_imap_password?: boolean;
 }
 
 export interface TenantUpdateData {
@@ -136,10 +149,10 @@ export interface TenantUpdateData {
 
   // Loan Configuration
   default_interest_rate?: number;
-  min_interest_rate?: number;
-  max_interest_rate?: number;
+  min_interest_rate?: number | null;
+  max_interest_rate?: number | null;
   min_loan_amount?: number;
-  max_loan_amount?: number;
+  max_loan_amount?: number | null;
   default_loan_term_months?: number;
   min_loan_term_months?: number;
   max_loan_term_months?: number;
@@ -150,6 +163,11 @@ export interface TenantUpdateData {
   enable_auto_approval?: boolean;
   auto_approval_max_amount?: number;
   default_grace_period_days?: number;
+  payment_concept_order?: string;
+  payment_allocation_mode?: 'por_cuota' | 'por_concepto';
+  payment_excess_mode?: 'abono_ultimas' | 'adelantar_cuotas';
+  /** Cláusula del pagaré: al saldar antes del plazo, las primeras N cuotas pendientes se cobran completas (0–60). */
+  early_payoff_min_installments?: number;
   require_disbursement_approval?: boolean;
   allow_partial_disbursement?: boolean;
 
@@ -173,6 +191,8 @@ export interface TenantUpdateData {
   default_currency?: string;
   allow_multiple_currencies?: boolean;
   supported_currencies?: string[];
+  /** Montos de la política de cada moneda que no es la de por defecto («500.00» o null). */
+  currency_limits?: Record<string, Partial<Record<string, string | null>>>;
 
   // Document Requirements
   require_id_document?: boolean;
@@ -184,8 +204,6 @@ export interface TenantUpdateData {
   enhanced_verification_documents?: string[];
 
   // Additional Loan Settings
-  allow_early_repayment?: boolean;
-  early_repayment_penalty?: number;
   require_guarantor?: boolean;
   guarantor_required_above?: number;
   max_active_loans_per_customer?: number;
@@ -231,7 +249,41 @@ export interface TenantUpdateResponse {
   tenant: Tenant;
 }
 
+export interface SettingsSummaryAlert {
+  tipo: string;
+  severidad: 'urgente' | 'hoy' | 'revisar' | 'seguimiento';
+  titulo: string;
+  detalle: string;
+  href: string;
+}
+
+export interface SettingsSummary {
+  alertas: SettingsSummaryAlert[];
+  politica: {
+    tasa_min: string | null;
+    tasa_max: string | null;
+    mora_tipo: 'none' | 'percentage' | 'fixed';
+    mora_valor: string | null;
+    gracia: number;
+    moneda: string;
+  };
+  organizacion: { business_name: string; tax_id: string | null };
+  apariencia: { primary_color: string | null; has_logo: boolean };
+  canales: { whatsapp: boolean; correo: boolean };
+  /** `null` sin `billing.view`. */
+  ecf: { proveedor: string; ambiente: string; has_api_key: boolean } | null;
+  /** `null` sin `team.view` (roles, equipo y seguridad). */
+  roles: { total: number; propios: number } | null;
+  equipo: { activos: number; max_users: number | null } | null;
+  seguridad: { activos: number; con_2fa: number; require_2fa: boolean } | null;
+}
+
 export const tenantsAPI = {
+  /** Resumen vivo del índice de configuración (alertas y estado de cada tarjeta). */
+  getSummary: async (): Promise<SettingsSummary> => {
+    return apiClient.get<SettingsSummary>('/api/tenants/settings/summary/');
+  },
+
   /**
    * Get current tenant settings
    */

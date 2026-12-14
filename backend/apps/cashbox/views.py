@@ -9,10 +9,12 @@ from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.exceptions import ValidationError
 from django_filters.rest_framework import DjangoFilterBackend
+from moneyed import Money
 from rest_framework import filters
 
 from apps.users.authz import ViewPermissionRequired
 
+from .printing import CLOSED_STATUSES, session_summary_data
 from .models import BankAccount, CashRegister, CashSession, CashMovement, DenominationCount
 from .serializers import (
     BankAccountSerializer,
@@ -74,6 +76,7 @@ class CashSessionViewSet(viewsets.ReadOnlyModelViewSet):
         'close_session': 'cashbox.close',
         'session_movements': 'cashbox.view',
         'session_summary': 'cashbox.view',
+        'close_pdf': 'cashbox.view',
         'active_sessions': 'cashbox.view',
     }
     filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
@@ -104,10 +107,13 @@ class CashSessionViewSet(viewsets.ReadOnlyModelViewSet):
         except CashRegister.DoesNotExist:
             return Response({'error': 'Caja no encontrada'}, status=status.HTTP_404_NOT_FOUND)
 
+        # La caja abre en la moneda por defecto de la financiera (la que muestra la pantalla),
+        # no en el DOP del modelo; el cierre y los movimientos manuales siguen a la sesión.
+        moneda = getattr(getattr(request, 'tenant', None), 'default_currency', None) or 'DOP'
         session = CashSession.objects.create(
             register=register,
             cashier=request.user,
-            opening_balance=serializer.validated_data['opening_balance'],
+            opening_balance=Money(serializer.validated_data['opening_balance'], moneda),
             opening_notes=serializer.validated_data.get('opening_notes', ''),
             status='open',
             created_by=request.user,
@@ -134,21 +140,16 @@ class CashSessionViewSet(viewsets.ReadOnlyModelViewSet):
 
         closing_balance = serializer.validated_data['closing_balance']
 
-        # Calculate expected balance
+        # Esperado y diferencia sólo en la moneda de la sesión: los movimientos en otra
+        # moneda salen aparte (`otras_monedas`) y no descuadran la caja.
         opening = Decimal(str(session.opening_balance.amount))
-        inflows = session.movements.filter(movement_type='inflow').aggregate(
-            total=Sum('amount')
-        )['total'] or Decimal('0')
-        outflows = session.movements.filter(movement_type='outflow').aggregate(
-            total=Sum('amount')
-        )['total'] or Decimal('0')
-
-        expected = opening + inflows - outflows
+        expected = opening + Decimal(session.total_inflows) - Decimal(session.total_outflows)
         difference = closing_balance - expected
 
-        session.closing_balance = closing_balance
-        session.expected_balance = expected
-        session.difference = difference
+        moneda = session.moneda
+        session.closing_balance = Money(closing_balance, moneda)
+        session.expected_balance = Money(expected, moneda)
+        session.difference = Money(difference, moneda)
         session.closing_notes = serializer.validated_data.get('closing_notes', '')
         session.closed_at = timezone.now()
         session.closed_by = request.user
@@ -168,39 +169,45 @@ class CashSessionViewSet(viewsets.ReadOnlyModelViewSet):
     @action(detail=True, methods=['get'], url_path='summary')
     def session_summary(self, request, pk=None):
         """Get session summary with category totals."""
-        session = self.get_object()
-        movements = session.movements.all()
-
-        inflows_by_cat = movements.filter(movement_type='inflow').values('category').annotate(
-            total=Sum('amount')
-        )
-        outflows_by_cat = movements.filter(movement_type='outflow').values('category').annotate(
-            total=Sum('amount')
-        )
-
-        total_inflows = sum(i['total'] or 0 for i in inflows_by_cat)
-        total_outflows = sum(o['total'] or 0 for o in outflows_by_cat)
-
+        data = session_summary_data(self.get_object())
+        opening, inflows, outflows = data['opening_balance'], data['total_inflows'], data['total_outflows']
         return Response({
-            'session_id': str(session.id),
-            'register': session.register.name,
-            'status': session.status,
-            'opened_at': session.opened_at,
-            'closed_at': session.closed_at,
-            'opening_balance': float(session.opening_balance.amount),
-            'total_inflows': float(total_inflows),
-            'total_outflows': float(total_outflows),
-            'expected_balance': float(session.opening_balance.amount) + float(total_inflows) - float(total_outflows),
-            'closing_balance': float(session.closing_balance.amount) if session.closing_balance else None,
-            'difference': float(session.difference.amount) if session.difference else None,
+            'session_id': data['session_id'],
+            'register': data['register'],
+            'status': data['status'],
+            'currency': data['currency'],
+            'opened_at': data['opened_at'],
+            'closed_at': data['closed_at'],
+            'opening_balance': float(opening),
+            'total_inflows': float(inflows),
+            'total_outflows': float(outflows),
+            'expected_balance': float(opening) + float(inflows) - float(outflows),
+            'closing_balance': float(data['closing_balance']) if data['closing_balance'] else None,
+            'difference': float(data['difference']) if data['difference'] else None,
             'inflows_by_category': [
-                {'category': i['category'], 'total': float(i['total'])} for i in inflows_by_cat
+                {'category': i['category'], 'total': float(i['total'])} for i in data['inflows_by_category']
             ],
             'outflows_by_category': [
-                {'category': o['category'], 'total': float(o['total'])} for o in outflows_by_cat
+                {'category': o['category'], 'total': float(o['total'])} for o in data['outflows_by_category']
             ],
-            'movement_count': movements.count(),
+            'otras_monedas': data['otras_monedas'],
+            'movement_count': data['movement_count'],
         })
+
+    @action(detail=True, methods=['get'], url_path='close-pdf')
+    def close_pdf(self, request, pk=None):
+        """Cierre de caja en PDF (sólo sesiones cerradas). ``?formato=carta|ticket``."""
+        from apps.core.printing.render import pdf_response
+        from apps.loans.printing import parse_formato
+
+        from .printing import render_session_close
+
+        session = self.get_object()
+        if session.status not in CLOSED_STATUSES:
+            return Response({'error': 'La caja sigue abierta'}, status=status.HTTP_400_BAD_REQUEST)
+        formato = parse_formato(request, 'carta', {'carta', 'ticket'})
+        filename = f'cierre_caja_{session.register.code}_{timezone.localtime(session.opened_at):%Y%m%d}.pdf'
+        return pdf_response(render_session_close(session, formato), filename, inline=False)
 
     @action(detail=False, methods=['get'], url_path='active')
     def active_sessions(self, request):

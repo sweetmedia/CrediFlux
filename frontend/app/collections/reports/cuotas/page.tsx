@@ -4,6 +4,9 @@ import { useRouter } from '@/lib/navigation';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { schedulesAPI } from '@/lib/api/loans';
 import { LoanSchedule } from '@/types';
+import { MontosPorMoneda } from '@/components/cf/MontosPorMoneda';
+import { money } from '@/app/customers/format';
+import { totalPorMoneda } from '@/lib/utils/montos';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Loader2, ArrowLeft, CalendarRange, ArrowRight } from 'lucide-react';
@@ -42,9 +45,6 @@ export default function CuotasReportPage() {
     }
   };
 
-  const formatCurrency = (amount: number | string | undefined) =>
-    new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' }).format(Number(amount || 0));
-
   const formatDate = (value?: string) => {
     if (!value) return 'N/A';
     return new Date(value).toLocaleDateString('es-DO', { day: '2-digit', month: 'short', year: 'numeric' });
@@ -60,9 +60,9 @@ export default function CuotasReportPage() {
 
     return {
       pendingCount: pendingSchedules.length,
-      pendingBalance: pendingSchedules.reduce((sum, item) => sum + Number(item.balance || item.total_amount || 0), 0),
+      pendingBalance: totalPorMoneda(pendingSchedules, (i) => i.currency, (i) => Number(i.balance || i.total_amount || 0)),
       overdueCount: overdueSchedules.length,
-      overdueBalance: overdueSchedules.reduce((sum, item) => sum + Number(item.balance || 0), 0),
+      overdueBalance: totalPorMoneda(overdueSchedules, (i) => i.currency, (i) => i.balance),
       upcoming,
       overdue,
     };
@@ -93,14 +93,14 @@ export default function CuotasReportPage() {
             <CardContent className="p-5">
               <p className="text-xs uppercase tracking-wide text-slate-500">Cuotas pendientes</p>
               <p className="mt-2 text-3xl font-semibold text-[#163300]">{metrics.pendingCount}</p>
-              <p className="mt-1 text-sm text-slate-600">Balance proyectado: {formatCurrency(metrics.pendingBalance)}</p>
+              <p className="mt-1 text-sm text-slate-600">Balance proyectado: <MontosPorMoneda montos={metrics.pendingBalance} decimales={2} /></p>
             </CardContent>
           </Card>
           <Card className="border-[#d7e2db] shadow-none">
             <CardContent className="p-5">
               <p className="text-xs uppercase tracking-wide text-slate-500">Cuotas vencidas</p>
               <p className="mt-2 text-3xl font-semibold text-[#163300]">{metrics.overdueCount}</p>
-              <p className="mt-1 text-sm text-slate-600">Balance vencido: {formatCurrency(metrics.overdueBalance)}</p>
+              <p className="mt-1 text-sm text-slate-600">Balance vencido: <MontosPorMoneda montos={metrics.overdueBalance} decimales={2} /></p>
             </CardContent>
           </Card>
         </div>
@@ -122,7 +122,7 @@ export default function CuotasReportPage() {
                       <p className="text-sm text-slate-500">{item.loan_number} · cuota #{item.installment_number}</p>
                     </div>
                     <div className="text-right">
-                      <p className="font-semibold text-slate-900">{formatCurrency(item.total_amount)}</p>
+                      <p className="font-semibold text-slate-900">{money(item.total_amount, item.currency)}</p>
                       <p className="text-xs text-slate-500">vence {formatDate(item.due_date)}</p>
                     </div>
                   </div>
@@ -147,7 +147,7 @@ export default function CuotasReportPage() {
                       <p className="text-sm text-slate-500">{item.loan_number} · cuota #{item.installment_number}</p>
                     </div>
                     <div className="text-right">
-                      <p className="font-semibold text-slate-900">{formatCurrency(item.balance)}</p>
+                      <p className="font-semibold text-slate-900">{money(item.balance, item.currency)}</p>
                       <p className="text-xs text-red-600">{item.days_overdue} días</p>
                     </div>
                   </div>

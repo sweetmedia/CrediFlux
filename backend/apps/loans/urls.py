@@ -8,7 +8,7 @@ from .views import (
     LoanScheduleViewSet, CollateralViewSet, CollectionReminderViewSet, CollectionContactViewSet,
     ContractTemplateViewSet, ContractViewSet,
     public_contract_view, public_contract_sign,
-    LoanCalculatorView, GuarantorViewSet,
+    LoanCalculatorView, LoanCalculatorPdfView, GuarantorViewSet,
 )
 
 app_name = 'loans'
@@ -26,12 +26,17 @@ router.register(r'contracts', ContractViewSet, basename='contract')
 router.register(r'guarantors', GuarantorViewSet, basename='guarantor')
 
 # Multi-contact
-from .views import CustomerPhoneViewSet, CustomerEmailViewSet
+from .views import CustomerPhoneViewSet, CustomerEmailViewSet, CustomerReferenceViewSet
 router.register(r'customer-phones', CustomerPhoneViewSet, basename='customer-phone')
 router.register(r'customer-emails', CustomerEmailViewSet, basename='customer-email')
+router.register(r'customer-references', CustomerReferenceViewSet, basename='customer-reference')
 
 # Geolocation
 from .views_geolocation import CollectorVisitViewSet, CollectorLocationViewSet
+from .views_dashboard import CollectionsDashboardView, ManagerDashboardView
+from .views_collectors import AssignCollectorView, CollectorsView
+from .views_overdue import OverdueBoardView
+from .views_policy import PolicyImpactView
 router.register(r'collector-visits', CollectorVisitViewSet, basename='collector-visit')
 router.register(r'collector-locations', CollectorLocationViewSet, basename='collector-location')
 
@@ -40,6 +45,17 @@ router.register(r'', LoanViewSet, basename='loan')  # Root viewset must be last
 urlpatterns = [
     # Loan calculator (no loan record created)
     path('calculate/', LoanCalculatorView.as_view(), name='loan-calculate'),
+    path('calculate/pdf/', LoanCalculatorPdfView.as_view(), name='loan-calculate-pdf'),
+
+    # Dashboards de Gerencia y Cobranza (antes del router: `<pk>/` del LoanViewSet no los tapa)
+    path('dashboard/manager/', ManagerDashboardView.as_view(), name='dashboard-manager'),
+    path('dashboard/collections/', CollectionsDashboardView.as_view(), name='dashboard-collections'),
+
+    # Cobrador asignado (antes del router por la misma razón)
+    path('collectors/', CollectorsView.as_view(), name='collectors'),
+    path('assign-collector/', AssignCollectorView.as_view(), name='assign-collector'),
+    path('overdue-board/', OverdueBoardView.as_view(), name='overdue-board'),
+    path('policy-impact/', PolicyImpactView.as_view(), name='policy-impact'),
 
     # Public contract signature endpoints (no auth required)
     path('public/contracts/<str:token>/', public_contract_view, name='public-contract-view'),

@@ -40,7 +40,7 @@ def _pay(client, loan, method="cash", amount="1000.00", **extra):
             "amount": amount,
             "amount_currency": "DOP",
             "payment_method": method,
-            "payment_date": str(timezone.now().date()),
+            "payment_date": str(timezone.localdate()),
             **extra,
         },
         format="json",

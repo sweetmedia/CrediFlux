@@ -1,4 +1,5 @@
 """Serializers for Cash Management."""
+from moneyed import Money
 from rest_framework import serializers
 from .models import BankAccount, CashRegister, CashSession, CashMovement, DenominationCount
 
@@ -45,18 +46,22 @@ class CashMovementSerializer(serializers.ModelSerializer):
     type_display = serializers.CharField(
         source='get_movement_type_display', read_only=True
     )
+    currency = serializers.SerializerMethodField()
 
     class Meta:
         model = CashMovement
         fields = [
             'id', 'session', 'movement_type', 'type_display',
             'category', 'category_display',
-            'amount', 'description', 'reference',
+            'amount', 'currency', 'description', 'reference',
             'loan_payment', 'loan', 'customer_name',
             'recorded_by', 'recorded_by_name',
             'created_at',
         ]
         read_only_fields = ['id', 'recorded_by', 'recorded_by_name', 'created_at']
+
+    def get_currency(self, obj):
+        return obj.amount.currency.code
 
 
 class CashMovementCreateSerializer(serializers.ModelSerializer):
@@ -80,6 +85,14 @@ class CashMovementCreateSerializer(serializers.ModelSerializer):
         if amount is None or amount <= 0:
             raise serializers.ValidationError('El monto debe ser mayor que cero.')
         return value
+
+    def validate(self, attrs):
+        # Un movimiento manual va en la moneda de su sesión (la de la caja), no en el DOP del modelo.
+        session = attrs.get('session') or getattr(self.instance, 'session', None)
+        if 'amount' in attrs and session is not None:
+            attrs['amount'] = Money(getattr(attrs['amount'], 'amount', attrs['amount']),
+                                    session.opening_balance.currency.code)
+        return attrs
 
 
 class CashSessionSerializer(serializers.ModelSerializer):
@@ -106,18 +119,21 @@ class CashSessionSerializer(serializers.ModelSerializer):
     )
     total_inflows = serializers.ReadOnlyField()
     total_outflows = serializers.ReadOnlyField()
+    # Montos de los movimientos en otra moneda: no cuentan en el cuadre de la sesión.
+    otras_monedas = serializers.ReadOnlyField()
     status_display = serializers.CharField(source='get_status_display', read_only=True)
+    currency = serializers.SerializerMethodField()
 
     class Meta:
         model = CashSession
         fields = [
-            'id', 'register', 'register_name',
+            'id', 'register', 'register_name', 'currency',
             'cashier', 'cashier_name',
             'opened_at', 'opening_balance', 'opening_notes',
             'closed_at', 'closing_balance', 'expected_balance', 'difference',
             'closing_notes', 'closed_by',
             'status', 'status_display',
-            'total_inflows', 'total_outflows',
+            'total_inflows', 'total_outflows', 'otras_monedas',
             'created_at', 'updated_at',
         ]
         read_only_fields = [
@@ -125,6 +141,9 @@ class CashSessionSerializer(serializers.ModelSerializer):
             'expected_balance', 'difference', 'closed_by',
             'created_at', 'updated_at',
         ]
+
+    def get_currency(self, obj):
+        return obj.opening_balance.currency.code
 
 
 class CashSessionOpenSerializer(serializers.Serializer):

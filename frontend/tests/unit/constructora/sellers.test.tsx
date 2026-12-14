@@ -12,6 +12,7 @@ vi.mock('@/lib/contexts/AuthContext', () => ({ useAuth: () => auth.current }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock('@/lib/api/download', () => ({ downloadFile: vi.fn(), openPdf: vi.fn(), downloadPdf: vi.fn() }));
 vi.mock('@/lib/api/users', () => ({ usersAPI: { createTeamMember: vi.fn() } }));
+vi.mock('@/lib/api/roles', () => ({ rolesAPI: { list: vi.fn() } }));
 vi.mock('@/lib/api/constructora', () => ({
   constructoraAPI: {
     listSellers: vi.fn(), putSeller: vi.fn(), createSeller: vi.fn(), sellerCandidates: vi.fn(), uploadSellerPhoto: vi.fn(), deleteSellerPhoto: vi.fn(), listSales: vi.fn(), listCommissions: vi.fn(), commissionsSummary: vi.fn(), listLeads: vi.fn(),
@@ -22,10 +23,11 @@ vi.mock('@/lib/api/constructora', () => ({
 import SellerDetailPage from '@/app/constructora/sellers/[id]/page';
 import SellersPage from '@/app/constructora/sellers/page';
 import { constructoraAPI } from '@/lib/api/constructora';
+import { rolesAPI } from '@/lib/api/roles';
 import { usersAPI } from '@/lib/api/users';
 
 const api = vi.mocked(constructoraAPI);
-const ALL = ['constructora.sales.view', 'constructora.settings', 'constructora.commissions.view', 'constructora.leads.view', 'team.create'];
+const ALL = ['constructora.sales.view', 'constructora.settings', 'constructora.commissions.view', 'constructora.leads.view', 'team.create', 'team.assign_roles'];
 const EMPTY = { photo: null, id_type: '', id_number: '', phone: '', address: '', bank_name: '', bank_account_type: '', bank_account_number: '' } as const;
 
 const seller = (over: Partial<Seller> = {}): Seller => ({
@@ -57,6 +59,11 @@ const detail = (id = 's9') => renderWithQuery(
 beforeEach(() => {
   vi.clearAllMocks();
   auth.current = authValue({ permissions: ALL });
+  const rol = (key: string, name: string, permissions: string[]) => ({ key, name, description: '', is_system: true, permissions, default_permissions: permissions, is_modified: false, user_count: 0 });
+  vi.mocked(rolesAPI.list).mockResolvedValue([
+    rol('admin', 'Administrador', ALL), rol('manager', 'Gerente', ['loans.approve']), rol('viewer', 'Sólo lectura', []),
+    rol('vendedor', 'Vendedor', ['constructora.sales.view']),
+  ]);
   api.listSellers.mockResolvedValue([seller(), ana] as never);
   api.putSeller.mockResolvedValue(seller() as never);
   api.createSeller.mockResolvedValue(luna as never);
@@ -193,13 +200,37 @@ describe('Vendedores — lista', () => {
     fill('Apellido', 'Peña');
     fill('Correo de acceso', 'marleny@martinsa.test');
     fill('Clave', 'una-clave-larga');
-    fill('Rol en el sistema', 'loan_officer');
+    // Los roles salen de Equipo: no se ofrece «admin» ni uno con permisos que quien da de alta no tiene.
+    const rol = within(dialog).getByLabelText('Rol en el sistema');
+    await waitFor(() => expect(rol).toHaveValue('viewer'));
+    expect(within(rol).getAllByRole('option').map((o) => o.textContent)).toEqual(['Elige un rol', 'Sólo lectura', 'Vendedor']);
+    fill('Rol en el sistema', 'vendedor');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Agregar vendedor' }));
     await waitFor(() => expect(usersAPI.createTeamMember).toHaveBeenCalledWith({
-      first_name: 'Marleny', last_name: 'Peña', email: 'marleny@martinsa.test', username: 'marleny@martinsa.test',
-      password: 'una-clave-larga', role: 'loan_officer',
+      first_name: 'Marleny', last_name: 'Peña', email: 'marleny@martinsa.test', password: 'una-clave-larga', role: 'vendedor',
     }));
     await waitFor(() => expect(api.createSeller).toHaveBeenCalledWith(expect.objectContaining({ user: 31, name: '' })));
+  });
+
+  it('sin permiso de asignar roles no se elige rol: el usuario entra como «Sólo lectura»', async () => {
+    auth.current = authValue({ permissions: ALL.filter((c) => c !== 'team.assign_roles') });
+    vi.mocked(usersAPI.createTeamMember).mockResolvedValue({ id: 31 } as never);
+    list();
+    fireEvent.click(await screen.findByRole('button', { name: 'Agregar vendedor' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('radio', { name: /Crearle un usuario/ }));
+    expect(within(dialog).queryByLabelText('Rol en el sistema')).not.toBeInTheDocument();
+    expect(within(dialog).getByText(/Entra como «Sólo lectura»/)).toBeInTheDocument();
+    const fill = (label: string, value: string) => fireEvent.change(within(dialog).getByLabelText(label), { target: { value } });
+    fill('Nombre', 'Marleny');
+    fill('Apellido', 'Peña');
+    fill('Correo de acceso', 'marleny@martinsa.test');
+    fill('Clave', 'una-clave-larga');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Agregar vendedor' }));
+    await waitFor(() => expect(usersAPI.createTeamMember).toHaveBeenCalledWith({
+      first_name: 'Marleny', last_name: 'Peña', email: 'marleny@martinsa.test', password: 'una-clave-larga',
+    }));
+    expect(rolesAPI.list).not.toHaveBeenCalled();
   });
 
   it('si el usuario se crea pero la ficha falla, queda elegido en «Ya es del equipo» y no se crea dos veces', async () => {
@@ -215,6 +246,7 @@ describe('Vendedores — lista', () => {
     fill('Apellido', 'Peña');
     fill('Correo de acceso', 'marleny@martinsa.test');
     fill('Clave', 'una-clave-larga');
+    await waitFor(() => expect(within(dialog).getByLabelText('Rol en el sistema')).toHaveValue('viewer'));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Agregar vendedor' }));
     expect(await within(dialog).findByText('La cédula lleva 11 dígitos.')).toBeInTheDocument();
     expect(within(dialog).getByRole('radio', { name: /Ya es del equipo/ })).toBeChecked();
@@ -235,6 +267,7 @@ describe('Vendedores — lista', () => {
     fill('Apellido', 'Peña');
     fill('Correo de acceso', 'carlos@martinsa.test');
     fill('Clave', 'una-clave-larga');
+    await waitFor(() => expect(within(dialog).getByLabelText('Rol en el sistema')).toHaveValue('viewer'));
     fireEvent.click(within(dialog).getByRole('button', { name: 'Agregar vendedor' }));
     expect(await within(dialog).findByText('Ya existe un usuario con ese correo.')).toBeInTheDocument();
     expect(api.createSeller).not.toHaveBeenCalled();

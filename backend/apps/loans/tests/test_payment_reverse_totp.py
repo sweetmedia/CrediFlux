@@ -129,19 +129,20 @@ def test_reverso_en_efectivo_saca_la_caja(api_client, admin_user, gerente, autor
     assert salida.amount == Money(Decimal('500.00'), 'DOP')
 
 
+PROPIA = ['No puedes autorizar tu propia solicitud. Pide el código al dueño o a otro administrador.']
+
+
 def test_un_admin_no_autoriza_su_propio_reverso_ni_cuenta_fallo(api_client, autorizador, pago, reloj):
     api_client.force_authenticate(user=autorizador)
 
     resp = _revertir(api_client, pago, authorizer_id=autorizador.id, code=_codigo(autorizador, reloj))
 
     assert resp.status_code == 400
-    assert resp.json() == {
-        'authorizer_id': ['Elige un autorizador válido: el dueño o un administrador con 2FA activa.'],
-    }
-    assert cache.get(f'revert_auth_fail:{autorizador.pk}') is None
+    assert resp.json() == {'authorizer_id': PROPIA}
+    assert _fallos(autorizador) is None
     pago.refresh_from_db()
     assert pago.status == 'completed'
-    # el código no se consumió: el mismo código sigue valiendo para otro solicitante
+    # el código no se consumió: otro admin... el mismo código sigue valiendo para otro solicitante
     api_client.force_authenticate(user=pago.created_by)
     resp = _revertir(api_client, pago, authorizer_id=autorizador.id, code=_codigo(autorizador, reloj))
     assert resp.status_code == 200, resp.content
@@ -336,6 +337,21 @@ def test_autorizadores_lista_solo_dueno_y_admins_con_2fa(cliente, user_factory, 
         'role_label': autorizador.get_role_display(),
     }
     assert filas[admin_user.id]['role_label'] == 'Dueño'
+
+
+def test_autorizadores_excluye_al_admin_que_pide_pero_no_al_dueno(
+    api_client, user_factory, admin_user, autorizador,
+):
+    admin_user.is_2fa_enabled, admin_user.totp_secret = True, pyotp.random_base32()
+    admin_user.save()
+
+    api_client.force_authenticate(user=autorizador)
+    ids = {f['id'] for f in api_client.get('/api/users/authorizers/').json()}
+    assert ids == {admin_user.id}
+
+    api_client.force_authenticate(user=admin_user)
+    ids = {f['id'] for f in api_client.get('/api/users/authorizers/').json()}
+    assert ids == {admin_user.id, autorizador.id}
 
 
 def test_autorizadores_exige_payments_void(api_client, user_factory):

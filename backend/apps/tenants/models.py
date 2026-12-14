@@ -14,6 +14,7 @@ from decimal import Decimal
 from zoneinfo import available_timezones
 
 from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator
 
 from apps.core.storage import tenant_upload_to
 
@@ -514,22 +515,26 @@ class Tenant(TenantMixin):
     default_interest_rate = models.DecimalField(
         max_digits=5,
         decimal_places=2,
-        default=Decimal('12.00'),
-        help_text='Tasa de interés anual predeterminada (ej: 12.00 = 12%)'
+        default=Decimal('5.00'),
+        help_text='Tasa de interés predeterminada, % mensual (ej: 5.00 = 5% mensual)'
     )
 
     min_interest_rate = models.DecimalField(
         max_digits=5,
         decimal_places=2,
-        default=Decimal('5.00'),
-        help_text='Tasa de interés anual mínima permitida'
+        default=None,
+        null=True,
+        blank=True,
+        help_text='Tasa mínima permitida, % mensual. Vacío = sin mínimo'
     )
 
     max_interest_rate = models.DecimalField(
         max_digits=5,
         decimal_places=2,
-        default=Decimal('36.00'),
-        help_text='Tasa de interés anual máxima permitida'
+        default=None,
+        null=True,
+        blank=True,
+        help_text='Tasa máxima permitida, % mensual. Vacío = sin tope'
     )
 
     # Loan Amounts (Montos de Préstamo)
@@ -545,8 +550,10 @@ class Tenant(TenantMixin):
         max_digits=14,
         decimal_places=2,
         default_currency='DOP',
-        default=Decimal('50000.00'),
-        help_text='Monto máximo de préstamo'
+        default=None,
+        null=True,
+        blank=True,
+        help_text='Monto máximo de préstamo. Vacío = sin tope'
     )
 
     # Loan Terms (Plazos de Préstamo)
@@ -586,7 +593,7 @@ class Tenant(TenantMixin):
             ('business', 'Empresarial'),
             ('mortgage', 'Hipotecario'),
             ('auto', 'Vehicular'),
-            ('education', 'Educativo'),
+            ('student', 'Estudiantil'),
         ],
         default='personal',
         help_text='Tipo de préstamo predeterminado'
@@ -628,6 +635,47 @@ class Tenant(TenantMixin):
     default_grace_period_days = models.IntegerField(
         default=0,
         help_text='Días de gracia predeterminados antes del primer pago'
+    )
+
+    # Política de reparto de pagos (Configuración › Préstamos)
+    CONCEPT_ORDER_CHOICES = [
+        ('late_fee,interest,principal', 'Mora, interés, capital'),
+        ('late_fee,principal,interest', 'Mora, capital, interés'),
+        ('interest,late_fee,principal', 'Interés, mora, capital'),
+        ('interest,principal,late_fee', 'Interés, capital, mora'),
+        ('principal,late_fee,interest', 'Capital, mora, interés'),
+        ('principal,interest,late_fee', 'Capital, interés, mora'),
+    ]
+    ALLOCATION_MODE_CHOICES = [
+        ('por_cuota', 'Cuota por cuota'),
+        ('por_concepto', 'Por concepto'),
+    ]
+    EXCESS_MODE_CHOICES = [
+        ('abono_ultimas', 'Abono a capital: reduce las últimas cuotas'),
+        ('adelantar_cuotas', 'Adelantar las cuotas siguientes'),
+    ]
+    payment_concept_order = models.CharField(
+        max_length=40, choices=CONCEPT_ORDER_CHOICES,
+        default='late_fee,interest,principal',
+        help_text='Orden en que un pago cubre mora, interés y capital',
+    )
+    payment_allocation_mode = models.CharField(
+        max_length=20, choices=ALLOCATION_MODE_CHOICES, default='por_cuota',
+        help_text='Completar cada cuota antes de la siguiente, o un concepto a la vez',
+    )
+    payment_excess_mode = models.CharField(
+        max_length=20, choices=EXCESS_MODE_CHOICES, default='abono_ultimas',
+        help_text='Qué hacer con lo que sobra después de cubrir las cuotas a cubrir',
+    )
+    # Cláusula SEXTO del pagaré: indemnización mínima al saldar antes del plazo.
+    early_payoff_min_installments = models.PositiveSmallIntegerField(
+        'Cuotas mínimas al saldar antes del plazo',
+        default=6,
+        validators=[MaxValueValidator(60)],
+        help_text=(
+            'Al saldar antes del plazo, las primeras N cuotas pendientes se cobran completas, '
+            'con su interés (0 = sólo el capital de las restantes).'
+        ),
     )
 
     # Disbursement Settings (Configuración de Desembolso)
@@ -734,6 +782,14 @@ class Tenant(TenantMixin):
         default=list,
         blank=True,
         help_text='Lista de monedas soportadas (ej: ["USD", "DOP", "EUR"])'
+    )
+
+    # Montos de la política en las otras monedas admitidas (apps/tenants/currency.py):
+    # {"USD": {"min_loan_amount": "500.00" | null, …}}. La moneda por defecto usa sus columnas.
+    currency_limits = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text='Montos de la política por moneda (sin la moneda por defecto)'
     )
 
     # ============================================================

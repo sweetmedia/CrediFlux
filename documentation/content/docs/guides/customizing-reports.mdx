@@ -5,165 +5,57 @@ description: Cómo personalizar y crear reportes PDF en CrediFlux
 
 # Personalización de Reportes PDF
 
-Este documento explica cómo personalizar y crear reportes PDF en CrediFlux.
+Los PDF de CrediFlux se generan con WeasyPrint a partir de plantillas HTML y CSS.
 
-## Estructura del Sistema
+## Dónde está cada cosa
 
-Los reportes PDF se encuentran en:
 ```
-backend/apps/loans/reports.py
-```
-
-## Personalizar Reportes Existentes
-
-### Logo del Tenant
-
-El logo se agrega automáticamente si está configurado:
-
-```python
-tenant = connection.tenant
-if tenant and tenant.logo:
-    pdf.drawImage(logo_path, x, y, width, height)
+backend/apps/core/printing/
+  render.py          render_pdf(plantilla, contexto) -> bytes (WeasyPrint) y el cargador de recursos cerrado
+  context.py         letterhead(tenant): datos del membrete (nombre, RNC, logo, color, iniciales)
+  assets/            print.css, fonts.css y fonts/ (fuera de STATICFILES_DIRS: no se publican)
+backend/templates/printing/
+  base.html          carta / media carta con membrete y pie
+  base_ticket.html   ticket de 80 mm
+  loans/, cashbox/   una plantilla HTML por documento
+backend/apps/loans/printing/*.py y backend/apps/cashbox/printing.py
+                     una función por documento que arma el contexto (los montos vienen de los servicios, no de la plantilla)
 ```
 
-**Para agregar un logo:**
-1. Ve a la configuración del tenant en el admin
-2. Sube una imagen en el campo "Logo"
-3. El logo aparecerá automáticamente en los reportes
+Documentos: recibo (media carta o ticket), estado de cuenta, balance de cuotas (carta o ticket), tabla de
+amortización, contrato, intimación de pago, comprobante de desembolso, compromiso de pago y cierre de caja
+(carta o ticket). Las URLs de descarga y de vista previa no cambian; el formato se elige con `?formato=`.
 
-### Colores y Estilo
+## Qué se puede personalizar
 
-```python
-# Cambiar tamaño de fuente
-pdf.setFont("Helvetica-Bold", 14)
+- **Logo, nombre, RNC, teléfono, dirección y color:** salen del tenant (Admin, configuración del tenant). El
+  color debe ser `#rrggbb`; si no, se usa el verde por defecto. Sin logo, el membrete usa las iniciales.
+- **Estilos:** `assets/print.css` (tokens `--ink`, `--tenant-primary`, tamaños, tablas, sellos, firmas).
+- **Fuentes:** se declaran una sola vez en `assets/fonts.css` (`--font-display`, `--font-body`, `--font-mono`,
+  `--font-legal`). Las ABC Whyte son de prueba: no las muevas a `static/` ni las publiques.
+- **Textos y disposición:** la plantilla HTML del documento en `templates/printing/`.
+- **Contratos e intimación:** el texto legal vive en las plantillas de contrato del tenant y en
+  `apps/loans/contract_templates/intimacion.txt`; sólo se sustituyen las variables `{{...}}`.
 
-# Cambiar colores (RGB)
-pdf.setFillColorRGB(0.2, 0.4, 0.8)  # Azul personalizado
+## Crear un documento nuevo
 
-# Agregar líneas decorativas
-pdf.setStrokeColorRGB(0, 0, 1)
-pdf.line(x1, y1, x2, y2)
+1. Plantilla en `templates/printing/<app>/mi_documento.html` que extienda `printing/base.html` (carta) o
+   `printing/base_ticket.html` (80 mm; el alto se ajusta al contenido).
+2. Una función que arme el contexto con `letterhead(connection.tenant)`, `doc_type` y `doc_number`, y llame a
+   `render_pdf('printing/...', contexto)`. Reutiliza los servicios de montos (por ejemplo `atajos` de
+   `payment_allocation`) en vez de recalcular en la plantilla.
+3. Una vista que devuelva el PDF con `Content-Disposition` (`attachment` para descargar, `inline` para vista
+   previa) y su permiso en `permission_codes`.
+4. Un test que lea el texto del PDF (`apps.core.tests.printing_utils.pdf_text`).
+
+## Seguridad
+
+Las plantillas autoescapan los datos del usuario. El cargador de WeasyPrint sólo sirve archivos de `assets/` y
+los archivos de media que el render declara (logo y firmas): nada remoto ni fuera de esa lista. No marques como
+seguro (`|safe`, `mark_safe`) texto que venga de un cliente, préstamo o plantilla.
+
+## Pruebas
+
+```bash
+docker compose exec backend pytest apps/core/tests/test_printing.py apps/loans/tests/test_printing_*.py apps/cashbox/tests/test_printing_close.py
 ```
-
-### Orientación de Página
-
-```python
-# Landscape (horizontal) - actual
-pdf = canvas.Canvas(self.buffer, pagesize=landscape(letter))
-
-# Portrait (vertical)
-pdf = canvas.Canvas(self.buffer, pagesize=letter)
-```
-
-### Formato de Números
-
-```python
-# Moneda
-formatted = f"${amount:,.2f}"  # $100,000.00
-
-# Fechas
-fecha = date_obj.strftime('%d/%m/%Y')  # 01/11/2025
-
-# Cédula con guiones
-cedula_formateada = self._format_cedula("03103847012")  # 031-0384701-2
-```
-
-## Crear Nuevo Reporte
-
-### Paso 1: Crear la Clase
-
-```python
-# backend/apps/loans/reports.py
-from io import BytesIO
-from reportlab.lib.pagesizes import letter
-from reportlab.pdfgen import canvas
-
-class LoanSummaryReport:
-    """Reporte resumido de préstamos"""
-
-    def __init__(self, loan):
-        self.loan = loan
-        self.buffer = BytesIO()
-
-    def generate(self):
-        pdf = canvas.Canvas(self.buffer, pagesize=letter)
-        width, height = letter
-
-        # Título
-        pdf.setFont("Helvetica-Bold", 16)
-        pdf.drawString(50, height - 50, f"Resumen - {self.loan.loan_number}")
-
-        # Contenido
-        pdf.setFont("Helvetica", 12)
-        y = height - 100
-        pdf.drawString(50, y, f"Cliente: {self.loan.customer.get_full_name()}")
-        y -= 20
-        pdf.drawString(50, y, f"Monto: ${self.loan.principal_amount:,.2f}")
-        y -= 20
-        pdf.drawString(50, y, f"Balance: ${self.loan.outstanding_balance:,.2f}")
-
-        pdf.showPage()
-        pdf.save()
-
-        self.buffer.seek(0)
-        return self.buffer
-```
-
-### Paso 2: Crear el Endpoint
-
-```python
-# backend/apps/loans/views.py
-from rest_framework.decorators import action
-from django.http import HttpResponse
-from .reports import LoanSummaryReport
-
-class LoanViewSet(viewsets.ModelViewSet):
-    @action(detail=True, methods=['get'])
-    def summary_report(self, request, pk=None):
-        loan = self.get_object()
-        report = LoanSummaryReport(loan)
-        pdf = report.generate()
-
-        response = HttpResponse(pdf, content_type='application/pdf')
-        response['Content-Disposition'] = f'attachment; filename="summary_{loan.loan_number}.pdf"'
-        return response
-```
-
-### Paso 3: Agregar URL
-
-```python
-# El router de DRF agrega automáticamente:
-# GET /api/loans/{id}/summary_report/
-```
-
-## Tablas en PDF
-
-```python
-from reportlab.lib import colors
-from reportlab.platypus import Table, TableStyle
-
-data = [
-    ['Cuota', 'Fecha', 'Monto', 'Estado'],
-    ['1', '01/01/2025', '$10,000.00', 'Pagado'],
-    ['2', '01/02/2025', '$10,000.00', 'Pendiente'],
-]
-
-table = Table(data, colWidths=[50, 100, 100, 80])
-table.setStyle(TableStyle([
-    ('BACKGROUND', (0, 0), (-1, 0), colors.grey),
-    ('TEXTCOLOR', (0, 0), (-1, 0), colors.whitesmoke),
-    ('ALIGN', (0, 0), (-1, -1), 'CENTER'),
-    ('GRID', (0, 0), (-1, -1), 1, colors.black),
-]))
-
-table.wrapOn(pdf, width, height)
-table.drawOn(pdf, x, y)
-```
-
-## Reportes Disponibles
-
-| Reporte | Endpoint | Descripción |
-|---------|----------|-------------|
-| Balance de Cuotas | `/api/loans/{id}/balance_report/` | Detalle de cuotas y pagos |
-| Estado de Cuenta | `/api/loans/{id}/statement/` | Resumen para el cliente |
-| Cartera Vencida | `/api/loans/collections/aging_report/` | Por buckets de mora |

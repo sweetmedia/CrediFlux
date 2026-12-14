@@ -37,6 +37,16 @@ export interface DataTableProps<T> {
   className?: string;
   /** Fila vacía cuando no hay datos. */
   empty?: React.ReactNode;
+  /**
+   * Orden en el servidor (tablas paginadas): con `onSortChange` la tabla no
+   * reordena las filas; avisa el orden pedido y muestra `sort` en la cabecera.
+   */
+  sort?: DataTableSort;
+  onSortChange?: (sort: DataTableSort) => void;
+  /** id del título que nombra la tabla (`aria-labelledby`). */
+  labelledBy?: string;
+  /** Atributos extra de cada fila (p. ej. `aria-selected` y `onClick` en una fila elegible). */
+  rowProps?: (row: T) => React.HTMLAttributes<HTMLTableRowElement>;
 }
 
 const ICONO = (
@@ -52,13 +62,16 @@ function valorDeOrden(v: unknown, type: SortType): SortValue {
   return parseSortValue(String(v), type);
 }
 
-export function DataTable<T>({ columns, data, footer, initialSort, className, empty }: DataTableProps<T>) {
-  const [sort, setSort] = React.useState<DataTableSort | undefined>(initialSort);
+export function DataTable<T>({ columns, data, footer, initialSort, className, empty, sort: sortProp, onSortChange, labelledBy, rowProps }: DataTableProps<T>) {
+  const servidor = onSortChange !== undefined;
+  const [sortLocal, setSortLocal] = React.useState<DataTableSort | undefined>(initialSort);
+  const sort = servidor ? sortProp : sortLocal;
+  const setSort = (next: DataTableSort) => (servidor ? onSortChange(next) : setSortLocal(next));
   const table = useReactTable({ data, columns, getCoreRowModel: getCoreRowModel() });
 
   const filas = React.useMemo(() => {
     const rows = table.getRowModel().rows;
-    if (!sort) return rows;
+    if (!sort || servidor) return rows;
     const col = table.getColumn(sort.id);
     if (!col) return rows;
     const type = col.columnDef.meta?.type ?? 'text';
@@ -68,10 +81,10 @@ export function DataTable<T>({ columns, data, footer, initialSort, className, em
     );
     // table.getRowModel() cambia con data/columns.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [table, data, columns, sort]);
+  }, [table, data, columns, sort, servidor]);
 
   return (
-    <table className={cn('cf-table', className)}>
+    <table className={cn('cf-table', className)} aria-labelledby={labelledBy}>
       <thead>
         {table.getHeaderGroups().map((hg) => (
           <tr key={hg.id}>
@@ -112,7 +125,7 @@ export function DataTable<T>({ columns, data, footer, initialSort, className, em
           </tr>
         ) : (
           filas.map((row) => (
-            <tr key={row.id}>
+            <tr key={row.id} {...rowProps?.(row.original)}>
               {row.getVisibleCells().map((cell) => (
                 <td key={cell.id} className={cn(cell.column.columnDef.meta?.type === 'num' && 'cf-num')}>
                   {flexRender(cell.column.columnDef.cell, cell.getContext())}

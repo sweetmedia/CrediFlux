@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from '@/lib/navigation/link';
 import { useRouter } from '@/lib/navigation';
 import { useAuth } from '@/lib/contexts/AuthContext';
+import { money } from '@/app/customers/format';
+import { toast } from 'sonner';
 import { collectionsAPI } from '@/lib/api/loans';
 import { Button } from '@/components/ui/button';
 import {
@@ -77,6 +79,13 @@ const OUTCOME_LABELS: Record<string, string> = {
 
 export default function CollectionContactsPage() {
   const router = useRouter();
+  const imprimirCompromiso = async (contactId: string) => {
+    try {
+      await collectionsAPI.downloadPromiseTicket(contactId);
+    } catch {
+      toast.error('No se pudo descargar el compromiso de pago.');
+    }
+  };
   const { isAuthenticated, isLoading: authLoading } = useAuth();
 
   const [contacts, setContacts] = useState<CollectionContact[]>([]);
@@ -166,13 +175,7 @@ export default function CollectionContactsPage() {
     });
   };
 
-  const formatCurrency = (amount?: number) => {
-    const value = Number(amount || 0);
-    return new Intl.NumberFormat('es-DO', {
-      style: 'currency',
-      currency: 'DOP',
-    }).format(value);
-  };
+  const formatCurrency = (amount: number | undefined, moneda: string) => money(amount, moneda);
 
   const getContactIcon = (type: string) => {
     switch (type) {
@@ -456,10 +459,17 @@ export default function CollectionContactsPage() {
                               {contact.promise_date ? (
                                 <div className="space-y-1 text-sm">
                                   <p className="text-slate-900">{formatDateTime(contact.promise_date)}</p>
-                                  <p className="font-medium text-slate-700">{formatCurrency(contact.promise_amount)}</p>
+                                  <p className="font-medium text-slate-700">{formatCurrency(contact.promise_amount, contact.currency)}</p>
                                   {contact.promise_kept === true && <p className="text-emerald-600">Cumplida</p>}
                                   {contact.promise_kept === false && <p className="text-orange-600">Incumplida</p>}
                                   {contact.promise_kept == null && <p className="text-slate-500">Pendiente</p>}
+                                  <button
+                                    type="button"
+                                    className="text-xs font-medium text-slate-600 underline underline-offset-2 hover:text-slate-900"
+                                    onClick={() => void imprimirCompromiso(contact.id)}
+                                  >
+                                    Compromiso de pago
+                                  </button>
                                 </div>
                               ) : (
                                 <span className="text-sm text-slate-400">-</span>

@@ -29,7 +29,7 @@ class Customer(UUIDModel, AuditModel):
     )
 
     # Contact Information
-    email = models.EmailField()
+    email = models.EmailField(blank=True, default='')
     phone = PhoneNumberField()
     alternate_phone = PhoneNumberField(blank=True, null=True)
     nickname = models.CharField('apodo', max_length=80, blank=True)
@@ -38,13 +38,32 @@ class Customer(UUIDModel, AuditModel):
     supervisor_name = models.CharField('supervisor inmediato', max_length=120, blank=True)
     supervisor_phone = PhoneNumberField('teléfono del supervisor', blank=True)
 
+    # Datos personales del formulario de alta
+    MARITAL_STATUS_CHOICES = [
+        ('S', 'Soltero/a'),
+        ('C', 'Casado/a'),
+        ('U', 'Unión libre'),
+        ('D', 'Divorciado/a'),
+        ('V', 'Viudo/a'),
+    ]
+    marital_status = models.CharField('estado civil', max_length=1, choices=MARITAL_STATUS_CHOICES, blank=True)
+    sector = models.CharField('sector', max_length=100, blank=True)
+    municipality = models.CharField('municipio', max_length=100, blank=True)
+    birth_place = models.CharField('lugar de nacimiento', max_length=150, blank=True)
+    HOUSING_TYPE_CHOICES = [
+        ('propia', 'Propia'),
+        ('alquilada', 'Alquilada'),
+        ('familiar', 'Familiar'),
+    ]
+    housing_type = models.CharField('tipo de vivienda', max_length=10, choices=HOUSING_TYPE_CHOICES, blank=True)
+
     # Address
     address_line1 = models.CharField(max_length=255)
     address_line2 = models.CharField(max_length=255, blank=True, null=True)
     city = models.CharField(max_length=100)
     state = models.CharField(max_length=100)
-    country = models.CharField(max_length=100, default='Dominican Republic')
-    postal_code = models.CharField(max_length=20)
+    country = models.CharField(max_length=100, default='DO')
+    postal_code = models.CharField(max_length=20, blank=True, default='')
 
     # Identification
     id_type = models.CharField(
@@ -363,6 +382,16 @@ class Loan(UUIDModel, AuditModel):
     ]
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
 
+    # Cláusula SEXTO: cuotas mínimas al saldar antes del plazo que dice el contrato del préstamo.
+    # La fija services.contracts al generar el contrato (0 si su texto no trae la cláusula) y no
+    # cambia una vez firmado, aunque la financiera cambie su número después.
+    early_payoff_min_installments = models.PositiveSmallIntegerField(
+        'Cuotas mínimas al saldar antes del plazo',
+        default=0,
+        validators=[MaxValueValidator(60)],
+        help_text='La fija el contrato del préstamo; 0 = sólo el capital de las restantes.',
+    )
+
     # Balances
     outstanding_balance = MoneyField(
         max_digits=14,
@@ -395,6 +424,16 @@ class Loan(UUIDModel, AuditModel):
         on_delete=models.SET_NULL,
         null=True,
         related_name='managed_loans'
+    )
+
+    # Cobrador asignado (F4a): quien visita y cobra este préstamo. Distinto del oficial.
+    collector = models.ForeignKey(
+        'users.User',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='collected_loans',
+        help_text='Cobrador asignado al préstamo.',
     )
 
     # Approval/Rejection tracking
@@ -467,22 +506,50 @@ class Loan(UUIDModel, AuditModel):
             self.rejection_date = timezone.localdate()
         super().save(*args, **kwargs)
 
+    def projected_totals(self):
+        """
+        Cuota, total a pagar e interés total con el mismo cálculo que la calculadora
+        (`apps.loans.amortization`). Si el cronograma ya existe, los totales salen de él.
+        """
+        from decimal import Decimal
+
+        from .amortization import build_installments, number_of_payments
+
+        principal = self.principal_amount.amount
+        schedules = list(self.payment_schedules.all()) if self.pk else []
+        if schedules:
+            total = sum((s.total_amount.amount for s in schedules), Decimal('0'))
+            ordered = sorted(schedules, key=lambda s: s.installment_number)
+            return {
+                'payment': ordered[0].total_amount.amount,
+                'total_amount': total,
+                'total_interest': total - principal,
+            }
+        rows, payment, interest = build_installments(
+            principal,
+            self.interest_rate,
+            number_of_payments(self.term_months, self.payment_frequency),
+            self.payment_frequency,
+            self.interest_type,
+        )
+        return {
+            'payment': payment,
+            'total_amount': sum((r['payment'] for r in rows), Decimal('0')),
+            'total_interest': interest,
+        }
+
     @property
     def total_amount(self):
-        """Calculate total amount to be repaid (principal + interest)"""
-        from decimal import Decimal
-        # Convert all operations to Decimal to avoid float/Decimal mixing
-        interest_rate_decimal = Decimal(str(self.interest_rate))
-        term_months_decimal = Decimal(str(self.term_months))
-
-        # Calculate using MONTHLY rate semantics
-        # principal * (1 + (monthly_rate/100) * months)
-        interest_multiplier = Decimal('1') + (interest_rate_decimal / Decimal('100')) * term_months_decimal
-
-        # For Money objects, multiply the amount and keep the currency
+        """Total a pagar (capital + interés), del mismo cálculo que la calculadora."""
         from moneyed import Money
-        total = Money(self.principal_amount.amount * interest_multiplier, self.principal_amount.currency)
-        return total
+
+        return Money(self.projected_totals()['total_amount'], self.principal_amount.currency)
+
+    @property
+    def total_interest(self):
+        from moneyed import Money
+
+        return Money(self.projected_totals()['total_interest'], self.principal_amount.currency)
 
     @property
     def is_overdue(self):
@@ -562,6 +629,22 @@ class LoanSchedule(UUIDModel, TimeStampedModel):
         help_text='Mora pagada'
     )
 
+    interest_waived = MoneyField(
+        max_digits=14,
+        decimal_places=2,
+        default_currency='DOP',
+        default=Decimal('0.00'),
+        help_text='Interés condonado (abono a capital que cubrió el capital de la cuota)'
+    )
+
+    late_fee_waived = MoneyField(
+        max_digits=14,
+        decimal_places=2,
+        default_currency='DOP',
+        default=Decimal('0.00'),
+        help_text='Mora condonada: Σ condonaciones no anuladas (`LateFeeWaiver`)'
+    )
+
     STATUS_CHOICES = [
         ('pending', 'Pending'),
         ('paid', 'Paid'),
@@ -581,8 +664,8 @@ class LoanSchedule(UUIDModel, TimeStampedModel):
 
     @property
     def balance(self):
-        """Calculate remaining balance for this installment"""
-        return self.total_amount - self.paid_amount
+        """Lo que falta de la cuota: total − pagado − interés condonado (sin la mora)."""
+        return self.total_amount - self.paid_amount - self.interest_waived
 
 
 class LoanPayment(UUIDModel, AuditModel):
@@ -699,6 +782,120 @@ class LoanPayment(UUIDModel, AuditModel):
         super().save(*args, **kwargs)
 
 
+class PaymentAllocation(UUIDModel, TimeStampedModel):
+    """Cuánto de un pago fue a cada cuota (una línea por cuota tocada).
+
+    Lo pendiente de una cuota es su total menos las líneas de los pagos
+    `completed` (`services.payment_allocation.open_installments`); revertir un
+    pago sólo excluye sus líneas.
+    """
+    KIND_CHOICES = [
+        ('cuota', 'Cuota'),
+        ('abono', 'Abono a capital'),
+    ]
+
+    payment = models.ForeignKey(
+        LoanPayment,
+        on_delete=models.CASCADE,
+        related_name='allocations'
+    )
+    # RESTRICT: una cuota con líneas no se borra sola, pero no estorba a la cascada del
+    # préstamo cuando sus pagos (y con ellos las líneas) se borran en la misma operación.
+    schedule = models.ForeignKey(
+        LoanSchedule,
+        on_delete=models.RESTRICT,
+        related_name='allocations'
+    )
+    kind = models.CharField(max_length=10, choices=KIND_CHOICES, default='cuota')
+    late_fee_paid = MoneyField(
+        max_digits=14,
+        decimal_places=2,
+        default_currency='DOP',
+        default=Decimal('0.00')
+    )
+    interest_paid = MoneyField(
+        max_digits=14,
+        decimal_places=2,
+        default_currency='DOP',
+        default=Decimal('0.00')
+    )
+    principal_paid = MoneyField(
+        max_digits=14,
+        decimal_places=2,
+        default_currency='DOP',
+        default=Decimal('0.00')
+    )
+    interest_waived = MoneyField(
+        max_digits=14,
+        decimal_places=2,
+        default_currency='DOP',
+        default=Decimal('0.00')
+    )
+
+    class Meta:
+        db_table = 'loan_payment_allocations'
+        ordering = ['schedule__installment_number']
+
+    def __str__(self):
+        return f"{self.payment_id} → cuota {self.schedule_id} ({self.kind})"
+
+
+class LateFeeWaiver(UUIDModel, TimeStampedModel):
+    """Mora condonada de una cuota, con motivo y el autorizador (dueño o admin con 2FA).
+
+    No se borra ni se edita: se anula (`voided_at`, `voided_by`, `void_reason`). La mora
+    pendiente de una cuota es `late_fee_amount − late_fee_paid − late_fee_waived`, donde
+    `LoanSchedule.late_fee_waived` = Σ condonaciones no anuladas (lo reconstruye
+    `signals.recalculate_schedules_from_payments`).
+    """
+    # PROTECT/RESTRICT: ni el préstamo ni la cuota se borran con condonaciones.
+    loan = models.ForeignKey(
+        Loan,
+        on_delete=models.PROTECT,
+        related_name='late_fee_waivers'
+    )
+    schedule = models.ForeignKey(
+        LoanSchedule,
+        on_delete=models.RESTRICT,
+        related_name='late_fee_waivers'
+    )
+    amount = MoneyField(
+        max_digits=14,
+        decimal_places=2,
+        default_currency='DOP'
+    )
+    reason = models.TextField()
+    authorized_by = models.ForeignKey(
+        'users.User',
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name='authorized_late_fee_waivers',
+    )
+    created_by = models.ForeignKey(
+        'users.User',
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name='created_late_fee_waivers',
+    )
+    voided_at = models.DateTimeField(blank=True, null=True)
+    voided_by = models.ForeignKey(
+        'users.User',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='voided_late_fee_waivers',
+    )
+    void_reason = models.TextField(blank=True, default='')
+
+    class Meta:
+        db_table = 'loan_late_fee_waivers'
+        ordering = ['-created_at']
+        indexes = [models.Index(fields=['loan', 'voided_at'])]
+
+    def __str__(self):
+        return f"Condonación {self.amount} → cuota {self.schedule_id}"
+
+
 class Collateral(UUIDModel, AuditModel):
     """
     Collateral/guarantee for a loan
@@ -785,3 +982,5 @@ from .models_contracts import ContractTemplate, Contract
 from .models_guarantors import Guarantor
 from .models_geolocation import CollectorVisit, CollectorLocation
 from .models_contacts import CustomerPhone, CustomerEmail
+from .models_references import CustomerReference
+from .models_impresiones import ImpresionDocumento

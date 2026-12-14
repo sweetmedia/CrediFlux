@@ -12,6 +12,10 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { money } from '@/app/customers/format';
+import { totalPorMoneda } from '@/lib/utils/montos';
+import { MontosPorMoneda } from '@/components/cf/MontosPorMoneda';
+import { moraPendiente } from '@/lib/utils/late-fee';
 import {
   Loader2,
   AlertCircle,
@@ -41,7 +45,8 @@ interface OverdueItem {
   installment_number: number;
   due_date: string;
   total_amount: number;
-  total_amount_currency: string;
+  /** Moneda de la cuota (la de su préstamo). */
+  currency: string;
   principal_amount: number;
   interest_amount: number;
   late_fee_amount: number;
@@ -90,14 +95,7 @@ export default function CollectorMobilePage() {
   const [refreshing, setRefreshing] = useState(false);
   const [showQuickPay, setShowQuickPay] = useState<string | null>(null);
 
-  const currencySymbol = config?.currency_symbol || 'RD$';
-
-  const formatCurrency = (amount: number | undefined) => {
-    if (amount === undefined || amount === null) return `${currencySymbol}0.00`;
-    const num = typeof amount === 'string' ? parseFloat(amount) : amount;
-    if (isNaN(num)) return `${currencySymbol}0.00`;
-    return `${currencySymbol}${num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  };
+  const monedaDefecto = config?.currency || 'DOP';
 
   const formatDate = (dateStr: string) => {
     if (!dateStr) return '';
@@ -124,10 +122,10 @@ export default function CollectorMobilePage() {
         installment_number: schedule.installment_number,
         due_date: schedule.due_date,
         total_amount: parseFloat(schedule.total_amount) || 0,
-        total_amount_currency: schedule.total_amount_currency || 'DOP',
+        currency: schedule.currency || monedaDefecto,
         principal_amount: parseFloat(schedule.principal_amount) || 0,
         interest_amount: parseFloat(schedule.interest_amount) || 0,
-        late_fee_amount: parseFloat(schedule.late_fee_amount) || 0,
+        late_fee_amount: moraPendiente(schedule),
         balance: parseFloat(schedule.balance) || parseFloat(schedule.total_amount) || 0,
         status: schedule.status,
         loan: schedule.loan,
@@ -202,7 +200,7 @@ export default function CollectorMobilePage() {
 
   // Stats
   const stats = useMemo(() => {
-    const totalOverdue = items.reduce((sum, item) => sum + item.balance, 0);
+    const totalOverdue = totalPorMoneda(items, (i) => i.currency, (i) => i.balance);
     const clientCount = new Set(items.map(i => i.customer_id || i.customer_name)).size;
     const criticalCount = items.filter(i => i.days_overdue > 30).length;
     return { totalOverdue, clientCount, criticalCount, totalItems: items.length };
@@ -253,7 +251,7 @@ export default function CollectorMobilePage() {
           </div>
           <div className="flex-1 px-3 py-2 text-center">
             <div className="text-xs text-green-200">Monto Total</div>
-            <div className="text-sm font-bold">{formatCurrency(stats.totalOverdue)}</div>
+            <div className="text-sm font-bold"><MontosPorMoneda montos={stats.totalOverdue} decimales={2} /></div>
           </div>
           <div className="flex-1 px-3 py-2 text-center">
             <div className="text-xs text-green-200">Críticos</div>
@@ -374,7 +372,7 @@ export default function CollectorMobilePage() {
                     </div>
                     <div className="text-right flex-shrink-0 ml-3">
                       <div className="font-bold text-gray-900">
-                        {formatCurrency(item.balance)}
+                        {money(item.balance, item.currency)}
                       </div>
                       <div className="text-[10px] text-gray-400">
                         Vencida {formatDate(item.due_date)}
@@ -410,15 +408,15 @@ export default function CollectorMobilePage() {
                   <div className="grid grid-cols-3 gap-2 mb-3 text-center">
                     <div className="bg-white rounded-lg p-2 border">
                       <div className="text-[10px] text-gray-400 uppercase">Capital</div>
-                      <div className="text-xs font-semibold">{formatCurrency(item.principal_amount)}</div>
+                      <div className="text-xs font-semibold">{money(item.principal_amount, item.currency)}</div>
                     </div>
                     <div className="bg-white rounded-lg p-2 border">
                       <div className="text-[10px] text-gray-400 uppercase">Interés</div>
-                      <div className="text-xs font-semibold">{formatCurrency(item.interest_amount)}</div>
+                      <div className="text-xs font-semibold">{money(item.interest_amount, item.currency)}</div>
                     </div>
                     <div className="bg-white rounded-lg p-2 border">
                       <div className="text-[10px] text-gray-400 uppercase">Mora</div>
-                      <div className="text-xs font-semibold text-red-600">{formatCurrency(item.late_fee_amount)}</div>
+                      <div className="text-xs font-semibold text-red-600">{money(item.late_fee_amount, item.currency)}</div>
                     </div>
                   </div>
 
@@ -438,7 +436,7 @@ export default function CollectorMobilePage() {
                     {/* WhatsApp */}
                     {item.customer_phone && (
                       <a
-                        href={`https://wa.me/${(item.customer_phone || '').replace(/[^0-9]/g, '')}?text=${encodeURIComponent(`Hola ${item.customer_name}, le contactamos referente a su cuota pendiente del préstamo ${item.loan_number} por ${formatCurrency(item.balance)}. ¿Podemos coordinar el pago?`)}`}
+                        href={`https://wa.me/${(item.customer_phone || '').replace(/[^0-9]/g, '')}?text=${encodeURIComponent(`Hola ${item.customer_name}, le contactamos referente a su cuota pendiente del préstamo ${item.loan_number} por ${money(item.balance, item.currency)}. ¿Podemos coordinar el pago?`)}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="flex items-center justify-center gap-2 bg-white border border-gray-200 rounded-lg py-2.5 px-3 text-sm font-medium text-gray-700 active:bg-gray-100"
@@ -495,7 +493,7 @@ export default function CollectorMobilePage() {
                 {filteredItems.length} cuota{filteredItems.length !== 1 ? 's' : ''} pendiente{filteredItems.length !== 1 ? 's' : ''}
               </div>
               <div className="text-lg font-bold text-[#163300]">
-                {formatCurrency(filteredItems.reduce((sum, i) => sum + i.balance, 0))}
+                <MontosPorMoneda montos={totalPorMoneda(filteredItems, (i) => i.currency, (i) => i.balance)} decimales={2} />
               </div>
             </div>
             <Link

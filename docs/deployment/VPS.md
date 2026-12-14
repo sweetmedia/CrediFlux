@@ -213,7 +213,216 @@ de la sección 8:
    $C exec backend python -c "from django.conf import settings as s; r=s.REST_FRAMEWORK['DEFAULT_THROTTLE_RATES']; print(r['cedula_lookup'], r['cedula_lookup_day'], r['cedula_lookup_tenant_day'])"
    ```
 
+## 7c. Despliegue de F3a (clientes y préstamos): contratos y demo nuevo
+
+> **Requiere el visto bueno de Juan.** No desplegar F3a ni re-sembrar el demo sin su OK
+> explícito: el paso 4 **borra todos los clientes, préstamos y pagos del tenant demo**.
+
+F3a trae «sin contrato no hay préstamo» (todo préstamo nace con su contrato y cada financiera
+necesita los modelos de contrato de CrediFlux), la política en % mensual sin topes y una siembra
+del demo que pasa por los servicios reales (los pagos cuadran con las cuotas y los saldos).
+
+```bash
+cd /opt/crediflux-prod
+C="docker compose -f docker-compose.prod.yml --env-file .env.production"
+```
+
+1. **Backup** antes de nada (es el rollback). Si un paso falla, se detiene; no seguir sin un dump
+   que no esté vacío:
+
+   ```bash
+   set -o pipefail
+   mkdir -p /opt/backups
+   F=$(date +%F)
+   $C exec -T db pg_dump -U crediflux -Fc crediflux > /opt/backups/pre-f3a-$F.dump \
+     && tar czf /opt/backups/pre-f3a-media-$F.tgz -C data media \
+     && test -s /opt/backups/pre-f3a-$F.dump && test -s /opt/backups/pre-f3a-media-$F.tgz \
+     && ls -lh /opt/backups/pre-f3a-$F.* \
+     && $C exec -T db pg_restore --list < /opt/backups/pre-f3a-$F.dump | head -5
+   ```
+
+   El dump de la beta pesa varios cientos de MB (el padrón de la JCE va dentro); uno de pocos KB
+   es un fallo.
+
+2. **Código y migraciones** (sección 8): `git pull --ff-only`, `$C build`, luego, con una foto de
+   la política de cada financiera antes y después (la migración `tenants.0022` pasa las tasas de
+   anuales a % mensual y los topes por defecto a «sin tope»):
+
+   ```bash
+   POLITICA="SELECT schema_name, default_interest_rate, min_interest_rate, max_interest_rate,
+     max_loan_amount FROM tenants ORDER BY schema_name;"
+   $C exec -T db psql -U crediflux crediflux -c "$POLITICA" | tee /opt/backups/politica-antes-$F.txt
+   $C run --rm backend python manage.py migrate_schemas
+   $C exec -T db psql -U crediflux crediflux -c "$POLITICA" | tee /opt/backups/politica-despues-$F.txt
+   ```
+
+   Revisa la foto de después fila por fila: la tasa predeterminada debe quedar dentro de
+   [mínima, máxima] (vacío = sin límite) y en valores mensuales (p. ej. 5.00, no 15.00 ni 60.00).
+   Si una financiera tenía una predeterminada anual sin topes, la migración no puede saberlo:
+   corrígela a mano en Configuración › Préstamos.
+
+   **La 0022 no es reversible** una vez que hay topes en NULL («sin tope»): `migrate tenants 0021`
+   no reconstruye los valores anuales. Volver atrás es **restaurar el dump** del paso 1.
+
+3. **Modelos de contrato en todas las financieras** (idempotente: no pisa plantillas editadas, y
+   el modelo genérico sólo queda «por defecto» en las financieras que no tienen ya una plantilla
+   activa por defecto; las que eligieron la suya la conservan):
+
+   ```bash
+   $C run --rm backend python manage.py seed_contract_templates --all
+   ```
+
+   Sin esto, crear un préstamo en una financiera existente falla con «No hay una plantilla de
+   contrato activa para este tipo».
+
+4. **Re-sembrar el demo — sólo con el OK de Juan** (borra los datos del demo y los vuelve a
+   crear; todo o nada, en una transacción):
+
+   ```bash
+   $C up -d
+   $C exec backend python manage.py tenant_command seed_demo_data --schema=demo --reset
+   ```
+
+   El comando pide escribir `demo` para confirmar: ese es el paso del visto bueno de Juan (no usar
+   `--no-input`). `--reset` se niega en cualquier tenant que no sea `demo`.
+
+   Opera como el dueño del tenant (o `--usuario <email>` de un admin). Si el dueño no tiene 2FA y
+   el tenant la exige, la API lo rechaza: el demo tiene `require_2fa` apagado. Si algo depende de
+   los datos (p. ej. facturas emitidas a clientes del demo) el comando se niega sin borrar nada.
+
+5. **Humo en `https://demo.crediflux.com.do`:**
+   - [ ] Préstamos: hay activos al día, uno en mora, uno saldado, uno «Por aprobar» y uno en la
+         pestaña «Por desembolsar».
+   - [ ] En un préstamo activo, «Pagado» es la suma de la pestaña Pagos y las cuotas pagadas
+         coinciden con esos pagos; el saldado tiene balance RD$ 0.00.
+   - [ ] Cliente nuevo (sin datos laborales) → préstamo RD$ 50,000 al 5 % mensual, 12 cuotas,
+         francés → el aviso dice «contrato … pendiente de firma» → aprobar → firmar como cliente
+         desde el contrato → desembolsar → la cuota es **RD$ 5,641.27** y el contrato «Vigente».
+         Es el mismo recorrido de `frontend/tests/e2e/flujo-cliente-prestamo.spec.ts`, que también
+         se puede correr contra el demo con `PLAYWRIGHT_BASE_URL`, `E2E_EMAIL` y `E2E_PASSWORD`
+         (la política del demo no debe exigir documento de identidad: el recorrido no lo carga).
+   - [ ] Borrar a mano ese cliente de prueba no es posible si tiene préstamo desembolsado: déjalo
+         o vuelve a correr el paso 4 (con OK de Juan).
+
+**Rollback:** como en la sección 8, restaurando `pre-f3a-<fecha>.dump` y el tgz de media. No hay
+rollback por migraciones: la `tenants.0022` no se puede deshacer sin perder la política (ver paso 2).
+
+## 7d. Despliegue de F3b (pagos con reparto por cuota)
+
+F3b guarda cuánto de cada pago fue a cada cuota (mora, interés y capital) y reconstruye el estado
+de las cuotas **sólo** con esos repartos. Los pagos registrados antes de F3b no los tienen: sin el
+respaldo dejarían de contar para las cuotas y los saldos se verían como si nunca se hubieran
+pagado.
+
+> **La app vieja no puede quedar sirviendo entre `migrate_schemas` y el respaldo.** La migración
+> añade a las cuotas columnas NOT NULL sin valor por defecto en la base (el código viejo ya no
+> puede crear cuotas: falla al desembolsar), un pago guardado por el código viejo después del respaldo queda sin reparto, y uno del
+> código nuevo antes del respaldo se repartiría sobre cuotas que aún no cuentan los pagos viejos.
+> Por eso se detienen `backend`, `celery` y `celery-beat` **antes** de migrar y sólo se levantan
+> después del respaldo. Mientras tanto el sitio está **en mantenimiento**: la página carga pero la
+> API no responde (nadie puede entrar ni registrar pagos); avisa a las financieras de la ventana.
+> El respaldo es idempotente: sólo toca pagos completados sin reparto, así que repetirlo es seguro.
+
+```bash
+cd /opt/crediflux-prod
+C="docker compose -f docker-compose.prod.yml --env-file .env.production"
+```
+
+1. **Backup** como en el paso 1 de la 7c (con prefijo `pre-f3b-`); es el rollback.
+
+2. **Código y build** (sección 8), sin tocar todavía lo que está corriendo:
+
+   ```bash
+   git pull --ff-only
+   $C build
+   ```
+
+3. **Detener la app (empieza el mantenimiento)** antes de migrar:
+
+   ```bash
+   $C stop backend celery celery-beat
+   $C ps
+   ```
+
+   `backend`, `celery` y `celery-beat` deben salir detenidos (`exited`); `db` y `redis` siguen
+   arriba.
+
+4. **Migraciones:**
+
+   ```bash
+   $C run --rm backend python manage.py migrate_schemas
+   ```
+
+   `loans/0035` imprime por schema «préstamos con mínimo al saldar: N de M»: cada préstamo
+   existente toma el mínimo de cuotas al saldar que dice el texto de su contrato (cláusula SEXTO
+   del pagaré; el firmado si hay uno). Los del contrato genérico, sin esa cláusula, quedan en 0 y
+   al saldar sólo pagan el capital de las cuotas restantes. Un N distinto de lo esperado (p. ej.
+   préstamos firmados con el pagaré que no aparecen) se revisa antes de levantar la app.
+
+   > **Si `feat/constructora` ya se unió a esta rama:** `users/0012_late_fees_waive.py` y
+   > `users/0012_permisos_constructora.py` (más su `0013_…`) comparten número y quedan como dos
+   > nodos hoja en `users`, y `migrate_schemas` falla con «Conflicting migrations». Antes de
+   > desplegar, en el entorno de desarrollo, ejecuta
+   > `python manage.py makemigrations users --merge`, confirma la migración de fusión resultante y
+   > súbela con el resto del código.
+
+5. **Ensayo del respaldo** (no escribe nada). Revisa el resumen
+   «N pagos, M préstamos, K con diferencia, S sin cuotas abiertas»:
+   - K cuenta los pagos cuyo capital cambia al repartirse con la política de la financiera y los
+     que superaban lo que se debía a su fecha (se reparten hasta saldar).
+   - S cuenta los pagos que a su fecha ya no encontraban cuotas abiertas (préstamo ya saldado):
+     no se tocan, conservan sus montos y quedan sin reparto; revísalos a mano.
+   - Los préstamos sin cronograma (o con todas sus cuotas castigadas) no se cuentan ni se tocan.
+
+   ```bash
+   $C run --rm backend python manage.py backfill_payment_allocations --dry-run
+   ```
+
+   Se puede limitar a una financiera con `--schema=<schema>`. Si el resumen no cuadra con lo
+   esperado, no sigas: restaura el dump del paso 1 y vuelve a levantar la versión anterior.
+
+6. **Respaldo real** (mismo comando, sin `--dry-run`):
+
+   ```bash
+   $C run --rm backend python manage.py backfill_payment_allocations
+   ```
+
+   Repetirlo debe dar «0 pagos, 0 préstamos, 0 con diferencia» (S se repite: esos pagos siguen
+   sin reparto).
+
+7. **Levantar la app (termina el mantenimiento):**
+
+   ```bash
+   $C up -d
+   ```
+
+8. **Comprobación de seguridad** justo después de levantar: el respaldo otra vez debe dar
+   «0 pagos, 0 préstamos, 0 con diferencia». Otra cosa significa que entró un pago sin reparto
+   (algo quedó corriendo con el código viejo): ese mismo comando ya lo repartió; averigua qué
+   proceso lo registró.
+
+   ```bash
+   $C exec backend python manage.py backfill_payment_allocations
+   ```
+
+**Rollback:** restaurar `pre-f3b-<fecha>.dump` (sección 8); el respaldo no se deshace por separado.
+
 ## 8. Actualizar
+
+**Antes, en la Mac: publicar la versión.** Desde la rama que se va a desplegar, con el árbol limpio:
+
+```bash
+scripts/release/publicar.sh        # node 24; sólo revisar: node scripts/release/release.mjs --revisar
+git push github HEAD:v2 vX.Y.Z     # la versión que imprimió
+```
+
+`publicar.sh` junta las entradas de `changelog.d/` en `CHANGELOG.md` y en la pantalla
+`/novedades`, calcula la versión (MINOR si hay algo nuevo, PATCH si sólo corrige), las borra, hace
+el commit `release: vX.Y.Z (…)` y el tag. Se niega si hay otros cambios sin commitear o si el tag ya
+existe; si sólo hay entradas internas, no crea versión y se despliega igual. Ver
+[`changelog.d/README.md`](../../changelog.d/README.md).
+
+Después, en el VPS:
 
 ```bash
 cd /opt/crediflux-prod && git pull --ff-only

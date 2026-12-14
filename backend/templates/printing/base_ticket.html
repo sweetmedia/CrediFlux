@@ -1,0 +1,28 @@
+{% load printing %}<!DOCTYPE html>
+<html lang="es" data-fit-height>
+<head>
+<meta charset="utf-8">
+<title>{% block title %}CrediFlux{% endblock %}</title>
+<link rel="stylesheet" href="print.css">
+<style>
+  :root { --tenant-primary: {{ lh.primary_color|default:"#163300" }}; }
+  @page { size: 80mm 297mm; margin: 4mm; }
+</style>
+{% block extra_css %}{% endblock %}
+</head>
+<body class="ticket">
+<div class="th-c">
+  {% if lh.logo_path %}<img src="{{ lh.logo_path|file_uri }}" alt="" style="max-height:12mm">{% endif %}
+  <div style="font-family:var(--font-display);font-weight:900;font-size:14px">{{ lh.name }}</div>
+  <div class="mono" style="font-size:9.5px">{% if lh.tax_id %}RNC {{ lh.tax_id }}{% endif %}{% if lh.phone %}<br>{{ lh.phone }}{% endif %}{% if lh.address %}<br>{{ lh.address }}{% endif %}</div>
+</div>
+<div class="th-rule"></div>
+{% if doc_type %}<div class="th-c" style="font-family:var(--font-display);font-weight:700;text-transform:uppercase">{{ doc_type }}</div>{% endif %}
+{% if doc_number %}<div class="th-row"><span>No.</span><span>{{ doc_number }}</span></div>{% endif %}
+<div class="th-row"><span>Fecha</span><span>{{ generated_at }}</span></div>
+<div class="th-rule"></div>
+{% block content %}{% endblock %}
+<div class="th-rule"></div>
+<div class="th-c mono" style="font-size:8.5px">Generado por CrediFlux</div>
+</body>
+</html>

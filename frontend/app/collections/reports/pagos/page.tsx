@@ -4,6 +4,9 @@ import { useRouter } from '@/lib/navigation';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { paymentsAPI } from '@/lib/api/loans';
 import { LoanPayment, PaginatedResponse } from '@/types';
+import { MontosPorMoneda } from '@/components/cf/MontosPorMoneda';
+import { money } from '@/app/customers/format';
+import { totalPorMoneda } from '@/lib/utils/montos';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ArrowLeft, ArrowRight, CreditCard, Download, Landmark, Loader2, ReceiptText, Search, Wallet } from 'lucide-react';
@@ -66,9 +69,6 @@ export default function PagosReportPage() {
     }
   };
 
-  const formatCurrency = (amount: number | string | undefined) =>
-    new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' }).format(Number(amount || 0));
-
   const formatDate = (value?: string) => {
     if (!value) return 'N/A';
     return new Date(value).toLocaleDateString('es-DO', { day: '2-digit', month: 'short', year: 'numeric' });
@@ -84,10 +84,10 @@ export default function PagosReportPage() {
       return matchesStatus && matchesSearch;
     });
 
-    const visibleCollected = filteredPayments.reduce((sum, item) => sum + Number(item.amount || 0), 0);
-    const visiblePrincipal = filteredPayments.reduce((sum, item) => sum + Number(item.principal_paid || 0), 0);
-    const visibleInterest = filteredPayments.reduce((sum, item) => sum + Number(item.interest_paid || 0), 0);
-    const visibleLateFees = filteredPayments.reduce((sum, item) => sum + Number(item.late_fee_paid || 0), 0);
+    const visibleCollected = totalPorMoneda(filteredPayments, (i) => i.currency, (i) => i.amount);
+    const visiblePrincipal = totalPorMoneda(filteredPayments, (i) => i.currency, (i) => i.principal_paid);
+    const visibleInterest = totalPorMoneda(filteredPayments, (i) => i.currency, (i) => i.interest_paid);
+    const visibleLateFees = totalPorMoneda(filteredPayments, (i) => i.currency, (i) => i.late_fee_paid);
 
     return {
       filteredPayments,
@@ -135,19 +135,19 @@ export default function PagosReportPage() {
               <div className="grid gap-4 lg:grid-cols-4">
                 <div>
                   <p className="text-sm text-white/70">Recaudo visible</p>
-                  <p className="mt-2 text-3xl font-semibold">{formatCurrency(metrics.visibleCollected)}</p>
+                  <p className="mt-2 text-3xl font-semibold"><MontosPorMoneda montos={metrics.visibleCollected} decimales={2} /></p>
                 </div>
                 <div>
                   <p className="text-sm text-white/70">Aplicado a principal</p>
-                  <p className="mt-2 text-2xl font-semibold">{formatCurrency(metrics.visiblePrincipal)}</p>
+                  <p className="mt-2 text-2xl font-semibold"><MontosPorMoneda montos={metrics.visiblePrincipal} decimales={2} /></p>
                 </div>
                 <div>
                   <p className="text-sm text-white/70">Aplicado a interés</p>
-                  <p className="mt-2 text-2xl font-semibold">{formatCurrency(metrics.visibleInterest)}</p>
+                  <p className="mt-2 text-2xl font-semibold"><MontosPorMoneda montos={metrics.visibleInterest} decimales={2} /></p>
                 </div>
                 <div>
                   <p className="text-sm text-white/70">Aplicado a mora</p>
-                  <p className="mt-2 text-2xl font-semibold">{formatCurrency(metrics.visibleLateFees)}</p>
+                  <p className="mt-2 text-2xl font-semibold"><MontosPorMoneda montos={metrics.visibleLateFees} decimales={2} /></p>
                 </div>
               </div>
             </div>
@@ -205,7 +205,7 @@ export default function PagosReportPage() {
                       <p className="text-sm text-slate-500">{payment.payment_number} · {payment.loan_number} · {formatDate(payment.payment_date)}</p>
                     </div>
                     <div className="text-right">
-                      <p className="font-semibold text-slate-900">{formatCurrency(payment.amount)}</p>
+                      <p className="font-semibold text-slate-900">{money(payment.amount, payment.currency)}</p>
                       <Button variant="outline" className="mt-2 h-8 bg-white" onClick={() => router.push(`/payments/${payment.id}`)}>Ver detalle</Button>
                     </div>
                   </div>

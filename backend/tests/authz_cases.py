@@ -58,6 +58,14 @@ CASES = [
     ('pago_registrar', 'POST', '/api/loans/payments/', {}),
     # Reverso: payments.void + motivo + TOTP de un dueño o admin (Task 14); el cuerpo vacío da 400.
     ('pago_revertir', 'POST', '/api/loans/payments/{pago_completado}/reverse/', {}),
+    # F3b: la vista previa del reparto es parte de registrar (cuerpo vacío → 400).
+    ('pago_vista_previa', 'POST', '/api/loans/payments/preview/', {}),
+    # F3b-1b: condonar/anular mora exigen late_fees.waive + motivo + TOTP (cuerpo vacío → 400;
+    # anular una condonación que no existe → 404); la lista es lectura del préstamo.
+    ('mora_condonar', 'POST', '/api/loans/{prestamo_activo}/waive-late-fee/', {}),
+    ('mora_condonacion_anular', 'POST',
+     f'/api/loans/{{prestamo_activo}}/late-fee-waivers/{UUID_INEXISTENTE}/void/', {}),
+    ('mora_condonaciones_leer', 'GET', '/api/loans/{prestamo_activo}/late-fee-waivers/', {}),
 
     # --- CanManageCollections (loans/permissions.py:117): escrituras; lectura abierta
     ('recordatorio_crear', 'POST', '/api/loans/collection-reminders/', {}),  # views.py:1289
@@ -135,6 +143,8 @@ CASES = [
     ('contrato_leer', 'GET', '/api/loans/contracts/', {}),
     ('plantilla_contrato_leer', 'GET', '/api/loans/contract-templates/', {}),
     ('pago_leer', 'GET', '/api/loans/payments/', {}),  # CanRegisterPayments, lectura abierta
+    ('pago_stats', 'GET', '/api/loans/payments/stats/', {}),
+    ('pago_exportar', 'GET', '/api/loans/payments/export/', {}),
     ('recordatorio_leer', 'GET', '/api/loans/collection-reminders/', {}),  # CanManageCollections
     ('contacto_cobro_leer', 'GET', '/api/loans/collection-contacts/', {}),
     ('telefono_cliente_leer', 'GET', '/api/loans/customer-phones/', {}),
@@ -157,6 +167,10 @@ CASES = [
     # Fila añadida en la ola final de F2: la búsqueda global sólo pide sesión (código None) y
     # filtra cada sección por su código (apps/core/tests/test_global_search.py).
     ('busqueda_global', 'GET', '/api/search/?q=zz', {}),
+    # F3b-2: el dashboard de Gerencia sólo pide sesión y recorta cada bloque por su código
+    # (apps/loans/tests/test_dashboard_endpoints.py); el de Cobranza exige collections.view.
+    ('dashboard_gerencia', 'GET', '/api/loans/dashboard/manager/', {}),
+    ('dashboard_cobranza', 'GET', '/api/loans/dashboard/collections/', {}),
     # Detalle de auditoría: mismo queryset que la lista (audit/views.py:17) → 404 fuera de alcance.
     ('auditoria_detalle', 'GET', '/api/audit/{registro_auditoria}/', {}),
 
@@ -378,6 +392,10 @@ EXPECTED = {
     # Quien tiene payments.void pasa la puerta y recibe 400 (sin motivo ni autorizador); hasta
     # aquí sólo pasaba el dueño (regla R3 en la vista).
     'pago_revertir': _matrix(LOAN_MANAGERS, {400}),
+    'pago_vista_previa': _matrix(PAYMENT_TAKERS, {400}),
+    'mora_condonar': _matrix(LOAN_MANAGERS, {400}),
+    'mora_condonacion_anular': _matrix(LOAN_MANAGERS, {404}),
+    'mora_condonaciones_leer': _matrix(EVERYONE, {200}),
 
     'recordatorio_crear': _matrix(COLLECTIONS, {400}),
     'contacto_cobro_crear': _matrix(COLLECTIONS, {400}),
@@ -439,6 +457,8 @@ EXPECTED = {
     'contrato_leer': _matrix(EVERYONE, {200}),
     'plantilla_contrato_leer': _matrix(EVERYONE, {200}),
     'pago_leer': _matrix(EVERYONE, {200}),
+    'pago_stats': _matrix(EVERYONE, {200}),
+    'pago_exportar': _matrix(EVERYONE, {200}),
     'recordatorio_leer': _matrix(EVERYONE, {200}),
     'contacto_cobro_leer': _matrix(EVERYONE, {200}),
     'telefono_cliente_leer': _matrix(EVERYONE, {200}),
@@ -456,6 +476,8 @@ EXPECTED = {
     'ia_config_leer': _matrix(EVERYONE, {200}),
     'ia_agentes_leer': _matrix(EVERYONE, {200}),
     'busqueda_global': _matrix(EVERYONE, {200}),
+    'dashboard_gerencia': _matrix(EVERYONE, {200}),
+    'dashboard_cobranza': _matrix(EVERYONE, {200}),
     # Fuera de alcance el queryset está vacío: 404, no 403.
     'auditoria_detalle': _matrix(AUDIT, {200}, denied={404}),
 
@@ -634,6 +656,10 @@ CODE = {
     # Task 14: la puerta es payments.void; la vista exige además motivo y el TOTP de un
     # dueño o admin con 2FA.
     'pago_revertir': 'payments.void',
+    'pago_vista_previa': 'payments.create',
+    'mora_condonar': 'late_fees.waive',
+    'mora_condonacion_anular': 'late_fees.waive',
+    'mora_condonaciones_leer': 'loans.view',
 
     'recordatorio_crear': 'collections.reminders',
     'contacto_cobro_crear': 'collections.contacts',
@@ -701,6 +727,8 @@ CODE = {
     'contrato_leer': 'contracts.view',
     'plantilla_contrato_leer': 'contracts.view',  # contracts.templates queda para escribir
     'pago_leer': 'payments.view',
+    'pago_stats': 'payments.view',
+    'pago_exportar': 'payments.view',
     'recordatorio_leer': 'collections.view',
     'contacto_cobro_leer': 'collections.view',
     'telefono_cliente_leer': 'collections.view',
@@ -719,6 +747,8 @@ CODE = {
     'ia_config_leer': 'settings.view',
     'ia_agentes_leer': 'ai.access',
     'busqueda_global': None,  # regla propia: abierta; cada sección exige su código
+    'dashboard_gerencia': None,  # regla propia: abierto; cada bloque exige su código
+    'dashboard_cobranza': 'collections.view',
     'auditoria_detalle': 'settings.audit',  # fuera de alcance → 404 (DENEGADO)
 
     # Ediciones y borrados

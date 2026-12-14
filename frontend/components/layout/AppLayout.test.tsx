@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppearanceProvider } from '@/lib/design-system/AppearanceProvider';
-import { AppLayout } from './AppLayout';
+import { AppLayout, sinBarraInferior } from './AppLayout';
 
 const auth = vi.hoisted(() => ({
   isAuthenticated: true,
@@ -88,6 +88,29 @@ describe('AppLayout en móvil', () => {
     expect(barraInferior()).toBeInTheDocument();
   });
 
+  it('con un toque en curso la barra vuelve después del clic, no debajo del dedo', () => {
+    vi.useFakeTimers();
+    try {
+      montar('/dashboard');
+      const campo = screen.getByRole('textbox', { name: 'Monto' });
+      fireEvent.focusIn(campo);
+      expect(barraInferior()).not.toBeInTheDocument();
+      // El toque sobre un botón: pointerdown → blur del campo → pointerup → click.
+      fireEvent.pointerDown(document.body);
+      fireEvent.focusOut(campo);
+      expect(barraInferior()).not.toBeInTheDocument();
+      fireEvent.pointerUp(document.body);
+      expect(barraInferior()).not.toBeInTheDocument();
+      fireEvent.click(document.body);
+      act(() => {
+        vi.runAllTimers();
+      });
+      expect(barraInferior()).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('vuelve la barra inferior al cambiar de página aunque el campo no haya perdido el foco', async () => {
     const router = montar('/customers/new');
     fireEvent.focusIn(screen.getByRole('textbox', { name: 'Monto' }));
@@ -99,6 +122,18 @@ describe('AppLayout en móvil', () => {
   it.each(['/payments/new', '/loans/new', '/collector'])('%s no lleva barra inferior (tiene su propia barra abajo)', (ruta) => {
     montar(ruta);
     expect(barraInferior()).not.toBeInTheDocument();
+  });
+
+  it('el detalle de un préstamo no lleva barra inferior', () => {
+    montar('/loans/9f1c');
+    expect(barraInferior()).not.toBeInTheDocument();
+  });
+
+  it('la lista de préstamos y los vencidos sí llevan barra inferior', () => {
+    montar('/loans');
+    expect(barraInferior()).toBeInTheDocument();
+    montar('/loans/overdue');
+    expect(screen.getAllByRole('navigation', { name: 'Navegación inferior' }).length).toBeGreaterThan(0);
   });
 
   it('marca el layout para subir el asistente por encima de la barra inferior', () => {
@@ -149,5 +184,24 @@ describe('asistente IA', () => {
     auth.user.permissions = ['customers.view', 'loans.view'];
     montar('/dashboard');
     expect(screen.queryByTestId('ai-bubble')).not.toBeInTheDocument();
+  });
+});
+
+describe('sinBarraInferior', () => {
+  it.each([
+    ['/payments/new', true],
+    ['/loans/new', true],
+    ['/collector', true],
+    ['/loans/9f1c', true],
+    ['/loans/9f1c/', true],
+    ['/loans', false],
+    ['/loans/', false],
+    ['/loans/overdue', false],
+    ['/loans/overdue/', false],
+    ['/loans/9f1c/edit', false],
+    ['/customers/9f1c', false],
+    ['/dashboard', false],
+  ])('%s → %s', (ruta, esperado) => {
+    expect(sinBarraInferior(ruta)).toBe(esperado);
   });
 });

@@ -12,18 +12,36 @@ from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from django_filters.rest_framework import DjangoFilterBackend
 from django.utils import timezone
-from django.db.models import Q, Sum, Count, Value
-from django.db.models.functions import Replace
-from django.http import HttpResponse
+from django.db.models import DecimalField, Exists, Min, OuterRef, Prefetch, Q, Subquery, Sum, Count, Value
+from django.db.models.functions import Coalesce, Replace
+from django.http import HttpResponse, HttpResponseNotAllowed
+from django.core.exceptions import ValidationError as DjangoValidationError
 from decimal import Decimal
 from django.db import transaction
 
-from .models import Customer, CustomerDocument, Loan, LoanSchedule, LoanPayment, Collateral
+from .models import Customer, CustomerDocument, Loan, LoanSchedule, LoanPayment, Collateral, PaymentAllocation
+from .filters import LoanPaymentFilter
 from .models_collections import CollectionReminder, CollectionContact
 from .models_guarantors import Guarantor
 from .services.guarantors import guarantor_of
+from .services.arrears import (
+    arrears_since_expr, customer_arrears_since_expr, customer_in_arrears, customer_in_arrears_q, loan_in_arrears_expr, loans_in_arrears,
+    pending_late_fees_expr, unpaid_past_due_schedules,
+)
+from .services.contracts import (
+    create_contract_for_loan, fijar_minimo_del_contrato, render_contract_content,
+)
+from apps.tenants.currency import formato_monto
 from apps.users.authz import has_perm
 from .utils_ids import normalize_id_number
+from apps.core.montos import (
+    agregados_por_moneda,
+    columna,
+    moneda_con_datos,
+    moneda_de_request,
+    sumar_por_moneda,
+)
+from apps.core.ordering import StableOrderingFilter
 from .serializers import (
     CustomerSerializer, CustomerListSerializer,
     CustomerDocumentSerializer, CustomerDocumentListSerializer,
@@ -32,7 +50,7 @@ from .serializers import (
     CollateralSerializer, CollectionReminderSerializer, CollectionReminderCreateSerializer,
     CollectionContactSerializer, CollectionContactCreateSerializer,
     LoanCalculatorInputSerializer, LoanCalculatorResultSerializer,
-    GuarantorSerializer, GuarantorListSerializer,
+    GuarantorSerializer, GuarantorListSerializer, SinPlantillaActiva,
 )
 from .permissions import CanManageCollections, CanManageLoans, CanRegisterPayments
 from .policy import (
@@ -45,6 +63,11 @@ from .locks import (
 from .disbursement import (
     apply_disbursement, calculate_payment_amount, check_disbursable, generate_payment_schedule,
 )
+
+
+def _moneda_defecto(request):
+    """Moneda por defecto de la financiera (la de los totales que no se separan)."""
+    return getattr(getattr(request, 'tenant', None), 'default_currency', None) or 'DOP'
 
 
 class CustomerViewSet(viewsets.ModelViewSet):
@@ -63,16 +86,93 @@ class CustomerViewSet(viewsets.ModelViewSet):
         'guarantor_check': 'customers.view',
         'loans': 'loans.view',
         'statistics': 'customers.view',
+        'stats': 'customers.view',
         'statement_pdf': 'customers.statement',
         'statement_preview': 'customers.statement',
     }
-    filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
+    filter_backends = [DjangoFilterBackend, StableOrderingFilter]
     filterset_fields = ['status', 'employment_status', 'id_type']
-    ordering_fields = ['created_at', 'first_name', 'last_name']
+    # Los campos con «_» son anotaciones de la lista (`_annotate_list`): la cabecera
+    # de la tabla ordena todo el directorio, no sólo la página.
+    ordering_fields = [
+        'created_at', 'first_name', 'last_name', 'customer_id', 'phone', 'status',
+        '_active_loans', '_total_balance', '_last_payment_date', '_in_arrears',
+    ]
     ordering = ['-created_at']
 
     def get_queryset(self):
         queryset = super().get_queryset()
+        if self.action in ('list', 'stats'):
+            if self.request.query_params.get('in_arrears') in ('1', 'true', 'True'):
+                queryset = queryset.filter(customer_in_arrears())
+        if self.action == 'list':
+            queryset = self._annotate_list(queryset, _moneda_defecto(self.request))
+        return self._search(queryset)
+
+    def paginate_queryset(self, queryset):
+        """El balance por moneda de los clientes de la página, en una sola consulta."""
+        page = super().paginate_queryset(queryset)
+        if page is not None and self.action == 'list':
+            self._saldos = self._saldos_por_cliente([c.pk for c in page])
+        return page
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        saldos = getattr(self, '_saldos', None)
+        if saldos is not None:
+            context['saldos_por_cliente'] = saldos
+        return context
+
+    def _saldos_por_cliente(self, ids):
+        """`{cliente: {moneda: 'saldo'}}` de los préstamos activos y en mora."""
+        defecto = _moneda_defecto(self.request)
+        filas = (
+            Loan.objects.filter(customer__in=ids, status__in=['active', 'defaulted'])
+            .order_by().values('customer', 'principal_amount_currency')
+            .annotate(total=Sum('outstanding_balance'))
+        )
+        por_cliente = {}
+        for fila in filas:
+            if fila['total']:
+                por_cliente.setdefault(fila['customer'], {})[fila['principal_amount_currency']] = (
+                    f"{getattr(fila['total'], 'amount', fila['total']):.2f}"
+                )
+        return {
+            c: {m: v[m] for m in sorted(v, key=lambda m: (m != defecto, m))} for c, v in por_cliente.items()
+        }
+
+    @staticmethod
+    def _annotate_list(queryset, defecto='DOP'):
+        """Préstamos, balance, último pago y mora por fila con subconsultas (sin N+1
+        y sin multiplicar filas por los joins). `_total_balance` es el balance en la moneda
+        por defecto de la financiera: sólo sirve para ordenar (la API muestra uno por moneda)."""
+        money = DecimalField(max_digits=14, decimal_places=2)
+        loans = Loan.objects.filter(customer=OuterRef('pk')).order_by().values('customer')
+
+        def contar(qs):
+            return Coalesce(Subquery(qs.annotate(n=Count('pk')).values('n')[:1]), Value(0))
+
+        return queryset.annotate(
+            _total_loans=contar(loans),
+            _active_loans=contar(loans.filter(status='active')),
+            _total_balance=Coalesce(
+                Subquery(
+                    loans.filter(status__in=['active', 'defaulted'], principal_amount_currency=defecto)
+                    .annotate(s=Sum('outstanding_balance')).values('s')[:1],
+                    output_field=money,
+                ),
+                Value(Decimal('0')),
+                output_field=money,
+            ),
+            _last_payment_date=Subquery(
+                LoanPayment.objects.filter(loan__customer=OuterRef('pk'), status='completed')
+                .order_by('-payment_date').values('payment_date')[:1]
+            ),
+            _in_arrears=customer_in_arrears(),
+            _arrears_since=customer_arrears_since_expr(),
+        )
+
+    def _search(self, queryset):
         search = (self.request.query_params.get('search') or '').strip()
 
         if not search:
@@ -134,56 +234,69 @@ class CustomerViewSet(viewsets.ModelViewSet):
     def loans(self, request, pk=None):
         """Get all loans for a customer"""
         customer = self.get_object()
-        loans = customer.loans.all()
+        loans = customer.loans.select_related('loan_officer').annotate(_in_arrears=loan_in_arrears_expr())
         serializer = LoanListSerializer(loans, many=True)
         return Response(serializer.data)
+
+    @action(detail=False, methods=['get'])
+    def stats(self, request):
+        """Conteos de la lista de clientes (respeta `search`), calculados en la BD."""
+        month_start = timezone.localtime().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        data = self.get_queryset().aggregate(
+            total=Count('pk'),
+            active=Count('pk', filter=Q(status='active')),
+            inactive=Count('pk', filter=Q(status='inactive')),
+            blacklisted=Count('pk', filter=Q(status='blacklisted')),
+            in_arrears=Count('pk', filter=customer_in_arrears_q()),
+            new_this_month=Count('pk', filter=Q(created_at__gte=month_start)),
+        )
+        return Response(data)
 
     @action(detail=True, methods=['get'])
     def statistics(self, request, pk=None):
         """Get customer statistics"""
         customer = self.get_object()
         loans = customer.loans.all()
+        defecto = _moneda_defecto(request)
 
         stats = {
             'total_loans': loans.count(),
             'active_loans': loans.filter(status='active').count(),
             'paid_loans': loans.filter(status='paid').count(),
             'defaulted_loans': loans.filter(status='defaulted').count(),
-            'total_borrowed': loans.aggregate(
-                total=Sum('principal_amount')
-            )['total'] or 0,
-            'total_outstanding': loans.filter(status='active').aggregate(
-                total=Sum('outstanding_balance')
-            )['total'] or 0,
+            # Montos por moneda (no se suman RD$ con US$).
+            'total_borrowed': sumar_por_moneda(
+                loans, 'principal_amount_currency', Sum('principal_amount'), defecto=defecto,
+            ),
+            'total_outstanding': sumar_por_moneda(
+                loans.filter(status='active'), 'principal_amount_currency',
+                Sum('outstanding_balance'), defecto=defecto,
+            ),
         }
 
         return Response(stats)
 
-    @action(detail=True, methods=['get'], url_path='statement-pdf')
-    def statement_pdf(self, request, pk=None):
-        """Generate and download customer statement PDF (attachment)."""
-        from .reports import CustomerStatementReport
+    def _statement_response(self, request, inline: bool):
+        from apps.core.printing.render import pdf_response
+
+        from .printing.statement import render_statement
 
         customer = self.get_object()
-        report = CustomerStatementReport(customer)
-        pdf_data = report.generate()
+        # ?incluir_incumplidos=1 suma los préstamos en incumplimiento; cualquier otro valor, no.
+        incluir = (request.query_params.get('incluir_incumplidos') or '').strip().lower() in ('1', 'true', 'si', 'sí')
+        return pdf_response(
+            render_statement(customer, incluir), f'estado_cuenta_{customer.customer_id}.pdf', inline=inline
+        )
 
-        response = HttpResponse(pdf_data, content_type='application/pdf')
-        response['Content-Disposition'] = f'attachment; filename="estado_cuenta_{customer.customer_id}.pdf"'
-        return response
+    @action(detail=True, methods=['get'], url_path='statement-pdf')
+    def statement_pdf(self, request, pk=None):
+        """Estado de cuenta del cliente en PDF (descarga). ``?incluir_incumplidos=1`` suma los préstamos en mora."""
+        return self._statement_response(request, inline=False)
 
     @action(detail=True, methods=['get'], url_path='statement-preview')
     def statement_preview(self, request, pk=None):
-        """Generate and preview customer statement PDF inline in browser."""
-        from .reports import CustomerStatementReport
-
-        customer = self.get_object()
-        report = CustomerStatementReport(customer)
-        pdf_data = report.generate()
-
-        response = HttpResponse(pdf_data, content_type='application/pdf')
-        response['Content-Disposition'] = f'inline; filename="estado_cuenta_{customer.customer_id}.pdf"'
-        return response
+        """Estado de cuenta del cliente en PDF (vista en el navegador)."""
+        return self._statement_response(request, inline=True)
 
 
 class CustomerDocumentViewSet(viewsets.ModelViewSet):
@@ -399,13 +512,13 @@ class LoanViewSet(viewsets.ModelViewSet):
     ViewSet for managing loans
     """
     queryset = Loan.objects.select_related(
-        'customer', 'loan_officer', 'approved_by', 'rejected_by'
+        'customer', 'loan_officer', 'collector', 'approved_by', 'rejected_by'
     ).prefetch_related(
         'payment_schedules', 'payments', 'collaterals'
     ).all()
     permission_classes = [IsAuthenticated, CanManageLoans]
-    filter_backends = [DjangoFilterBackend, filters.OrderingFilter]
-    filterset_fields = ['status', 'loan_type', 'customer']
+    filter_backends = [DjangoFilterBackend, StableOrderingFilter]
+    filterset_fields = ['status', 'loan_type', 'customer', 'loan_officer']
     # Borrar (sólo pendientes o rechazados) es editar el expediente: no hay loans.delete.
     # El maker-checker del desembolso es regla aparte (policy.validate_disbursement).
     permission_codes = {
@@ -414,7 +527,12 @@ class LoanViewSet(viewsets.ModelViewSet):
         'schedule': 'loans.view',
         'payments': 'payments.view',
         'balance_report': 'loans.view',
+        'amortization_pdf': 'loans.view',
+        'disbursement_ticket': 'loans.view',
+        # Un acto legal que se redacta a partir del préstamo: el mismo permiso que generar contratos.
+        'intimacion_pdf': 'contracts.create',
         'statistics': 'loans.view',
+        'stats': 'loans.view',
         'dashboard_statistics': 'loans.view',
         'create': 'loans.create',
         'update': 'loans.edit',
@@ -423,8 +541,18 @@ class LoanViewSet(viewsets.ModelViewSet):
         'approve': 'loans.approve',
         'reject': 'loans.reject',
         'disburse': 'loans.disburse',
+        # F3b-1b: además del permiso, la vista exige motivo y el TOTP de un dueño o admin.
+        'waive_late_fee': 'late_fees.waive',
+        'void_late_fee_waiver': 'late_fees.waive',
+        'late_fee_waivers': 'loans.view',
     }
-    ordering_fields = ['created_at', 'disbursement_date', 'principal_amount']
+    # Los campos con «_» son anotaciones de la lista (`_annotate_list`): la cabecera de la
+    # tabla ordena toda la cartera, no sólo la página.
+    ordering_fields = [
+        'created_at', 'disbursement_date', 'principal_amount', 'loan_number',
+        'customer__first_name', 'customer__last_name', 'loan_type', 'interest_type', 'interest_rate',
+        'outstanding_balance', 'status', '_paid_installments', '_next_payment_date', '_in_arrears',
+    ]
     ordering = ['-created_at']
 
     def perform_destroy(self, instance):
@@ -443,8 +571,32 @@ class LoanViewSet(viewsets.ModelViewSet):
             lock_loan_contracts([loan.pk])
             loan.delete()
 
+    def _filter_collector(self, queryset):
+        """`?collector=<id>` o `?collector=none` (sin cobrador asignado)."""
+        raw = (self.request.query_params.get('collector') or '').strip()
+        if not raw:
+            return queryset
+        if raw == 'none':
+            return queryset.filter(collector__isnull=True)
+        if not raw.isdigit():
+            raise ValidationError({'collector': 'Debe ser el id de un usuario o «none».'})
+        return queryset.filter(collector_id=int(raw))
+
     def get_queryset(self):
-        queryset = super().get_queryset().annotate(
+        queryset = super().get_queryset()
+        if self.action in ('list', 'retrieve'):
+            queryset = queryset.annotate(
+                _in_arrears=loan_in_arrears_expr(), _arrears_since=arrears_since_expr(),
+                _late_fees=pending_late_fees_expr(),
+            )
+        if self.action == 'list':
+            queryset = self._annotate_list(queryset)
+        if self.action in ('list', 'stats'):
+            if self.request.query_params.get('in_arrears') in ('1', 'true', 'True'):
+                queryset = queryset.filter(pk__in=loans_in_arrears().values('pk'))
+        if self.action in ('list', 'stats'):
+            queryset = self._filter_collector(queryset)
+        queryset = queryset.annotate(
             normalized_customer_id_number=Replace(
                 Replace(
                     Replace('customer__id_number', Value('-'), Value('')),
@@ -472,6 +624,32 @@ class LoanViewSet(viewsets.ModelViewSet):
 
         return queryset.filter(filters_q)
 
+    @staticmethod
+    def _annotate_list(queryset):
+        """Cuotas pagadas/totales y próxima cuota por subconsultas, y el contrato vigente
+        precargado: la lista no hace consultas por fila."""
+        from .models_contracts import Contract
+
+        schedules = LoanSchedule.objects.filter(loan=OuterRef('pk')).order_by().values('loan')
+
+        def contar(qs):
+            return Coalesce(Subquery(qs.annotate(n=Count('pk')).values('n')[:1]), Value(0))
+
+        return queryset.prefetch_related(None).select_related('customer', 'loan_officer').prefetch_related(
+            Prefetch(
+                'contracts',
+                queryset=Contract.objects.filter(is_archived=False).order_by('-generated_at'),
+                to_attr='_open_contracts',
+            ),
+        ).annotate(
+            _total_installments=contar(schedules),
+            _paid_installments=contar(schedules.filter(status='paid')),
+            _next_payment_date=Subquery(
+                LoanSchedule.objects.filter(loan=OuterRef('pk'), status__in=['pending', 'overdue', 'partial'])
+                .order_by('due_date').values('due_date')[:1]
+            ),
+        )
+
     def get_serializer_class(self):
         if self.action == 'list':
             return LoanListSerializer
@@ -480,7 +658,7 @@ class LoanViewSet(viewsets.ModelViewSet):
         return LoanSerializer
 
     def perform_create(self, serializer):
-        from .utils_contracts import generate_initial_contract
+        from .utils_contracts import get_default_contract_template
 
         with transaction.atomic():
             loan = serializer.save(created_by=self.request.user)
@@ -492,7 +670,16 @@ class LoanViewSet(viewsets.ModelViewSet):
             loan.payment_amount = calculate_payment_amount(loan)
             loan.save()
 
-            generate_initial_contract(loan, self.request.user, getattr(self.request, 'tenant', None))
+            # Sin contrato no hay préstamo: si esto falla, la transacción deshace el préstamo.
+            template = serializer.contract_template or get_default_contract_template(loan.loan_type)
+            if template is None:
+                # Desactivada entre la validación y la creación: mismo 400 y la transacción
+                # deshace el préstamo.
+                raise SinPlantillaActiva.para_tipo(loan.loan_type)
+            loan._contract = create_contract_for_loan(
+                loan, template, serializer.special_terms, self.request.user,
+                getattr(self.request, 'tenant', None),
+            )
 
     def perform_update(self, serializer):
         # LoanSerializer sólo deja cambiar términos en un préstamo pendiente sin firmas;
@@ -522,7 +709,7 @@ class LoanViewSet(viewsets.ModelViewSet):
             if any(getattr(loan, f) != before[f] for f in fields):
                 loan.payment_amount = calculate_payment_amount(loan)
                 loan.save(update_fields=['payment_amount', 'updated_at'])
-                regenerate_latest_loan_contract(loan)
+                regenerate_latest_loan_contract(loan, getattr(self.request, 'tenant', None))
 
     @action(detail=True, methods=['post'])
     def approve(self, request, pk=None):
@@ -661,28 +848,288 @@ class LoanViewSet(viewsets.ModelViewSet):
     def payments(self, request, pk=None):
         """Get all payments for a loan"""
         loan = self.get_object()
-        payments = loan.payments.all()
+        payments = loan.payments.select_related('loan__customer', 'schedule', 'created_by').prefetch_related(
+            'allocations__schedule'
+        )
         serializer = LoanPaymentSerializer(payments, many=True)
         return Response(serializer.data)
 
     @action(detail=True, methods=['get'])
     def balance_report(self, request, pk=None):
-        """
-        Generate and download Balance de Cuotas PDF report for a loan
-        """
-        from .reports import LoanBalanceReport
+        """Balance de cuotas en PDF (descarga). ``?formato=carta|ticket``."""
+        from apps.core.printing.render import pdf_response
+
+        from .printing import parse_formato
+        from .printing.balance import render_balance
 
         loan = self.get_object()
+        formato = parse_formato(request, 'carta', {'carta', 'ticket'})
+        return pdf_response(render_balance(loan, formato), f'balance_cuotas_{loan.loan_number}.pdf', inline=False)
 
-        # Generate PDF
-        report = LoanBalanceReport(loan)
-        pdf_data = report.generate()
+    @action(detail=True, methods=['get'], url_path='amortization-pdf')
+    def amortization_pdf(self, request, pk=None):
+        """Tabla de amortización en PDF (se entrega al desembolsar). ``?inline=1`` la abre en el navegador."""
+        from apps.core.printing.render import pdf_response
 
-        # Create HTTP response with PDF
-        response = HttpResponse(pdf_data, content_type='application/pdf')
-        response['Content-Disposition'] = f'attachment; filename="balance_cuotas_{loan.loan_number}.pdf"'
+        from .printing.amortization import render_amortization
 
-        return response
+        loan = self.get_object()
+        inline = request.query_params.get('inline') == '1'
+        return pdf_response(render_amortization(loan), f'amortizacion_{loan.loan_number}.pdf', inline=inline)
+
+    @action(detail=True, methods=['get'], url_path='disbursement-ticket')
+    def disbursement_ticket(self, request, pk=None):
+        """Comprobante de desembolso en ticket de 80 mm (sólo préstamos ya desembolsados)."""
+        from apps.core.printing.render import pdf_response
+
+        from .printing.disbursement import render_disbursement
+
+        loan = self.get_object()
+        if not loan.disbursement_date:
+            return Response({'error': 'El préstamo aún no se ha desembolsado'}, status=status.HTTP_400_BAD_REQUEST)
+        return pdf_response(render_disbursement(loan), f'desembolso_{loan.loan_number}.pdf', inline=False)
+
+    @action(detail=True, methods=['get'], url_path='intimacion-pdf')
+    def intimacion_pdf(self, request, pk=None):
+        """Acto de intimación de pago en PDF (por el saldo para saldar hoy). ``?inline=1`` lo abre en el navegador."""
+        from apps.core.printing.render import pdf_response
+
+        from .printing.intimacion import render_intimacion
+
+        loan = self.get_object()
+        inline = request.query_params.get('inline') == '1'
+        return pdf_response(render_intimacion(loan, request.tenant), f'intimacion_{loan.loan_number}.pdf', inline=inline)
+
+    # --- Condonación de mora (F3b-1b) --------------------------------------------------
+    # Condonar y anular exigen `late_fees.waive`, motivo y el TOTP de un dueño o administrador
+    # con 2FA (`apps.users.authorizers.autorizar_con_totp`, el mismo contador de fallos que el
+    # reverso de pagos). Una condonación no se borra ni se edita: se anula. Todo queda en
+    # AuditLog con `object_id` = el préstamo, para su bitácora.
+
+    def _audit_late_fee(self, request, loan, action_name, extra, changes=None):
+        from apps.audit.middleware import get_client_ip, get_user_agent
+        from apps.audit.models import AuditLog
+
+        AuditLog.log(
+            tenant=request.tenant,
+            user=request.user,
+            action=action_name,
+            model_name='LateFeeWaiver',
+            object_id=loan.id,
+            object_repr=str(loan.loan_number),
+            changes=changes,
+            ip_address=get_client_ip(request),
+            user_agent=get_user_agent(request),
+            extra_data={'loan_number': loan.loan_number, **extra},
+        )
+
+    def _authorize_late_fee(self, request, loan):
+        """Autorizador + TOTP; un código fallido deja traza en la bitácora del préstamo."""
+        from apps.users.authorizers import autorizar_con_totp
+
+        def al_fallar(authorizer, attempts):
+            self._audit_late_fee(request, loan, 'late_fee_waive_auth_failed', {
+                'authorizer_id': authorizer.id,
+                'authorizer_name': authorizer.get_full_name(),
+                'attempts': attempts,
+            })
+
+        return autorizar_con_totp(request, al_fallar)
+
+    LATE_FEE_WAIVER_STATUSES = ('active', 'defaulted')
+
+    def _require_open_loan_for_waiver(self, loan):
+        """Sólo se condona mora en un préstamo vigente (activo o en mora)."""
+        if loan.status not in self.LATE_FEE_WAIVER_STATUSES:
+            raise ValidationError({'detail': 'Este préstamo no admite condonar mora en su estado actual.'})
+
+    def _late_fee_waiver_items(self, loan, items):
+        """Cuotas y montos a condonar; lanza ValidationError con los errores por ítem.
+
+        La mora pendiente de cada cuota es la del reparto (`open_installments`: mora − pagada −
+        condonada). Sin ítems, toda la mora pendiente del préstamo.
+        """
+        from .services.payment_allocation import ZERO, open_installments
+
+        pendiente = {c.schedule_id: c.mora for c in open_installments(loan, timezone.localdate())}
+        cuotas = {s.id: s for s in loan.payment_schedules.all()}
+
+        if not items:
+            lista = [(cuotas[sid], mora) for sid, mora in pendiente.items() if mora > ZERO]
+            if not lista:
+                raise ValidationError({'items': ['El préstamo no tiene mora pendiente.']})
+            return lista
+
+        errores, lista, vistas = [], [], set()
+        for item in items:
+            error = {}
+            cuota = cuotas.get(item['schedule'])
+            if cuota is None:
+                error['schedule'] = ['La cuota no es de este préstamo.']
+            elif cuota.id in vistas:
+                error['schedule'] = ['La cuota está repetida.']
+            else:
+                vistas.add(cuota.id)
+                disponible = pendiente.get(cuota.id, ZERO)
+                if item['amount'] > disponible:
+                    error['amount'] = [
+                        f'La mora pendiente de la cuota {cuota.installment_number} es '
+                        f'{formato_monto(disponible, cuota.total_amount.currency.code)}.'
+                    ]
+                else:
+                    lista.append((cuota, item['amount']))
+            errores.append(error)
+        if any(errores):
+            raise ValidationError({'items': errores})
+        return lista
+
+    @staticmethod
+    def _late_fee_loan_summary(loan):
+        from .services.arrears import loan_pending_late_fees
+
+        return {
+            'outstanding_balance': f'{loan.outstanding_balance.amount:.2f}',
+            'mora_pendiente': f'{loan_pending_late_fees(loan) or 0:.2f}',
+        }
+
+    @staticmethod
+    def _lock_loan_and_schedules(pk):
+        """Orden de bloqueo: préstamo → cuotas (como el alta y el reverso de pagos)."""
+        loan = Loan.objects.select_for_update(of=('self',)).get(pk=pk)
+        list(LoanSchedule.objects.select_for_update().filter(loan=loan).order_by('pk').values_list('pk', flat=True))
+        return loan
+
+    @action(detail=True, methods=['post'], url_path='waive-late-fee')
+    def waive_late_fee(self, request, pk=None):
+        """Condona mora pendiente: `{items?: [{schedule, amount}], reason, authorizer_id, code}`.
+
+        Los montos se validan antes del código (un error de monto no gasta el código ni cuenta
+        fallo) y otra vez con el préstamo bloqueado. 201 `{waivers, loan}`.
+        """
+        from moneyed import Money
+
+        from .models import LateFeeWaiver
+        from .serializers import LateFeeWaiverSerializer, WaiveLateFeeSerializer
+        from .signals import reconcile_loan_from_payments
+
+        loan = self.get_object()
+        serializer = WaiveLateFeeSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        reason = serializer.validated_data['reason']
+        items = serializer.validated_data.get('items') or []
+        self._require_open_loan_for_waiver(loan)
+        self._late_fee_waiver_items(loan, items)
+
+        authorizer, error = self._authorize_late_fee(request, loan)
+        if error is not None:
+            return error
+
+        with transaction.atomic():
+            loan = self._lock_loan_and_schedules(loan.pk)
+            self._require_open_loan_for_waiver(loan)
+            waivers = [
+                LateFeeWaiver.objects.create(
+                    loan=loan,
+                    schedule=cuota,
+                    amount=Money(monto, cuota.late_fee_amount.currency),
+                    reason=reason,
+                    authorized_by=authorizer,
+                    created_by=request.user,
+                )
+                for cuota, monto in self._late_fee_waiver_items(loan, items)
+            ]
+            reconcile_loan_from_payments(loan)
+            for waiver in waivers:
+                self._audit_late_fee(request, loan, 'late_fee_waive', {
+                    'waiver_id': str(waiver.id),
+                    'installment_number': waiver.schedule.installment_number,
+                    'amount': f'{waiver.amount.amount:.2f}',
+                    'currency': waiver.amount.currency.code,
+                    'reason': reason,
+                    'authorized_by': {'id': authorizer.id, 'name': authorizer.get_full_name()},
+                })
+
+        return Response(
+            {
+                'waivers': LateFeeWaiverSerializer(waivers, many=True).data,
+                'loan': self._late_fee_loan_summary(loan),
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+    @action(detail=True, methods=['get'], url_path='late-fee-waivers')
+    def late_fee_waivers(self, request, pk=None):
+        """Condonaciones de mora del préstamo (también las anuladas), la más reciente primero."""
+        from .serializers import LateFeeWaiverSerializer
+
+        loan = self.get_object()
+        waivers = loan.late_fee_waivers.select_related(
+            'schedule', 'authorized_by', 'created_by', 'voided_by'
+        ).order_by('-created_at')
+        return Response(LateFeeWaiverSerializer(waivers, many=True).data)
+
+    @action(detail=True, methods=['post'], url_path=r'late-fee-waivers/(?P<waiver_id>[^/.]+)/void')
+    def void_late_fee_waiver(self, request, pk=None, waiver_id=None):
+        """Anula una condonación: `{reason, authorizer_id, code}`. 200 `{waiver, loan}`."""
+        import uuid
+
+        from .models import LateFeeWaiver
+        from .serializers import LateFeeWaiverSerializer
+        from .signals import reconcile_loan_from_payments
+
+        loan = self.get_object()
+        try:
+            waiver_pk = uuid.UUID(str(waiver_id))
+        except ValueError:
+            raise NotFound()
+        waiver = LateFeeWaiver.objects.filter(pk=waiver_pk, loan=loan).first()
+        if waiver is None:
+            raise NotFound()
+        ya_anulada = Response(
+            {'detail': 'La condonación ya está anulada.'}, status=status.HTTP_400_BAD_REQUEST,
+        )
+        if waiver.voided_at is not None:
+            return ya_anulada
+        reason = str(request.data.get('reason') or '').strip()
+        if not reason:
+            return Response(
+                {'reason': ['Indica el motivo de la anulación.']}, status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        authorizer, error = self._authorize_late_fee(request, loan)
+        if error is not None:
+            return error
+
+        with transaction.atomic():
+            loan = self._lock_loan_and_schedules(loan.pk)
+            waiver = LateFeeWaiver.objects.select_for_update(of=('self',)).select_related('schedule').get(
+                pk=waiver.pk
+            )
+            if waiver.voided_at is not None:
+                return ya_anulada
+            waiver.voided_at = timezone.now()
+            waiver.voided_by = request.user
+            waiver.void_reason = reason
+            waiver.save(update_fields=['voided_at', 'voided_by', 'void_reason', 'updated_at'])
+            reconcile_loan_from_payments(loan)
+            self._audit_late_fee(
+                request, loan, 'late_fee_waive_void',
+                {
+                    'waiver_id': str(waiver.id),
+                    'installment_number': waiver.schedule.installment_number,
+                    'amount': f'{waiver.amount.amount:.2f}',
+                    'currency': waiver.amount.currency.code,
+                    'reason': reason,
+                    'waiver_reason': waiver.reason,
+                    'authorized_by': {'id': authorizer.id, 'name': authorizer.get_full_name()},
+                },
+                changes={'voided_at': {'old': None, 'new': waiver.voided_at.isoformat()}},
+            )
+
+        return Response({
+            'waiver': LateFeeWaiverSerializer(waiver).data,
+            'loan': self._late_fee_loan_summary(loan),
+        })
 
     @action(detail=False, methods=['get'])
     def statistics(self, request):
@@ -691,6 +1138,7 @@ class LoanViewSet(viewsets.ModelViewSet):
 
         loans = self.get_queryset()
         today = timezone.localdate()
+        defecto = _moneda_defecto(request)
 
         # Count overdue loans from real overdue schedules, not only defaulted loans.
         overdue_loans = loans.filter(
@@ -705,18 +1153,91 @@ class LoanViewSet(viewsets.ModelViewSet):
             'paid_loans': loans.filter(status='paid').count(),
             'defaulted_loans': loans.filter(status='defaulted').count(),
             'overdue_loans': overdue_loans,
-            'total_disbursed': loans.filter(
-                status__in=['active', 'paid', 'defaulted']
-            ).aggregate(total=Sum('principal_amount'))['total'] or 0,
-            'total_outstanding': loans.filter(status='active').aggregate(
-                total=Sum('outstanding_balance')
-            )['total'] or 0,
-            'total_collected': loans.aggregate(
-                total=Sum('total_paid')
-            )['total'] or 0,
+            'total_disbursed': sumar_por_moneda(
+                loans.filter(status__in=['active', 'paid', 'defaulted']),
+                'principal_amount_currency', Sum('principal_amount'), defecto=defecto,
+            ),
+            'total_outstanding': sumar_por_moneda(
+                loans.filter(status='active'), 'principal_amount_currency',
+                Sum('outstanding_balance'), defecto=defecto,
+            ),
+            'total_collected': sumar_por_moneda(
+                loans, 'principal_amount_currency', Sum('total_paid'), defecto=defecto,
+            ),
         }
 
         return Response(stats)
+
+    @action(detail=False, methods=['get'])
+    def stats(self, request):
+        """KPI y conteos de la lista de préstamos, todo en la BD. Respeta `search`, `loan_type`,
+        `loan_officer` e `in_arrears`. Las cifras de cartera son las del tablero
+        (`dashboard_statistics`); la mora, la de `services/arrears.py`."""
+        from datetime import timedelta
+
+        hoy = timezone.localdate()
+        month_start = hoy.replace(day=1)
+        qs = self._stats_queryset(request)
+        en_mora = Q(pk__in=loans_in_arrears(hoy).values('pk'))
+        mas_de_30 = en_mora & Q(Exists(
+            unpaid_past_due_schedules(hoy - timedelta(days=30)).filter(loan=OuterRef('pk'))
+        ))
+        desembolsado = Q(
+            status__in=['active', 'paid', 'defaulted'],
+            disbursement_date__gte=month_start, disbursement_date__lte=hoy,
+        )
+        data = qs.aggregate(
+            total_count=Count('pk'),
+            active_count=Count('pk', filter=Q(status='active')),
+            pending_count=Count('pk', filter=Q(status='pending')),
+            pending_oldest_date=Min('application_date', filter=Q(status='pending')),
+            approved_count=Count('pk', filter=Q(status='approved')),
+            paid_count=Count('pk', filter=Q(status='paid')),
+            rejected_count=Count('pk', filter=Q(status='rejected')),
+            overdue_count=Count('pk', filter=en_mora),
+            overdue_30_count=Count('pk', filter=mas_de_30),
+            disbursed_month_count=Count('pk', filter=desembolsado),
+        )
+        # Las cifras de dinero van una por moneda (no se suman RD$ con US$).
+        dinero = agregados_por_moneda(
+            qs, 'principal_amount_currency', defecto=_moneda_defecto(request),
+            active_balance=Sum('outstanding_balance', filter=Q(status='active')),
+            pending_amount=Sum('principal_amount', filter=Q(status='pending')),
+            overdue_30_amount=Sum('outstanding_balance', filter=mas_de_30),
+            disbursed_month_amount=Sum('principal_amount', filter=desembolsado),
+        )
+        for key in ('active_balance', 'pending_amount', 'overdue_30_amount', 'disbursed_month_amount'):
+            data[key] = columna(dinero, key)
+        oficiales = (
+            qs.exclude(loan_officer__isnull=True)
+            .values('loan_officer', 'loan_officer__first_name', 'loan_officer__last_name', 'loan_officer__username')
+            .annotate(n=Count('pk'))
+            .order_by('loan_officer__first_name', 'loan_officer__last_name')
+        )
+        data['officers'] = [
+            {
+                'id': o['loan_officer'],
+                'name': f"{o['loan_officer__first_name']} {o['loan_officer__last_name']}".strip()
+                or o['loan_officer__username'],
+                'count': o['n'],
+            }
+            for o in oficiales
+        ]
+        return Response(data)
+
+    def _stats_queryset(self, request):
+        """La cartera de los KPI: los filtros de la lista menos `status` (las pestañas son
+        los conteos por estado) y sin orden (`ordering` no cambia una suma)."""
+        from django_filters.utils import translate_validation
+
+        qs = self.get_queryset().order_by()
+        params = request.query_params.copy()
+        params.pop('status', None)
+        filterset_class = DjangoFilterBackend().get_filterset_class(self, qs)
+        filterset = filterset_class(data=params, queryset=qs, request=request)
+        if not filterset.is_valid():
+            raise translate_validation(filterset.errors)
+        return filterset.qs
 
     @action(detail=False, methods=['get'])
     def dashboard_statistics(self, request):
@@ -728,6 +1249,31 @@ class LoanViewSet(viewsets.ModelViewSet):
         loans = self.get_queryset()
         today = timezone.localdate()
         six_months_ago = today - timedelta(days=180)
+        # Montos por moneda (Montos); el % de mora, dentro de la moneda pedida (`?moneda=`).
+        defecto = _moneda_defecto(request)
+        moneda = moneda_de_request(request, defecto=defecto)
+
+        def montos(qs, campo_moneda, campo):
+            return sumar_por_moneda(qs, campo_moneda, Sum(campo), defecto=defecto)
+
+        def por_mes(qs, campo_fecha, campo_moneda, campo):
+            """`[{'month': 'Jan 2026', 'amount': Montos}]` en orden de mes."""
+            filas = qs.order_by().annotate(month=TruncMonth(campo_fecha)).values('month', campo_moneda).annotate(
+                total=Sum(campo)
+            )
+            meses = {}
+            for f in filas:
+                if f['month'] and f['total']:
+                    meses.setdefault(f['month'], {})[f[campo_moneda]] = f['total']
+            return [
+                {
+                    'month': mes.strftime('%b %Y'),
+                    'amount': {
+                        m: f'{v[m]:.2f}' for m in sorted(v, key=lambda m: (m != defecto, m))
+                    },
+                }
+                for mes, v in sorted(meses.items())
+            ]
 
         overdue_loan_ids = LoanSchedule.objects.filter(
             loan__in=loans,
@@ -754,42 +1300,15 @@ class LoanViewSet(viewsets.ModelViewSet):
             {'name': 'En mora', 'value': basic_stats['overdue_loans'], 'color': '#ef4444'},
         ]
 
-        # Monthly disbursements for bar chart
-        disbursements = loans.filter(
-            disbursement_date__gte=six_months_ago,
-            disbursement_date__isnull=False
-        ).annotate(
-            month=TruncMonth('disbursement_date')
-        ).values('month').annotate(
-            total=Sum('principal_amount')
-        ).order_by('month')
-
-        monthly_disbursements = []
-        for d in disbursements:
-            if d['month']:
-                monthly_disbursements.append({
-                    'month': d['month'].strftime('%b %Y'),
-                    'amount': float(d['total'].amount) if hasattr(d['total'], 'amount') else float(d['total'] or 0)
-                })
-
-        # Monthly collections for line chart
-        payments = LoanPayment.objects.filter(
-            loan__in=loans,
-            status='completed',
-            payment_date__gte=six_months_ago
-        ).annotate(
-            month=TruncMonth('payment_date')
-        ).values('month').annotate(
-            total=Sum('amount')
-        ).order_by('month')
-
-        monthly_collections = []
-        for p in payments:
-            if p['month']:
-                monthly_collections.append({
-                    'month': p['month'].strftime('%b %Y'),
-                    'amount': float(p['total'].amount) if hasattr(p['total'], 'amount') else float(p['total'] or 0)
-                })
+        # Monthly disbursements / collections (bar / line charts), por moneda
+        monthly_disbursements = por_mes(
+            loans.filter(disbursement_date__gte=six_months_ago, disbursement_date__isnull=False),
+            'disbursement_date', 'principal_amount_currency', 'principal_amount',
+        )
+        monthly_collections = por_mes(
+            LoanPayment.objects.filter(loan__in=loans, status='completed', payment_date__gte=six_months_ago),
+            'payment_date', 'amount_currency', 'amount',
+        )
 
         # Loan type distribution
         loan_types = loans.values('loan_type').annotate(
@@ -817,23 +1336,16 @@ class LoanViewSet(viewsets.ModelViewSet):
             due_date__lt=today
         ).count()
 
-        # Financial totals
-        total_disbursed = loans.filter(
-            status__in=['active', 'paid', 'defaulted']
-        ).aggregate(total=Sum('principal_amount'))['total']
-
-        total_outstanding = loans.filter(status='active').aggregate(
-            total=Sum('outstanding_balance')
-        )['total']
-
-        total_collected = loans.aggregate(total=Sum('total_paid'))['total']
+        # Financial totals (Montos)
+        total_disbursed = montos(
+            loans.filter(status__in=['active', 'paid', 'defaulted']), 'principal_amount_currency', 'principal_amount',
+        )
+        total_outstanding = montos(loans.filter(status='active'), 'principal_amount_currency', 'outstanding_balance')
+        total_collected = montos(loans, 'principal_amount_currency', 'total_paid')
 
         # --- Enhanced stats ---
         # Portfolio totals
-        total_portfolio_amount = loans.filter(status='active').aggregate(
-            total=Sum('outstanding_balance')
-        )['total']
-        total_portfolio = float(total_portfolio_amount.amount) if hasattr(total_portfolio_amount, 'amount') else float(total_portfolio_amount or 0)
+        total_portfolio = total_outstanding
 
         # Overdue active loans: active loans with at least one overdue unpaid schedule item
         active_overdue_loan_ids = LoanSchedule.objects.filter(
@@ -842,25 +1354,26 @@ class LoanViewSet(viewsets.ModelViewSet):
             due_date__lt=today
         ).values_list('loan_id', flat=True).distinct()
 
-        total_overdue_amount = loans.filter(id__in=active_overdue_loan_ids).aggregate(
-            total=Sum('outstanding_balance')
-        )['total']
-        total_overdue = float(total_overdue_amount.amount) if hasattr(total_overdue_amount, 'amount') else float(total_overdue_amount or 0)
+        total_overdue = montos(
+            loans.filter(id__in=active_overdue_loan_ids), 'principal_amount_currency', 'outstanding_balance',
+        )
 
-        overdue_percentage = round((total_overdue / total_portfolio * 100) if total_portfolio else 0, 2)
+        # % de mora dentro de una sola moneda: su vencido sobre su cartera. Sin `?moneda`, la por
+        # defecto sólo si tiene cartera; si no, la primera moneda con cartera (como los tableros).
+        if not request.query_params.get('moneda'):
+            moneda = moneda_con_datos(total_portfolio, defecto=defecto)
+        cartera_moneda = Decimal(total_portfolio.get(moneda, '0'))
+        vencido_moneda = Decimal(total_overdue.get(moneda, '0'))
+        overdue_percentage = round(float(vencido_moneda / cartera_moneda * 100), 2) if cartera_moneda else 0
 
         # Collections (completed payments only)
         week_start = today - timedelta(days=today.weekday())
         month_start = today.replace(day=1)
 
-        def _sum_payments(qs):
-            v = qs.aggregate(total=Sum('amount'))['total']
-            return float(v.amount) if hasattr(v, 'amount') else float(v or 0)
-
         base_payments = LoanPayment.objects.filter(loan__in=loans, status='completed')
-        collections_today = _sum_payments(base_payments.filter(payment_date=today))
-        collections_this_week = _sum_payments(base_payments.filter(payment_date__gte=week_start))
-        collections_this_month = _sum_payments(base_payments.filter(payment_date__gte=month_start))
+        collections_today = montos(base_payments.filter(payment_date=today), 'amount_currency', 'amount')
+        collections_this_week = montos(base_payments.filter(payment_date__gte=week_start), 'amount_currency', 'amount')
+        collections_this_month = montos(base_payments.filter(payment_date__gte=month_start), 'amount_currency', 'amount')
 
         # Pending approvals
         pending_approvals = loans.filter(status='pending').count()
@@ -891,6 +1404,7 @@ class LoanViewSet(viewsets.ModelViewSet):
                     'loan_number': loan_obj.loan_number,
                     'days_overdue': days,
                     'overdue_amount': float(outstanding.amount) if hasattr(outstanding, 'amount') else float(outstanding or 0),
+                    'currency': loan_obj.principal_amount.currency.code,
                 }
 
         top_overdue_customers = sorted(
@@ -907,9 +1421,10 @@ class LoanViewSet(viewsets.ModelViewSet):
                 'loans_by_status': loans_by_status,
             },
             'financial': {
-                'total_disbursed': float(total_disbursed.amount) if hasattr(total_disbursed, 'amount') else float(total_disbursed or 0),
-                'total_outstanding': float(total_outstanding.amount) if hasattr(total_outstanding, 'amount') else float(total_outstanding or 0),
-                'total_collected': float(total_collected.amount) if hasattr(total_collected, 'amount') else float(total_collected or 0),
+                'moneda': moneda,
+                'total_disbursed': total_disbursed,
+                'total_outstanding': total_outstanding,
+                'total_collected': total_collected,
                 'total_portfolio_amount': total_portfolio,
                 'total_overdue_amount': total_overdue,
                 'overdue_percentage': overdue_percentage,
@@ -949,61 +1464,320 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
     permission_codes = {
         'list': 'payments.view',
         'retrieve': 'payments.view',
+        'stats': 'payments.view',
+        'export': 'payments.view',
         'receipt_pdf': 'payments.receipt',
         'receipt_preview': 'payments.receipt',
         'create': 'payments.create',
+        # La vista previa del reparto es parte de registrar un pago.
+        'preview': 'payments.create',
         'confirm': 'payments.void',  # R6
         'cancel': 'payments.void',
         # Task 14: además del permiso, la vista exige motivo y el TOTP de un autorizador
         # (dueño o admin con 2FA de la financiera).
         'reverse': 'payments.void',
     }
-    filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
-    filterset_fields = ['status', 'payment_method', 'loan']
-    search_fields = ['payment_number', 'reference_number', 'loan__loan_number']
-    ordering_fields = ['payment_date', 'created_at', 'amount']
-    ordering = ['-payment_date']
+    # `search`, `month`, `date_from`/`date_to` y `created_by` viven en LoanPaymentFilter.
+    filter_backends = [DjangoFilterBackend, StableOrderingFilter]
+    filterset_class = LoanPaymentFilter
+    ordering_fields = [
+        'payment_date', 'created_at', 'amount', 'payment_number', 'payment_method', 'status',
+        'loan__customer__first_name', 'created_by__first_name', 'created_by__last_name',
+        'principal_paid',
+    ]
+    ordering = ['-payment_date', '-created_at']
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        if self.action in ('list', 'retrieve', 'export'):
+            queryset = queryset.select_related('loan__customer', 'created_by').prefetch_related(
+                Prefetch('allocations', queryset=PaymentAllocation.objects.select_related('schedule'))
+            )
+        return queryset
 
     def get_serializer_class(self):
         """Use different serializers for create vs read"""
-        from .serializers import LoanPaymentCreateSerializer
+        from .serializers import LoanPaymentCreateSerializer, LoanPaymentDetailSerializer
         if self.action == 'create':
             return LoanPaymentCreateSerializer
+        if self.action == 'retrieve':
+            return LoanPaymentDetailSerializer
         return LoanPaymentSerializer
+
+    @action(detail=False, methods=['post'])
+    def preview(self, request):
+        """Vista previa del reparto, sin escribir nada.
+
+        Usa lo mismo que el alta: `open_installments` a la fecha del pago (hoy en la zona
+        de la financiera por defecto), la política del préstamo (`politica_del_prestamo`) y
+        `allocate`. Un monto mayor que «saldar» no es un 400: vuelve con `error` (el mismo
+        texto del alta) y `reparto: null`, para que la pantalla desactive el botón.
+        `saldar_minimo_cuotas` dice cuántas cuotas restantes «saldar» cobra completas por
+        el mínimo de cuotas al saldar antes del plazo (0 si no aplica).
+        """
+        from .serializers import PaymentPreviewSerializer
+        from .services.payment_allocation import (
+            MontoExcedido, allocate, atajos, minimo_saldar_cuotas, open_installments,
+            politica_del_prestamo,
+        )
+        from .services.payment_summary import (
+            cuota_json, despues_del_reparto, dinero, linea_json, mora_regla_json, politica_json,
+        )
+
+        entrada = PaymentPreviewSerializer(data=request.data)
+        entrada.is_valid(raise_exception=True)
+        loan = entrada.validated_data['loan']
+        amount = entrada.validated_data.get('amount')
+        hoy = entrada.validated_data.get('payment_date') or timezone.localdate()
+
+        politica = politica_del_prestamo(loan, request)
+        cuotas = open_installments(loan, hoy)
+        vigentes = loan.payment_schedules.exclude(status='written_off').count()
+        pagadas_antes = vigentes - len(cuotas)
+
+        reparto = None
+        error = None
+        if not vigentes:
+            error = 'Este préstamo no tiene cuotas: el pago se aplica a interés y capital al registrarlo.'
+        elif amount is not None:
+            try:
+                reparto = allocate(cuotas, amount, politica, loan.principal_amount.currency.code)
+            except MontoExcedido as exc:
+                error = str(exc)
+
+        return Response({
+            'cuotas': [cuota_json(c, hoy) for c in cuotas],
+            'atajos': {k: dinero(v) for k, v in atajos(cuotas, politica).items()},
+            'saldar_minimo_cuotas': minimo_saldar_cuotas(cuotas, politica),
+            'reparto': (
+                {'lineas': [linea_json(ln) for ln in reparto.lineas], 'total': dinero(reparto.total)}
+                if reparto else None
+            ),
+            'error': error,
+            'despues': despues_del_reparto(cuotas, reparto, pagadas_antes),
+            'mora_regla': mora_regla_json(getattr(request, 'tenant', None), loan.principal_amount.currency.code),
+            'politica': politica_json(politica),
+        })
+
+    @action(detail=False, methods=['get'])
+    def stats(self, request):
+        """KPIs de la pantalla de pagos (`?month=AAAA-MM`, el mes actual por defecto).
+
+        Todo con agregados en la base. Las sumas son de pagos `completed`, salvo
+        `reversed_month` y `by_status`. «Campo» = pago registrado por un cobrador
+        (`created_by.role == 'collector'`). Mes y día se miden por `payment_date`.
+        """
+        from .filters import MES, parse_mes
+        from .services.payment_summary import dinero
+
+        hoy = timezone.localdate()
+        mes_param = (request.query_params.get('month') or '').strip()
+        if mes_param:
+            try:
+                MES(mes_param)
+            except DjangoValidationError:
+                raise ValidationError({'month': ['Usa el formato AAAA-MM.']})
+            anio, mes = parse_mes(mes_param)
+        else:
+            anio, mes = hoy.year, hoy.month
+
+        defecto = _moneda_defecto(request)
+        pagos = LoanPayment.objects.all()
+        del_mes = pagos.filter(payment_date__year=anio, payment_date__month=mes)
+        completados = del_mes.filter(status='completed')
+        es_cobrador = Q(created_by__role='collector')
+
+        dia_qs = pagos.filter(status='completed', payment_date=hoy)
+        dia = dia_qs.aggregate(count=Count('pk'), field_count=Count('pk', filter=es_cobrador))
+        dia_montos = sumar_por_moneda(dia_qs, 'amount_currency', Sum('amount'), defecto=defecto)
+        mes_count = completados.count()
+        mes_montos = agregados_por_moneda(
+            completados, 'amount_currency', defecto=defecto,
+            amount=Sum('amount'), late_fee_amount=Sum('late_fee_paid'),
+        )
+        cuotas_con_mora = PaymentAllocation.objects.filter(
+            payment__in=completados.values('pk'), late_fee_paid__gt=0,
+        ).values('schedule').distinct().count()
+        metodos = {}
+        for fila in (
+            completados.order_by().values('payment_method', 'amount_currency')
+            .annotate(total=Sum('amount')).order_by('payment_method', 'amount_currency')
+        ):
+            metodos.setdefault(fila['payment_method'], {})[fila['amount_currency']] = (
+                getattr(fila['total'], 'amount', fila['total']) or Decimal('0')
+            )
+        revertidos_qs = del_mes.filter(status='reversed')
+        estados = dict(del_mes.order_by().values_list('status').annotate(n=Count('pk')))
+
+        # El % de cada método se mide dentro de una moneda (no se mezclan): la por defecto si
+        # tiene cobros en el mes; si no, la primera que los tenga (como los tableros).
+        moneda_pct = moneda_con_datos(mes_montos, defecto=defecto)
+        total_moneda = mes_montos.get(moneda_pct, {}).get('amount', Decimal('0'))
+        cien = Decimal('100')
+
+        def por_moneda(valores):
+            orden = sorted(valores, key=lambda m: (m != defecto, m))
+            return {m: dinero(valores[m]) for m in orden if valores[m]}
+
+        metodos_json = [
+            {
+                'method': metodo,
+                'amount': por_moneda(valores),
+                'pct': dinero(valores.get(moneda_pct, Decimal('0')) * cien / total_moneda if total_moneda else 0),
+            }
+            for metodo, valores in metodos.items()
+        ]
+        metodos_json.sort(key=lambda f: (-Decimal(f['pct']), f['method']))
+        return Response({
+            'today': {'amount': dia_montos, 'count': dia['count'], 'field_count': dia['field_count']},
+            'month': {
+                'amount': columna(mes_montos, 'amount'),
+                'count': mes_count,
+                'late_fee_amount': columna(mes_montos, 'late_fee_amount'),
+                'late_fee_installments': cuotas_con_mora,
+            },
+            'methods': metodos_json,
+            'reversed_month': {
+                'amount': sumar_por_moneda(revertidos_qs, 'amount_currency', Sum('amount'), defecto=defecto),
+                'count': revertidos_qs.count(),
+            },
+            'by_status': {
+                estado: estados.get(estado, 0)
+                for estado in ('completed', 'pending', 'failed', 'reversed', 'cancelled')
+            },
+        })
+
+    @action(detail=False, methods=['get'])
+    def export(self, request):
+        """CSV (UTF-8 con BOM, para Excel) con los mismos filtros, búsqueda y orden de la lista."""
+        import csv
+        import io
+
+        from .services.payment_summary import dinero, etiqueta_cuotas
+
+        metodos = {
+            'cash': 'Efectivo', 'check': 'Cheque', 'bank_transfer': 'Transferencia',
+            'card': 'Tarjeta', 'mobile_payment': 'Pago móvil',
+        }
+        estados = {
+            'completed': 'Completado', 'pending': 'Pendiente', 'failed': 'Fallido',
+            'cancelled': 'Cancelado', 'reversed': 'Revertido',
+        }
+
+        def celda(texto):
+            # Evita que Excel interprete un texto del usuario como fórmula.
+            texto = '' if texto is None else str(texto)
+            return "'" + texto if texto[:1] in ('=', '+', '-', '@', '\t', '\r') else texto
+
+        salida = io.StringIO()
+        salida.write('\ufeff')
+        escritor = csv.writer(salida)
+        escritor.writerow([
+            'Recibo', 'Fecha', 'Hora', 'Cliente', 'Cédula', 'Préstamo', 'Cuotas', 'Método', 'Referencia',
+            'Cobró', 'Mora', 'Interés', 'Capital', 'Monto', 'Estado',
+        ])
+        for p in self.filter_queryset(self.get_queryset()):
+            cliente = p.loan.customer
+            etiqueta = etiqueta_cuotas([(a.schedule.installment_number, a.kind) for a in p.allocations.all()])
+            if etiqueta is None and p.schedule is not None:
+                etiqueta = f'cuota {p.schedule.installment_number}'
+            cobro = (p.created_by.get_full_name() or p.created_by.email) if p.created_by else ''
+            escritor.writerow([
+                p.payment_number,
+                p.payment_date.strftime('%d/%m/%Y'),
+                timezone.localtime(p.created_at).strftime('%H:%M'),
+                celda(cliente.get_full_name()),
+                celda(cliente.id_number),
+                p.loan.loan_number,
+                etiqueta or '',
+                metodos.get(p.payment_method, p.payment_method),
+                celda(p.reference_number),
+                celda(cobro),
+                dinero(p.late_fee_paid),
+                dinero(p.interest_paid),
+                dinero(p.principal_paid),
+                dinero(p.amount),
+                estados.get(p.status, p.status),
+            ])
+
+        response = HttpResponse(salida.getvalue().encode('utf-8'), content_type='text/csv; charset=utf-8')
+        response['Content-Disposition'] = f'attachment; filename="pagos-{timezone.localdate().isoformat()}.csv"'
+        return response
+
+    def _send_receipt_whatsapp(self, request, payment, phone=None):
+        """Envía el recibo por WhatsApp al `phone` dado o, si no, al del cliente.
+
+        Devuelve `{'sent': bool, 'error': str | None}` y nunca lanza: un fallo del
+        servicio (o la falta de teléfono) es un aviso para la pantalla, no un error del
+        pago. El texto de la excepción no sale al cliente; queda en el log.
+        """
+        import logging
+
+        from .utils_whatsapp import get_whatsapp_service
+
+        phone = phone or payment.loan.customer.phone
+        if not phone:
+            return {'sent': False, 'error': 'No se proporcionó número de teléfono'}
+        try:
+            servicio = get_whatsapp_service(getattr(request, 'tenant', None))
+            if servicio.send_payment_receipt(payment, phone):
+                return {'sent': True, 'error': None}
+            return {'sent': False, 'error': 'WhatsApp no está configurado o el envío falló'}
+        except Exception:
+            logging.getLogger(__name__).exception(
+                'No se pudo enviar el recibo %s por WhatsApp', payment.payment_number
+            )
+            return {'sent': False, 'error': 'No se pudo enviar el recibo por WhatsApp.'}
+
+    def create(self, request, *args, **kwargs):
+        """Registra el pago; con `send_whatsapp: true` envía el recibo ya confirmada la transacción.
+
+        El envío va después del `atomic` de `perform_create` (que ya hizo commit): un
+        WhatsApp lento o caído nunca deshace el pago. La respuesta 201 trae `whatsapp`.
+        """
+        enviar = request.data.get('send_whatsapp') in (True, 'true', 'True', '1', 1)
+        response = super().create(request, *args, **kwargs)
+        if enviar and response.status_code == status.HTTP_201_CREATED:
+            payment = LoanPayment.objects.select_related('loan__customer').get(pk=self._pago_creado.pk)
+            response.data['whatsapp'] = self._send_receipt_whatsapp(request, payment)
+        return response
 
     def perform_create(self, serializer):
         from apps.cashbox.services import record_payment_inflow
 
-        # Pago, conciliación del préstamo (señal post_save) y caja: todo o nada
+        # Pago, líneas del reparto, conciliación del préstamo y caja: todo o nada. El
+        # préstamo se bloquea antes de leer lo pendiente: dos pagos seguidos al mismo
+        # préstamo se reparten uno detrás del otro (el segundo ve las líneas del primero).
         with transaction.atomic():
-            payment = serializer.save(created_by=self.request.user)
+            loan = Loan.objects.select_for_update(of=('self',)).get(pk=serializer.validated_data['loan'].pk)
+            payment = serializer.save(created_by=self.request.user, loan=loan)
             record_payment_inflow(payment, self.request.user)
+        self._pago_creado = payment
+
+    def _receipt_response(self, request, inline: bool):
+        from apps.core.printing.render import pdf_response
+
+        from .printing import parse_formato
+        from .printing.receipt import print_receipt
+
+        if request.method == 'HEAD':
+            # Un HEAD no imprime: no renderiza ni gasta el original del cliente.
+            return HttpResponseNotAllowed(['GET'])
+        payment = self.get_object()
+        formato = parse_formato(request, 'media-carta', {'media-carta', 'ticket'})
+        return pdf_response(
+            print_receipt(payment, formato, request.user), f'recibo-{payment.payment_number}.pdf', inline=inline
+        )
 
     @action(detail=True, methods=['get'], url_path='receipt-pdf')
     def receipt_pdf(self, request, pk=None):
-        """Generate and download payment receipt PDF (attachment)."""
-        from .reports import PaymentReceiptReport
-
-        payment = self.get_object()
-        report = PaymentReceiptReport(payment)
-        pdf_data = report.generate()
-
-        response = HttpResponse(pdf_data, content_type='application/pdf')
-        response['Content-Disposition'] = f'attachment; filename="recibo-{payment.payment_number}.pdf"'
-        return response
+        """Recibo de pago en PDF (descarga). ``?formato=media-carta|ticket``."""
+        return self._receipt_response(request, inline=False)
 
     @action(detail=True, methods=['get'], url_path='receipt-preview')
     def receipt_preview(self, request, pk=None):
-        """Generate and preview payment receipt PDF inline in browser."""
-        from .reports import PaymentReceiptReport
-
-        payment = self.get_object()
-        report = PaymentReceiptReport(payment)
-        pdf_data = report.generate()
-
-        response = HttpResponse(pdf_data, content_type='application/pdf')
-        response['Content-Disposition'] = f'inline; filename="recibo-{payment.payment_number}.pdf"'
-        return response
+        """Recibo de pago en PDF (vista en el navegador). ``?formato=media-carta|ticket``."""
+        return self._receipt_response(request, inline=True)
 
     @action(detail=True, methods=['post'])
     def confirm(self, request, pk=None):
@@ -1013,7 +1787,6 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
         Optionally sends WhatsApp receipt.
         """
         from .signals import reconcile_loan_from_payments
-        from .utils_whatsapp import get_whatsapp_service
 
         payment = self.get_object()
 
@@ -1029,36 +1802,38 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
 
         from apps.cashbox.services import record_payment_inflow
 
-        # Update payment status and reconcile loan + schedules from the same source of truth
+        from .services.payment_allocation import MontoExcedido, politica_del_prestamo, repartir_pago
+
+        # Al confirmar, el pago se reparte contra lo pendiente de ese momento (con el
+        # préstamo bloqueado) y el préstamo se concilia desde las líneas.
         with transaction.atomic():
+            loan = Loan.objects.select_for_update(of=('self',)).get(pk=payment.loan_id)
+            payment = LoanPayment.objects.select_for_update(of=('self',)).get(pk=payment.pk)
+            payment.loan = loan
+            if payment.status != 'pending':
+                return Response(
+                    {'error': 'Solo se pueden confirmar pagos pendientes'},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
             payment.status = 'completed'
             payment.save(update_fields=['status', 'updated_at'])
 
-            loan = payment.loan
+            if loan.payment_schedules.exists() and not payment.allocations.exists():
+                try:
+                    repartir_pago(payment, politica_del_prestamo(loan, request))
+                except MontoExcedido as exc:
+                    transaction.set_rollback(True)
+                    return Response({'amount': [str(exc)]}, status=status.HTTP_400_BAD_REQUEST)
+
             reconcile_loan_from_payments(loan)
             record_payment_inflow(payment, request.user)
 
         # Send WhatsApp receipt — either explicitly requested or auto-enabled
-        whatsapp_sent = False
-        whatsapp_error = None
+        whatsapp = {'sent': False, 'error': None}
         tenant = getattr(request, 'tenant', None)
         auto_whatsapp = getattr(tenant, 'enable_whatsapp_reminders', False) if tenant else False
         if send_whatsapp or auto_whatsapp:
-            if not phone:
-                # Try to get phone from customer
-                phone = payment.loan.customer.phone
-
-            if phone:
-                try:
-                    tenant = getattr(request, 'tenant', None)
-                    whatsapp_service = get_whatsapp_service(tenant)
-                    whatsapp_sent = whatsapp_service.send_payment_receipt(payment, phone)
-                    if not whatsapp_sent:
-                        whatsapp_error = 'WhatsApp no está configurado o el envío falló'
-                except Exception as e:
-                    whatsapp_error = f'Error al enviar WhatsApp: {str(e)}'
-            else:
-                whatsapp_error = 'No se proporcionó número de teléfono'
+            whatsapp = self._send_receipt_whatsapp(request, payment, phone)
 
         serializer = self.get_serializer(payment)
         response_data = {
@@ -1068,10 +1843,7 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
 
         # Include WhatsApp status if it was requested
         if send_whatsapp:
-            response_data['whatsapp'] = {
-                'sent': whatsapp_sent,
-                'error': whatsapp_error
-            }
+            response_data['whatsapp'] = whatsapp
 
         return Response(response_data)
 
@@ -1143,14 +1915,14 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
         )
 
     def _authorize_reversal(self, request, payment):
-        """Valida el autorizador y su TOTP. Devuelve (autorizador, None) o (None, Response).
+        """Valida el autorizador y su TOTP (`apps.users.authorizers.autorizar_con_totp`).
 
-        Delega en `authorize_with_totp` (orden y respuestas allí); un código fallido deja su
-        traza en AuditLog con `_log_void_auth_failed`.
+        Devuelve (autorizador, None) o (None, Response); un código fallido deja traza en
+        AuditLog sobre el pago.
         """
-        from apps.users.totp_authorization import authorize_with_totp
+        from apps.users.authorizers import autorizar_con_totp
 
-        return authorize_with_totp(
+        return autorizar_con_totp(
             request,
             lambda authorizer, attempts: self._log_void_auth_failed(request, payment, authorizer, attempts),
         )
@@ -1206,12 +1978,14 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
         # El estado se vuelve a leer con el pago bloqueado: dos reversos simultáneos (cada uno con
         # su código válido) pasan la lectura de arriba, pero sólo uno encuentra 'completed' aquí;
         # sin esto la caja abierta saldría dos veces. La autorización (TOTP) queda fuera del lock.
+        # Orden de bloqueo como en el alta y la confirmación: préstamo → pago.
         with transaction.atomic():
+            loan = Loan.objects.select_for_update(of=('self',)).get(pk=payment.loan_id)
             payment = LoanPayment.objects.select_for_update().get(pk=payment.pk)
             status_error = self._reverse_status_error(payment)
             if status_error is not None:
                 return status_error
-            loan = payment.loan
+            payment.loan = loan
 
             payment.status = 'reversed'
             payment.reversed_at = timezone.now()
@@ -1526,6 +2300,7 @@ class CollectionContactViewSet(viewsets.ModelViewSet):
         'promises_due_today': 'collections.view',
         'broken_promises': 'collections.view',
         'by_collector': 'collections.view',
+        'promise_ticket': 'collections.view',
         'create': 'collections.contacts',
         'update': 'collections.contacts',
         'partial_update': 'collections.contacts',
@@ -1620,6 +2395,18 @@ class CollectionContactViewSet(viewsets.ModelViewSet):
         contacts = self.get_queryset().filter(promise_kept=False)
         serializer = self.get_serializer(contacts, many=True)
         return Response(serializer.data)
+
+    @action(detail=True, methods=['get'], url_path='promise-ticket')
+    def promise_ticket(self, request, pk=None):
+        """Compromiso de pago en ticket de 80 mm (sólo contactos con promesa de monto y fecha)."""
+        from apps.core.printing.render import pdf_response
+
+        from .printing.promise import render_promise
+
+        contact = self.get_object()
+        if not contact.promise_date or not contact.promise_amount:
+            return Response({'error': 'El contacto no tiene una promesa de pago'}, status=status.HTTP_400_BAD_REQUEST)
+        return pdf_response(render_promise(contact), f'compromiso_{contact.loan.loan_number}.pdf', inline=False)
 
     @action(detail=False, methods=['get'])
     def by_collector(self, request):
@@ -1786,8 +2573,7 @@ class ContractViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         """Generate contract from template"""
-        from .utils_contracts import replace_contract_variables
-
+        # Alta suelta de un contrato (borrador); la del préstamo nuevo usa create_contract_for_loan (por firmar).
         with transaction.atomic():
             # validate_loan comprobó la regla sin bloqueo (para el 400 del formulario); la decisión
             # vale sobre el préstamo bloqueado: dos altas simultáneas, o un contrato pasado a
@@ -1805,12 +2591,7 @@ class ContractViewSet(viewsets.ModelViewSet):
             tenant = getattr(self.request, 'tenant', None)
 
             if template:
-                rendered_content = replace_contract_variables(
-                    template.content,
-                    contract.loan,
-                    tenant
-                )
-                contract.content = rendered_content
+                contract.content = render_contract_content(template, contract.loan, tenant)
                 contract.save()
 
         return contract
@@ -1848,7 +2629,6 @@ class ContractViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'])
     def regenerate(self, request, pk=None):
         """Regenerate contract content from template"""
-        from .utils_contracts import replace_contract_variables
 
         contract = self.get_object()
 
@@ -1874,11 +2654,7 @@ class ContractViewSet(viewsets.ModelViewSet):
 
             tenant = getattr(request, 'tenant', None)
 
-            rendered_content = replace_contract_variables(
-                contract.template.content,
-                contract.loan,
-                tenant
-            )
+            rendered_content = render_contract_content(contract.template, contract.loan, tenant)
 
             contract.content = rendered_content
             contract.save()
@@ -1946,6 +2722,7 @@ class ContractViewSet(viewsets.ModelViewSet):
                 contract.status = 'signed'
 
             contract.save()
+            fijar_minimo_del_contrato(contract)
 
         return Response({'message': 'Contrato firmado por el cliente'})
 
@@ -2008,6 +2785,7 @@ class ContractViewSet(viewsets.ModelViewSet):
                 contract.status = 'signed'
 
             contract.save()
+            fijar_minimo_del_contrato(contract)
 
         return Response({'message': 'Contrato firmado por el oficial'})
 
@@ -2318,49 +3096,24 @@ Saludos,
 
         return Response(response_data)
 
-    @action(detail=True, methods=['get'])
-    def download_pdf(self, request, pk=None):
-        """Download contract as PDF"""
-        from django.http import FileResponse
-        from .utils_pdf import generate_contract_pdf
+    def _contract_pdf_response(self, inline: bool):
+        from apps.core.printing.render import pdf_response
+
+        from .printing.contract import render_contract
 
         contract = self.get_object()
-        tenant = getattr(request, 'tenant', None)
+        pdf = render_contract(contract, getattr(self.request, 'tenant', None))
+        return pdf_response(pdf, f'{contract.contract_number}.pdf', inline=inline)
 
-        # Generate PDF with tenant information
-        pdf_buffer = generate_contract_pdf(contract, tenant)
-
-        # Create the FileResponse
-        response = FileResponse(
-            pdf_buffer,
-            content_type='application/pdf',
-            as_attachment=True,
-            filename=f'{contract.contract_number}.pdf'
-        )
-
-        return response
+    @action(detail=True, methods=['get'])
+    def download_pdf(self, request, pk=None):
+        """Contrato en PDF (descarga)."""
+        return self._contract_pdf_response(inline=False)
 
     @action(detail=True, methods=['get'])
     def view_pdf(self, request, pk=None):
-        """View contract PDF in browser"""
-        from django.http import FileResponse
-        from .utils_pdf import generate_contract_pdf
-
-        contract = self.get_object()
-        tenant = getattr(request, 'tenant', None)
-
-        # Generate PDF with tenant information
-        pdf_buffer = generate_contract_pdf(contract, tenant)
-
-        # Create the FileResponse (for viewing, not download)
-        response = FileResponse(
-            pdf_buffer,
-            content_type='application/pdf',
-            as_attachment=False,
-            filename=f'{contract.contract_number}.pdf'
-        )
-
-        return response
+        """Contrato en PDF para ver en el navegador."""
+        return self._contract_pdf_response(inline=True)
 
 
 # Public API views (no authentication required)
@@ -2523,6 +3276,7 @@ def public_contract_sign(request, token):
                 contract.status = 'signed'
 
             contract.save()
+            fijar_minimo_del_contrato(contract)
 
             # Mark token as used (en la misma transacción que la firma)
             signature_token.mark_as_used()
@@ -2631,6 +3385,29 @@ class LoanCalculatorView(APIView):
         }
 
 
+class LoanCalculatorPdfView(LoanCalculatorView):
+    """
+    POST /api/loans/calculate/pdf/
+
+    Mismo cuerpo, la misma validación y el mismo cálculo que `/calculate/`; devuelve la
+    «Simulación de préstamo» en PDF (`apps.loans.printing.simulation`). No guarda nada.
+    """
+
+    def post(self, request, *args, **kwargs):
+        from .printing.simulation import render_simulation
+
+        serializer = LoanCalculatorInputSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        data = serializer.validated_data
+        pdf_data = render_simulation(data, self._calculate(data))
+        filename = f"simulacion-{data['principal_amount']:.2f}-{data['start_date'].isoformat()}.pdf"
+        response = HttpResponse(pdf_data, content_type='application/pdf')
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        return response
+
+
 class GuarantorViewSet(_PendingLoanRowMixin, viewsets.ModelViewSet):
     """
     ViewSet for managing loan guarantors (garantes/fiadores)
@@ -2699,3 +3476,25 @@ class CustomerEmailViewSet(viewsets.ModelViewSet):
         'destroy': 'collections.contacts',
     }
     filterset_fields = ['customer', 'email_type', 'is_primary']
+
+
+# === Referencias del cliente ===
+
+from .models_references import CustomerReference
+from .serializers import CustomerReferenceSerializer
+
+
+class CustomerReferenceViewSet(viewsets.ModelViewSet):
+    """CRUD de referencias personales/laborales/comerciales del cliente."""
+    queryset = CustomerReference.objects.all()
+    serializer_class = CustomerReferenceSerializer
+    permission_classes = [IsAuthenticated, CanManageCollections]
+    permission_codes = {
+        'list': 'collections.view',
+        'retrieve': 'collections.view',
+        'create': 'collections.contacts',
+        'update': 'collections.contacts',
+        'partial_update': 'collections.contacts',
+        'destroy': 'collections.contacts',
+    }
+    filterset_fields = ['customer', 'relationship']

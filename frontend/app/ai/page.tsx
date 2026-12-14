@@ -23,7 +23,7 @@ import {
 const SUGGESTED_PROMPTS = [
   { icon: '📊', text: 'Dame el resumen del dashboard' },
   { icon: '⚠️', text: '¿Quiénes están en mora?' },
-  { icon: '🧮', text: 'Calcula un préstamo de RD$50,000 a 3.5% mensual por 12 meses' },
+  { icon: '🧮', text: 'Calcula un préstamo de 50,000 a 3.5% mensual por 12 meses' },
   { icon: '📅', text: 'Proyección de cobros para los próximos 7 días' },
 ];
 

@@ -23,6 +23,9 @@ class AuditLog(models.Model):
         ('payment', 'Pago'),
         ('payment_void', 'Anular Pago'),
         ('payment_void_auth_failed', 'Autorizacion de Reverso Fallida'),
+        ('late_fee_waive', 'Condonar Mora'),
+        ('late_fee_waive_void', 'Anular Condonacion de Mora'),
+        ('late_fee_waive_auth_failed', 'Autorizacion de Condonacion Fallida'),
         # Authentication
         ('login', 'Iniciar Sesion'),
         ('logout', 'Cerrar Sesion'),

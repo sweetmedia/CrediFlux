@@ -44,6 +44,7 @@ from rest_framework.settings import api_settings
 from rest_framework.throttling import BaseThrottle, ScopedRateThrottle, SimpleRateThrottle
 from apps.core.services.rnc_lookup import validate_rnc, is_rnc_database_loaded, RNCLookupService
 from apps.core.permissions import TenantMatches
+from apps.tenants.currency import formato_monto
 from apps.users.authz import MENSAJE_DENEGADO, ViewPermissionRequired, has_perm
 from django.core.cache import cache as default_cache
 from django.core.exceptions import ImproperlyConfigured
@@ -527,7 +528,7 @@ class GlobalSearchView(APIView):
                 'id': str(payment.id),
                 'type': 'payment',
                 'title': f'Pago #{payment.payment_number}',
-                'subtitle': f'{payment.loan.loan_number} - RD$ {payment.amount.amount:,.2f}',
+                'subtitle': f'{payment.loan.loan_number} - {formato_monto(payment.amount.amount, payment.amount.currency.code)}',
                 'url': f'/payments/{payment.id}',
             }
             for payment in payments

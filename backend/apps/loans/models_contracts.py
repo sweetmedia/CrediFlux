@@ -26,9 +26,11 @@ class ContractTemplate(models.Model):
     - {{loan_number}}: Loan number (e.g., LN-2025-ABC123)
     - {{loan_amount}}: Principal loan amount
     - {{loan_amount_words}}: Loan amount in words
-    - {{interest_rate}}: Annual interest rate
+    - {{moneda_curso}}: «moneda de curso legal» (pesos) o «en dólares estadounidenses»…
+    - {{interest_rate}}: Monthly interest rate (% mensual)
     - {{loan_term}}: Loan term in months
     - {{payment_frequency}}: Payment frequency (weekly, biweekly, monthly)
+    - {{amortization_method}}: Método de amortización en palabras (francés, alemán, saldo insoluto…)
     - {{monthly_payment}}: Monthly payment amount
     - {{total_amount}}: Total amount to be repaid
     - {{disbursement_date}}: Date loan was disbursed
@@ -39,6 +41,7 @@ class ContractTemplate(models.Model):
     - {{company_address}}: Tenant address
     - {{company_phone}}: Tenant phone
     - {{company_email}}: Tenant email
+    - {{company_rnc}}: Tenant RNC
     - {{contract_date}}: Date contract was generated
     - {{guarantor_name}}: Guarantor name (if applicable)
     - {{guarantor_id}}: Guarantor ID (if applicable)

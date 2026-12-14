@@ -234,16 +234,46 @@ class ECFProviderConfigSerializer(serializers.Serializer):
     )
     clear_api_key = serializers.BooleanField(write_only=True, required=False, default=False)
 
+    # Sólo estos tres se ofrecen; dgmax/ef2 siguen en el modelo (se leen, no se eligen).
+    OFFERED_PROVIDERS = [
+        ('nexconnect', 'NexConnect'),
+        ('direct', 'DGII directo'),
+        ('none', 'Sin facturación'),
+    ]
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         from apps.tenants.models import Tenant
-        self.fields['ecf_provider'].choices = Tenant._meta.get_field('ecf_provider').choices
+        self.fields['ecf_provider'].choices = self.OFFERED_PROVIDERS
+        self.fields['ecf_provider'].error_messages['invalid_choice'] = 'Ese proveedor ya no se ofrece.'
         self.fields['dgii_environment'].choices = Tenant._meta.get_field('dgii_environment').choices
 
     def validate(self, attrs):
         if attrs.get('api_key') and attrs.get('clear_api_key'):
             raise serializers.ValidationError('Envíe api_key o clear_api_key, no ambos.')
+        self._validar_produccion_con_key_de_prueba(attrs)
         return attrs
+
+    def _validar_produccion_con_key_de_prueba(self, attrs):
+        """Resultado efectivo del PATCH: producción + NexConnect + key de prueba → 400."""
+        from apps.core.crypto import SecretDecryptionError
+        from .services.ecf_provider import tenant_provider_key
+        from .services.nexconnect.credentials import NexConnectCredentialsError, credentials_for_tenant
+
+        tenant = self.instance
+        provider = attrs.get('ecf_provider') or tenant_provider_key(tenant)
+        environment = attrs.get('dgii_environment') or tenant.dgii_environment or 'testecf'
+        if provider != 'nexconnect' or environment != 'ecf' or attrs.get('clear_api_key'):
+            return
+        if attrs.get('api_key'):
+            is_test = attrs['api_key'].startswith('nxc_test_')
+        else:
+            try:
+                is_test = credentials_for_tenant(tenant).is_test_key
+            except (NexConnectCredentialsError, SecretDecryptionError):
+                return
+        if is_test:
+            raise serializers.ValidationError({'api_key': 'En producción hace falta una key nxc_live_.'})
 
     def validate_api_key(self, value):
         if value and not value.startswith('nxc_'):
@@ -284,12 +314,24 @@ class ECFProviderConfigSerializer(serializers.Serializer):
         def choices(field):
             return [{'value': v, 'label': l} for v, l in Tenant._meta.get_field(field).choices]
 
+        try:
+            key = credentials_for_tenant(tenant).api_key
+            # Prefijo (nxc_live_/nxc_test_) + últimos 4; nunca la key completa.
+            prefix = 'nxc_test_' if key.startswith('nxc_test_') else 'nxc_live_' \
+                if key.startswith('nxc_live_') else key[:4]
+            api_key_hint = f'{prefix}••••{key[-4:]}'
+        except (NexConnectCredentialsError, SecretDecryptionError):
+            api_key_hint = None
+
         return {
             'ecf_provider': tenant_provider_key(tenant),
             'dgii_environment': tenant.dgii_environment or 'testecf',
             'has_api_key': bool(tenant.ecf_provider_api_key),
+            'api_key_hint': api_key_hint,
             'is_test_key': is_test_key,
             'webhook_registered': bool(getattr(tenant, 'nexconnect_webhook_id', '')),
-            'ecf_provider_choices': choices('ecf_provider'),
+            'ecf_provider_choices': [
+                {'value': v, 'label': l} for v, l in self.OFFERED_PROVIDERS
+            ],
             'dgii_environment_choices': choices('dgii_environment'),
         }

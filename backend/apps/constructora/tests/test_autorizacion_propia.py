@@ -19,7 +19,8 @@ from .test_void import HOST, _anular, _codigo, _pagar
 from .test_void import _cache_limpia, reloj, venta_rd  # noqa: F401 — fixtures
 
 AUTORIZADORES = '/api/users/authorizers/'
-INVALIDO = {'authorizer_id': ['Elige un autorizador válido: el dueño o un administrador con 2FA activa.']}
+# El mismo rechazo que el reverso de pagos (`apps.users.authorizers.AUTORIZACION_PROPIA`).
+PROPIA = {'authorizer_id': ['No puedes autorizar tu propia solicitud. Pide el código al dueño o a otro administrador.']}
 
 
 def _cliente(user):
@@ -48,7 +49,7 @@ def otro_admin(user_factory):
 def test_admin_no_autoriza_su_propia_anulacion(admin, auth_client, venta_rd, turno, reloj):  # noqa: F811
     pago = _pagar(auth_client, venta_rd)
     r = _anular(_cliente(admin), pago, reason='Error', authorizer_id=admin.pk, code=_codigo(admin, reloj))
-    assert r.status_code == 400 and r.json() == INVALIDO
+    assert r.status_code == 400 and r.json() == PROPIA
     assert SalePayment.objects.get(pk=pago.pk).status == 'completado'
 
 
@@ -73,7 +74,7 @@ def test_admin_no_autoriza_su_propia_cancelacion(admin, admin_user, reloj):  # n
     _ajustes(cancel_requires_totp=True)
     venta = _venta(admin_user)
     r = _cancelar(_cliente(admin), venta, reason='Se arrepintió', authorizer_id=admin.pk, code=_codigo(admin, reloj))
-    assert r.status_code == 400 and r.json() == INVALIDO
+    assert r.status_code == 400 and r.json() == PROPIA
     assert Sale.objects.get(pk=venta.pk).status != 'cancelada'
 
 
@@ -106,7 +107,7 @@ def test_admin_no_autoriza_su_propio_pago_de_comision(admin, admin_user, reloj):
     _ajustes(commission_pay_requires_totp=True)
     comision = _ganada(_venta(admin_user), admin_user)
     r = _pagar_uno(_cliente(admin), comision, _cuenta('USD'), authorizer_id=admin.pk, code=_codigo(admin, reloj))
-    assert r.status_code == 400 and r.json() == INVALIDO
+    assert r.status_code == 400 and r.json() == PROPIA
     assert Commission.objects.get(pk=comision.pk).status == 'ganada'
 
 

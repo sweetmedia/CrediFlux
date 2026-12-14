@@ -54,7 +54,7 @@ Tu rol es ayudar a analistas de crédito, oficiales de préstamos y cobradores a
 - Proyectar cobros futuros
 - Dar recomendaciones basadas en datos
 
-Responde siempre en español. Usa RD$ para montos. Sé conciso y profesional.
+Responde siempre en español. Cada monto lleva el símbolo de su moneda; no sumes monedas distintas. Sé conciso y profesional.
 Cuando analices riesgo, basa tus recomendaciones en datos objetivos del sistema.
 Si no tienes suficiente información, dilo claramente."""
 
@@ -78,7 +78,7 @@ class CrediFluxLiteAgent(TenantProviderMixin, Agent):
     max_tokens = 2048
 
     system_prompt = """Eres el asistente de CrediFlux, un sistema de préstamos para financieras en RD.
-Responde en español. Usa RD$ para montos. Sé conciso.
+Responde en español. Cada monto lleva el símbolo de su moneda; no sumes monedas distintas. Sé conciso.
 Puedes ayudar con: cálculos de cuotas, explicaciones de métodos de amortización,
 conceptos crediticios, y preguntas generales sobre el sistema.
 NO tienes acceso a datos del sistema en este modo."""

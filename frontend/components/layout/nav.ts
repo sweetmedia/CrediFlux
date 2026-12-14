@@ -83,7 +83,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     id: 'contratos', label: 'Contratos', collapsible: true, collapsedByDefault: true, items: [
       { href: '/contracts', label: 'Contratos', icon: FileSignature, permission: 'contracts.view' },
-      { href: '/contracts/generate', label: 'Generar contrato', icon: FilePlus, permission: 'contracts.view' },
+      { href: '/contracts/generate', label: 'Contrato para préstamo existente', icon: FilePlus, permission: 'contracts.view' },
       { href: '/contract-templates', label: 'Plantillas', icon: List, permission: 'contracts.view' },
     ],
   },
@@ -96,6 +96,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     id: 'admin', label: 'Administración', collapsible: false, items: [
       { href: '/users', label: 'Equipo', icon: UserCog, permission: 'team.view' },
+      { href: '/settings/roles', label: 'Roles y permisos', icon: Shield, permission: 'team.view' },
       { href: '/audit', label: 'Auditoría', icon: ClipboardCheck, permission: 'settings.audit' },
       { href: '/settings', label: 'Configuración', icon: Settings, permission: 'settings.view' },
       { href: '/settings/constructora', label: 'Constructora', icon: HardHat, permission: 'constructora.settings', module: 'constructora' },

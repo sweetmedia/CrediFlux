@@ -16,12 +16,19 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 
 # libpq-dev + gcc: psycopg2 (no -binary) compila contra libpq.
+# pango/harfbuzz/fontconfig/shared-mime-info: WeasyPrint (impresos en PDF).
 RUN apt-get update && apt-get install -y --no-install-recommends \
     postgresql-client \
     gcc \
     python3-dev \
     libpq-dev \
     curl \
+    libpango-1.0-0 \
+    libpangoft2-1.0-0 \
+    libharfbuzz0b \
+    libharfbuzz-subset0 \
+    fontconfig \
+    shared-mime-info \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=ghcr.io/astral-sh/uv:0.11.7 /uv /uvx /usr/local/bin/

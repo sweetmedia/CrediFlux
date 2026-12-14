@@ -177,6 +177,9 @@ AUTH_PASSWORD_VALIDATORS = [
     },
 ]
 
+# Teléfonos RD sin +1 (809-555-1234 se interpreta como +1 809...)
+PHONENUMBER_DEFAULT_REGION = 'DO'
+
 # Internationalization
 LANGUAGE_CODE = 'es-es'
 TIME_ZONE = 'America/New_York'  # zona por defecto; cada tenant elige la suya (Tenant.timezone)
@@ -675,6 +678,9 @@ LOGGING = {
             'level': 'INFO',
             'propagate': False,
         },
+        # WeasyPrint registra «Step 1…6» en INFO por cada PDF; sólo avisos y errores.
+        'weasyprint': {'level': 'WARNING'},
+        'fontTools': {'level': 'WARNING'},
     },
 }
 

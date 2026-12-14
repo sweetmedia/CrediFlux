@@ -18,3 +18,8 @@ export const formatMoney = (
 /** @deprecated use formatMoney */
 export const formatCurrency = (amount: number, currencySymbol: string): string =>
   formatMoney(amount, currencySymbol);
+
+const SIMBOLOS_MONEDA: Record<string, string> = { DOP: 'RD$', USD: 'US$', EUR: '€', GBP: '£' };
+
+/** Símbolo de una moneda por su código; si no se conoce, el propio código. */
+export const simboloMoneda = (code: string): string => SIMBOLOS_MONEDA[code] ?? code;

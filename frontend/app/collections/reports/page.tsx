@@ -12,6 +12,10 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { moraPendiente } from '@/lib/utils/late-fee';
+import { MontosPorMoneda } from '@/components/cf/MontosPorMoneda';
+import { useConfig } from '@/lib/contexts/ConfigContext';
+import { monedaConDatos, totalPorMoneda, type Montos } from '@/lib/utils/montos';
 import {
   Loader2,
   ArrowLeft,
@@ -37,13 +41,14 @@ interface LoanStats {
   active_loans: number;
   overdue_loans: number;
   defaulted_loans: number;
-  total_outstanding: number;
-  total_collected: number;
+  total_outstanding: Montos;
+  total_collected: Montos;
 }
 
 export default function CollectionReportsPage() {
   const router = useRouter();
   const { user, isAuthenticated, isLoading: authLoading } = useAuth();
+  const monedaDefecto = useConfig().config.currency;
 
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState('');
@@ -52,8 +57,8 @@ export default function CollectionReportsPage() {
     active_loans: 0,
     overdue_loans: 0,
     defaulted_loans: 0,
-    total_outstanding: 0,
-    total_collected: 0,
+    total_outstanding: {},
+    total_collected: {},
   });
   const [reminders, setReminders] = useState<any[]>([]);
   const [contacts, setContacts] = useState<any[]>([]);
@@ -118,13 +123,6 @@ export default function CollectionReportsPage() {
     }
   };
 
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('es-DO', {
-      style: 'currency',
-      currency: 'DOP',
-    }).format(Number(amount || 0));
-  };
-
   const computed = useMemo(() => {
     const pendingReminders = reminders.filter((r) => r.status === 'pending').length;
     const sentReminders = reminders.filter((r) => r.status === 'sent').length;
@@ -132,14 +130,15 @@ export default function CollectionReportsPage() {
     const promises = contacts.filter((c) => ['promise_to_pay', 'payment_plan'].includes(c.outcome)).length;
     const brokenPromises = contacts.filter((c) => c.promise_kept === false).length;
     const escalatedContacts = contacts.filter((c) => c.requires_escalation).length;
-    const lateFeesPending = overdueSchedules.reduce((sum, schedule) => {
-      const due = (Number(schedule.late_fee_amount) || 0) - (Number(schedule.late_fee_paid) || 0);
-      return sum + Math.max(due, 0);
-    }, 0);
-    const overdueExposure = overdueSchedules.reduce((sum, schedule) => sum + (Number(schedule.balance) || 0), 0);
-    const recoveryRateBase = loanStats.total_collected + loanStats.total_outstanding;
+    const lateFeesPending = totalPorMoneda(overdueSchedules, (s) => s.currency, (s) => moraPendiente(s));
+    const overdueExposure = totalPorMoneda(overdueSchedules, (s) => s.currency, (s) => Number(s.balance) || 0);
+    // El % se mide dentro de una moneda (no se mezclan): la por defecto si tiene datos; si no,
+    // la primera que los tenga.
+    const monedaPct = monedaConDatos([loanStats.total_collected, loanStats.total_outstanding], monedaDefecto);
+    const cobrado = Number(loanStats.total_collected[monedaPct] ?? 0);
+    const recoveryRateBase = cobrado + Number(loanStats.total_outstanding[monedaPct] ?? 0);
     const recoveryRate = recoveryRateBase > 0
-      ? ((loanStats.total_collected / recoveryRateBase) * 100).toFixed(1)
+      ? ((cobrado / recoveryRateBase) * 100).toFixed(1)
       : '0.0';
     const overdueRate = loanStats.active_loans > 0
       ? ((loanStats.overdue_loans / loanStats.active_loans) * 100).toFixed(1)
@@ -157,7 +156,7 @@ export default function CollectionReportsPage() {
       recoveryRate,
       overdueRate,
     };
-  }, [reminders, contacts, overdueSchedules, loanStats]);
+  }, [reminders, contacts, overdueSchedules, loanStats, monedaDefecto]);
 
   const reportFamilies = useMemo(() => [
     {
@@ -313,7 +312,7 @@ export default function CollectionReportsPage() {
               <div className="flex flex-col gap-6 xl:flex-row xl:items-start xl:justify-between">
                 <div>
                   <p className="text-sm text-white/70">Lectura rápida de la cartera</p>
-                  <h2 className="mt-1 text-3xl font-semibold">{formatCurrency(loanStats.total_outstanding)}</h2>
+                  <h2 className="mt-1 text-3xl font-semibold"><MontosPorMoneda montos={loanStats.total_outstanding} decimales={2} /></h2>
                   <p className="mt-3 max-w-2xl text-sm text-white/80">
                     Balance pendiente actual. Esta es la base sobre la que deben construirse los reportes generales de cobranza y cartera.
                   </p>
@@ -330,11 +329,11 @@ export default function CollectionReportsPage() {
                   </div>
                   <div className="rounded-2xl border border-white/10 bg-white/10 p-4">
                     <p className="text-xs uppercase tracking-wide text-white/65">Exposición vencida</p>
-                    <p className="mt-2 text-lg font-semibold">{formatCurrency(computed.overdueExposure)}</p>
+                    <p className="mt-2 text-lg font-semibold"><MontosPorMoneda montos={computed.overdueExposure} decimales={2} /></p>
                   </div>
                   <div className="rounded-2xl border border-white/10 bg-white/10 p-4">
                     <p className="text-xs uppercase tracking-wide text-white/65">Mora pendiente</p>
-                    <p className="mt-2 text-lg font-semibold">{formatCurrency(computed.lateFeesPending)}</p>
+                    <p className="mt-2 text-lg font-semibold"><MontosPorMoneda montos={computed.lateFeesPending} decimales={2} /></p>
                   </div>
                 </div>
               </div>
@@ -428,7 +427,7 @@ export default function CollectionReportsPage() {
                       <Wallet className="h-4 w-4" />
                       <span className="text-sm">Total cobrado</span>
                     </div>
-                    <p className="mt-3 text-xl font-semibold text-slate-900">{formatCurrency(loanStats.total_collected)}</p>
+                    <p className="mt-3 text-xl font-semibold text-slate-900"><MontosPorMoneda montos={loanStats.total_collected} decimales={2} /></p>
                   </div>
                   <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
                     <div className="flex items-center gap-2 text-slate-500">

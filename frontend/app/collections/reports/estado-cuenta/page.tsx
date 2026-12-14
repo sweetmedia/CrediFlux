@@ -4,6 +4,7 @@ import { useRouter } from '@/lib/navigation';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { loansAPI } from '@/lib/api/loans';
 import { Loan } from '@/types';
+import { money } from '@/app/customers/format';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Loader2, ArrowLeft, Search, Download, ReceiptText } from 'lucide-react';
@@ -49,8 +50,7 @@ export default function EstadoCuentaReportPage() {
     );
   }, [loans, search]);
 
-  const formatCurrency = (amount: number | string | undefined) =>
-    new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' }).format(Number(amount || 0));
+  const formatCurrency = (amount: number | string | undefined, moneda: string) => money(amount, moneda);
 
   const handleDownload = async (loanId: string) => {
     try {
@@ -122,8 +122,8 @@ export default function EstadoCuentaReportPage() {
                     </div>
                     <p className="mt-1 text-sm text-slate-500">{loan.loan_number} · Cliente {loan.customer_details?.customer_id || 'N/A'}</p>
                     <div className="mt-3 flex flex-wrap gap-3 text-sm text-slate-600">
-                      <span>Balance: <strong className="text-slate-900">{formatCurrency(loan.outstanding_balance)}</strong></span>
-                      <span>Total pagado: <strong className="text-slate-900">{formatCurrency(loan.total_paid)}</strong></span>
+                      <span>Balance: <strong className="text-slate-900">{formatCurrency(loan.outstanding_balance, loan.currency)}</strong></span>
+                      <span>Total pagado: <strong className="text-slate-900">{formatCurrency(loan.total_paid, loan.currency)}</strong></span>
                     </div>
                   </div>
                   <div className="flex flex-wrap gap-2">

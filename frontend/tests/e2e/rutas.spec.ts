@@ -2,6 +2,7 @@ import { readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Page } from '@playwright/test';
+import { ARCHIVO_SESION, CON_SESION } from './sesion';
 
 /**
  * Humo de rutas: cada página estática de `app/` (su `page.tsx`) carga sin la pantalla de
@@ -31,26 +32,11 @@ function rutasEstaticas(dir = APP_DIR, base = ''): string[] {
 
 const ERROR_ROUTER = /Unexpected Application Error|Failed to fetch dynamically imported module/;
 
-const CON_SESION = Boolean(process.env.E2E_EMAIL && process.env.E2E_PASSWORD);
 
-// Un login por worker (no por test): el backend limita los intentos de login.
-let sesion: Awaited<ReturnType<import('@playwright/test').BrowserContext['storageState']>> | undefined;
-
-test.beforeAll(async ({ browser }, testInfo) => {
-  if (!CON_SESION) return;
-  const context = await browser.newContext({ baseURL: testInfo.project.use.baseURL });
-  const page = await context.newPage();
-  await page.goto('/login');
-  await page.getByLabel('Correo').fill(process.env.E2E_EMAIL!);
-  await page.getByLabel('Contraseña', { exact: true }).fill(process.env.E2E_PASSWORD!);
-  await page.getByRole('button', { name: 'Entrar' }).click();
-  await page.waitForURL((url) => !url.pathname.startsWith('/login'));
-  sesion = await context.storageState();
-  await context.close();
-});
+// La sesión la guarda el proyecto `sesion` una vez por corrida (ver sesion.ts).
 
 async function abrir(browser: import('@playwright/test').Browser, baseURL: string | undefined): Promise<Page> {
-  const context = await browser.newContext({ baseURL, storageState: sesion });
+  const context = await browser.newContext({ baseURL, storageState: CON_SESION ? ARCHIVO_SESION : undefined });
   return context.newPage();
 }
 

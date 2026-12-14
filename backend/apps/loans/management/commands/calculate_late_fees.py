@@ -3,6 +3,8 @@ Management command to calculate and update late fees for overdue schedules.
 
 La regla de mora (y cómo conviven la configuración del Tenant con la Constance
 LATE_PAYMENT_FEE / LATE_PAYMENT_GRACE_DAYS) está documentada en apps.loans.late_fees.
+`late_fee_amount` es la mora acumulada: nunca baja de `late_fee_paid + late_fee_waived`, así
+una condonación no se «recupera» al recalcular.
 """
 from django.core.management.base import BaseCommand
 from django.utils import timezone
@@ -60,7 +62,7 @@ class Command(BaseCommand):
     def _calculate_late_fees_for_tenant(self, tenant):
         """Calculate late fees for all overdue schedules in a tenant"""
         today = timezone.localdate()
-        policy = policy_for(tenant)
+        policies = {}  # una por moneda: la mora fija sale en la moneda del préstamo
 
         # Cuotas vencidas sin saldar (las parciales también generan mora)
         overdue_schedules = LoanSchedule.objects.filter(
@@ -74,8 +76,20 @@ class Command(BaseCommand):
             days_overdue = (today - schedule.due_date).days
             if days_overdue <= 0:
                 continue
+            # Capital e interés cubiertos y sólo mora pendiente: la mora queda congelada
+            # (recalcularla sobre un saldo 0 la borraría, y la fija seguiría creciendo).
+            if schedule.balance.amount <= 0:
+                continue
 
-            late_fee = calculate_late_fee(schedule.balance, days_overdue, policy)
+            currency = schedule.balance.currency.code
+            if currency not in policies:
+                policies[currency] = policy_for(tenant, currency)
+            late_fee = calculate_late_fee(schedule.balance, days_overdue, policies[currency])
+            # La mora nunca baja de lo ya pagado más lo condonado: lo condonado sigue
+            # restando de la mora acumulada y sólo se cobra la que se genere después.
+            piso = schedule.late_fee_paid + schedule.late_fee_waived
+            if late_fee < piso:
+                late_fee = piso
 
             if (
                 late_fee != schedule.late_fee_amount
@@ -98,4 +112,4 @@ class Command(BaseCommand):
 
     def _calculate_late_fee(self, balance, days_overdue, tenant):
         """Mora para un saldo según la configuración del tenant (ver apps.loans.late_fees)."""
-        return calculate_late_fee(balance, days_overdue, policy_for(tenant))
+        return calculate_late_fee(balance, days_overdue, policy_for(tenant, balance.currency.code))

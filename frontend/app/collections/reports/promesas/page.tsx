@@ -4,6 +4,9 @@ import { useRouter } from '@/lib/navigation';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { collectionsAPI } from '@/lib/api/loans';
 import { CollectionContact, PaginatedResponse } from '@/types';
+import { MontosPorMoneda } from '@/components/cf/MontosPorMoneda';
+import { money } from '@/app/customers/format';
+import { totalPorMoneda } from '@/lib/utils/montos';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ArrowLeft, ArrowRight, CalendarClock, CheckCircle2, Loader2, Search, TriangleAlert } from 'lucide-react';
@@ -48,9 +51,6 @@ export default function PromesasReportPage() {
     }
   };
 
-  const formatCurrency = (amount?: number) =>
-    new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' }).format(Number(amount || 0));
-
   const promiseStats = useMemo(() => {
     const promiseContacts = contacts.filter((contact) => ['promise_to_pay', 'payment_plan'].includes(contact.outcome));
     const kept = promiseContacts.filter((contact) => contact.promise_kept === true);
@@ -62,9 +62,9 @@ export default function PromesasReportPage() {
       kept,
       pending,
       broken,
-      keptAmount: kept.reduce((sum, item) => sum + Number(item.promise_amount || 0), 0),
-      pendingAmount: pending.reduce((sum, item) => sum + Number(item.promise_amount || 0), 0),
-      brokenAmount: broken.reduce((sum, item) => sum + Number(item.promise_amount || 0), 0),
+      keptAmount: totalPorMoneda(kept, (i) => i.currency, (i) => i.promise_amount),
+      pendingAmount: totalPorMoneda(pending, (i) => i.currency, (i) => i.promise_amount),
+      brokenAmount: totalPorMoneda(broken, (i) => i.currency, (i) => i.promise_amount),
     };
   }, [contacts]);
 
@@ -112,9 +112,9 @@ export default function PromesasReportPage() {
 
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           <Card className="border-[#d7e2db] shadow-none"><CardContent className="p-5"><p className="text-xs uppercase tracking-wide text-slate-500">Promesas visibles</p><p className="mt-2 text-3xl font-semibold text-[#163300]">{promiseStats.promiseContacts.length}</p></CardContent></Card>
-          <Card className="border-[#d7e2db] shadow-none"><CardContent className="p-5"><p className="text-xs uppercase tracking-wide text-slate-500">Pendientes</p><p className="mt-2 text-3xl font-semibold text-[#163300]">{promiseStats.pending.length}</p><p className="mt-1 text-sm text-slate-500">{formatCurrency(promiseStats.pendingAmount)}</p></CardContent></Card>
-          <Card className="border-[#d7e2db] shadow-none"><CardContent className="p-5"><p className="text-xs uppercase tracking-wide text-slate-500">Cumplidas</p><p className="mt-2 text-3xl font-semibold text-[#163300]">{promiseStats.kept.length}</p><p className="mt-1 text-sm text-slate-500">{formatCurrency(promiseStats.keptAmount)}</p></CardContent></Card>
-          <Card className="border-[#d7e2db] shadow-none"><CardContent className="p-5"><p className="text-xs uppercase tracking-wide text-slate-500">Incumplidas</p><p className="mt-2 text-3xl font-semibold text-[#163300]">{promiseStats.broken.length}</p><p className="mt-1 text-sm text-slate-500">{formatCurrency(promiseStats.brokenAmount)}</p></CardContent></Card>
+          <Card className="border-[#d7e2db] shadow-none"><CardContent className="p-5"><p className="text-xs uppercase tracking-wide text-slate-500">Pendientes</p><p className="mt-2 text-3xl font-semibold text-[#163300]">{promiseStats.pending.length}</p><p className="mt-1 text-sm text-slate-500"><MontosPorMoneda montos={promiseStats.pendingAmount} decimales={2} /></p></CardContent></Card>
+          <Card className="border-[#d7e2db] shadow-none"><CardContent className="p-5"><p className="text-xs uppercase tracking-wide text-slate-500">Cumplidas</p><p className="mt-2 text-3xl font-semibold text-[#163300]">{promiseStats.kept.length}</p><p className="mt-1 text-sm text-slate-500"><MontosPorMoneda montos={promiseStats.keptAmount} decimales={2} /></p></CardContent></Card>
+          <Card className="border-[#d7e2db] shadow-none"><CardContent className="p-5"><p className="text-xs uppercase tracking-wide text-slate-500">Incumplidas</p><p className="mt-2 text-3xl font-semibold text-[#163300]">{promiseStats.broken.length}</p><p className="mt-1 text-sm text-slate-500"><MontosPorMoneda montos={promiseStats.brokenAmount} decimales={2} /></p></CardContent></Card>
         </div>
 
         <div className="grid gap-6 xl:grid-cols-[1.05fr_0.95fr]">
@@ -169,7 +169,7 @@ export default function PromesasReportPage() {
                         <p className="font-medium text-slate-900">{item.customer_name}</p>
                         <p className="text-sm text-slate-500">{item.loan_number} · {item.outcome_display}</p>
                         <p className="mt-2 text-sm text-slate-600">Fecha prometida: <strong className="text-slate-900">{item.promise_date ? new Date(item.promise_date).toLocaleDateString('es-DO') : 'Sin fecha'}</strong></p>
-                        <p className="mt-1 text-sm text-slate-600">Monto prometido: <strong className="text-slate-900">{formatCurrency(item.promise_amount)}</strong></p>
+                        <p className="mt-1 text-sm text-slate-600">Monto prometido: <strong className="text-slate-900">{money(item.promise_amount, item.currency)}</strong></p>
                         {item.next_contact_date ? <p className="mt-1 text-sm text-slate-600">Próximo seguimiento: <strong className="text-slate-900">{new Date(item.next_contact_date).toLocaleDateString('es-DO')}</strong></p> : null}
                       </div>
                       <div className={`rounded-full border px-3 py-1 text-xs font-medium ${tone}`}>
@@ -194,7 +194,7 @@ export default function PromesasReportPage() {
                 ) : promisesToday.map((item) => (
                   <div key={item.id} className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
                     <p className="font-medium text-slate-900">{item.customer_name}</p>
-                    <p className="mt-1 text-sm text-slate-600">{item.loan_number} · {formatCurrency(item.promise_amount)}</p>
+                    <p className="mt-1 text-sm text-slate-600">{item.loan_number} · {money(item.promise_amount, item.currency)}</p>
                   </div>
                 ))}
               </CardContent>
@@ -210,7 +210,7 @@ export default function PromesasReportPage() {
                 ) : brokenPromises.slice(0, 8).map((item) => (
                   <div key={item.id} className="rounded-2xl border border-red-200 bg-red-50 p-4">
                     <p className="font-medium text-slate-900">{item.customer_name}</p>
-                    <p className="mt-1 text-sm text-slate-600">{item.loan_number} · {formatCurrency(item.promise_amount)}</p>
+                    <p className="mt-1 text-sm text-slate-600">{item.loan_number} · {money(item.promise_amount, item.currency)}</p>
                   </div>
                 ))}
               </CardContent>

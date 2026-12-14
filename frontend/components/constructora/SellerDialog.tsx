@@ -1,5 +1,5 @@
-import { useRef, useState, type FormEvent } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -8,8 +8,10 @@ import { FieldRow, fieldErrorsFrom } from '@/components/constructora/FieldRow';
 import { SellerPhotoField } from '@/components/constructora/SellerPhotoField';
 import { CONSTRUCTORA_KEY, useSellerCandidates } from '@/hooks/useConstructora';
 import { constructoraAPI } from '@/lib/api/constructora';
+import { rolesAPI } from '@/lib/api/roles';
 import { usersAPI, type CreateUserData } from '@/lib/api/users';
 import { constructoraError } from '@/lib/constructora/errors';
+import { useAuth } from '@/lib/contexts/AuthContext';
 import { useCan } from '@/lib/permissions';
 import type { Seller, SellerBody, SellerKind } from '@/types/constructora';
 
@@ -20,11 +22,6 @@ import type { Seller, SellerBody, SellerKind } from '@/types/constructora';
 const FIELDS = ['name', 'user', 'kind', 'notes', 'email', 'id_type', 'id_number', 'phone', 'address', 'bank_name', 'bank_account_type', 'bank_account_number'] as const;
 const ACCOUNT_FIELDS = ['first_name', 'last_name', 'email', 'password', 'role'] as const;
 export const ID_LABELS: Record<string, string> = { cedula: 'Cédula', rnc: 'RNC', passport: 'Pasaporte' };
-type Role = NonNullable<CreateUserData['role']>;
-const ROLES: [Role, string][] = [
-  ['viewer', 'Sólo lectura'], ['loan_officer', 'Oficial'], ['cashier', 'Cajero'], ['accountant', 'Contador'],
-  ['manager', 'Gerente'], ['admin', 'Administrador'],
-];
 
 const HANDLED = Symbol('handled');
 
@@ -38,7 +35,7 @@ const EMPTY: Ficha = {
   name: '', is_active: true, kind: 'externo', notes: '', email: '', id_type: '', id_number: '', phone: '', address: '',
   bank_name: '', bank_account_type: '', bank_account_number: '',
 };
-const NO_ACCOUNT = { first_name: '', last_name: '', email: '', password: '', role: 'viewer' as Role };
+const NO_ACCOUNT = { first_name: '', last_name: '', email: '', password: '', role: '' };
 
 function fichaOf(seller: Seller): Ficha {
   return {
@@ -55,7 +52,11 @@ const trimmed = (form: Ficha): Ficha =>
 export function SellerDialog({ seller, onClose, onCreated }: { seller?: Seller; onClose: () => void; onCreated?: (seller: Seller) => void }) {
   const can = useCan();
   const queryClient = useQueryClient();
+  const { user: me } = useAuth();
   const canCreateUser = can('team.create');
+  // Como el alta de Equipo: el rol sólo lo elige quien asigna roles; si no, entra como «Sólo lectura».
+  const canAssign = can('team.assign_roles');
+  const canAdmin = !!(me?.is_tenant_owner || me?.is_superuser);
   const creating = !seller;
   const linkable = creating || seller.user === null; // se le puede enlazar un usuario del equipo
   const candidatesQ = useSellerCandidates({ enabled: linkable });
@@ -68,6 +69,15 @@ export function SellerDialog({ seller, onClose, onCreated }: { seller?: Seller; 
   const [accountErrors, setAccountErrors] = useState<AccountErrors>({});
   const [general, setGeneral] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const rolesQ = useQuery({ queryKey: ['roles'], queryFn: () => rolesAPI.list(), enabled: canCreateUser && canAssign && access === 'new' });
+  // Nadie da un rol con permisos que él no tiene; «admin», sólo el dueño (igual que el backend).
+  const offered = useMemo(
+    () => (rolesQ.data ?? []).filter((r) => (canAdmin ? true : r.key !== 'admin' && r.permissions.every((c) => can(c)))),
+    [rolesQ.data, canAdmin, can],
+  );
+  useEffect(() => {
+    if (!account.role && offered.some((r) => r.key === 'viewer')) setAccount((a) => ({ ...a, role: 'viewer' }));
+  }, [account.role, offered]);
   const busy = useRef(false);
   const set = <K extends keyof Ficha>(key: K, value: Ficha[K]) => setForm((f) => ({ ...f, [key]: value }));
   const setAcc = <K extends keyof typeof NO_ACCOUNT>(key: K, value: (typeof NO_ACCOUNT)[K]) => setAccount((a) => ({ ...a, [key]: value }));
@@ -82,11 +92,11 @@ export function SellerDialog({ seller, onClose, onCreated }: { seller?: Seller; 
       let user;
       try {
         const email = account.email.trim();
-        user = await usersAPI.createTeamMember({
-          // El alta de Equipo exige nombre de usuario: va el mismo correo.
-          first_name: account.first_name.trim(), last_name: account.last_name.trim(), email, username: email,
-          password: account.password, role: account.role,
-        });
+        const data: CreateUserData = {
+          first_name: account.first_name.trim(), last_name: account.last_name.trim(), email, password: account.password,
+        };
+        if (canAssign) data.role = account.role;
+        user = await usersAPI.createTeamMember(data);
       } catch (err) {
         const byField = fieldErrorsFrom(err, ACCOUNT_FIELDS);
         const username = fieldErrorsFrom(err, ['username']).username;
@@ -115,6 +125,7 @@ export function SellerDialog({ seller, onClose, onCreated }: { seller?: Seller; 
       if (!account.last_name.trim()) acc.last_name = 'Escribe el apellido.';
       if (!account.email.trim()) acc.email = 'Escribe el correo con que va a entrar.';
       if (account.password.length < 8) acc.password = 'La clave lleva al menos 8 caracteres.';
+      if (canAssign && !offered.some((r) => r.key === account.role)) acc.role = 'Elige un rol.';
     }
     setErrors(next);
     setAccountErrors(acc);
@@ -209,13 +220,22 @@ export function SellerDialog({ seller, onClose, onCreated }: { seller?: Seller; 
               <FieldRow id="seller-password" label="Clave" error={accountErrors.password} hint="Al menos 8 caracteres.">
                 {(p) => <input {...p} type="password" autoComplete="new-password" className="cf-input" value={account.password} onChange={(e) => setAcc('password', e.target.value)} />}
               </FieldRow>
-              <FieldRow id="seller-role" label="Rol en el sistema" error={accountErrors.role} hint="Lo que puede ver y hacer; se cambia después en Equipo.">
-                {(p) => (
-                  <select {...p} className="cf-select-line" value={account.role} onChange={(e) => setAcc('role', e.target.value as Role)}>
-                    {ROLES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                  </select>
-                )}
-              </FieldRow>
+              {canAssign ? (
+                <FieldRow
+                  id="seller-role" label="Rol en el sistema"
+                  error={accountErrors.role ?? (rolesQ.isError ? 'No se pudieron cargar los roles.' : undefined)}
+                  hint="Lo que puede ver y hacer; se cambia después en Equipo."
+                >
+                  {(p) => (
+                    <select {...p} className="cf-select-line" value={account.role} disabled={rolesQ.isLoading} onChange={(e) => setAcc('role', e.target.value)}>
+                      <option value="">{rolesQ.isLoading ? 'Cargando roles…' : 'Elige un rol'}</option>
+                      {offered.map((r) => <option key={r.key} value={r.key}>{r.name}</option>)}
+                    </select>
+                  )}
+                </FieldRow>
+              ) : (
+                <p className="text-[13px] text-sage-600 sm:self-end">Entra como «Sólo lectura»; quien asigna roles se lo cambia en Equipo.</p>
+              )}
             </div>
           )}
           <div className="grid gap-x-6 gap-y-5 sm:grid-cols-2">

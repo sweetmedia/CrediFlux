@@ -9,7 +9,7 @@ SYSTEM_ROLE_KEYS = {
     'accountant', 'cashier', 'viewer',
 }
 
-# Los 47 códigos del prototipo aprobado (settings-roles.html) más los 3 añadidos.
+# Los 47 códigos del prototipo aprobado (settings-roles.html) más los 4 añadidos.
 CODIGOS_PROTOTIPO = {
     'customers.view', 'customers.create', 'customers.edit', 'customers.delete',
     'customers.documents.view', 'customers.documents.verify', 'customers.statement',
@@ -25,7 +25,7 @@ CODIGOS_PROTOTIPO = {
     'settings.view', 'settings.edit', 'settings.audit',
     'ai.access',
 }
-CODIGOS_EXTRA = {'collections.supervise', 'cashbox.registers', 'billing.config'}
+CODIGOS_EXTRA = {'collections.supervise', 'cashbox.registers', 'billing.config', 'late_fees.waive'}
 # Módulo Constructora (plan 1): aún sin casos en la matriz de autorización (llegan en la Task 11).
 CODIGOS_CONSTRUCTORA = {
     'constructora.projects.view', 'constructora.projects.manage', 'constructora.sales.view',
@@ -54,16 +54,16 @@ def _financiera(schema_name):
 # ---------------------------------------------------------------------------
 
 
-def test_catalogo_tiene_65_codigos_unicos():
+def test_catalogo_tiene_66_codigos_unicos():
     from apps.users.permissions_catalog import ALL_CODES, MODULES
 
     codigos = [codigo for _, _, items in MODULES for codigo, _ in items]
-    assert len(codigos) == 65
-    assert len(set(codigos)) == 65
+    assert len(codigos) == 66
+    assert len(set(codigos)) == 66
     assert set(codigos) == ALL_CODES == CODIGOS_PROTOTIPO | CODIGOS_EXTRA | CODIGOS_CONSTRUCTORA
     assert len(CODIGOS_PROTOTIPO) == 47
     assert [clave for clave, _, _ in MODULES] == [
-        'customers', 'loans', 'payments', 'collections', 'cashbox', 'contracts',
+        'customers', 'loans', 'payments', 'late_fees', 'collections', 'cashbox', 'contracts',
         'billing', 'comms', 'team', 'settings', 'ai', 'constructora',
     ]
     # Cada código pertenece al módulo cuya clave lleva de prefijo y tiene etiqueta.
@@ -115,6 +115,7 @@ def test_casos_sin_codigo_son_los_de_regla_propia():
     assert {c for c, codigo in CODE.items() if codigo is None} == {
         'usuario_asignar_admin', 'ajustes_tenant_leer', 'catalogo_leer',
         'busqueda_global',  # ola final F2: abierta, filtra cada sección por su código
+        'dashboard_gerencia',  # F3b-2: abierto, recorta cada bloque por su código
     }
     for case in CASE_NAMES:
         if not permitido_hoy(case, 'admin'):

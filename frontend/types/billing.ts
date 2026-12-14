@@ -267,6 +267,8 @@ export interface ECFProviderConfig {
   ecf_provider: ECFProviderKey;
   dgii_environment: DGIIEnvironment;
   has_api_key: boolean;
+  /** Prefijo y últimos 4 de la key guardada (`nxc_live_••••4f2a`); nunca la key completa. null si no hay key. */
+  api_key_hint: string | null;
   /** null si no hay key o no es de NexConnect. */
   is_test_key: boolean | null;
   webhook_registered: boolean;
@@ -290,4 +292,8 @@ export interface ECFProviderStatus {
   test_key?: boolean;
   http_code?: number | null;
   error?: string;
+  /** Ausentes en `not_configured`. La prueba no se guarda: se ve hasta recargar. */
+  latency_ms?: number;
+  checked_at?: string;
+  ultimo_ecf?: { encf: string; fecha: string } | null;
 }

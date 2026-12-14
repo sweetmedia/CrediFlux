@@ -1,0 +1,28 @@
+{% extends "printing/base.html" %}
+{% load printing %}
+{% block title %}Intimación de pago {{ doc_number }}{% endblock %}
+{% block extra_css %}
+<style>
+  .legal { margin-top: 18px; }
+  .legal p { margin: 0 0 12px; }
+  .legal .cl { break-inside: avoid; page-break-inside: avoid; }
+  .sigs { align-items: end; margin-top: 56px; }
+  .sig { break-inside: avoid; page-break-inside: avoid; }
+  .sigblock { break-inside: avoid; page-break-inside: avoid; }
+  .sig__blank { height: 30px; }
+  .sig__when { font-family: var(--font-mono); font-size: 8px; color: var(--ink-3); margin-top: 2px; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="doc-title">Acto de intimación de pago</div>
+
+<div class="legal">
+{% for b in blocks %}
+  {% if b.kind == "item" %}<div class="cl"><b>{{ b.ordinal }}</b><span>{{ b.text|legal_text }}</span></div>
+  {% elif b.kind == "heading" %}<h2>{{ b.text }}</h2>
+  {% else %}<p>{{ b.text|legal_text }}</p>{% endif %}
+{% endfor %}
+</div>
+
+<div class="sigblock">{% include "printing/loans/_signatures.html" %}</div>
+{% endblock %}

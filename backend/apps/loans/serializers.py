@@ -2,22 +2,25 @@
 Serializers for loan module
 """
 import re
+from decimal import Decimal
 
 from django.core.files.uploadedfile import UploadedFile
 from django.db.models.fields.files import FieldFile
 from rest_framework import serializers
+from rest_framework.exceptions import APIException
 from .models import Customer, CustomerDocument, Loan, LoanSchedule, LoanPayment, Collateral
 from .models_collections import CollectionReminder, CollectionContact
 from .models_contracts import ContractTemplate, Contract
 from .models_guarantors import Guarantor
 from apps.core.media import SignedFilesModelSerializer
+from apps.core.serializer_fields import BlankAsNullMixin
 from .fields import TenantUserField
 from .utils_ids import normalize_id_number  # noqa: F401  (reexportada)
 from .services.guarantors import guarantor_of
 from apps.users.authz import has_perm
 from .policy import (
     LOAN_LIFECYCLE_FIELDS, LOAN_LOCKED_FIELDS, LOAN_TERM_FIELDS, OPEN_CONTRACT_MESSAGE,
-    loan_has_open_contract, loan_terms_locked, validate_origination,
+    get_policy_tenant, loan_has_open_contract, loan_terms_locked, validate_origination,
 )
 
 # `id_number` del cliente: sin caracteres que una hoja de cálculo interprete (=, +, @...).
@@ -113,16 +116,22 @@ class CustomerDocumentListSerializer(SignedFilesModelSerializer):
         ]
 
 
-class CustomerSerializer(SignedFilesModelSerializer):
+class CustomerSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
     """Serializer for Customer model"""
     full_name = serializers.CharField(source='get_full_name', read_only=True)
     total_loans = serializers.SerializerMethodField()
     active_loans = serializers.SerializerMethodField()
     documents = CustomerDocumentListSerializer(many=True, read_only=True)
     guarantor_of = serializers.SerializerMethodField()
+    in_arrears = serializers.SerializerMethodField()
 
-    # Convert Money fields to decimal for frontend
-    monthly_income = serializers.SerializerMethodField()
+    # Ingreso: se escribe y se lee como número (no como Money ni string); al darlo de alta va en
+    # la moneda por defecto de la financiera y al editarlo conserva la suya.
+    monthly_income = MoneyAmountField(
+        max_digits=14, decimal_places=2, min_value=Decimal('0'), coerce_to_string=False,
+        allow_null=True, required=False,
+    )
+    monthly_income_currency = serializers.CharField(read_only=True)
 
     class Meta:
         model = Customer
@@ -130,13 +139,30 @@ class CustomerSerializer(SignedFilesModelSerializer):
             'id', 'customer_id', 'first_name', 'middle_name', 'last_name', 'full_name',
             'date_of_birth', 'gender', 'email', 'phone', 'alternate_phone',
             'nickname', 'supervisor_name', 'supervisor_phone',
+            'marital_status', 'sector', 'municipality', 'birth_place', 'housing_type',
             'address_line1', 'address_line2', 'city', 'state', 'country', 'postal_code',
             'id_type', 'id_number', 'id_expiry_date', 'id_document',
             'employment_status', 'employer_name', 'occupation', 'employment_start_date', 'monthly_income',
-            'credit_score', 'status', 'notes', 'photo',
-            'total_loans', 'active_loans', 'documents', 'guarantor_of', 'created_at', 'updated_at'
+            'monthly_income_currency', 'credit_score', 'status', 'notes', 'photo',
+            'total_loans', 'active_loans', 'documents', 'guarantor_of', 'in_arrears', 'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'customer_id', 'created_at', 'updated_at']
+
+    def create(self, validated_data):
+        # El ingreso se guarda en la moneda por defecto de la financiera (como el del garante);
+        # un PATCH no la cambia (`update` no la toca).
+        request = self.context.get('request')
+        tenant = getattr(request, 'tenant', None) if request else None
+        moneda = getattr(tenant, 'default_currency', None)
+        if moneda and validated_data.get('monthly_income') is not None:
+            from moneyed import Money
+            validated_data['monthly_income'] = Money(validated_data['monthly_income'], moneda)
+        return super().create(validated_data)
+
+    def get_in_arrears(self, obj):
+        """Misma regla que la lista (services/arrears.py)."""
+        from .services.arrears import loans_in_arrears
+        return loans_in_arrears().filter(customer=obj).exists()
 
     def get_guarantor_of(self, obj):
         # Número y estado del préstamo garantizado sólo con loans.view (sin request, no).
@@ -149,9 +175,6 @@ class CustomerSerializer(SignedFilesModelSerializer):
 
     def get_active_loans(self, obj):
         return obj.loans.filter(status='active').count()
-
-    def get_monthly_income(self, obj):
-        return float(obj.monthly_income.amount) if obj.monthly_income else None
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -213,49 +236,87 @@ class PublicContractSerializer(SignedFilesModelSerializer):
 
 
 class CustomerListSerializer(SignedFilesModelSerializer):
-    """Lightweight serializer for customer list"""
+    """Fila de la lista de clientes.
+
+    En la lista (`CustomerViewSet._annotate_list`) los conteos, el balance, el
+    último pago y la mora vienen anotados; fuera de ella (p. ej. `customer_details`
+    del préstamo) se calculan para ese único cliente.
+    """
     full_name = serializers.CharField(source='get_full_name', read_only=True)
     total_loans = serializers.SerializerMethodField()
     active_loans = serializers.SerializerMethodField()
-    loan_details = serializers.SerializerMethodField()
     total_balance = serializers.SerializerMethodField()
+    last_payment_date = serializers.SerializerMethodField()
+    in_arrears = serializers.SerializerMethodField()
+    days_in_arrears = serializers.SerializerMethodField()
+    monthly_income = MoneyAmountField(
+        max_digits=14, decimal_places=2, coerce_to_string=False, allow_null=True, read_only=True,
+    )
+    monthly_income_currency = serializers.CharField(read_only=True)
 
     class Meta:
         model = Customer
         fields = [
             'id', 'customer_id', 'first_name', 'last_name', 'full_name', 'nickname',
-            'email', 'phone', 'id_number', 'address_line1', 'address_line2',
-            'city', 'state', 'country', 'postal_code',
-            'status', 'total_loans', 'active_loans', 'loan_details',
-            'total_balance', 'created_at'
+            'email', 'phone', 'id_type', 'id_number', 'address_line1', 'address_line2',
+            'city', 'state', 'country', 'postal_code', 'monthly_income', 'monthly_income_currency',
+            'status', 'total_loans', 'active_loans',
+            'total_balance', 'last_payment_date', 'in_arrears', 'days_in_arrears', 'created_at'
         ]
 
     def get_total_loans(self, obj):
-        """Get total number of loans"""
+        if hasattr(obj, '_total_loans'):
+            return obj._total_loans
         return obj.loans.count()
 
     def get_active_loans(self, obj):
-        """Get number of active loans"""
+        if hasattr(obj, '_active_loans'):
+            return obj._active_loans
         return obj.loans.filter(status='active').count()
 
-    def get_loan_details(self, obj):
-        """Get list of loan numbers and their balances"""
-        loans = obj.loans.all()
-        return [
-            {
-                'loan_number': loan.loan_number,
-                'remaining_balance': float(loan.outstanding_balance.amount) if loan.outstanding_balance else 0
-            }
-            for loan in loans
-        ]
-
     def get_total_balance(self, obj):
-        """Get total balance across all loans"""
+        """Saldo de los préstamos activos y en mora (exposición), uno por moneda."""
+        saldos = self.context.get('saldos_por_cliente')
+        if saldos is not None:
+            return saldos.get(obj.pk, {})
         from django.db.models import Sum
-        total = obj.loans.aggregate(
-            total=Sum('outstanding_balance')
-        )['total']
-        return float(total) if total else 0
+        from apps.core.montos import sumar_por_moneda
+        request = self.context.get('request')
+        defecto = getattr(getattr(request, 'tenant', None), 'default_currency', None) or 'DOP'
+        return sumar_por_moneda(
+            obj.loans.filter(status__in=['active', 'defaulted']),
+            'principal_amount_currency', Sum('outstanding_balance'), defecto=defecto,
+        )
+
+    def get_last_payment_date(self, obj):
+        if hasattr(obj, '_last_payment_date'):
+            value = obj._last_payment_date
+        else:
+            value = LoanPayment.objects.filter(loan__customer=obj, status='completed').order_by(
+                '-payment_date'
+            ).values_list('payment_date', flat=True).first()
+        return value.isoformat() if value else None
+
+    def get_in_arrears(self, obj):
+        if hasattr(obj, '_in_arrears'):
+            return bool(obj._in_arrears)
+        from .services.arrears import loans_in_arrears
+        return loans_in_arrears().filter(customer=obj).exists()
+
+    def get_days_in_arrears(self, obj):
+        """Días desde el vencimiento sin saldar más viejo de sus préstamos en mora; 0 si al día."""
+        from django.utils import timezone
+        from .services.arrears import loans_in_arrears, unpaid_past_due_schedules
+        if not self.get_in_arrears(obj):
+            return 0
+        if hasattr(obj, '_arrears_since'):
+            since = obj._arrears_since
+        else:
+            first = unpaid_past_due_schedules().filter(
+                loan__in=loans_in_arrears().filter(customer=obj)
+            ).order_by('due_date').first()
+            since = first.due_date if first else None
+        return (timezone.localdate() - since).days if since else 0
 
 
 class CollateralSerializer(SignedFilesModelSerializer):
@@ -263,16 +324,20 @@ class CollateralSerializer(SignedFilesModelSerializer):
     estimated_value = MoneyAmountField(max_digits=14, decimal_places=2)
     appraisal_value = MoneyAmountField(max_digits=14, decimal_places=2, allow_null=True, required=False)
     description = serializers.CharField(required=False, allow_blank=True, default='')
+    currency = serializers.SerializerMethodField()
 
     class Meta:
         model = Collateral
         fields = [
             'id', 'loan', 'collateral_type', 'description',
-            'estimated_value', 'appraisal_value', 'appraisal_date',
+            'estimated_value', 'appraisal_value', 'appraisal_date', 'currency',
             'documents', 'photos', 'status', 'notes', 'metadata',
             'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
+
+    def get_currency(self, obj):
+        return obj.estimated_value.currency.code
 
     def to_representation(self, instance):
         """Convert Money fields to decimal for reading"""
@@ -320,7 +385,8 @@ class CollateralSerializer(SignedFilesModelSerializer):
 
         request = self.context.get('request')
         tenant = getattr(request, 'tenant', None) if request else None
-        currency = getattr(tenant, 'default_currency', 'DOP') if tenant else 'DOP'
+        # Una garantía editada conserva su moneda (la de su alta), no toma la por defecto de hoy.
+        currency = instance.estimated_value.currency.code
 
         # Convert decimal to Money for estimated_value
         if 'estimated_value' in validated_data:
@@ -360,18 +426,24 @@ class LoanScheduleSerializer(SignedFilesModelSerializer):
     balance = serializers.DecimalField(source='balance.amount', max_digits=14, decimal_places=2, read_only=True)
     late_fee_amount = serializers.DecimalField(source='late_fee_amount.amount', max_digits=14, decimal_places=2, read_only=True)
     late_fee_paid = serializers.DecimalField(source='late_fee_paid.amount', max_digits=14, decimal_places=2, read_only=True)
+    late_fee_waived = serializers.DecimalField(source='late_fee_waived.amount', max_digits=14, decimal_places=2, read_only=True)
+    currency = serializers.SerializerMethodField()
 
     class Meta:
         model = LoanSchedule
         fields = [
+            'currency',
             'id', 'loan', 'loan_number', 'customer_name', 'customer_phone', 'customer_address', 'customer_id',
             'installment_number', 'due_date',
             'total_amount', 'principal_amount', 'interest_amount',
             'paid_amount', 'paid_date', 'status', 'balance',
-            'actual_payment_date', 'days_overdue', 'late_fee_amount', 'late_fee_paid',
+            'actual_payment_date', 'days_overdue', 'late_fee_amount', 'late_fee_paid', 'late_fee_waived',
             'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'loan_number', 'customer_name', 'customer_phone', 'customer_address', 'customer_id', 'days_overdue', 'created_at', 'updated_at']
+
+    def get_currency(self, obj):
+        return obj.total_amount.currency.code
 
 
 class LoanPaymentSerializer(SignedFilesModelSerializer):
@@ -393,21 +465,33 @@ class LoanPaymentSerializer(SignedFilesModelSerializer):
     loan_outstanding_balance = serializers.DecimalField(source='loan.outstanding_balance.amount', max_digits=14, decimal_places=2, read_only=True)
     loan_total_paid = serializers.DecimalField(source='loan.total_paid.amount', max_digits=14, decimal_places=2, read_only=True)
 
+    # F3b: lista y detalle de pagos.
+    customer_id = serializers.SerializerMethodField()
+    customer_id_number = serializers.CharField(source='loan.customer.id_number', read_only=True)
+    created_by_name = serializers.SerializerMethodField()
+    cuotas_label = serializers.SerializerMethodField()
+    currency = serializers.SerializerMethodField()
+
     class Meta:
         model = LoanPayment
         fields = [
-            'id', 'payment_number', 'loan', 'loan_number', 'customer_name',
+            'id', 'payment_number', 'currency', 'loan', 'loan_number', 'customer_name',
+            'customer_id', 'customer_id_number',
             'schedule', 'payment_date', 'amount', 'principal_paid',
             'interest_paid', 'late_fee_paid', 'payment_method',
             'reference_number', 'status', 'notes', 'receipt',
             'loan_status', 'loan_principal_amount', 'loan_outstanding_balance', 'loan_total_paid',
             'reversed_at', 'reversed_by', 'reversal_reason',
+            'created_by_name', 'cuotas_label',
             'created_at', 'updated_at'
         ]
         read_only_fields = [
             'id', 'payment_number', 'reversed_at', 'reversed_by', 'reversal_reason',
             'created_at', 'updated_at',
         ]
+
+    def get_currency(self, obj):
+        return obj.amount.currency.code
 
     def get_loan(self, obj):
         """Return loan UUID as string"""
@@ -417,15 +501,117 @@ class LoanPaymentSerializer(SignedFilesModelSerializer):
         """Return schedule UUID as string"""
         return str(obj.schedule.id) if obj.schedule else None
 
+    def get_customer_id(self, obj):
+        return str(obj.loan.customer_id) if obj.loan else None
 
-def _paid_on_schedule(schedule, field):
-    """Lo ya cobrado de un componente (interest_paid / principal_paid) en una cuota."""
-    from decimal import Decimal
+    def get_created_by_name(self, obj):
+        user = obj.created_by
+        if user is None:
+            return None
+        return user.get_full_name() or user.email
 
-    return sum(
-        (getattr(p, field).amount for p in schedule.payments.filter(status='completed')),
-        Decimal('0'),
+    def get_cuotas_label(self, obj):
+        """«cuota 3» / «cuotas 3–4» / «abono a capital» / «cuotas 3–5 + abono» (ver
+        `services.payment_summary.etiqueta_cuotas`). Un pago sin líneas (pendiente o de un
+        préstamo sin cronograma) cae a la cuota que tiene asignada, o None."""
+        from .services.payment_summary import etiqueta_cuotas
+
+        etiqueta = etiqueta_cuotas(
+            [(a.schedule.installment_number, a.kind) for a in obj.allocations.all()]
+        )
+        if etiqueta is None and obj.schedule is not None:
+            return f'cuota {obj.schedule.installment_number}'
+        return etiqueta
+
+
+class LoanPaymentDetailSerializer(LoanPaymentSerializer):
+    """Detalle de un pago: además, sus líneas por cuota y su efecto en el préstamo."""
+
+    allocations = serializers.SerializerMethodField()
+    efecto = serializers.SerializerMethodField()
+    impresiones = serializers.SerializerMethodField()
+
+    class Meta(LoanPaymentSerializer.Meta):
+        fields = LoanPaymentSerializer.Meta.fields + ['allocations', 'efecto', 'impresiones']
+
+    def get_impresiones(self, obj):
+        """Cuántas veces imprimió el cliente el recibo y la última: `{count, ultima: {por, en} | None}`.
+
+        Las impresiones de soporte (superusuario de CrediFlux) no cuentan ni salen aquí."""
+        from .printing.impresiones import resumen_de_impresiones
+
+        request = self.context.get('request')
+        if request is None or not has_perm(request.user, 'payments.receipt'):
+            return None
+        resumen = resumen_de_impresiones('recibo', obj.pk)
+        ultima = resumen['ultima']
+        return {
+            'count': resumen['count'],
+            'ultima': None if ultima is None else {
+                'por': ultima.impreso_por.get_full_name() or ultima.impreso_por.email,
+                'en': ultima.impreso_en,
+            },
+        }
+
+    def _detalle(self, obj):
+        from .services.payment_summary import detalle_de_pago
+
+        if not hasattr(obj, '_detalle_f3b'):
+            obj._detalle_f3b = detalle_de_pago(obj)
+        return obj._detalle_f3b
+
+    def get_allocations(self, obj):
+        moneda = obj.amount.currency.code
+        return [{**linea, 'currency': moneda} for linea in self._detalle(obj)[0]]
+
+    def get_efecto(self, obj):
+        return self._detalle(obj)[1]
+
+
+FECHA_FUTURA = 'La fecha del pago no puede ser futura.'
+
+
+def _fecha_de_pago_no_futura(value):
+    """Una fecha futura cambiaría qué cuotas cuentan como vencidas: hasta hoy (zona de la financiera)."""
+    from django.utils import timezone
+
+    if value and value > timezone.localdate():
+        raise serializers.ValidationError(FECHA_FUTURA)
+    return value
+
+
+def _dinero_en_moneda_del_prestamo(loan, valor, initial_data, campo, que):
+    """`valor` (Money) en la moneda del préstamo.
+
+    Sin `<campo>_currency` en el cuerpo, el monto toma la del préstamo (nunca la de omisión
+    del campo, DOP). Con una moneda explícita distinta de la del préstamo, es un error de `campo`.
+    """
+    from moneyed import Money
+
+    from apps.tenants.currency import simbolo_moneda
+
+    moneda = loan.principal_amount.currency.code
+    enviada = initial_data.get(f'{campo}_currency') if hasattr(initial_data, 'get') else None
+    if enviada and str(enviada).upper() != moneda:
+        raise serializers.ValidationError({
+            campo: f'El préstamo es en {simbolo_moneda(moneda)}; {que} va en esa moneda.'
+        })
+    return Money(valor.amount, moneda)
+
+
+class PaymentPreviewSerializer(serializers.Serializer):
+    """Cuerpo de la vista previa: préstamo, monto opcional y fecha del pago (hoy por defecto)."""
+
+    loan = serializers.PrimaryKeyRelatedField(queryset=Loan.objects.all())
+    amount = serializers.DecimalField(
+        max_digits=14, decimal_places=2, required=False, allow_null=True,
+        min_value=Decimal('0.01'),
+        error_messages={'min_value': 'El monto debe ser mayor que 0.'},
     )
+    payment_date = serializers.DateField(required=False, allow_null=True)
+
+    def validate_payment_date(self, value):
+        return _fecha_de_pago_no_futura(value)
 
 
 class LoanPaymentCreateSerializer(SignedFilesModelSerializer):
@@ -434,9 +620,12 @@ class LoanPaymentCreateSerializer(SignedFilesModelSerializer):
     class Meta:
         model = LoanPayment
         fields = [
+            'id', 'payment_number',
             'loan', 'schedule', 'payment_date', 'amount',
             'payment_method', 'reference_number', 'status', 'notes'
         ]
+        # El alta responde con `id` y `payment_number` (la pantalla abre el detalle con ellos).
+        read_only_fields = ['id', 'payment_number']
         # principal_paid, interest_paid, and late_fee_paid are calculated automatically
 
     def validate_amount(self, value):
@@ -446,131 +635,131 @@ class LoanPaymentCreateSerializer(SignedFilesModelSerializer):
             raise serializers.ValidationError("Payment amount must be greater than 0")
         return value
 
+    def validate_payment_date(self, value):
+        return _fecha_de_pago_no_futura(value)
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        loan = attrs.get('loan')
+        if loan is not None and attrs.get('amount') is not None:
+            attrs['amount'] = _dinero_en_moneda_del_prestamo(
+                loan, attrs['amount'], self.initial_data, 'amount', 'el pago'
+            )
+        return attrs
+
     def create(self, validated_data):
         """
-        Calculate payment distribution automatically.
-        Payment priority: Late Fees -> Interest -> Principal
+        Reparte el pago según la política de la financiera (`services.payment_allocation`).
+
+        Con cronograma: lo pendiente de cada cuota sale de las líneas de los pagos
+        completados; el pago se reparte siempre desde la cuota más vieja (el campo
+        `schedule` recibido se ignora y queda la primera cuota tocada) y guarda una
+        línea por cuota. Un monto mayor que «saldar» es un 400 en `amount`. Un pago
+        `pending` no guarda líneas: se reparte al confirmarlo.
+
+        Sin cronograma: interés de un periodo sobre el capital pendiente y el resto a
+        capital, sin líneas.
         """
-        from moneyed import Money
         from decimal import Decimal
+
+        from django.utils import timezone
+        from moneyed import Money
+
+        from .services.payment_allocation import (
+            MontoExcedido,
+            allocate,
+            guardar_reparto,
+            open_installments,
+            politica_del_prestamo,
+        )
+        from .signals import reconcile_loan_from_payments
 
         loan = validated_data['loan']
         amount = validated_data['amount']
-        schedule = validated_data.get('schedule')
+        currency = amount.currency
 
-        # Get currency from the amount
-        currency = amount.currency if hasattr(amount, 'currency') else 'DOP'
+        for campo in ('principal_paid', 'interest_paid', 'late_fee_paid'):
+            validated_data.pop(campo, None)
+        validated_data.setdefault('status', 'completed')
+        validated_data.setdefault('payment_date', timezone.localdate())
 
-        # Remove any manually provided values
-        validated_data.pop('principal_paid', None)
-        validated_data.pop('interest_paid', None)
-        validated_data.pop('late_fee_paid', None)
+        if not loan.payment_schedules.exists():
+            return super().create({**validated_data, **self._sin_cronograma(loan, amount, currency)})
 
-        # Set default status to completed if not provided
-        if 'status' not in validated_data:
-            validated_data['status'] = 'completed'
+        politica = politica_del_prestamo(loan, self.context.get('request'))
+        cuotas = open_installments(loan, validated_data['payment_date'])
+        try:
+            reparto = allocate(cuotas, amount.amount, politica, currency.code)
+        except MontoExcedido as exc:
+            raise serializers.ValidationError({'amount': [str(exc)]})
 
-        remaining_payment = amount.amount
+        def suma(attr):
+            return Money(sum((getattr(ln, attr) for ln in reparto.lineas), Decimal('0.00')), currency)
 
-        # Initialize distribution amounts
-        late_fee_payment = Decimal('0')
-        interest_payment = Decimal('0')
-        principal_payment = Decimal('0')
+        validated_data['late_fee_paid'] = suma('mora')
+        validated_data['interest_paid'] = suma('interes')
+        validated_data['principal_paid'] = suma('capital')
+        validated_data['schedule_id'] = reparto.lineas[0].schedule_id if reparto.lineas else None
+        validated_data.pop('schedule', None)
 
-        if schedule:
-            # STEP 1: Pay late fees first (mora)
-            late_fee_balance = schedule.late_fee_amount.amount - schedule.late_fee_paid.amount
-            if late_fee_balance > 0 and remaining_payment > 0:
-                late_fee_payment = min(remaining_payment, late_fee_balance)
-                remaining_payment -= late_fee_payment
+        payment = LoanPayment(**validated_data)
+        # La señal post_save concilia al crear; aquí se concilia después de guardar las líneas.
+        payment._conciliar_despues = True
+        payment.save()
+        if payment.status == 'completed':
+            guardar_reparto(payment, reparto)
+            reconcile_loan_from_payments(loan)
+        return payment
 
-            # STEP 2: Pay interest
-            interest_balance = schedule.interest_amount.amount - _paid_on_schedule(schedule, 'interest_paid')
-            if interest_balance > 0 and remaining_payment > 0:
-                interest_payment = min(remaining_payment, interest_balance)
-                remaining_payment -= interest_payment
+    @staticmethod
+    def _sin_cronograma(loan, amount, currency):
+        """Préstamo sin cuotas: interés de un periodo sobre el capital pendiente, resto a capital.
 
-            # STEP 3: Pay principal
-            principal_balance = schedule.principal_amount.amount - _paid_on_schedule(schedule, 'principal_paid')
-            if principal_balance > 0 and remaining_payment > 0:
-                principal_payment = min(remaining_payment, principal_balance)
-                remaining_payment -= principal_payment
+        Nunca sobre `outstanding_balance`: incluye intereses futuros.
+        """
+        from decimal import Decimal
 
-            # If there's still money left (overpayment), add to principal
-            if remaining_payment > 0:
-                principal_payment += remaining_payment
-        else:
-            # No schedule specified - apply to the oldest unpaid schedule (overdue
-            # first; if nothing is overdue, the next one due). Es la misma cuota
-            # a la que la conciliación aplica el pago (signals.py).
-            oldest_overdue = loan.payment_schedules.filter(
-                status__in=['pending', 'overdue', 'partial']
-            ).order_by('due_date', 'installment_number').first()
+        from moneyed import Money
 
-            if oldest_overdue:
-                # Apply payment to that schedule with late fees
-                # STEP 1: Pay late fees first
-                late_fee_balance = oldest_overdue.late_fee_amount.amount - oldest_overdue.late_fee_paid.amount
-                if late_fee_balance > 0 and remaining_payment > 0:
-                    late_fee_payment = min(remaining_payment, late_fee_balance)
-                    remaining_payment -= late_fee_payment
+        from .amortization import period_rate
 
-                # STEP 2: Pay interest for this schedule
-                interest_balance = oldest_overdue.interest_amount.amount - _paid_on_schedule(oldest_overdue, 'interest_paid')
-                if interest_balance > 0 and remaining_payment > 0:
-                    interest_payment = min(remaining_payment, interest_balance)
-                    remaining_payment -= interest_payment
+        principal_paid = sum(
+            (p.principal_paid.amount for p in loan.payments.filter(status='completed')),
+            Decimal('0'),
+        )
+        pending_principal = max(loan.principal_amount.amount - principal_paid, Decimal('0'))
+        interest_due = (
+            pending_principal * period_rate(loan.interest_rate, loan.payment_frequency)
+        ).quantize(Decimal('0.01'))
+        interest = min(amount.amount, interest_due)
+        return {
+            'late_fee_paid': Money(Decimal('0'), currency),
+            'interest_paid': Money(interest, currency),
+            'principal_paid': Money(amount.amount - interest, currency),
+        }
 
-                # STEP 3: Pay principal for this schedule
-                principal_balance = oldest_overdue.principal_amount.amount - _paid_on_schedule(oldest_overdue, 'principal_paid')
-                if principal_balance > 0 and remaining_payment > 0:
-                    principal_payment = min(remaining_payment, principal_balance)
-                    remaining_payment -= principal_payment
 
-                # Link this payment to the schedule we found
-                validated_data['schedule'] = oldest_overdue
+def _loan_is_overdue(loan):
+    """Activo y en mora según services/arrears.py (la anotación `_in_arrears` si la hay).
+    La misma regla en la lista y en el detalle; no el `Loan.is_overdue` del modelo."""
+    from .services.arrears import loan_is_in_arrears
+    return loan.status == 'active' and loan_is_in_arrears(loan)
 
-                # If there's still money left (overpayment), add to principal
-                if remaining_payment > 0:
-                    principal_payment += remaining_payment
-            else:
-                # No unpaid schedules - apply to loan balances generically
-                late_fee_payment = Decimal('0')
 
-                # STEP 2: Interest for one period on the PENDING PRINCIPAL.
-                # Nunca sobre outstanding_balance: incluye intereses futuros.
-                # Con el cronograma ya saldado, no queda interés por cobrar.
-                if loan.payment_schedules.exists():
-                    interest_due = Decimal('0')
-                else:
-                    from .amortization import period_rate
+def _primary_contract(loan):
+    """Contrato vigente del préstamo: el último sin archivar (precargado en la lista)."""
+    if hasattr(loan, '_open_contracts'):
+        return loan._open_contracts[0] if loan._open_contracts else None
+    if not hasattr(loan, '_primary_contract_cache'):
+        loan._primary_contract_cache = (
+            loan.contracts.filter(is_archived=False).select_related('template').order_by('-generated_at').first()
+        )
+    return loan._primary_contract_cache
 
-                    principal_paid = sum(
-                        (p.principal_paid.amount for p in loan.payments.filter(status='completed')),
-                        Decimal('0'),
-                    )
-                    pending_principal = max(loan.principal_amount.amount - principal_paid, Decimal('0'))
-                    interest_due = (
-                        pending_principal * period_rate(loan.interest_rate, loan.payment_frequency)
-                    ).quantize(Decimal('0.01'))
 
-                if remaining_payment >= interest_due:
-                    interest_payment = interest_due
-                    remaining_payment -= interest_payment
-                else:
-                    interest_payment = remaining_payment
-                    remaining_payment = Decimal('0')
-
-                # STEP 3: Rest goes to principal
-                if remaining_payment > 0:
-                    principal_payment = remaining_payment
-
-        # Set the distribution in validated_data
-        validated_data['late_fee_paid'] = Money(late_fee_payment, currency)
-        validated_data['interest_paid'] = Money(interest_payment, currency)
-        validated_data['principal_paid'] = Money(principal_payment, currency)
-
-        return super().create(validated_data)
+def _moneda_del_prestamo(obj):
+    """Código ISO de la moneda del préstamo (la de su monto principal)."""
+    return obj.principal_amount.currency.code
 
 
 class LoanSerializer(SignedFilesModelSerializer):
@@ -579,20 +768,28 @@ class LoanSerializer(SignedFilesModelSerializer):
     customer_details = CustomerListSerializer(source='customer', read_only=True)
     loan_officer = TenantUserField(required=False, allow_null=True)
     loan_officer_name = serializers.CharField(source='loan_officer.get_full_name', read_only=True)
+    # El cobrador sólo cambia por POST /api/loans/assign-collector/ (collections.supervise).
+    collector = serializers.PrimaryKeyRelatedField(read_only=True)
+    collector_name = serializers.SerializerMethodField()
     approved_by_name = serializers.CharField(source='approved_by.get_full_name', read_only=True, allow_null=True)
     rejected_by_name = serializers.CharField(source='rejected_by.get_full_name', read_only=True, allow_null=True)
 
+    currency = serializers.SerializerMethodField()
     # Convert Money fields to decimal for frontend
     principal_amount = serializers.DecimalField(source='principal_amount.amount', max_digits=14, decimal_places=2, read_only=True)
     payment_amount = serializers.DecimalField(source='payment_amount.amount', max_digits=14, decimal_places=2, read_only=True)
     outstanding_balance = serializers.DecimalField(source='outstanding_balance.amount', max_digits=14, decimal_places=2, read_only=True)
     total_paid = serializers.DecimalField(source='total_paid.amount', max_digits=14, decimal_places=2, read_only=True)
     total_interest_paid = serializers.DecimalField(source='total_interest_paid.amount', max_digits=14, decimal_places=2, read_only=True)
-    late_fees = serializers.DecimalField(source='late_fees.amount', max_digits=14, decimal_places=2, read_only=True)
+    # Mora pendiente de las cuotas (services/arrears.py), no el campo guardado Loan.late_fees.
+    late_fees = serializers.SerializerMethodField()
     total_amount = serializers.DecimalField(source='total_amount.amount', max_digits=14, decimal_places=2, read_only=True)
+    total_interest = serializers.DecimalField(source='total_interest.amount', max_digits=14, decimal_places=2, read_only=True)
 
-    is_overdue = serializers.BooleanField(read_only=True)
+    is_overdue = serializers.SerializerMethodField()
     days_overdue = serializers.SerializerMethodField()
+    in_arrears = serializers.SerializerMethodField()
+    contract = serializers.SerializerMethodField()
     collaterals = CollateralSerializer(many=True, read_only=True)
     payment_schedules = LoanScheduleSerializer(many=True, read_only=True)
     recent_payments = serializers.SerializerMethodField()
@@ -604,16 +801,16 @@ class LoanSerializer(SignedFilesModelSerializer):
         model = Loan
         fields = [
             'id', 'loan_number', 'customer', 'customer_name', 'customer_details',
-            'loan_type', 'principal_amount', 'interest_rate', 'interest_type', 'term_months',
+            'loan_type', 'principal_amount', 'currency', 'interest_rate', 'interest_type', 'term_months',
             'payment_frequency', 'payment_amount', 'application_date',
             'approval_date', 'rejection_date', 'disbursement_date', 'first_payment_date',
             'maturity_date', 'status', 'outstanding_balance', 'total_paid',
             'total_interest_paid', 'late_fees', 'loan_officer',
-            'loan_officer_name', 'approved_by', 'approved_by_name',
+            'loan_officer_name', 'collector', 'collector_name', 'approved_by', 'approved_by_name',
             'rejected_by', 'rejected_by_name', 'approval_notes',
             'purpose', 'notes', 'terms_accepted',
-            'contract_document', 'total_amount', 'is_overdue', 'days_overdue',
-            'contract_id', 'contract_status', 'contract_is_signed',
+            'contract_document', 'total_amount', 'total_interest', 'is_overdue', 'days_overdue',
+            'in_arrears', 'contract_id', 'contract_status', 'contract_is_signed', 'contract',
             'collaterals', 'payment_schedules', 'recent_payments',
             'created_at', 'updated_at'
         ]
@@ -629,6 +826,10 @@ class LoanSerializer(SignedFilesModelSerializer):
     TERM_FIELDS = LOAN_TERM_FIELDS
     # Lo que queda congelado con loan_terms_locked: los términos más el documento del contrato.
     LOCKED_FIELDS = LOAN_LOCKED_FIELDS
+
+    def get_collector_name(self, obj):
+        collector = obj.collector
+        return (collector.get_full_name() or collector.email) if collector else None
 
     def _ensure_terms_editable(self, attrs):
         """Tras aprobar o firmar el contrato, deudor, términos y documento ya no cambian por PATCH/PUT."""
@@ -675,26 +876,51 @@ class LoanSerializer(SignedFilesModelSerializer):
         return attrs
 
     def get_days_overdue(self, obj):
-        """
-        Calculate the maximum days overdue from all pending/overdue schedules
-        """
-        from django.utils import timezone
+        """Días de mora (services/arrears.py): 0 si el préstamo no está en mora."""
+        from .services.arrears import loan_arrears_days
+        return loan_arrears_days(obj)
 
-        # Get the most overdue payment schedule (pending, overdue, or partial)
-        most_overdue = obj.payment_schedules.filter(
-            status__in=['pending', 'overdue', 'partial'],
-            due_date__lt=timezone.localdate()
-        ).order_by('due_date').first()
+    def get_in_arrears(self, obj):
+        from .services.arrears import loan_is_in_arrears
+        return loan_is_in_arrears(obj)
 
-        if most_overdue:
-            return (timezone.localdate() - most_overdue.due_date).days
-        return 0
+    def get_currency(self, obj):
+        return _moneda_del_prestamo(obj)
+
+    def get_late_fees(self, obj):
+        from .services.arrears import loan_pending_late_fees
+        return f'{loan_pending_late_fees(obj) or 0:.2f}'
+
+    def get_is_overdue(self, obj):
+        return _loan_is_overdue(obj)
 
     def _get_primary_contract(self, obj):
-        return obj.contracts.filter(is_archived=False).order_by('-generated_at').first()
+        return _primary_contract(obj)
+
+    def get_contract(self, obj):
+        """Contrato vigente (el último sin archivar) con el estado de sus firmas."""
+        contract = self._get_primary_contract(obj)
+        if contract is None:
+            return None
+        return {
+            'id': str(contract.id),
+            'contract_number': contract.contract_number,
+            'status': contract.status,
+            'template_name': contract.template.name if contract.template_id else None,
+            'generated_at': contract.generated_at,
+            'customer_signed_at': contract.customer_signed_at,
+            'officer_signed_at': contract.officer_signed_at,
+            'witness_name': contract.witness_name or None,
+            'witness_signed_at': contract.witness_signed_at,
+        }
 
     def get_recent_payments(self, obj):
-        payments = obj.payments.filter(status='completed').order_by('-payment_date')[:5]
+        payments = (
+            obj.payments.filter(status='completed')
+            .select_related('loan__customer', 'schedule', 'created_by')
+            .prefetch_related('allocations__schedule')
+            .order_by('-payment_date')[:5]
+        )
         return LoanPaymentSerializer(payments, many=True).data
 
     def get_contract_id(self, obj):
@@ -713,7 +939,7 @@ class LoanSerializer(SignedFilesModelSerializer):
 class LoanListSerializer(SignedFilesModelSerializer):
     """Lightweight serializer for loan list"""
     customer_name = serializers.CharField(source='customer.get_full_name', read_only=True)
-    is_overdue = serializers.BooleanField(read_only=True)
+    is_overdue = serializers.SerializerMethodField()
     days_overdue = serializers.SerializerMethodField()
     next_payment_date = serializers.SerializerMethodField()
     total_installments = serializers.SerializerMethodField()
@@ -722,7 +948,14 @@ class LoanListSerializer(SignedFilesModelSerializer):
     contract_id = serializers.SerializerMethodField()
     contract_status = serializers.SerializerMethodField()
     contract_is_signed = serializers.SerializerMethodField()
+    loan_officer_name = serializers.SerializerMethodField()
+    collector = serializers.PrimaryKeyRelatedField(read_only=True)
+    collector_name = serializers.SerializerMethodField()
+    in_arrears = serializers.SerializerMethodField()
+    customer_id_number = serializers.CharField(source='customer.id_number', read_only=True)
+    customer_id_type = serializers.CharField(source='customer.id_type', read_only=True)
 
+    currency = serializers.SerializerMethodField()
     # Use SerializerMethodField to convert Money to decimal
     principal_amount = serializers.SerializerMethodField()
     outstanding_balance = serializers.SerializerMethodField()
@@ -732,14 +965,30 @@ class LoanListSerializer(SignedFilesModelSerializer):
     class Meta:
         model = Loan
         fields = [
-            'id', 'loan_number', 'customer_name', 'loan_type',
-            'principal_amount', 'interest_rate', 'interest_type', 'term_months',
+            'id', 'loan_number', 'customer', 'customer_name', 'customer_id_number', 'customer_id_type', 'loan_type',
+            'principal_amount', 'currency', 'interest_rate', 'interest_type', 'term_months',
             'payment_frequency', 'payment_amount', 'outstanding_balance', 'total_paid',
             'status', 'disbursement_date', 'first_payment_date', 'maturity_date',
             'next_payment_date', 'is_overdue', 'days_overdue', 'late_fees',
             'contract_id', 'contract_status', 'contract_is_signed',
-            'total_installments', 'paid_installments', 'created_at'
+            'total_installments', 'paid_installments', 'loan_officer_name', 'collector', 'collector_name', 'in_arrears', 'created_at'
         ]
+
+    def get_in_arrears(self, obj):
+        """Mora según services/arrears.py (anotada en la lista; si no, una consulta)."""
+        from .services.arrears import loan_is_in_arrears
+        return loan_is_in_arrears(obj)
+
+    def get_is_overdue(self, obj):
+        return _loan_is_overdue(obj)
+
+    def get_loan_officer_name(self, obj):
+        officer = obj.loan_officer
+        return officer.get_full_name() if officer else None
+
+    def get_collector_name(self, obj):
+        collector = obj.collector
+        return (collector.get_full_name() or collector.email) if collector else None
 
     def get_principal_amount(self, obj):
         return float(obj.principal_amount.amount) if obj.principal_amount else 0
@@ -753,19 +1002,30 @@ class LoanListSerializer(SignedFilesModelSerializer):
     def get_payment_amount(self, obj):
         return float(obj.payment_amount.amount) if obj.payment_amount else 0
 
-    def get_late_fees(self, obj):
-        return float(obj.late_fees.amount) if obj.late_fees else 0
+    def get_currency(self, obj):
+        return _moneda_del_prestamo(obj)
 
+    def get_late_fees(self, obj):
+        # Mora pendiente de las cuotas (services/arrears.py), no el campo guardado Loan.late_fees.
+        from .services.arrears import loan_pending_late_fees
+        return float(loan_pending_late_fees(obj) or 0)
+
+    # En la lista (`LoanViewSet._annotate_list`) vienen anotados; fuera de ella
+    # (p. ej. `customers/<id>/loans/`) se calculan para ese préstamo.
     def get_total_installments(self, obj):
+        if hasattr(obj, '_total_installments'):
+            return obj._total_installments
         return obj.payment_schedules.count()
 
     def get_paid_installments(self, obj):
+        if hasattr(obj, '_paid_installments'):
+            return obj._paid_installments
         return obj.payment_schedules.filter(status='paid').count()
 
     def get_next_payment_date(self, obj):
-        """Get next pending payment date"""
-        from django.utils import timezone
-
+        """Vencimiento de la próxima cuota sin saldar."""
+        if hasattr(obj, '_next_payment_date'):
+            return obj._next_payment_date
         next_schedule = obj.payment_schedules.filter(
             status__in=['pending', 'overdue', 'partial']
         ).order_by('due_date').first()
@@ -773,20 +1033,12 @@ class LoanListSerializer(SignedFilesModelSerializer):
         return next_schedule.due_date if next_schedule else None
 
     def _get_primary_contract(self, obj):
-        return obj.contracts.filter(is_archived=False).order_by('-generated_at').first()
+        return _primary_contract(obj)
 
     def get_days_overdue(self, obj):
-        """Calculate days overdue from all pending/overdue/partial schedules"""
-        from django.utils import timezone
-
-        most_overdue = obj.payment_schedules.filter(
-            status__in=['pending', 'overdue', 'partial'],
-            due_date__lt=timezone.localdate()
-        ).order_by('due_date').first()
-
-        if most_overdue:
-            return (timezone.localdate() - most_overdue.due_date).days
-        return 0
+        """Días de mora (services/arrears.py): 0 si el préstamo no está en mora."""
+        from .services.arrears import loan_arrears_days
+        return loan_arrears_days(obj)
 
     def get_contract_id(self, obj):
         contract = self._get_primary_contract(obj)
@@ -801,13 +1053,50 @@ class LoanListSerializer(SignedFilesModelSerializer):
         return bool(contract and contract.customer_signed_at)
 
 
-class LoanCreateSerializer(SignedFilesModelSerializer):
+class SinPlantillaActiva(APIException):
+    """400 con `code` plano (un ValidationError lo envolvería en lista)."""
+    status_code = 400
+    default_code = 'sin_plantilla'
+
+    @classmethod
+    def para_tipo(cls, loan_type):
+        tipo = LOAN_TYPE_LABELS_ES.get(loan_type, loan_type)
+        return cls({
+            'contract_template': [
+                f'No hay una plantilla de contrato activa para préstamos de tipo «{tipo}». '
+                'Actívala o crea una en Contratos › Plantillas.'
+            ],
+            'code': 'sin_plantilla',
+        })
+
+
+LOAN_TYPE_LABELS_ES = {
+    'personal': 'Personal',
+    'auto': 'Automóvil',
+    'mortgage': 'Hipotecario',
+    'business': 'Empresarial',
+    'student': 'Estudiantil',
+    'payday': 'Día de Pago',
+}
+
+
+class LoanCreateSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
     """Serializer for creating loans"""
 
     interest_type = serializers.ChoiceField(
         choices=['flat', 'saldo_insoluto', 'french', 'german', 'fixed', 'variable', 'variable_rd']
     )
     loan_officer = TenantUserField(required=False, allow_null=True)
+    contract_template = serializers.PrimaryKeyRelatedField(
+        queryset=ContractTemplate.objects.all(), required=False, allow_null=True, write_only=True,
+        error_messages={
+            'invalid': 'Identificador de plantilla de contrato no válido.',
+            'does_not_exist': 'La plantilla de contrato elegida no existe.',
+            'incorrect_type': 'Identificador de plantilla de contrato no válido.',
+            'null': 'La plantilla de contrato no puede ser nula.',
+        },
+    )
+    special_terms = serializers.CharField(required=False, allow_blank=True, write_only=True)
 
     class Meta:
         model = Loan
@@ -815,9 +1104,50 @@ class LoanCreateSerializer(SignedFilesModelSerializer):
             'id', 'customer', 'loan_type', 'principal_amount', 'interest_rate', 'interest_type',
             'term_months', 'payment_frequency', 'payment_amount',
             'application_date', 'first_payment_date', 'loan_officer',
-            'purpose', 'notes'
+            'purpose', 'notes', 'contract_template', 'special_terms',
         ]
         read_only_fields = ['id']
+
+    def to_internal_value(self, data):
+        # "" en la plantilla equivale a no enviarla (usa la de por defecto del tipo).
+        if hasattr(data, 'get') and data.get('contract_template') == '':
+            data = data.copy()
+            data.pop('contract_template')
+        # Un monto sin `*_currency` va en la moneda del préstamo (`principal_amount_currency`,
+        # validada contra las admitidas en `validate_origination`) o, sin ella, en la por defecto
+        # de la financiera, no en el DOP del modelo (si no, una financiera en US$ sin RD$
+        # admitido no podría prestar).
+        if hasattr(data, 'get'):
+            faltan = [c for c in self.MONEY_FIELDS if c in data and not data.get(f'{c}_currency')]
+            if faltan:
+                moneda = data.get('principal_amount_currency')
+                if not moneda:
+                    tenant = get_policy_tenant(self.context.get('request'))
+                    moneda = getattr(tenant, 'default_currency', None)
+                if moneda:
+                    data = data.copy()
+                    for campo in faltan:
+                        data[f'{campo}_currency'] = moneda
+        return super().to_internal_value(data)
+
+    MONEY_FIELDS = ('principal_amount', 'payment_amount')
+
+    def create(self, validated_data):
+        # La plantilla y las cláusulas no son campos del préstamo: la vista crea el contrato.
+        self.contract_template = validated_data.pop('contract_template', None)
+        self.special_terms = validated_data.pop('special_terms', '')
+        return super().create(validated_data)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        contract = getattr(instance, '_contract', None)
+        if contract is not None:
+            data['contract'] = {
+                'id': str(contract.id),
+                'contract_number': contract.contract_number,
+                'status': contract.status,
+            }
+        return data
 
     def validate(self, attrs):
         from .utils_contracts import get_default_contract_template
@@ -832,13 +1162,34 @@ class LoanCreateSerializer(SignedFilesModelSerializer):
         if attrs['term_months'] < 1:
             raise serializers.ValidationError("Term must be at least 1 month")
 
+        # Todo lo que cuelga del préstamo va en su moneda, la cuota también.
+        from apps.tenants.currency import simbolo_moneda
+
+        cuota = attrs.get('payment_amount')
+        moneda = attrs['principal_amount'].currency.code
+        if cuota is not None and cuota.currency.code != moneda:
+            raise serializers.ValidationError({
+                'payment_amount': f'El préstamo es en {simbolo_moneda(moneda)}; la cuota va en esa moneda.'
+            })
+
         validate_origination(attrs, attrs.get('customer'), self.context.get('request'))
+
+        chosen = attrs.get('contract_template')
+        if chosen is not None:
+            tipo = LOAN_TYPE_LABELS_ES.get(attrs['loan_type'], attrs['loan_type'])
+            if not chosen.is_active:
+                raise serializers.ValidationError({
+                    'contract_template': 'La plantilla elegida está inactiva; elige otra o actívala.'
+                })
+            if chosen.loan_types and attrs['loan_type'] not in chosen.loan_types:
+                raise serializers.ValidationError({
+                    'contract_template': f'La plantilla elegida no aplica a préstamos de tipo «{tipo}».'
+                })
+            return attrs
 
         template = get_default_contract_template(attrs['loan_type'])
         if not template:
-            raise serializers.ValidationError({
-                'loan_type': 'No hay una plantilla de contrato activa para este tipo de préstamo.'
-            })
+            raise SinPlantillaActiva.para_tipo(attrs['loan_type'])
 
         return attrs
 
@@ -904,10 +1255,12 @@ class CollectionContactSerializer(SignedFilesModelSerializer):
     outcome_display = serializers.CharField(source='get_outcome_display', read_only=True)
     contacted_by_name = serializers.CharField(source='contacted_by.get_full_name', read_only=True, allow_null=True)
     promise_amount = serializers.DecimalField(source='promise_amount.amount', max_digits=12, decimal_places=2, read_only=True, allow_null=True)
+    currency = serializers.SerializerMethodField()
 
     class Meta:
         model = CollectionContact
         fields = [
+            'currency',
             'id', 'loan', 'loan_number', 'customer', 'customer_name',
             'contact_date', 'contact_type', 'contact_type_display',
             'contacted_by', 'contacted_by_name', 'outcome', 'outcome_display',
@@ -916,6 +1269,12 @@ class CollectionContactSerializer(SignedFilesModelSerializer):
             'created_at', 'updated_at'
         ]
         read_only_fields = ['id', 'contacted_by', 'created_at', 'updated_at']
+
+    def get_currency(self, obj):
+        # Sin promesa, la del préstamo (todo lo que cuelga de un préstamo va en su moneda).
+        if obj.promise_amount is not None:
+            return obj.promise_amount.currency.code
+        return _moneda_del_prestamo(obj.loan)
 
 
 class CollectionContactCreateSerializer(SignedFilesModelSerializer):
@@ -944,6 +1303,12 @@ class CollectionContactCreateSerializer(SignedFilesModelSerializer):
                 raise serializers.ValidationError("Se requiere fecha de promesa de pago")
             if not attrs.get('promise_amount'):
                 raise serializers.ValidationError("Se requiere monto de promesa de pago")
+
+        # La promesa va en la moneda del préstamo.
+        if loan is not None and attrs.get('promise_amount') is not None:
+            attrs['promise_amount'] = _dinero_en_moneda_del_prestamo(
+                loan, attrs['promise_amount'], self.initial_data, 'promise_amount', 'la promesa'
+            )
 
         return attrs
 
@@ -1053,6 +1418,21 @@ class LoanCalculatorInputSerializer(serializers.Serializer):
         choices=['financed', 'deducted'], required=False, default='deducted'
     )
     start_date = serializers.DateField()
+    currency = serializers.CharField(
+        required=False, max_length=3,
+        help_text="Moneda de la simulación; por defecto la de la financiera. Debe estar admitida.",
+    )
+
+    def validate_currency(self, value):
+        from django.db import connection
+
+        from apps.tenants.currency import monedas_admitidas, simbolo_moneda
+
+        codigo = value.strip().upper()
+        tenant = connection.tenant
+        if codigo not in monedas_admitidas(tenant):
+            raise serializers.ValidationError(f"La financiera no presta en {simbolo_moneda(codigo)}.")
+        return codigo
 
     def validate_principal_amount(self, value):
         if value <= 0:
@@ -1063,6 +1443,22 @@ class LoanCalculatorInputSerializer(serializers.Serializer):
         if value < 0:
             raise serializers.ValidationError("La tasa de interés no puede ser negativa.")
         return value
+
+    def validate_legal_fees(self, value):
+        if value < 0:
+            raise serializers.ValidationError("Los gastos no pueden ser negativos.")
+        return value
+
+    def validate(self, attrs):
+        # Deducidos del desembolso: con gastos ≥ monto no queda nada que entregar.
+        if (
+            attrs.get('legal_fees_condition', 'deducted') == 'deducted'
+            and attrs.get('legal_fees', 0) >= attrs['principal_amount']
+        ):
+            raise serializers.ValidationError({
+                'legal_fees': ["Los gastos deducidos no pueden ser iguales o mayores que el monto."],
+            })
+        return attrs
 
 
 class LoanCalculatorScheduleItemSerializer(serializers.Serializer):
@@ -1099,10 +1495,16 @@ class ContractCreateSerializer(SignedFilesModelSerializer):
         return value
 
 
-class GuarantorSerializer(SignedFilesModelSerializer):
+class GuarantorSerializer(BlankAsNullMixin, SignedFilesModelSerializer):
     """Full serializer for Guarantor CRUD"""
     full_name = serializers.SerializerMethodField()
-    monthly_income = serializers.SerializerMethodField()
+    # Ingreso: se escribe y se lee como número; "" llega como nulo (BlankAsNullMixin). Al darlo de
+    # alta va en la moneda por defecto de la financiera y al editarlo conserva la suya.
+    monthly_income = MoneyAmountField(
+        max_digits=14, decimal_places=2, min_value=Decimal('0'), coerce_to_string=False,
+        allow_null=True, required=False,
+    )
+    monthly_income_currency = serializers.CharField(read_only=True)
     relationship_display = serializers.CharField(source='get_relationship_display', read_only=True)
     status_display = serializers.CharField(source='get_status_display', read_only=True)
     id_type_display = serializers.CharField(source='get_id_type_display', read_only=True)
@@ -1115,7 +1517,7 @@ class GuarantorSerializer(SignedFilesModelSerializer):
             'id_type', 'id_type_display', 'id_number', 'date_of_birth', 'gender',
             'phone', 'alternate_phone', 'email',
             'address', 'city', 'province',
-            'employer_name', 'occupation', 'monthly_income',
+            'employer_name', 'occupation', 'monthly_income', 'monthly_income_currency',
             'relationship', 'relationship_display',
             'id_document', 'proof_of_income',
             'status', 'status_display', 'notes',
@@ -1153,6 +1555,13 @@ class GuarantorSerializer(SignedFilesModelSerializer):
         return attrs
 
     def create(self, validated_data):
+        # El ingreso se guarda en la moneda por defecto de la financiera (como el valor de las garantías).
+        request = self.context.get('request')
+        tenant = getattr(request, 'tenant', None) if request else None
+        moneda = getattr(tenant, 'default_currency', None)
+        if moneda and validated_data.get('monthly_income') is not None:
+            from djmoney.money import Money
+            validated_data['monthly_income'] = Money(validated_data['monthly_income'], moneda)
         guarantor = super().create(validated_data)
         # Sin silenciar errores: corre dentro de la transacción de la vista y un fallo al
         # rehacer el contrato debe deshacer también la escritura del garante.
@@ -1174,9 +1583,6 @@ class GuarantorSerializer(SignedFilesModelSerializer):
 
     def get_full_name(self, obj):
         return obj.get_full_name()
-
-    def get_monthly_income(self, obj):
-        return float(obj.monthly_income.amount) if obj.monthly_income else None
 
 
 class GuarantorListSerializer(SignedFilesModelSerializer):
@@ -1224,3 +1630,91 @@ class CustomerEmailSerializer(SignedFilesModelSerializer):
             'label', 'is_primary', 'notes', 'created_at',
         ]
         read_only_fields = ['id', 'created_at']
+
+
+# === Referencias del cliente ===
+
+from .models_references import CustomerReference
+
+
+class CustomerReferenceSerializer(SignedFilesModelSerializer):
+    relationship_display = serializers.CharField(source='get_relationship_display', read_only=True)
+
+    class Meta:
+        model = CustomerReference
+        fields = [
+            'id', 'customer', 'full_name', 'phone', 'relationship',
+            'relationship_display', 'notes', 'created_at',
+        ]
+        read_only_fields = ['id', 'created_at']
+
+
+# === Condonación de mora (F3b-1b) ===
+
+from .models import LateFeeWaiver
+
+
+def _persona(user):
+    return {'id': user.id, 'name': user.get_full_name()} if user else None
+
+
+class LateFeeWaiverSerializer(serializers.ModelSerializer):
+    """Una condonación (lectura): monto en texto con 2 decimales, personas como {id, name}."""
+    installment_number = serializers.IntegerField(source='schedule.installment_number', read_only=True)
+    amount = serializers.DecimalField(source='amount.amount', max_digits=14, decimal_places=2, read_only=True)
+    authorized_by = serializers.SerializerMethodField()
+    created_by = serializers.SerializerMethodField()
+    voided_by = serializers.SerializerMethodField()
+    currency = serializers.SerializerMethodField()
+
+    class Meta:
+        model = LateFeeWaiver
+        fields = [
+            'id', 'loan', 'schedule', 'installment_number', 'amount', 'currency', 'reason', 'authorized_by',
+            'created_by', 'created_at', 'voided_at', 'voided_by', 'void_reason',
+        ]
+        read_only_fields = fields
+
+    def get_currency(self, obj):
+        return obj.amount.currency.code
+
+    def get_authorized_by(self, obj):
+        return _persona(obj.authorized_by)
+
+    def get_created_by(self, obj):
+        return _persona(obj.created_by)
+
+    def get_voided_by(self, obj):
+        return _persona(obj.voided_by)
+
+
+class LateFeeWaiverItemSerializer(serializers.Serializer):
+    schedule = serializers.UUIDField(error_messages={
+        'required': 'Elige la cuota.', 'invalid': 'Cuota inválida.', 'null': 'Elige la cuota.',
+    })
+    amount = serializers.DecimalField(
+        max_digits=14, decimal_places=2, min_value=Decimal('0.01'),
+        error_messages={
+            'required': 'Indica el monto.',
+            'null': 'Indica el monto.',
+            'invalid': 'Monto inválido.',
+            'min_value': 'El monto debe ser mayor que cero.',
+            'max_decimal_places': 'El monto admite hasta 2 decimales.',
+            'max_digits': 'Monto demasiado grande.',
+            'max_whole_digits': 'Monto demasiado grande.',
+        },
+    )
+
+
+class WaiveLateFeeSerializer(serializers.Serializer):
+    """Cuerpo de `POST /api/loans/{id}/waive-late-fee/` (sin la autorización, que va aparte).
+
+    Sin `items` (o vacío) se condona toda la mora pendiente del préstamo. Que cada monto no
+    supere la mora pendiente de su cuota lo valida la vista con el préstamo bloqueado.
+    """
+    items = LateFeeWaiverItemSerializer(many=True, required=False)
+    reason = serializers.CharField(error_messages={
+        'required': 'Indica el motivo de la condonación.',
+        'blank': 'Indica el motivo de la condonación.',
+        'null': 'Indica el motivo de la condonación.',
+    })

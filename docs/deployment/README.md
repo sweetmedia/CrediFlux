@@ -724,6 +724,10 @@ docker-compose -f docker-compose.prod.yml exec -T db \
 
 ### Deploy de Nueva Versión
 
+Antes de subir, en la Mac: `scripts/release/publicar.sh` publica las entradas de `changelog.d/`
+(CHANGELOG, `/novedades`, commit `release: vX.Y.Z` y tag) y luego se empujan rama y tag. Detalle
+en [`VPS.md` §8](VPS.md#8-actualizar) y [`changelog.d/README.md`](../../changelog.d/README.md).
+
 ```bash
 cd /opt/crediflux
 

@@ -213,13 +213,13 @@ export default function ContractsPage() {
                 </div>
 
                 <div className="flex flex-wrap gap-2 lg:flex-col lg:items-stretch">
-                  <Link href="/contracts/generate">
+                  <Link href="/loans/new?from=contract">
                     <Button className="h-10 w-full bg-white text-[#163300] hover:bg-white/90 lg:min-w-[200px]">
                       <Plus className="mr-2 h-4 w-4" />
-                      Generar contrato
+                      Nuevo contrato
                     </Button>
                   </Link>
-                  <Link href="/contracts/templates">
+                  <Link href="/contract-templates">
                     <Button variant="outline" className="h-10 w-full border-white/20 bg-white/5 text-white hover:bg-white/10 hover:text-white lg:min-w-[200px]">
                       <FileEdit className="mr-2 h-4 w-4" />
                       Ver plantillas
@@ -367,10 +367,10 @@ export default function ContractsPage() {
                     Mostrar archivados
                   </span>
                 </label>
-                <Link href="/contracts/generate">
+                <Link href="/loans/new?from=contract">
                   <Button className="h-10 w-full bg-[#163300] hover:bg-[#0f2400] xl:w-auto">
                     <Plus className="mr-2 h-4 w-4" />
-                    Generar Contrato
+                    Nuevo contrato
                   </Button>
                 </Link>
               </div>
@@ -394,12 +394,12 @@ export default function ContractsPage() {
                 <p className="text-sm text-slate-600 mb-6">
                   {searchTerm || statusFilter !== 'all'
                     ? 'No se encontraron contratos con ese criterio'
-                    : 'Genera tu primer contrato de préstamo'}
+                    : 'El contrato se genera junto con la solicitud del préstamo'}
                 </p>
-                <Link href="/contracts/generate">
+                <Link href="/loans/new?from=contract">
                   <Button className="bg-[#163300] hover:bg-[#0f2400]">
                     <Plus className="mr-2 h-4 w-4" />
-                    Generar Primer Contrato
+                    Nuevo contrato
                   </Button>
                 </Link>
               </div>

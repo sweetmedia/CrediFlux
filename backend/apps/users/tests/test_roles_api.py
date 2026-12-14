@@ -85,7 +85,10 @@ def test_lista_los_roles_de_la_financiera_con_su_cuenta_de_usuarios(api_client, 
     assert roles['collector']['user_count'] == 2  # también los inactivos: siguen teniendo el rol
     assert roles['collector']['is_system'] is True
     assert set(roles['admin']['permissions']) == ALL_CODES
-    assert set(roles['viewer']) == {'key', 'name', 'description', 'is_system', 'permissions', 'user_count'}
+    assert set(roles['viewer']) == {
+        'key', 'name', 'description', 'is_system', 'permissions', 'user_count',
+        'default_permissions', 'is_modified',
+    }
 
 
 def test_detalle_por_clave(api_client, user_factory, tenant_schema):

@@ -4,6 +4,9 @@ import { useRouter } from '@/lib/navigation';
 import { useAuth } from '@/lib/contexts/AuthContext';
 import { paymentsAPI } from '@/lib/api/loans';
 import { LoanPayment, PaginatedResponse } from '@/types';
+import { MontosPorMoneda } from '@/components/cf/MontosPorMoneda';
+import { money } from '@/app/customers/format';
+import { totalPorMoneda } from '@/lib/utils/montos';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ArrowLeft, ArrowRight, Building2, CircleDollarSign, Landmark, Loader2, Wallet } from 'lucide-react';
@@ -52,16 +55,13 @@ export default function CajaBancoReportPage() {
     }
   };
 
-  const formatCurrency = (amount: number | string | undefined) =>
-    new Intl.NumberFormat('es-DO', { style: 'currency', currency: 'DOP' }).format(Number(amount || 0));
-
   const methodBlocks = useMemo(() => {
     const make = (label: string, items: LoanPayment[], tone: string) => ({
       label,
       items,
       tone,
       count: items.length,
-      total: items.reduce((sum, item) => sum + Number(item.amount || 0), 0),
+      total: totalPorMoneda(items, (i) => i.currency, (i) => i.amount),
     });
 
     return [
@@ -73,9 +73,9 @@ export default function CajaBancoReportPage() {
     ];
   }, [cashPayments, bankTransfers, checks, cards, mobile]);
 
-  const cashVisible = cashPayments.reduce((sum, item) => sum + Number(item.amount || 0), 0);
-  const bankVisible = [...bankTransfers, ...checks].reduce((sum, item) => sum + Number(item.amount || 0), 0);
-  const digitalVisible = [...cards, ...mobile].reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  const cashVisible = totalPorMoneda(cashPayments, (i) => i.currency, (i) => i.amount);
+  const bankVisible = totalPorMoneda([...bankTransfers, ...checks], (i) => i.currency, (i) => i.amount);
+  const digitalVisible = totalPorMoneda([...cards, ...mobile], (i) => i.currency, (i) => i.amount);
 
   if (authLoading || isLoading) {
     return <div className="flex min-h-screen items-center justify-center bg-[#f6f8f7]"><Loader2 className="h-8 w-8 animate-spin text-[#163300]" /></div>;
@@ -98,9 +98,9 @@ export default function CajaBancoReportPage() {
         {error ? <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div> : null}
 
         <div className="grid gap-4 md:grid-cols-3">
-          <Card className="border-[#d7e2db] shadow-none"><CardContent className="p-5"><p className="text-xs uppercase tracking-wide text-slate-500">Caja visible</p><p className="mt-2 text-3xl font-semibold text-[#163300]">{formatCurrency(cashVisible)}</p><p className="mt-1 text-sm text-slate-600">Pagos completados en efectivo</p></CardContent></Card>
-          <Card className="border-[#d7e2db] shadow-none"><CardContent className="p-5"><p className="text-xs uppercase tracking-wide text-slate-500">Banco visible</p><p className="mt-2 text-3xl font-semibold text-[#163300]">{formatCurrency(bankVisible)}</p><p className="mt-1 text-sm text-slate-600">Transferencias y cheques</p></CardContent></Card>
-          <Card className="border-[#d7e2db] shadow-none"><CardContent className="p-5"><p className="text-xs uppercase tracking-wide text-slate-500">Digital visible</p><p className="mt-2 text-3xl font-semibold text-[#163300]">{formatCurrency(digitalVisible)}</p><p className="mt-1 text-sm text-slate-600">Tarjetas y pagos móviles</p></CardContent></Card>
+          <Card className="border-[#d7e2db] shadow-none"><CardContent className="p-5"><p className="text-xs uppercase tracking-wide text-slate-500">Caja visible</p><p className="mt-2 text-3xl font-semibold text-[#163300]"><MontosPorMoneda montos={cashVisible} decimales={2} /></p><p className="mt-1 text-sm text-slate-600">Pagos completados en efectivo</p></CardContent></Card>
+          <Card className="border-[#d7e2db] shadow-none"><CardContent className="p-5"><p className="text-xs uppercase tracking-wide text-slate-500">Banco visible</p><p className="mt-2 text-3xl font-semibold text-[#163300]"><MontosPorMoneda montos={bankVisible} decimales={2} /></p><p className="mt-1 text-sm text-slate-600">Transferencias y cheques</p></CardContent></Card>
+          <Card className="border-[#d7e2db] shadow-none"><CardContent className="p-5"><p className="text-xs uppercase tracking-wide text-slate-500">Digital visible</p><p className="mt-2 text-3xl font-semibold text-[#163300]"><MontosPorMoneda montos={digitalVisible} decimales={2} /></p><p className="mt-1 text-sm text-slate-600">Tarjetas y pagos móviles</p></CardContent></Card>
         </div>
 
         <Card className="border-[#d7e2db] shadow-none">
@@ -114,7 +114,7 @@ export default function CajaBancoReportPage() {
                 <div className={`mb-4 rounded-2xl border p-4 ${block.tone}`}>
                   <p className="text-xs uppercase tracking-wide">{block.label}</p>
                   <p className="mt-2 text-2xl font-semibold">{block.count}</p>
-                  <p className="mt-1 text-sm">{formatCurrency(block.total)}</p>
+                  <p className="mt-1 text-sm"><MontosPorMoneda montos={block.total} decimales={2} /></p>
                 </div>
                 <div className="space-y-3">
                   {block.items.length === 0 ? (
@@ -126,7 +126,7 @@ export default function CajaBancoReportPage() {
                           <p className="font-medium text-slate-900">{payment.customer_name}</p>
                           <p className="text-sm text-slate-500">{payment.payment_number} · {payment.loan_number}</p>
                         </div>
-                        <p className="font-semibold text-slate-900">{formatCurrency(payment.amount)}</p>
+                        <p className="font-semibold text-slate-900">{money(payment.amount, payment.currency)}</p>
                       </div>
                     </div>
                   ))}

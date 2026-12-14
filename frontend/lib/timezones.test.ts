@@ -1,10 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import { COMMON_TIMEZONES, DEFAULT_TIMEZONE, timezoneOptions, utcOffsetLabel } from './timezones';
+import { COMMON_TIMEZONES, timezoneOptions, utcOffsetLabel } from './timezones';
 
 describe('timezones', () => {
-  it('Nueva York es la zona por defecto y la primera opción', () => {
-    expect(DEFAULT_TIMEZONE).toBe('America/New_York');
+  it('Nueva York es la primera opción', () => {
     expect(timezoneOptions()[0].value).toBe('America/New_York');
   });
 

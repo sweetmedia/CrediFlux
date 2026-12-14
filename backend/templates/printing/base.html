@@ -1,0 +1,18 @@
+{% load printing %}<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>{% block title %}CrediFlux{% endblock %}</title>
+<link rel="stylesheet" href="print.css">
+<style>
+  :root { --tenant-primary: {{ lh.primary_color|default:"#163300" }}; }
+  @page { size: {% block page_size %}letter{% endblock %}; margin: .6in .7in .8in; }
+</style>
+{% block extra_css %}{% endblock %}
+{% include "printing/_footer.html" %}
+</head>
+<body>
+{% include "printing/_letterhead.html" %}
+{% block content %}{% endblock %}
+</body>
+</html>

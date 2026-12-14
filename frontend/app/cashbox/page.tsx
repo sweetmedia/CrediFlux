@@ -16,8 +16,12 @@ import { Label } from '@/components/ui/label';
 import { NativeSelect } from '@/components/ui/native-select';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { ErrorState } from '@/components/ui/error-state';
 import { getApiErrorMessage } from '@/lib/api/client';
+import { money } from '@/app/customers/format';
+import { simboloMoneda } from '@/lib/utils/currency';
+import { formatMontos } from '@/lib/utils/montos';
 import {
   Loader2,
   DollarSign,
@@ -36,7 +40,10 @@ import {
   RefreshCw,
   User,
   Building,
+  Printer,
 } from 'lucide-react';
+import { toast } from 'sonner';
+import { SplitButton } from '@/components/cf/SplitButton';
 
 const INFLOW_CATEGORIES = [
   { value: 'loan_payment', label: 'Pago de préstamo' },
@@ -90,12 +97,10 @@ export default function CashboxPage() {
   const [movCustomerName, setMovCustomerName] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const currencySymbol = config?.currency_symbol || 'RD$';
-  const fmt = (n: number | null | undefined) => {
-    if (n === null || n === undefined) return `${currencySymbol}0.00`;
-    const num = typeof n === 'string' ? parseFloat(n) : n;
-    return `${currencySymbol}${num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  };
+  // La sesión abierta manda: sus resúmenes y movimientos van en su moneda; la apertura nueva, en la de la financiera.
+  const monedaDefecto = config?.currency || 'DOP';
+  const monedaSesion = activeSession?.currency ?? monedaDefecto;
+  const fmt = (n: number | string | null | undefined, moneda: string = monedaSesion) => money(n, moneda);
 
   useEffect(() => {
     if (!authLoading && !isAuthenticated) router.push('/login');
@@ -104,6 +109,14 @@ export default function CashboxPage() {
   useEffect(() => {
     setFormError('');
   }, [showOpenModal, showCloseModal, showMovementModal]);
+
+  const imprimirCierre = async (sessionId: string, formato?: 'carta' | 'ticket') => {
+    try {
+      await cashboxAPI.downloadClosePdf(sessionId, formato);
+    } catch {
+      toast.error('No se pudo descargar el cierre de caja.');
+    }
+  };
 
   const fetchData = async () => {
     try {
@@ -192,7 +205,7 @@ export default function CashboxPage() {
         movement_type: movementType,
         category: movCategory,
         amount: movAmount,
-        amount_currency: 'DOP',
+        amount_currency: activeSession.currency,
         description: movDescription,
         reference: movReference,
         customer_name: movCustomerName,
@@ -452,7 +465,7 @@ export default function CashboxPage() {
                           <td className="py-2 px-3 text-gray-900">{mov.description}</td>
                           <td className="py-2 px-3 text-gray-500">{mov.customer_name || '—'}</td>
                           <td className={`py-2 px-3 text-right font-medium ${mov.movement_type === 'inflow' ? 'text-green-700' : 'text-red-700'}`}>
-                            {mov.movement_type === 'inflow' ? '+' : '-'}{fmt(mov.amount)}
+                            {mov.movement_type === 'inflow' ? '+' : '-'}{fmt(mov.amount, mov.currency)}
                           </td>
                         </tr>
                       ))}
@@ -499,9 +512,24 @@ export default function CashboxPage() {
                       </p>
                     </div>
                   </div>
-                  <div className="text-right">
-                    <p className="text-sm font-medium">{fmt(sess.opening_balance)}</p>
-                    <Badge variant="outline" className="text-[10px]">{sess.status_display}</Badge>
+                  <div className="flex items-center gap-3">
+                    {(sess.status === 'closed' || sess.status === 'reconciled') && (
+                      <SplitButton
+                        onClick={() => void imprimirCierre(sess.id)}
+                        menuLabel={`Formato del cierre de ${sess.register_name}`}
+                        options={[
+                          { label: 'Carta', onSelect: () => void imprimirCierre(sess.id, 'carta') },
+                          { label: 'Ticket 80 mm', onSelect: () => void imprimirCierre(sess.id, 'ticket') },
+                        ]}
+                      >
+                        <Printer aria-hidden="true" className="h-3.5 w-3.5" />
+                        Cierre de caja
+                      </SplitButton>
+                    )}
+                    <div className="text-right">
+                      <p className="text-sm font-medium">{fmt(sess.opening_balance, sess.currency)}</p>
+                      <Badge variant="outline" className="text-[10px]">{sess.status_display}</Badge>
+                    </div>
                   </div>
                 </div>
               ))}
@@ -534,7 +562,7 @@ export default function CashboxPage() {
                 </NativeSelect>
               </div>
               <div>
-                <Label>Balance de Apertura ({currencySymbol})</Label>
+                <Label>Balance de Apertura ({simboloMoneda(monedaDefecto)})</Label>
                 <Input type="number" step="0.01" placeholder="0.00" value={openingBalance} onChange={e => setOpeningBalance(e.target.value)} />
               </div>
               <div>
@@ -565,8 +593,15 @@ export default function CashboxPage() {
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
+              {summary && Object.keys(summary.otras_monedas ?? {}).length > 0 && (
+                <Alert>
+                  <AlertDescription>
+                    {`Otras monedas en caja: ${formatMontos(summary.otras_monedas, monedaSesion, { decimales: 2 })} (no cuentan en este cuadre)`}
+                  </AlertDescription>
+                </Alert>
+              )}
               <div>
-                <Label>Balance de Cierre ({currencySymbol})</Label>
+                <Label>Balance de Cierre ({simboloMoneda(monedaSesion)})</Label>
                 <Input type="number" step="0.01" placeholder="0.00" value={closingBalance} onChange={e => setClosingBalance(e.target.value)} />
                 {closingBalance && summary && (
                   <p className={`text-xs mt-1 ${parseFloat(closingBalance) - summary.expected_balance === 0 ? 'text-green-600' : parseFloat(closingBalance) - summary.expected_balance > 0 ? 'text-blue-600' : 'text-red-600'}`}>
@@ -610,7 +645,7 @@ export default function CashboxPage() {
                 </NativeSelect>
               </div>
               <div>
-                <Label>Monto ({currencySymbol})</Label>
+                <Label>Monto ({simboloMoneda(monedaSesion)})</Label>
                 <Input type="number" step="0.01" placeholder="0.00" value={movAmount} onChange={e => setMovAmount(e.target.value)} />
               </div>
               <div>

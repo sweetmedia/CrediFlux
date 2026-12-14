@@ -5,8 +5,6 @@
  * usadas por las financieras y después todas las que conoce el navegador.
  */
 
-export const DEFAULT_TIMEZONE = 'America/New_York';
-
 export const COMMON_TIMEZONES: { value: string; label: string }[] = [
   { value: 'America/New_York', label: 'Nueva York (Este de EE. UU.)' },
   { value: 'America/Santo_Domingo', label: 'Santo Domingo (República Dominicana)' },

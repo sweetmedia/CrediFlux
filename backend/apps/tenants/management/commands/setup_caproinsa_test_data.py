@@ -20,9 +20,9 @@ class Command(BaseCommand):
             # ============================================================
             # INTEREST RATES
             # ============================================================
-            tenant.default_interest_rate = Decimal('15.00')  # 15% anual
-            tenant.min_interest_rate = Decimal('8.00')       # 8% mínimo
-            tenant.max_interest_rate = Decimal('30.00')      # 30% máximo
+            tenant.default_interest_rate = Decimal('5.00')   # 5% mensual
+            tenant.min_interest_rate = Decimal('1.00')       # 1% mensual mínimo
+            tenant.max_interest_rate = Decimal('10.00')      # 10% mensual máximo
 
             # ============================================================
             # LOAN AMOUNTS & TERMS
@@ -113,8 +113,6 @@ class Command(BaseCommand):
             # ============================================================
             # ADDITIONAL LOAN SETTINGS
             # ============================================================
-            tenant.allow_early_repayment = True
-            tenant.early_repayment_penalty = Decimal('2.00')  # 2% penalidad
             tenant.max_active_loans_per_customer = 3
 
             # ============================================================

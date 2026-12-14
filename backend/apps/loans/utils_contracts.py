@@ -5,6 +5,13 @@ from decimal import Decimal
 from django.utils import timezone
 import re
 
+from apps.tenants.currency import (
+    NOMBRES_MONEDA_LETRAS, moneda_femenina, nombre_moneda_letras, simbolo_moneda,
+    singular_moneda_letras,
+)
+
+from .amortization import normalize_method, number_of_payments, schedule_due_dates
+
 
 def get_spanish_month_name(month_number):
     """
@@ -61,8 +68,18 @@ def _apocopar(words):
     return words
 
 
-def number_to_words_es(number):
-    """Convierte un entero no negativo a letras en español (mayúsculas): 82800 -> 'OCHENTA Y DOS MIL OCHOCIENTOS'."""
+def _centenas_femeninas(words):
+    """DOSCIENTOS -> DOSCIENTAS (… QUINIENTAS, NOVECIENTAS) delante de un sustantivo femenino."""
+    return words.replace('IENTOS', 'IENTAS')
+
+
+def number_to_words_es(number, femenino=False):
+    """Convierte un entero no negativo a letras en español (mayúsculas): 82800 -> 'OCHENTA Y DOS MIL OCHOCIENTOS'.
+
+    `femenino` concuerda con un sustantivo femenino (libras): las centenas de los miles y de las
+    unidades (DOSCIENTAS MIL TRESCIENTAS) y el UNO final (VEINTIUNA). Los millones no cambian
+    (MILLÓN es masculino) y delante de MIL queda la apócope (VEINTIÚN MIL).
+    """
     n = int(number)
     if n == 0:
         return 'CERO'
@@ -73,9 +90,11 @@ def number_to_words_es(number):
     if millones:
         parts.append('UN MILLÓN' if millones == 1 else f'{_apocopar(number_to_words_es(millones))} MILLONES')
     if miles:
-        parts.append('MIL' if miles == 1 else f'{_apocopar(_hasta_999(miles))} MIL')
+        grupo = _apocopar(_hasta_999(miles))
+        parts.append('MIL' if miles == 1 else f'{_centenas_femeninas(grupo) if femenino else grupo} MIL')
     if unidades:
-        parts.append(_hasta_999(unidades))
+        grupo = _hasta_999(unidades)
+        parts.append(_femenino(_centenas_femeninas(grupo)) if femenino else grupo)
     return ' '.join(parts)
 
 
@@ -87,8 +106,9 @@ def amount_to_words_es(amount, currency_name='PESOS'):
     integer_part = int(amount)
     cents = int((amount - integer_part) * 100)
     if integer_part == 1:
-        return f"UN {currency_name[:-1] if currency_name.endswith('S') else currency_name} CON {cents:02d}/100"
-    words = number_to_words_es(integer_part)
+        articulo, singular = singular_moneda_letras(currency_name)
+        return f"{articulo} {singular} CON {cents:02d}/100"
+    words = number_to_words_es(integer_part, femenino=moneda_femenina(currency_name))
     if words.endswith('MILLÓN') or words.endswith('MILLONES'):
         words += ' DE'
     return f"{_apocopar(words)} {currency_name} CON {cents:02d}/100"
@@ -102,11 +122,33 @@ PAYMENT_FREQUENCY_ES = {
     'quarterly': ('Trimestral', 'trimestrales'),
 }
 
+# Método de amortización en palabras, para el texto del contrato (los heredados, por su equivalente).
+AMORTIZATION_METHOD_ES = {
+    'flat': 'interés plano',
+    'saldo_insoluto': 'saldo insoluto',
+    'french': 'francés (cuota fija)',
+    'german': 'alemán (capital fijo)',
+    'variable_rd': 'tasa directa por período',
+}
+
 LATE_FEE_FREQUENCY_ES = {
     'daily': 'por cada día de retraso',
     'monthly': 'por cada mes de retraso',
     'one_time': 'por única vez al vencer la cuota',
 }
+
+
+def moneda_curso(moneda):
+    """`{{moneda_curso}}`: el peso es la moneda de curso legal; otra moneda se dice por su nombre.
+
+    «moneda de curso legal» para DOP; «en dólares estadounidenses» (el nombre en
+    minúsculas, que concuerda tras «la suma» y «cuotas») para las demás; un código sin nombre
+    conocido va tal cual («en CHF»).
+    """
+    if moneda == 'DOP':
+        return 'moneda de curso legal'
+    nombre = NOMBRES_MONEDA_LETRAS[moneda].lower() if moneda in NOMBRES_MONEDA_LETRAS else moneda
+    return f'en {nombre}'
 
 
 # Línea para completar a mano cuando falta un dato del tenant (documentos legales)
@@ -127,7 +169,101 @@ def _money_str(value, currency_symbol='RD$'):
     return f"{currency_symbol} {Decimal(str(value)):,.2f}"
 
 
-def replace_contract_variables(template_content, loan, tenant=None):
+def percentage_to_words_es(percentage):
+    """Porcentaje en letras y cifra, como el modelo de contrato: 2.5 -> 'DOS PUNTO CINCO POR CIENTO (2.5 %)'."""
+    value = Decimal(str(percentage)).quantize(Decimal('0.01'))
+    integer_part, cents = divmod(int(value * 100), 100)
+    words = _apocopar(number_to_words_es(integer_part))
+    figure = str(integer_part)
+    if cents:
+        fraction = f"{cents:02d}".rstrip('0')
+        figure += f".{fraction}"
+        zeros = 'CERO ' if fraction.startswith('0') else ''
+        words += f" PUNTO {zeros}{number_to_words_es(int(fraction))}"
+    return f"{words} POR CIENTO ({figure} %)"
+
+
+def _days_to_words(days):
+    return f"{_apocopar(number_to_words_es(days))} ({days})"
+
+
+def _sin_mora(policy):
+    """Sin mora, o mora fija sin monto en la moneda del préstamo (el cálculo cobra 0): no hay recargo."""
+    return policy.fee_type == 'none' or (policy.fee_type == 'fixed' and policy.fixed_amount <= 0)
+
+
+def late_fee_clause(tenant, moneda=None):
+    """Cláusula de mora según la política de la financiera, para `{{mora_clausula}}`.
+
+    Va después de «se obligan a pagar» y antes de «todas las costas y gastos…», así que cierra
+    con «, así como» (con mora). Sin mora abre y cierra con coma («se obligan a pagar, sin recargo
+    alguno por concepto de interés indemnizatorio o mora, todas las costas…»); la coma de apertura
+    se pega a la palabra anterior en `replace_contract_variables`.
+    """
+    if tenant is None:
+        return BLANK
+    from .late_fees import policy_for
+
+    policy = policy_for(tenant, moneda)  # la misma que usa el cálculo (monto fijo 0 -> Constance)
+    if _sin_mora(policy):
+        return ', sin recargo alguno por concepto de interés indemnizatorio o mora,'
+    grace = policy.grace_days
+    if policy.fee_type == 'fixed':
+        amount = policy.fixed_amount
+        moneda = moneda or tenant.default_currency
+        clause = (f"una suma adicional de {amount_to_words_es(amount, nombre_moneda_letras(moneda))} "
+                  f"({_money_str(amount, simbolo_moneda(moneda))})")
+    else:
+        clause = (f"una suma adicional equivalente al {percentage_to_words_es(policy.percentage)} "
+                  f"del saldo pendiente de dicha cuota")
+    day_word = 'día' if grace == 1 else 'días'
+    if policy.frequency == 'one_time' and grace > 0:
+        # Un solo cargo cuando pasa la gracia: «al vencer la cuota» contradiría los días de gracia.
+        clause += f" por única vez cuando la cuota tenga más de {_days_to_words(grace)} {day_word} de retraso"
+    else:
+        frequency = LATE_FEE_FREQUENCY_ES.get(policy.frequency, '')
+        if frequency:
+            clause += f" {frequency}"
+        if grace > 0:
+            clause += f", después de {_days_to_words(grace)} {day_word} de gracia"
+    return f"{clause}, a título de interés indemnizatorio o mora, así como"
+
+
+def _femenino(words):
+    """'UNO' delante de un sustantivo femenino (cuotas): UNA, VEINTIUNA, TREINTA Y UNA."""
+    return words[:-1] + 'A' if words.endswith('UNO') else words
+
+
+def early_payoff_clause(tenant):
+    """Cláusula de saldo anticipado (SEXTO del pagaré), para `{{clausula_saldo_anticipado}}`.
+
+    Sigue a «pretendan saldar dicha deuda antes del plazo establecido en este contrato,» y la
+    plantilla pone el «;». Con N cuotas mínimas (`early_payoff_min_installments`) dice la
+    indemnización de N cuotas, con el número en letras y cifra; con 0, que sólo se paga el capital.
+    """
+    if tenant is None:
+        return BLANK
+    n = getattr(tenant, 'early_payoff_min_installments', 0) or 0
+    if n <= 0:
+        return 'sólo pagarán el capital pendiente, sin indemnización alguna'
+    cuotas = 'cuota' if n == 1 else 'cuotas'
+    return (f"se comprometen con LA ACREEDORA a un pago mínimo de "
+            f"{_femenino(number_to_words_es(n))} ({n}) {cuotas} a título de indemnización")
+
+
+def _late_fee_label(tenant, moneda=None):
+    """`{{mora_porcentaje}}`: el porcentaje, o el monto si la mora es fija (sin monto: «0%», como sin mora)."""
+    from .late_fees import policy_for
+
+    policy = policy_for(tenant, moneda)
+    if _sin_mora(policy):
+        return '0%'
+    if policy.fee_type == 'fixed':
+        return _money_str(policy.fixed_amount, simbolo_moneda(moneda or tenant.default_currency))
+    return f"{policy.percentage}%"
+
+
+def replace_contract_variables(template_content, loan, tenant=None, overrides=None):
     """
     Replace template variables with actual loan/customer data.
 
@@ -141,9 +277,11 @@ def replace_contract_variables(template_content, loan, tenant=None):
     - {{loan_number}}: Loan number
     - {{loan_amount}}: Principal loan amount
     - {{loan_amount_words}}: Loan amount in words
+    - {{moneda_curso}}: «moneda de curso legal» (pesos) o «en dólares estadounidenses»…
     - {{interest_rate}}: Monthly interest rate (the app stores rates as % per month)
     - {{loan_term}}: Loan term in months
     - {{payment_frequency}}: Payment frequency
+    - {{amortization_method}}: Método de amortización en palabras (ej. «francés (cuota fija)»)
     - {{monthly_payment}}: Monthly payment amount
     - {{total_amount}}: Total amount to be repaid
     - {{disbursement_date}}: Date loan was disbursed
@@ -154,6 +292,7 @@ def replace_contract_variables(template_content, loan, tenant=None):
     - {{company_address}}: Tenant address
     - {{company_phone}}: Tenant phone
     - {{company_email}}: Tenant email
+    - {{company_rnc}}: Tenant RNC (alias de {{company_tax_id}})
     - {{contract_date}}: Date contract was generated
     - {{año}}: Current year
     - {{mes}}: Current month (name)
@@ -165,16 +304,21 @@ def replace_contract_variables(template_content, loan, tenant=None):
     - {{guarantor_name}}: Guarantor name (if applicable)
     - {{guarantor_id}}: Guarantor ID (if applicable)
     - {{collateral_description}}: Description of collaterals
+
+    `overrides` ({'total_amount': 'RD$ 1,000.00'}) pisa el valor de una variable para un documento
+    concreto (la intimación exige el saldo para saldar, no `outstanding_balance`).
     """
 
     customer = loan.customer
     content = template_content
 
-    # Get current date
-    now = timezone.now()
+    # Hoy en la zona del tenant (la activa de la petición): de noche no salta al día siguiente en UTC
+    now = timezone.localtime()
 
     company_name = (tenant.business_name or tenant.name) if tenant else 'N/A'
-    currency_symbol = getattr(tenant, 'currency_symbol', 'RD$') if tenant else 'RD$'
+    moneda = loan.principal_amount.currency.code
+    currency_symbol = simbolo_moneda(moneda)
+    moneda_letras = nombre_moneda_letras(moneda)
     customer_name = customer.get_full_name()
     customer_address = f"{customer.address_line1 or ''}{', ' + customer.address_line2 if customer.address_line2 else ''}, {customer.city or ''}, {customer.state or ''}".strip(', ')
     customer_id_number = customer.id_number or 'N/A'
@@ -186,9 +330,14 @@ def replace_contract_variables(template_content, loan, tenant=None):
         total_with_interest = sum((s.total_amount.amount for s in schedules), Decimal('0'))
         final_payment_date = schedules[-1].due_date
     else:
-        installments = 0
+        # El contrato nace con el préstamo, antes del desembolso: aún no hay cronograma, así
+        # que las cuotas y la última fecha salen de las mismas reglas que lo generarán.
+        installments = number_of_payments(loan.term_months, loan.payment_frequency) if loan.term_months else 0
         total_with_interest = loan.total_amount.amount
         final_payment_date = loan.maturity_date
+        if loan.first_payment_date and installments:
+            final_payment_date = schedule_due_dates(
+                loan.first_payment_date, loan.payment_frequency, installments)[-1]
     frequency_singular, frequency_plural = PAYMENT_FREQUENCY_ES.get(
         loan.payment_frequency, (loan.get_payment_frequency_display(), loan.get_payment_frequency_display())
     )
@@ -215,19 +364,24 @@ def replace_contract_variables(template_content, loan, tenant=None):
         '{{loan_number}}': loan.loan_number,
         '{{numero_prestamo}}': loan.loan_number,
         '{{loan_amount}}': _money_str(loan.principal_amount, currency_symbol),
-        '{{loan_amount_words}}': amount_to_words_es(loan.principal_amount),
+        '{{loan_amount_words}}': amount_to_words_es(loan.principal_amount, moneda_letras),
+        '{{moneda_curso}}': moneda_curso(moneda),
         '{{interest_rate}}': f"{loan.interest_rate}%",
         '{{loan_term}}': str(loan.term_months),
         '{{plazo_prestamo}}': str(loan.term_months),
         '{{payment_frequency}}': frequency_singular,
         '{{frecuencia_pago}}': frequency_singular,
         '{{frecuencia_pago_plural}}': frequency_plural,
+        '{{amortization_method}}': AMORTIZATION_METHOD_ES.get(
+            normalize_method(loan.interest_type), loan.get_interest_type_display()),
+        '{{metodo_amortizacion}}': AMORTIZATION_METHOD_ES.get(
+            normalize_method(loan.interest_type), loan.get_interest_type_display()),
         '{{monthly_payment}}': _money_str(loan.payment_amount, currency_symbol) if loan.payment_amount else 'N/A',
         '{{total_amount}}': _money_str(loan.outstanding_balance, currency_symbol) if loan.outstanding_balance else 'N/A',
         '{{monto_cuota}}': _money_str(loan.payment_amount, currency_symbol) if loan.payment_amount else 'N/A',
-        '{{monto_cuota_letras}}': amount_to_words_es(loan.payment_amount) if loan.payment_amount else 'N/A',
+        '{{monto_cuota_letras}}': amount_to_words_es(loan.payment_amount, moneda_letras) if loan.payment_amount else 'N/A',
         '{{total_con_interes}}': _money_str(total_with_interest, currency_symbol),
-        '{{total_con_interes_letras}}': amount_to_words_es(total_with_interest),
+        '{{total_con_interes_letras}}': amount_to_words_es(total_with_interest, moneda_letras),
         '{{cantidad_cuotas}}': str(installments) if installments else 'N/A',
         '{{cantidad_cuotas_letras}}': number_to_words_es(installments) if installments else 'N/A',
 
@@ -256,8 +410,11 @@ def replace_contract_variables(template_content, loan, tenant=None):
             '{{company_phone}}': str(tenant.phone) if tenant.phone else 'N/A',
             '{{company_email}}': tenant.email or 'N/A',
             '{{company_tax_id}}': tenant.tax_id or BLANK,
-            '{{mora_porcentaje}}': f"{tenant.late_fee_percentage}%",
+            '{{company_rnc}}': tenant.tax_id or BLANK,
+            '{{mora_porcentaje}}': _late_fee_label(tenant, moneda),
             '{{mora_frecuencia}}': LATE_FEE_FREQUENCY_ES.get(tenant.late_fee_frequency, ''),
+            '{{mora_clausula}}': late_fee_clause(tenant, moneda),
+            '{{clausula_saldo_anticipado}}': early_payoff_clause(tenant),
             '{{ciudad}}': tenant.city or BLANK,
             '{{municipio}}': tenant.city or BLANK,  # Using city as municipality
             '{{provincia}}': tenant.state or BLANK,
@@ -270,8 +427,11 @@ def replace_contract_variables(template_content, loan, tenant=None):
             '{{company_phone}}': 'N/A',
             '{{company_email}}': 'N/A',
             '{{company_tax_id}}': BLANK,
+            '{{company_rnc}}': BLANK,
             '{{mora_porcentaje}}': 'N/A',
             '{{mora_frecuencia}}': '',
+            '{{mora_clausula}}': BLANK,
+            '{{clausula_saldo_anticipado}}': BLANK,
             '{{ciudad}}': 'N/A',
             '{{municipio}}': 'N/A',
             '{{provincia}}': 'N/A',
@@ -305,17 +465,23 @@ def replace_contract_variables(template_content, loan, tenant=None):
     collaterals = loan.collaterals.all()
     if collaterals.exists():
         collateral_desc = ', '.join([
-            f"{c.get_collateral_type_display()}: {c.description} ({_money_str(c.estimated_value, currency_symbol)})"
+            f"{c.get_collateral_type_display()}: {c.description} ({_money_str(c.estimated_value, simbolo_moneda(c.estimated_value.currency.code))})"
             for c in collaterals
         ])
         replacements['{{collateral_description}}'] = collateral_desc
     else:
         replacements['{{collateral_description}}'] = 'Sin garantías'
 
+    for name, value in (overrides or {}).items():
+        replacements['{{' + name + '}}'] = value
+
     # Replace all variables in content (supports {{ variable }} spacing variants)
     for variable, value in replacements.items():
         key = variable.strip('{} ').strip()
         content = re.sub(r'\{\{\s*' + re.escape(key) + r'\s*\}\}', str(value), content)
+
+    # «pagar , sin recargo alguno…» (política sin mora) -> «pagar, sin recargo alguno…»
+    content = re.sub(r'[ \t]+(, sin recargo alguno por concepto)', r'\1', content)
 
     return content
 
@@ -350,19 +516,13 @@ def generate_initial_contract(loan, user, tenant=None):
 
     Lanza NoActiveContractTemplate (un ValueError) si no hay plantilla activa para el tipo.
     """
-    from .models_contracts import Contract
+    from .services.contracts import create_contract_for_loan
 
     template = get_default_contract_template(loan.loan_type)
     if not template:
         raise NoActiveContractTemplate('No hay una plantilla de contrato activa para este tipo de préstamo.')
 
-    return Contract.objects.create(
-        loan=loan,
-        template=template,
-        content=replace_contract_variables(template.content, loan, tenant),
-        status='pending_signature',
-        generated_by=user,
-    )
+    return create_contract_for_loan(loan, template, user=user, tenant=tenant)
 
 
 def regenerate_latest_loan_contract(loan, tenant=None):
@@ -393,7 +553,9 @@ def regenerate_latest_loan_contract(loan, tenant=None):
     ):
         return None
 
-    contract.content = replace_contract_variables(contract.template.content, loan, tenant)
+    from .services.contracts import render_contract_content
+
+    contract.content = render_contract_content(contract.template, loan, tenant)
     contract.save(update_fields=['content', 'updated_at'])
     return contract
 
@@ -437,7 +599,10 @@ def get_available_variables():
         {'variable': '{{company_phone}}', 'description': 'Teléfono de la empresa'},
         {'variable': '{{company_email}}', 'description': 'Correo de la empresa'},
         {'variable': '{{company_tax_id}}', 'description': 'RNC/Cédula de la empresa'},
-        {'variable': '{{mora_porcentaje}}', 'description': 'Porcentaje de mora configurado'},
+        {'variable': '{{company_rnc}}', 'description': 'RNC de la empresa'},
+        {'variable': '{{mora_clausula}}', 'description': "Cláusula de mora según la política: porcentaje en letras y cifra o monto fijo, frecuencia y días de gracia (va tras «se obligan a pagar» y antes de «todas las costas y gastos»)"},
+        {'variable': '{{clausula_saldo_anticipado}}', 'description': "Cláusula de saldo anticipado: el pago mínimo de cuotas a título de indemnización que fija la financiera, en letras y cifra, o que sólo se paga el capital si es 0 (va tras «antes del plazo establecido en este contrato,»)"},
+        {'variable': '{{mora_porcentaje}}', 'description': 'Porcentaje de mora configurado (el monto si la mora es fija)'},
         {'variable': '{{mora_frecuencia}}', 'description': "Frecuencia de la mora ('por cada día de retraso'…)"},
         {'variable': '{{ciudad}}', 'description': 'Ciudad de la empresa'},
         {'variable': '{{municipio}}', 'description': 'Municipio de la empresa'},

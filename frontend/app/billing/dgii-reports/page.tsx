@@ -2,8 +2,8 @@ import { useState, useEffect } from 'react';
 import { useRouter } from '@/lib/navigation';
 import Link from '@/lib/navigation/link';
 import { useAuth } from '@/lib/contexts/AuthContext';
-import { useConfig } from '@/lib/contexts/ConfigContext';
 import { apiClient } from '@/lib/api/client';
+import { formatMontos, type Montos } from '@/lib/utils/montos';
 import { Button } from '@/components/ui/button';
 import {
   Card,
@@ -82,7 +82,6 @@ const MONTHS = [
 export default function DGIIReportsPage() {
   const router = useRouter();
   const { isAuthenticated, isLoading: authLoading } = useAuth();
-  const { config } = useConfig();
 
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear().toString());
@@ -92,11 +91,14 @@ export default function DGIIReportsPage() {
   const [loading607, setLoading607] = useState(false);
   const [loading606, setLoading606] = useState(false);
   const [summary607, setSummary607] = useState<Report607Summary | null>(null);
+  // Pagos del período en otra moneda: el 607 sólo lleva pesos y estos quedan fuera.
+  const [excluidos607, setExcluidos607] = useState<{ cantidad: number; montos: Montos } | null>(null);
   const [detail607, setDetail607] = useState<Report607Detail[]>([]);
   const [summary606, setSummary606] = useState<Report606Summary | null>(null);
   const [error, setError] = useState('');
 
-  const currencySymbol = config?.currency_symbol || 'RD$';
+  // Cifras fiscales: por ley van en pesos dominicanos, sea cual sea la moneda por defecto de la financiera.
+  const currencySymbol = 'RD$';
   const formatCurrency = (amount: number | string | undefined) => {
     if (amount === undefined || amount === null) return `${currencySymbol}0.00`;
     const num = typeof amount === 'string' ? parseFloat(amount) : amount;
@@ -126,6 +128,7 @@ export default function DGIIReportsPage() {
       const data = await apiClient.get<any>(`/api/billing/dgii-reports/607/?year=${year}&month=${month}`);
       setSummary607(data.resumen);
       setDetail607(data.detalle || []);
+      setExcluidos607(data.excluidos_otra_moneda ?? null);
     } catch (err: any) {
       setError(err?.message || 'Error generando reporte 607');
     } finally {
@@ -345,6 +348,18 @@ export default function DGIIReportsPage() {
               </div>
             </CardContent>
           </Card>
+
+          {excluidos607 && excluidos607.cantidad > 0 && (
+            <Alert>
+              <AlertCircle className="h-4 w-4" />
+              <AlertDescription>
+                {excluidos607.cantidad === 1
+                  ? '1 pago en otra moneda no se incluye; requiere conversión a DOP'
+                  : `${excluidos607.cantidad} pagos en otra moneda no se incluyen; requieren conversión a DOP`}{' '}
+                ({formatMontos(excluidos607.montos, 'DOP', { decimales: 2 })}).
+              </AlertDescription>
+            </Alert>
+          )}
 
           {/* ITBIS Note */}
           <Alert>
