@@ -76,7 +76,8 @@ export function ProjectCard({ project, summary, canSales, canCreateSale }: Proje
         </div>
       </div>
 
-      <dl className="grid grid-cols-2 gap-6 border-t border-forest-900/[0.06] px-6 py-5 sm:grid-cols-4">
+      {/* Desde xl las tarjetas van de dos en dos y cuatro montos en RD$ no caben en una fila: 2 × 2. */}
+      <dl className="grid grid-cols-2 gap-6 border-t border-forest-900/[0.06] px-6 py-5 sm:grid-cols-4 xl:grid-cols-2">
         {showSales && (
           <>
             <Stat
