@@ -1,6 +1,9 @@
 import { useMemo, useState, type KeyboardEvent } from 'react';
 import { ChevronLeft, ChevronRight, ImageOff } from 'lucide-react';
 
+/** Botón de anterior/siguiente: círculo blanco con sombra para que se vea sobre cualquier foto. */
+const NAV = 'absolute top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-white/95 text-forest-900 shadow-md ring-1 ring-forest-900/10 transition hover:bg-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-forest-900';
+
 /**
  * Galería del proyecto en la página pública. Sin avance automático: sólo botones o flechas del
  * teclado. Las URL son las que da la API (firmadas, caducan); una foto que no carga muestra un
@@ -52,11 +55,11 @@ export function PhotoCarousel({ photos: raw, projectName }: { photos: (string | 
       </div>
       {total > 1 && (
         <>
-          <button type="button" aria-label="Foto anterior" onClick={() => go(-1)} className="cf-btn cf-btn--secondary cf-btn--icon absolute left-2 top-[calc(50%-18px)]">
-            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+          <button type="button" aria-label="Foto anterior" onClick={() => go(-1)} className={`${NAV} left-3`}>
+            <ChevronLeft className="h-5 w-5" aria-hidden="true" />
           </button>
-          <button type="button" aria-label="Foto siguiente" onClick={() => go(1)} className="cf-btn cf-btn--secondary cf-btn--icon absolute right-2 top-[calc(50%-18px)]">
-            <ChevronRight className="h-4 w-4" aria-hidden="true" />
+          <button type="button" aria-label="Foto siguiente" onClick={() => go(1)} className={`${NAV} right-3`}>
+            <ChevronRight className="h-5 w-5" aria-hidden="true" />
           </button>
           <span className="cf-mono absolute bottom-2 right-2 rounded bg-forest-900/80 px-2 py-0.5 text-[11px] text-white" aria-hidden="true">
             {index + 1} / {total}
