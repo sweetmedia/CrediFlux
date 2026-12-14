@@ -208,6 +208,22 @@ describe('Proyecto — detalle', () => {
     expect(toast.success).toHaveBeenCalledWith('Link de disponibilidad copiado');
   });
 
+  it('sin clave pública no copia un link muerto: avisa y lleva a crearla', async () => {
+    setup([...MANAGE, 'constructora.settings']);
+    api.getSettings.mockResolvedValue({ public_key: '' } as never);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    vi.mocked(toast.success).mockClear();
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Copiar link de disponibilidad' }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(
+      expect.stringContaining('Todavía no hay clave pública'),
+      expect.objectContaining({ action: expect.objectContaining({ label: 'Ir a crearla' }) }),
+    ));
+    expect(writeText).not.toHaveBeenCalled();
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
   it('sin constructora.settings no se dibuja «Copiar link de disponibilidad»', async () => {
     setup();
     show();

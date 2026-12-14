@@ -19,7 +19,7 @@ import { constructoraError } from '@/lib/constructora/errors';
 import { PROJECT_STATUS_LABELS, UNIT_STATUS_LABELS } from '@/lib/constructora/labels';
 import { formatMoneyIn, fromCents, toCents } from '@/lib/constructora/money';
 import { useModulesState } from '@/lib/modules';
-import { useParams, useSearchParams } from '@/lib/navigation';
+import { useParams, useRouter, useSearchParams } from '@/lib/navigation';
 import Link from '@/lib/navigation/link';
 import { useCan } from '@/lib/permissions';
 import type { Currency, Project, Unit, UnitStatus } from '@/types/constructora';
@@ -293,6 +293,7 @@ export default function ProjectDetailPage() {
   const canCreateSale = can('constructora.sales.create');
   const canSettings = can('constructora.settings');
   const [copying, setCopying] = useState(false);
+  const router = useRouter();
 
   // El título es el nombre del proyecto; la consulta espera a que el marco deje pasar (módulo y permiso).
   const project = useProject(id, { enabled: !pending && modules.includes('constructora') && canView });
@@ -302,6 +303,13 @@ export default function ProjectDetailPage() {
     setCopying(true);
     try {
       const { public_key } = await constructoraAPI.getSettings();
+      // Sin clave la API pública está apagada: un link con `key=` vacío abre «el enlace no es válido».
+      if (!public_key) {
+        toast.error('Todavía no hay clave pública, así que el link no funcionaría. Créala en Configuración › Página web y API pública.', {
+          action: { label: 'Ir a crearla', onClick: () => router.push('/settings/constructora#cs-api') },
+        });
+        return;
+      }
       await navigator.clipboard.writeText(`${window.location.origin}/disponibilidad?key=${public_key}${data?.code ? `&project=${encodeURIComponent(data.code)}` : ''}`);
       toast.success('Link de disponibilidad copiado');
     } catch (err) {

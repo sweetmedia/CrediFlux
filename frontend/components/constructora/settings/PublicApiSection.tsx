@@ -59,7 +59,7 @@ export function PublicApiSection({ settings }: { settings: ConstructoraSettings 
       setFresh({ key: res.public_key, replaced: settings.public_key });
       setRevealed(true);
       setRotatedNotice(true);
-      toast.success('Clave rotada. La anterior ya no funciona.');
+      toast.success(settings.public_key ? 'Clave rotada. La anterior ya no funciona.' : 'Clave creada: el link de disponibilidad ya funciona.');
     } catch (err) {
       toast.error(constructoraError(err, 'No se pudo rotar la clave.'));
     } finally {
@@ -87,7 +87,7 @@ export function PublicApiSection({ settings }: { settings: ConstructoraSettings 
           ) : (
             <div className="mt-1 flex items-center gap-3">
               <span className="text-[13px] text-sage-600">Todavía no hay clave: la API pública está apagada.</span>
-              <button type="button" className="cf-btn cf-btn--secondary cf-btn--sm" disabled={rotate.isPending} onClick={() => setRotating(true)}>Rotar clave</button>
+              <button type="button" className="cf-btn cf-btn--secondary cf-btn--sm" disabled={rotate.isPending} onClick={() => setRotating(true)}>Crear clave</button>
             </div>
           )}
           {rotatedNotice ? (
@@ -132,9 +132,11 @@ export function PublicApiSection({ settings }: { settings: ConstructoraSettings 
 
       <ConfirmDialog
         open={rotating} onOpenChange={setRotating}
-        title="¿Rotar la clave pública?"
-        description="La clave anterior deja de funcionar al instante: la página web de la constructora dejará de mostrar la disponibilidad hasta que tu programador ponga la clave nueva."
-        confirmLabel="Rotar la clave" variant="destructive"
+        title={key ? '¿Rotar la clave pública?' : '¿Crear la clave pública?'}
+        description={key
+          ? 'La clave anterior deja de funcionar al instante: la página web de la constructora dejará de mostrar la disponibilidad hasta que tu programador ponga la clave nueva.'
+          : 'Con la clave se enciende la API pública: quien tenga el link o la clave podrá ver las unidades disponibles de los proyectos en venta y enviar solicitudes. No muestra datos de compradores.'}
+        confirmLabel={key ? 'Rotar la clave' : 'Crear la clave'} variant={key ? 'destructive' : 'default'}
         onConfirm={confirmRotate}
       />
     </SettingsSection>
