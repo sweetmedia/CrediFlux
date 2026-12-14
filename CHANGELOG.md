@@ -10,6 +10,19 @@ Lo que el usuario no nota (pruebas, refactors, planes y diseños) va plegado al 
 
 ---
 
+## v1.3.1 — 14 de diciembre de 2026
+
+### Corregido
+
+- **General** — Si se publica una versión nueva mientras tienes CrediFlux abierto, la página se recarga sola al cambiar de pantalla; ya no sale el error en inglés «Unexpected Application Error». <!-- recarga-version-nueva -->
+
+<details>
+<summary>Interno</summary>
+
+- `app/route-error.tsx` como `errorElement` de la ruta raíz: un chunk perdido («Failed to fetch dynamically imported module») recarga una vez (marca en `sessionStorage`, 15 s, para no entrar en bucle); cualquier otro error muestra una pantalla propia con «Recargar».
+
+</details>
+
 ## v1.3.0 — 14 de diciembre de 2026
 
 ### Nuevo

@@ -42,6 +42,16 @@ export const TIPO_LABEL: Record<Tipo, string> = {
 
 /** Más reciente primero. Dentro de una versión, el orden es el de lectura. */
 export const NOVEDADES: Novedad[] = [
+  // ── 2026-12-14 · v1.3.1 ───────────────────────────────────────────────────
+  {
+    id: 'recarga-version-nueva',
+    fecha: '2026-12-14',
+    version: '1.3.1',
+    area: 'General',
+    tipo: 'corregido',
+    texto:
+      'Cuando publicamos una versión nueva y tenías CrediFlux abierto, al cambiar de pantalla podía salir un error en inglés. Ahora la página se recarga sola con la versión nueva, sin cerrar tu sesión.',
+  },
   // ── 2026-12-14 · v1.3.0 ───────────────────────────────────────────────────
   {
     id: 'constructora',
