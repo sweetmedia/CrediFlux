@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { toast } from 'sonner';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -19,7 +19,7 @@ import { constructoraError } from '@/lib/constructora/errors';
 import { PROJECT_STATUS_LABELS, UNIT_STATUS_LABELS } from '@/lib/constructora/labels';
 import { formatMoneyIn, fromCents, toCents } from '@/lib/constructora/money';
 import { useModulesState } from '@/lib/modules';
-import { useParams } from '@/lib/navigation';
+import { useParams, useSearchParams } from '@/lib/navigation';
 import Link from '@/lib/navigation/link';
 import { useCan } from '@/lib/permissions';
 import type { Currency, Project, Unit, UnitStatus } from '@/types/constructora';
@@ -47,7 +47,9 @@ function ProjectDetail({ project, canManage, canSales, canCreateSale }: {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('todas');
   const [typeFilter, setTypeFilter] = useState<string>('todos');
   const [tableTab, setTableTab] = useState<StatusFilter>('disponible');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // `?unit=<id>` (enlace desde una venta o una comisión) llega con la ficha de esa unidad abierta.
+  const linkedUnit = useSearchParams().get('unit');
+  const [selectedId, setSelectedId] = useState<string | null>(linkedUnit);
 
   const unitsQ = useProjectUnits(project.id);
   const buildingsQ = useBuildings({ project: project.id, page_size: 500 });
@@ -60,6 +62,16 @@ function ProjectDetail({ project, canManage, canSales, canCreateSale }: {
   const currency: Currency = project.currency;
   const summary = summaryQ.data?.find((r) => r.project === project.id);
   const selected = units.find((u) => u.id === selectedId) ?? null;
+  // Al llegar por el enlace, la ficha queda a la vista en cuanto cargan las unidades (una sola vez).
+  // El panel se monta después que las unidades: se guarda en estado para esperar a los dos.
+  const [panel, setPanel] = useState<HTMLElement | null>(null);
+  const linkedReady = !!linkedUnit && selected?.id === linkedUnit;
+  const scrolled = useRef(false);
+  useEffect(() => {
+    if (!linkedReady || !panel || scrolled.current) return;
+    scrolled.current = true;
+    panel.scrollIntoView?.({ block: 'start' });
+  }, [linkedReady, panel]);
 
   const typeOptions = useMemo(() => {
     const seen = new Map<string, string>();
@@ -235,7 +247,7 @@ function ProjectDetail({ project, canManage, canSales, canCreateSale }: {
             </section>
           </div>
 
-          <aside className="col-span-12 min-w-0 space-y-6 xl:sticky xl:top-20 xl:col-span-3 xl:max-h-[calc(100vh-6rem)] xl:self-start xl:overflow-y-auto" aria-label="Ficha de la unidad">
+          <aside className="col-span-12 min-w-0 space-y-6 xl:sticky xl:top-20 xl:col-span-3 xl:max-h-[calc(100vh-6rem)] xl:self-start xl:overflow-y-auto" aria-label="Ficha de la unidad" ref={setPanel}>
             {selected ? (
               <UnitPanel
                 key={selected.id}

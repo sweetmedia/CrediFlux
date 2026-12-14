@@ -529,6 +529,7 @@ class SaleSerializer(HoldFieldsMixin, serializers.ModelSerializer):
     building_name = serializers.CharField(source='unit.building.name', read_only=True)
     project = serializers.UUIDField(source='unit.building.project_id', read_only=True)
     project_code = serializers.CharField(source='unit.building.project.code', read_only=True)
+    project_name = serializers.CharField(source='unit.building.project.name', read_only=True)
     paid_total = serializers.SerializerMethodField()
     pending_total = serializers.SerializerMethodField()
     overdue_amount = serializers.SerializerMethodField()
@@ -540,7 +541,7 @@ class SaleSerializer(HoldFieldsMixin, serializers.ModelSerializer):
         model = Sale
         fields = [
             'id', 'number', 'customer', 'customer_name', 'co_buyer', 'co_buyer_detail', 'promise_signed_on', 'unit', 'unit_number', 'building_name',
-            'project', 'project_code', 'seller', 'seller_name', 'seller_kind', 'reservation_date', 'agreed_price',
+            'project', 'project_code', 'project_name', 'seller', 'seller_name', 'seller_kind', 'reservation_date', 'agreed_price',
             'initial_pct', 'initial_amount', 'delivery_balance', 'currency', 'status',
             'paid_total', 'pending_total', 'overdue_amount', 'overdue_count', 'next_due_date',
             'hold_expires_on', 'hold_expired',
@@ -749,6 +750,7 @@ class CommissionSerializer(serializers.ModelSerializer):
 
     sale_number = serializers.CharField(source='sale.number', read_only=True)
     customer_name = serializers.CharField(source='sale.customer.get_full_name', read_only=True)
+    unit = serializers.UUIDField(source='sale.unit_id', read_only=True)
     unit_label = serializers.SerializerMethodField()
     project = serializers.UUIDField(source='sale.unit.building.project_id', read_only=True)
     project_name = serializers.CharField(source='sale.unit.building.project.name', read_only=True)
@@ -761,7 +763,7 @@ class CommissionSerializer(serializers.ModelSerializer):
     class Meta:
         model = Commission
         fields = [
-            'id', 'sale', 'sale_number', 'customer_name', 'unit_label', 'project', 'project_name',
+            'id', 'sale', 'sale_number', 'customer_name', 'unit', 'unit_label', 'project', 'project_name',
             'seller', 'seller_name', 'seller_kind', 'kind', 'value', 'base', 'amount', 'currency', 'amount_edited',
             'earned_on', 'status', 'earned_at', 'paid_at', 'paid_reference', 'paid_destination',
             'bank_account', 'cancel_reason', 'created_at', 'updated_at',

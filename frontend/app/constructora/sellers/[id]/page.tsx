@@ -9,6 +9,7 @@ import { SalesTable } from '@/components/constructora/SalesTable';
 import { SellerAvatar } from '@/components/constructora/SellerAvatar';
 import { ID_LABELS, SellerDialog } from '@/components/constructora/SellerDialog';
 import { StatusBadge } from '@/components/constructora/StatusBadge';
+import { UnitCell } from '@/components/constructora/UnitCell';
 import { useCommissions, useCommissionsSummary, useLeads, useSales, useSellers } from '@/hooks/useConstructora';
 import { formatShortDate, localIsoDate } from '@/lib/constructora/dates';
 import { constructoraError } from '@/lib/constructora/errors';
@@ -26,9 +27,9 @@ const ACCOUNT_TYPES: Record<string, string> = { ahorros: 'Ahorros', corriente: '
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="flex justify-between gap-4 border-b border-forest-900/[0.06] py-2.5 last:border-b-0">
-      <dt className="shrink-0 text-sage-600">{label}</dt>
-      <dd className="min-w-0 break-words text-right text-forest-900">{children}</dd>
+    <div className="min-w-0 py-2.5">
+      <dt className="font-mono text-[10px] uppercase tracking-widest text-sage-600">{label}</dt>
+      <dd className="mt-1 min-w-0 break-words text-forest-900">{children}</dd>
     </div>
   );
 }
@@ -42,7 +43,7 @@ function Ficha({ seller, canEdit, onEdit }: { seller: Seller; canEdit: boolean; 
         <h2 id="sf-t" className="font-mono text-[10px] uppercase tracking-widest text-forest-900">Ficha</h2>
         {canEdit && <button type="button" className="cf-btn cf-btn--secondary cf-btn--sm" onClick={onEdit}>Editar ficha</button>}
       </div>
-      <dl className="mt-3 border-t border-forest-900/[0.06] text-[13px]">
+      <dl className="mt-3 grid gap-x-8 border-t border-forest-900/[0.06] pt-1 text-[13px] sm:grid-cols-2 lg:grid-cols-4">
         <Row label="Tipo">{SELLER_KIND_LABELS[seller.kind]}</Row>
         <Row label="Acceso">{seller.has_access ? 'Entra al sistema' : seller.user === null ? 'No entra al sistema' : 'Usuario inactivo'}</Row>
         <Row label="Correo">{seller.email || dash}</Row>
@@ -68,7 +69,7 @@ function Ficha({ seller, canEdit, onEdit }: { seller: Seller; canEdit: boolean; 
 function LeadsOf({ leads }: { leads: Lead[] }) {
   const columns = useMemo<ColumnDef<Lead, unknown>[]>(() => [
     { id: 'name', header: 'Prospecto', accessorFn: (l) => l.name, cell: ({ row: { original: l } }) => <div><span className="block font-medium text-forest-900">{l.name}</span><span className="cf-table__sub cf-mono">{l.phone}</span></div>, meta: { type: 'text' } },
-    { id: 'project', header: 'Proyecto', accessorFn: (l) => l.project_name, cell: ({ row: { original: l } }) => <span>{l.project_name}{l.unit_label ? ` · ${l.unit_label}` : ''}</span>, meta: { type: 'text' } },
+    { id: 'project', header: 'Proyecto / unidad', accessorFn: (l) => `${l.project_name} ${l.unit_label ?? ''}`, cell: ({ row: { original: l } }) => <UnitCell project={l.project} projectName={l.project_name} unit={l.unit} unitLabel={l.unit_label} />, meta: { type: 'text' } },
     { id: 'created', header: 'Llegó', accessorFn: (l) => l.created_at, cell: ({ row: { original: l } }) => <span className="cf-mono whitespace-nowrap">{formatShortDate(localIsoDate(Date.parse(l.created_at)))}</span>, meta: { type: 'date' } },
     { id: 'status', header: 'Estado', accessorFn: (l) => l.status, cell: ({ row: { original: l } }) => <StatusBadge kind="lead" value={l.status} />, meta: { type: 'text' } },
   ], []);
@@ -130,14 +131,16 @@ function SellerBody({ seller }: { seller: Seller }) {
   return (
     <>
       <div className="mt-8"><KpiStrip items={kpis} /></div>
-      <div className="mt-10 grid grid-cols-12 gap-y-10 lg:gap-x-10">
-        <div className="col-span-12 min-w-0 space-y-10 lg:col-span-8">
+      {/* La ficha va arriba a todo el ancho: las tablas necesitan el ancho completo para no pedir barra horizontal. */}
+      <div className="mt-10 space-y-10">
+        <Ficha seller={seller} canEdit={canEdit} onEdit={() => setEditing(true)} />
+        <div className="min-w-0 space-y-10">
           <Section id="sv-t" title="Ventas" count={salesQ.data?.count}>
             {salesQ.error
               ? <p className="cf-error" role="alert">{constructoraError(salesQ.error, 'No se pudieron cargar las ventas.')}</p>
               : sales.length === 0
                 ? <p className="rounded border border-dashed border-forest-900/25 px-5 py-6 text-[13px] text-sage-600">{salesQ.isLoading ? 'Cargando…' : 'Todavía no tiene ventas.'}</p>
-                : <div className="relative overflow-x-auto rounded border border-forest-900/10 bg-white"><SalesTable sales={sales} today={localIsoDate(now)} /></div>}
+                : <div className="relative overflow-x-auto rounded border border-forest-900/10 bg-white"><SalesTable sales={sales} today={localIsoDate(now)} compact /></div>}
           </Section>
           {canCommissions && (
             <Section id="sc-t" title="Comisiones" count={commissionsQ.data?.count} link={{ href: `/constructora/commissions?seller=${seller.id}`, label: 'Gestionar en Comisiones' }}>
@@ -145,7 +148,7 @@ function SellerBody({ seller }: { seller: Seller }) {
                 ? <p className="cf-error" role="alert">{constructoraError(commissionsQ.error, 'No se pudieron cargar las comisiones.')}</p>
                 : (
                   <div className="rounded border border-forest-900/10 bg-white">
-                    <CommissionsTable commissions={commissions} canManage={false} canViewSale payReady={false} busy={false} selected={NONE} onToggle={() => {}} onToggleAll={() => {}} actions={NO_ACTIONS} />
+                    <CommissionsTable commissions={commissions} canManage={false} canViewSale payReady={false} busy={false} selected={NONE} onToggle={() => {}} onToggleAll={() => {}} actions={NO_ACTIONS} compact />
                   </div>
                 )}
             </Section>
@@ -158,9 +161,6 @@ function SellerBody({ seller }: { seller: Seller }) {
             </Section>
           )}
         </div>
-        <aside className="col-span-12 min-w-0 lg:col-span-4">
-          <Ficha seller={seller} canEdit={canEdit} onEdit={() => setEditing(true)} />
-        </aside>
       </div>
       {editing && <SellerDialog seller={seller} onClose={() => setEditing(false)} />}
     </>

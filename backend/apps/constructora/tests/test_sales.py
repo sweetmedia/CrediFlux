@@ -485,6 +485,7 @@ def test_listado_y_detalle(auth_client, constructora_on, unidad, cliente):
     assert r.status_code == 200
     assert r.json()['number'] == 'VT-2026-0001'
     assert r.json()['unit_number'] == unidad.number
+    assert r.json()['project_name'] == unidad.building.project.name
     assert len(r.json()['items']) == 45
 
 

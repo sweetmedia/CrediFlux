@@ -3,6 +3,7 @@ import type { ColumnDef } from '@tanstack/react-table';
 import { CommissionReceiptButton } from '@/components/constructora/CommissionReceiptButton';
 import { MoneyText } from '@/components/constructora/MoneyText';
 import { StatusBadge } from '@/components/constructora/StatusBadge';
+import { UnitCell } from '@/components/constructora/UnitCell';
 import { DataTable } from '@/components/ui/data-table';
 import Link from '@/lib/navigation/link';
 import { ruleLabel } from '@/lib/constructora/commissions';
@@ -30,6 +31,8 @@ interface CommissionsTableProps {
   onToggleAll: (ids: string[], on: boolean) => void;
   /** Estable entre renderizados (el memo de columnas depende de él). */
   actions: CommissionActions;
+  /** Ficha del vendedor: sin las columnas del vendedor (ya se sabe quién es) y la regla bajo el monto, para que quepa. */
+  compact?: boolean;
 }
 
 const WHEN: Record<Commission['earned_on'], string> = {
@@ -52,7 +55,7 @@ function statusNote(c: Commission): string {
  * Tabla de comisiones. Sólo las `ganada` se pueden marcar para pagar en lote; las acciones
  * (cambiar monto, marcar ganada, pagar, cancelar) existen sólo con `commissions.manage`.
  */
-export function CommissionsTable({ commissions, canManage, canViewSale, payReady, busy, selected, onToggle, onToggleAll, actions }: CommissionsTableProps) {
+export function CommissionsTable({ commissions, canManage, canViewSale, payReady, busy, selected, onToggle, onToggleAll, actions, compact = false }: CommissionsTableProps) {
   const earnedIds = useMemo(() => commissions.filter((c) => c.status === 'ganada').map((c) => c.id), [commissions]);
   const allOn = earnedIds.length > 0 && earnedIds.every((id) => selected.has(id));
 
@@ -116,9 +119,9 @@ export function CommissionsTable({ commissions, canManage, canViewSale, payReady
       },
       {
         id: 'unit',
-        header: 'Unidad',
+        header: 'Proyecto / unidad',
         accessorFn: (c) => `${c.project_name} ${c.unit_label}`,
-        cell: ({ row: { original: c } }) => <div>{c.project_name}{c.unit_label ? ` · ${c.unit_label}` : ''}</div>,
+        cell: ({ row: { original: c } }) => <UnitCell project={c.project} projectName={c.project_name} unit={c.unit} unitLabel={c.unit_label} />,
         meta: { type: 'text' },
       },
       {
@@ -142,6 +145,7 @@ export function CommissionsTable({ commissions, canManage, canViewSale, payReady
         cell: ({ row: { original: c } }) => (
           <div>
             <MoneyText amount={c.amount} currency={c.currency} className="font-medium" />
+            {compact && <span className="cf-table__sub cf-mono">{ruleLabel(c)}</span>}
             {c.amount_edited && <span className="cf-table__sub">monto cambiado</span>}
           </div>
         ),
@@ -183,8 +187,8 @@ export function CommissionsTable({ commissions, canManage, canViewSale, payReady
         meta: { sortable: false },
       });
     }
-    return cols;
-  }, [canManage, canViewSale, payReady, busy, selected, allOn, earnedIds, onToggle, onToggleAll, actions]);
+    return compact ? cols.filter((c) => !['seller', 'seller_kind', 'rule'].includes(c.id as string)) : cols;
+  }, [compact, canManage, canViewSale, payReady, busy, selected, allOn, earnedIds, onToggle, onToggleAll, actions]);
 
   return (
     <div className="relative overflow-x-auto">

@@ -269,6 +269,7 @@ export interface Sale {
   building_name: string;
   project: string;
   project_code: string;
+  project_name: string;
   seller: string;
   seller_name: string;
   seller_kind: SellerKind;
@@ -371,6 +372,8 @@ export interface Commission {
   sale: string;
   sale_number: string;
   customer_name: string;
+  /** Id de la unidad vendida. */
+  unit: string;
   unit_label: string;
   project: string;
   project_name: string;

@@ -43,7 +43,7 @@ const RULES: ConstructoraRules = {
 
 function commission(over: Partial<Commission> = {}): Commission {
   return {
-    id: 'c1', sale: 's1', sale_number: 'VT-2025-0031', customer_name: 'José Ureña', unit_label: 'Ed. 3 · 201',
+    id: 'c1', sale: 's1', sale_number: 'VT-2025-0031', customer_name: 'José Ureña', unit: 'u201', unit_label: 'Ed. 3 · 201',
     project: 'p1', project_name: 'Gabriel III', seller: 's7', seller_name: 'Carlos Tejada', seller_kind: 'externo',
     kind: 'porcentaje', value: '2.00', base: '145000.00', amount: '2900.00', currency: 'USD', amount_edited: false,
     earned_on: 'al_firmar', status: 'ganada', earned_at: '2026-04-02T15:00:00Z', paid_at: null, paid_reference: '',

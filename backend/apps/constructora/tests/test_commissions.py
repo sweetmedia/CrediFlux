@@ -604,6 +604,7 @@ def test_lista_filtra_y_trae_las_columnas(admin, auth_client, user_factory):
     assert fila['sale'] == str(venta.pk) and fila['sale_number'] == venta.number
     assert fila['customer_name'] == venta.customer.get_full_name()
     assert fila['unit_label'] == f'{venta.unit.building.name} · {venta.unit.number}'
+    assert fila['unit'] == str(venta.unit_id) and fila['project'] == str(venta.unit.building.project_id)
     assert fila['project_name'] == venta.unit.building.project.name
     assert fila['seller'] == str(venta.seller_id) and fila['seller_name'] == vendedor.get_full_name()
     assert (fila['kind'], fila['value'], fila['base'], fila['amount'], fila['currency']) == (

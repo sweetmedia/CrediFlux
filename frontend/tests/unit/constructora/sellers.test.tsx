@@ -44,7 +44,7 @@ const sale = (): Sale => {
   const { items: _i, payments: _p, commission: _c, notify_buyer: _n, ...row } = canonSale();
   return row as Sale;
 };
-const commission = { id: 'c1', sale: 's1', sale_number: 'VT-2025-0042', seller: 's9', seller_name: 'Ana Externa', seller_kind: 'externo', customer_name: 'Laura Méndez', project_name: 'Gabriel III', unit_label: 'Edificio 3 · 302', base: '133894.00', kind: 'porcentaje', value: '2.00', amount: '2677.88', currency: 'USD', amount_edited: false, earned_on: 'al_firmar', status: 'pagada', earned_at: null, paid_at: '2026-12-13', paid_reference: '', paid_destination: 'banco', cancel_reason: '' } as unknown as Commission;
+const commission = { id: 'c1', sale: 's1', sale_number: 'VT-2025-0042', seller: 's9', seller_name: 'Ana Externa', seller_kind: 'externo', customer_name: 'Laura Méndez', project_name: 'Gabriel III', unit: 'u302', project: 'p1', unit_label: 'Edificio 3 · 302', base: '133894.00', kind: 'porcentaje', value: '2.00', amount: '2677.88', currency: 'USD', amount_edited: false, earned_on: 'al_firmar', status: 'pagada', earned_at: null, paid_at: '2026-12-13', paid_reference: '', paid_destination: 'banco', cancel_reason: '' } as unknown as Commission;
 const lead = { id: 'l1', project: 'p1', project_name: 'Gabriel III', unit: null, unit_label: null, name: 'Pedro Prospecto', phone: '8095550000', email: '', message: '', source: 'web', origin: '', status: 'nuevo', assigned_to: 9, assigned_to_name: 'Ana Externa', sale: null, sale_number: null, contacted_at: null, discard_reason: '', created_at: '2026-12-01T10:00:00Z', updated_at: '2026-12-01T10:00:00Z' } as unknown as Lead;
 const summary = [{ seller: 's9', seller_name: 'Ana Externa', seller_kind: 'externo', currency: 'USD', pendiente: { count: 0, amount: '0.00' }, ganada: { count: 1, amount: '1500.00' }, pagada: { count: 1, amount: '2677.88' } }];
 
@@ -319,6 +319,36 @@ describe('Vendedores — ficha', () => {
     expect(api.listCommissions).toHaveBeenCalledWith(expect.objectContaining({ seller: 's9' }));
     expect(api.listLeads).toHaveBeenCalledWith(expect.objectContaining({ assigned_to: 9 }));
     expect(screen.getByRole('link', { name: 'Gestionar en Comisiones' })).toHaveAttribute('href', '/constructora/commissions?seller=s9');
+  });
+
+  it('proyecto y unidad van en una sola celda, cada uno con enlace a su detalle; sin las columnas del vendedor', async () => {
+    auth.current = authValue({ permissions: [...ALL, 'constructora.projects.view'] });
+    detail();
+    const ventas = await within(await screen.findByRole('region', { name: /Ventas/ })).findByRole('table');
+    expect(within(ventas).getAllByRole('columnheader').map((h) => h.textContent?.trim())).toEqual(
+      ['Comprador', 'Proyecto / unidad', 'Precio', 'Pagado', 'Pendiente', 'Estado'],
+    );
+    const s = sale();
+    expect(within(ventas).getByRole('link', { name: s.project_name })).toHaveAttribute('href', `/constructora/projects/${s.project}`);
+    expect(within(ventas).getByRole('link', { name: `${s.building_name} · ${s.unit_number}` })).toHaveAttribute('href', `/constructora/projects/${s.project}?unit=${s.unit}`);
+    expect(within(ventas).getByRole('link', { name: s.customer_name })).toHaveAttribute('href', `/constructora/sales/${s.id}`);
+
+    const comisiones = await within(await screen.findByRole('region', { name: /Comisiones/ })).findByRole('table');
+    await within(comisiones).findByText('VT-2025-0042');
+    const heads = within(comisiones).getAllByRole('columnheader').map((h) => h.textContent?.trim());
+    expect(heads).not.toContain('Vendedor');
+    expect(heads).not.toContain('Tipo');
+    expect(heads).not.toContain('Regla');
+    expect(within(comisiones).getByRole('link', { name: 'Gabriel III' })).toHaveAttribute('href', '/constructora/projects/p1');
+    expect(within(comisiones).getByRole('link', { name: 'Edificio 3 · 302' })).toHaveAttribute('href', '/constructora/projects/p1?unit=u302');
+  });
+
+  it('sin constructora.projects.view el proyecto y la unidad son sólo texto', async () => {
+    detail();
+    const ventas = await within(await screen.findByRole('region', { name: /Ventas/ })).findByRole('table');
+    const s = sale();
+    expect(within(ventas).getByText(s.project_name)).toBeInTheDocument();
+    expect(within(ventas).queryByRole('link', { name: s.project_name })).toBeNull();
   });
 
   it('sin permisos de comisiones, prospectos ni ajustes sólo quedan las ventas y la ficha básica', async () => {

@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { MoneyText } from '@/components/constructora/MoneyText';
 import { StatusBadge } from '@/components/constructora/StatusBadge';
+import { UnitCell } from '@/components/constructora/UnitCell';
 import { DataTable } from '@/components/ui/data-table';
 import { formatDayMonth, formatShortDate } from '@/lib/constructora/dates';
 import { toCents } from '@/lib/constructora/money';
@@ -18,10 +19,15 @@ function HoldNote({ sale }: { sale: Sale }) {
   );
 }
 
-/** Lista de ventas: se ordena por cualquier columna; montos y fechas con su tipo. */
-export function SalesTable({ sales, today }: { sales: Sale[]; today: string }) {
-  const columns = useMemo<ColumnDef<Sale, any>[]>(
-    () => [
+/**
+ * Lista de ventas: se ordena por cualquier columna; montos y fechas con su tipo.
+ * `compact` (ficha del vendedor): el número va bajo el comprador, lo atrasado bajo lo pendiente, la
+ * próxima fecha bajo el estado y no sale el vendedor, para que quepa sin barra horizontal.
+ */
+export function SalesTable({ sales, today, compact = false }: { sales: Sale[]; today: string; compact?: boolean }) {
+  const columns = useMemo<ColumnDef<Sale, any>[]>(() => {
+    const overdueNote = (s: Sale) => `${s.overdue_count} ${s.overdue_count === 1 ? 'cuota' : 'cuotas'}`;
+    const all: ColumnDef<Sale, any>[] = [
       {
         id: 'number',
         header: 'Venta',
@@ -37,20 +43,26 @@ export function SalesTable({ sales, today }: { sales: Sale[]; today: string }) {
         accessorFn: (s) => s.customer_name,
         cell: ({ row: { original: s } }) => (
           <div>
-            <span className="block font-medium text-forest-900">{s.customer_name}</span>
+            {compact ? (
+              <Link href={`/constructora/sales/${encodeURIComponent(s.id)}`} className="block font-medium text-forest-900 hover:underline">{s.customer_name}</Link>
+            ) : (
+              <span className="block font-medium text-forest-900">{s.customer_name}</span>
+            )}
             {s.co_buyer_detail && <span className="cf-table__sub">y {s.co_buyer_detail.name}</span>}
+            {compact && <span className="cf-table__sub cf-mono">{s.number}</span>}
           </div>
         ),
         meta: { type: 'text' },
       },
       {
         id: 'unit',
-        header: 'Unidad',
-        accessorFn: (s) => `${s.building_name} ${s.unit_number}`,
-        cell: ({ row: { original: s } }) => <span className="whitespace-nowrap">{s.building_name} · {s.unit_number}</span>,
+        header: 'Proyecto / unidad',
+        accessorFn: (s) => `${s.project_name ?? s.project_code} ${s.building_name} ${s.unit_number}`,
+        cell: ({ row: { original: s } }) => (
+          <UnitCell project={s.project} projectName={s.project_name ?? s.project_code} unit={s.unit} unitLabel={`${s.building_name} · ${s.unit_number}`} />
+        ),
         meta: { type: 'text' },
       },
-      { id: 'project', header: 'Proyecto', accessorFn: (s) => s.project_code, meta: { type: 'text' } },
       {
         id: 'price',
         header: 'Precio',
@@ -69,7 +81,16 @@ export function SalesTable({ sales, today }: { sales: Sale[]; today: string }) {
         id: 'pending',
         header: 'Pendiente',
         accessorFn: (s) => s.pending_total,
-        cell: ({ row: { original: s } }) => <MoneyText amount={s.pending_total} currency={s.currency} />,
+        cell: ({ row: { original: s } }) => (
+          <div>
+            <MoneyText amount={s.pending_total} currency={s.currency} />
+            {compact && toCents(s.overdue_amount) > 0 && (
+              <span className="cf-table__sub text-flame-700">
+                <MoneyText amount={s.overdue_amount} currency={s.currency} /> atrasado
+              </span>
+            )}
+          </div>
+        ),
         meta: { type: 'num' },
       },
       {
@@ -80,7 +101,7 @@ export function SalesTable({ sales, today }: { sales: Sale[]; today: string }) {
           toCents(s.overdue_amount) > 0 ? (
             <div className="text-flame-700">
               <MoneyText amount={s.overdue_amount} currency={s.currency} />
-              <span className="cf-table__sub">{s.overdue_count} {s.overdue_count === 1 ? 'cuota' : 'cuotas'}</span>
+              <span className="cf-table__sub">{overdueNote(s)}</span>
             </div>
           ) : (
             <span className="text-sage-600">—</span>
@@ -107,6 +128,9 @@ export function SalesTable({ sales, today }: { sales: Sale[]; today: string }) {
           <div>
             <StatusBadge kind="sale" value={s.status} />
             <HoldNote sale={s} />
+            {compact && s.next_due_date && (
+              <span className={`cf-table__sub whitespace-nowrap ${s.next_due_date < today ? 'text-flame-700' : ''}`}>próxima: {formatShortDate(s.next_due_date)}</span>
+            )}
           </div>
         ),
         meta: { type: 'text' },
@@ -123,16 +147,17 @@ export function SalesTable({ sales, today }: { sales: Sale[]; today: string }) {
         ),
         meta: { type: 'text' },
       },
-    ],
-    [today],
-  );
+    ];
+    const hidden = compact ? ['number', 'overdue', 'next_due', 'seller'] : [];
+    return all.filter((c) => !hidden.includes(c.id as string));
+  }, [today, compact]);
 
   return (
     <div className="relative overflow-x-auto">
       <DataTable
         columns={columns}
         data={sales}
-        initialSort={{ id: 'number', desc: true }}
+        initialSort={{ id: compact ? 'customer' : 'number', desc: !compact }}
         empty={<p className="py-4 text-center text-[13px] text-sage-600">No hay ventas en esta vista.</p>}
       />
     </div>

@@ -73,9 +73,9 @@ function setup(permissions: string[] = MANAGE, units: Unit[] = units24({ '101': 
   api.listSales.mockResolvedValue(page([canonSale({ id: 'sale-42', unit: 'u101' })]) as never);
 }
 
-const show = () =>
+const show = (query = '') =>
   renderWithQuery(
-    <MemoryRouter initialEntries={['/constructora/projects/p1']}>
+    <MemoryRouter initialEntries={[`/constructora/projects/p1${query}`]}>
       <Routes>
         <Route path="/constructora/projects/:id" element={<ProjectDetailPage />} />
       </Routes>
@@ -127,6 +127,14 @@ describe('Proyecto — detalle', () => {
     const link = await screen.findByRole('link', { name: 'Ver venta' });
     expect(link).toHaveAttribute('href', '/constructora/sales/sale-42');
     expect(api.listSales).toHaveBeenCalledWith(expect.objectContaining({ unit: 'u101' }));
+  });
+
+  it('con ?unit=<id> (enlace desde una venta o una comisión) llega con la ficha de esa unidad abierta', async () => {
+    setup();
+    show('?unit=u101');
+    const link = await screen.findByRole('link', { name: 'Ver venta' });
+    expect(link).toHaveAttribute('href', '/constructora/sales/sale-42');
+    expect(screen.queryByText(/Toca una unidad del mapa/)).toBeNull();
   });
 
   it('el panel de una disponible lleva a «Nueva venta» con la unidad', async () => {
