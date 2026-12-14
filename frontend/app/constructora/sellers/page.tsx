@@ -10,11 +10,13 @@ import { ID_LABELS, SellerDialog } from '@/components/constructora/SellerDialog'
 import { useCommissionsSummary, useSellers } from '@/hooks/useConstructora';
 import { constructoraError } from '@/lib/constructora/errors';
 import { SELLER_KIND_LABELS } from '@/lib/constructora/labels';
+import { useRouter } from '@/lib/navigation';
 import Link from '@/lib/navigation/link';
 import { useCan } from '@/lib/permissions';
 import type { CommissionSummaryRow, Seller } from '@/types/constructora';
 
-function SellersBody() {
+function SellersBody({ adding, onAdded }: { adding: boolean; onAdded: () => void }) {
+  const router = useRouter();
   const can = useCan();
   const canEdit = can('constructora.settings');
   const canCommissions = can('constructora.commissions.view');
@@ -23,7 +25,7 @@ function SellersBody() {
   const [editing, setEditing] = useState<Seller | null>(null);
   const sellers = useMemo(() => sellersQ.data ?? [], [sellersQ.data]);
   const owed = useMemo(() => {
-    const map = new Map<number, CommissionSummaryRow[]>();
+    const map = new Map<string, CommissionSummaryRow[]>();
     for (const row of summaryQ.data ?? []) map.set(row.seller, [...(map.get(row.seller) ?? []), row]);
     return map;
   }, [summaryQ.data]);
@@ -37,7 +39,7 @@ function SellersBody() {
             <SellerAvatar name={s.name} photo={s.photo} size={36} />
             <div className="min-w-0">
               <Link href={`/constructora/sellers/${s.id}`} className="block font-medium text-forest-900 hover:underline">{s.name}</Link>
-              <span className="cf-table__sub">{!s.is_active ? 'inactivo, con ventas' : s.email}</span>
+              <span className="cf-table__sub">{!s.is_active ? 'ya no vende' : s.email || 'sin correo'}</span>
             </div>
           </div>
         ),
@@ -45,7 +47,12 @@ function SellersBody() {
       },
       {
         id: 'kind', header: 'Tipo', accessorFn: (s) => SELLER_KIND_LABELS[s.kind],
-        cell: ({ row: { original: s } }) => <span className="cf-badge cf-badge--inactivo">{SELLER_KIND_LABELS[s.kind]}</span>,
+        cell: ({ row: { original: s } }) => (
+          <div>
+            <span className="cf-badge cf-badge--inactivo">{SELLER_KIND_LABELS[s.kind]}</span>
+            {!s.has_access && <span className="cf-table__sub whitespace-nowrap">no entra al sistema</span>}
+          </div>
+        ),
         meta: { type: 'text' },
       },
     ];
@@ -62,7 +69,7 @@ function SellersBody() {
         },
         {
           id: 'phone', header: 'Teléfono', accessorFn: (s) => s.phone,
-          cell: ({ row: { original: s } }) => (s.phone ? <span className="cf-mono">{s.phone}</span> : <span className="text-sage-600">—</span>),
+          cell: ({ row: { original: s } }) => (s.phone ? <span className="cf-mono whitespace-nowrap">{s.phone}</span> : <span className="text-sage-600">—</span>),
           meta: { type: 'text' },
         },
       );
@@ -119,24 +126,26 @@ function SellersBody() {
         />
       </div>
       <p className="mt-3 text-[12px] text-sage-600">
-        Un vendedor es una persona del equipo. Para sumar uno nuevo, agrégalo al equipo y luego completa su ficha aquí.
+        Un vendedor puede ser alguien del equipo o alguien de fuera que no entra al sistema. Quien registra una venta sin elegir vendedor queda como vendedor de esa venta.
       </p>
       {editing && <SellerDialog key={editing.id} seller={editing} onClose={() => setEditing(null)} />}
+      {adding && <SellerDialog onClose={onAdded} onCreated={(s) => router.push(`/constructora/sellers/${s.id}`)} />}
     </>
   );
 }
 
 export default function SellersPage() {
   const can = useCan();
+  const [adding, setAdding] = useState(false);
   return (
     <ConstructoraPage
       permission="constructora.sales.view"
       eyebrow="Constructora"
       title="Vendedores"
       description="Quién vende: su ficha, sus ventas, sus prospectos y lo que se le debe de comisión."
-      actions={can('team.create') ? <Link href="/users/new" className="cf-btn cf-btn--primary">Agregar vendedor</Link> : undefined}
+      actions={can('constructora.settings') ? <button type="button" className="cf-btn cf-btn--primary" onClick={() => setAdding(true)}>Agregar vendedor</button> : undefined}
     >
-      <SellersBody />
+      <SellersBody adding={adding} onAdded={() => setAdding(false)} />
     </ConstructoraPage>
   );
 }

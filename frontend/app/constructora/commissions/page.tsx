@@ -26,7 +26,7 @@ const TABS: Tab[] = ['', 'ganada', 'pendiente', 'pagada', 'cancelada'];
 
 interface Filters {
   project: string;
-  seller: number | null;
+  seller: string | null;
   kind: '' | SellerKind;
   from: string;
   to: string;
@@ -43,8 +43,8 @@ function CommissionsContent({ canManage, canViewSale }: { canManage: boolean; ca
   // `?seller=<id>` (desde la ficha del vendedor) abre la lista ya filtrada.
   const params = useSearchParams();
   const [filters, setFilters] = useState<Filters>(() => {
-    const seller = Number(params.get('seller'));
-    return Number.isInteger(seller) && seller > 0 ? { ...NO_FILTERS, seller } : NO_FILTERS;
+    const seller = params.get('seller');
+    return seller ? { ...NO_FILTERS, seller } : NO_FILTERS;
   });
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [paying, setPaying] = useState<Commission[] | null>(null);

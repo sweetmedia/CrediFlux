@@ -596,7 +596,7 @@ class SaleViewSet(
 
     def get_queryset(self):
         qs = Sale.objects.select_related(
-            'customer', 'co_buyer', 'seller__constructora_seller_profile', 'unit__building__project',
+            'customer', 'co_buyer', 'seller__user', 'unit__building__project',
         )
         if self.action in ('list', 'export'):
             qs = self._filter_hold(qs)
@@ -653,7 +653,7 @@ class SaleViewSet(
             sale = create_sale(
                 customer=data['customer'],
                 unit=data['unit'],
-                seller=data.get('seller') or request.user,
+                seller=data.get('seller') or SellerProfile.for_user(request.user, by=request.user),
                 agreed_price=data['agreed_price'],
                 initial_pct=data['initial_pct'],
                 lines=data['plan_lines'],
@@ -669,7 +669,7 @@ class SaleViewSet(
 
     def _detail(self, sale):
         sale = Sale.objects.select_related(
-            'customer', 'co_buyer', 'seller__constructora_seller_profile', 'unit__building__project', 'commission',
+            'customer', 'co_buyer', 'seller__user', 'unit__building__project', 'commission',
         ).prefetch_related('items', _payments_prefetch()).get(pk=sale.pk)
         return SaleDetailSerializer(sale, context=self.get_serializer_context()).data
 
@@ -1377,13 +1377,12 @@ def _date_param(request, name):
 
 def _filtrar_comisiones(request, qs):
     """Filtros `project`, `from` y `to` (sobre la fecha de separación de la venta) y `seller_kind`
-    (`externo` u `oficina`; sin ficha cuenta como `oficina`)."""
+    (`externo` u `oficina`)."""
     kind = request.query_params.get('seller_kind')
     if kind:
         if kind not in SellerProfile.Kind.values:
             raise ValidationError({'seller_kind': 'Use `externo` u `oficina`.'})
-        externo = Q(seller__constructora_seller_profile__kind=SellerProfile.Kind.EXTERNO)
-        qs = qs.filter(externo) if kind == SellerProfile.Kind.EXTERNO else qs.exclude(externo)
+        qs = qs.filter(seller__kind=kind)
     project = request.query_params.get('project')
     if project:
         try:
@@ -1424,7 +1423,7 @@ class CommissionViewSet(
 
     def get_queryset(self):
         qs = Commission.objects.select_related(
-            'sale__customer', 'sale__unit__building__project', 'seller__constructora_seller_profile',
+            'sale__customer', 'sale__unit__building__project', 'seller__user',
         ).order_by('-sale__reservation_date', '-sale__number')
         if self.action in ('list', 'export'):
             qs = _filtrar_comisiones(self.request, qs)
@@ -1574,9 +1573,10 @@ class CommissionViewSet(
         qs = _filtrar_comisiones(request, Commission.objects.exclude(status=Commission.Status.CANCELADA))
         seller = request.query_params.get('seller')
         if seller:
-            if not (seller.isascii() and seller.isdigit()):
-                raise ValidationError({'seller': 'Vendedor inválido.'})
-            qs = qs.filter(seller_id=int(seller))
+            try:
+                qs = qs.filter(seller_id=seller)
+            except (DjangoValidationError, ValueError) as exc:
+                raise ValidationError({'seller': 'Vendedor inválido.'}) from exc
         rows = (
             qs.order_by().values('seller_id', 'amount_currency', 'status')
             .annotate(count=Count('pk'), total=Sum('amount'))
@@ -1589,20 +1589,16 @@ class CommissionViewSet(
                 for estado in (Commission.Status.PENDIENTE, Commission.Status.GANADA, Commission.Status.PAGADA)
             })
             group[row['status']] = {'count': row['count'], 'amount': row['total']}
-        names = {
-            user.pk: user.get_full_name()
-            for user in get_user_model().objects.filter(pk__in={seller for seller, _ in groups})
+        sellers = {
+            profile.pk: profile
+            for profile in SellerProfile.objects.select_related('user').filter(pk__in={pk for pk, _ in groups})
         }
-        kinds = dict(
-            SellerProfile.objects.filter(user_id__in={seller for seller, _ in groups})
-            .values_list('user_id', 'kind')
-        )
         data = []
         for (seller_id, currency), group in groups.items():
             data.append({
-                'seller': seller_id,
-                'seller_name': names.get(seller_id, ''),
-                'seller_kind': kinds.get(seller_id, SellerProfile.Kind.OFICINA),
+                'seller': str(seller_id),
+                'seller_name': sellers[seller_id].display_name,
+                'seller_kind': sellers[seller_id].kind,
                 'currency': currency,
                 **{estado: {'count': v['count'], 'amount': f"{v['amount']:.2f}"} for estado, v in group.items()},
             })
@@ -1613,34 +1609,34 @@ class CommissionViewSet(
 SELLER_PRIVATE_FIELDS = (
     'id_type', 'id_number', 'phone', 'address', 'bank_name', 'bank_account_type', 'bank_account_number',
 )
-SELLER_FIELDS = ('kind', 'notes', 'email', *SELLER_PRIVATE_FIELDS)
+SELLER_FIELDS = ('kind', 'notes', 'email', 'name', 'is_active', *SELLER_PRIVATE_FIELDS)
 
 
 def _seller_photo_url(profile, request):
-    if profile is None or not profile.photo:
+    if not profile.photo:
         return None
     url = signed_media_url(profile.photo.name, connection.schema_name)
     return request.build_absolute_uri(url) if request is not None else url
 
 
-def _seller_row(user, full=False, request=None):
-    """Fila de `sellers/`: la ficha (o `oficina` sin ficha) y las ventas en curso del vendedor."""
-    try:
-        profile = user.constructora_seller_profile
-    except ObjectDoesNotExist:
-        profile = None
+def _seller_row(profile, full=False, request=None):
+    """Fila de `sellers/`: el vendedor, si tiene usuario, y sus ventas en curso."""
+    user = profile.user if profile.user_id is not None else None
     return {
-        'id': user.pk,
-        'name': user.get_full_name(),
-        'kind': profile.kind if profile else SellerProfile.Kind.OFICINA,
-        'notes': profile.notes if profile else '',
-        'email': (profile.email if profile else '') or user.email,
+        'id': str(profile.pk),
+        'user': profile.user_id,
+        'name': profile.display_name,
+        'kind': profile.kind,
+        'notes': profile.notes,
+        'email': profile.email or (user.email if user else ''),
         'photo': _seller_photo_url(profile, request),
         # Documento, contacto y cuenta: sólo para quien administra el módulo (`full`).
-        **{field: (getattr(profile, field) if profile and full else '') for field in SELLER_PRIVATE_FIELDS},
-        'active_sales': getattr(user, 'active_sales', 0),
-        'has_profile': profile is not None,
-        'is_active': user.is_active,
+        **{field: (getattr(profile, field) if full else '') for field in SELLER_PRIVATE_FIELDS},
+        'active_sales': getattr(profile, 'active_sales', 0),
+        'has_access': bool(user and user.is_active),
+        'is_active': profile.active,
+        # Lo que marca la ficha («sigue vendiendo»); `is_active` además mira si su usuario sigue activo.
+        'is_selling': profile.is_active,
     }
 
 
@@ -1651,77 +1647,138 @@ def _tenant_users(request):
     return users.filter(tenant_id=tenant.pk) if tenant is not None else users.none()
 
 
+def _sellers(request):
+    """Vendedores de la financiera de la petición: los que no tienen usuario y los de su equipo."""
+    tenant = getattr(request, 'tenant', None)
+    if tenant is None:
+        return SellerProfile.objects.none()
+    return SellerProfile.objects.select_related('user').filter(Q(user__isnull=True) | Q(user__tenant_id=tenant.pk))
+
+
+def _count_sales(profile):
+    profile.active_sales = profile.sales.filter(status__in=ONGOING_STATUSES).count()
+    return profile
+
+
+def _seller_audit(request, profile, action, changes):
+    # La cuenta del vendedor no va completa a la auditoría: sólo sus últimos 4.
+    if 'bank_account_number' in changes:
+        changes['bank_account_number'] = {
+            k: (f'…{v[-4:]}' if v else v) for k, v in changes['bank_account_number'].items()
+        }
+    AuditLog.log(
+        tenant=_tenant(), user=request.user, action=action, model_name='SellerProfile', object_id=profile.pk,
+        object_repr=f'Vendedor {profile.display_name}', changes=changes,
+        extra_data={'seller': str(profile.pk), 'user': profile.user_id},
+    )
+
+
+def _seller_data(request, profile=None):
+    """Valida el cuerpo de un vendedor. Devuelve `(datos, usuario)`; `usuario` es el del equipo que
+    se le enlaza (alta, o un vendedor sin acceso al que se le da uno ya creado) o `None`."""
+    serializer = SellerProfileSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    data = dict(serializer.validated_data)
+    user_id = data.pop('user')
+    user = profile.user if profile is not None and profile.user_id is not None else None
+    if user is not None:
+        if user_id not in (None, user.pk):
+            raise ValidationError({'user': 'El vendedor ya tiene su usuario; no se cambia por otro.'})
+    elif user_id is not None:
+        user = _tenant_users(request).filter(pk=user_id, is_active=True).first()
+        if user is None:
+            raise ValidationError({'user': 'No es un usuario activo del equipo.'})
+        if SellerProfile.objects.filter(user=user).exists():
+            raise ValidationError({'user': 'Ese usuario ya es vendedor.'})
+    if user is None and not data['name']:
+        raise ValidationError({'name': 'Escribe el nombre del vendedor.'})
+    if user is not None:
+        data['name'] = ''  # con usuario manda el nombre del usuario
+        if data['email'].lower() == (user.email or '').lower():
+            data['email'] = ''  # el mismo de su usuario: no se copia, para que siga al usuario si cambia
+    return data, user
+
+
 class SellerListView(APIView):
-    """GET: los usuarios del equipo que pueden figurar como vendedor (activos de la financiera; ver
-    `SaleCreateSerializer.validate_seller`), más los inactivos que ya tienen ventas, con su tipo."""
+    """GET: los vendedores (con o sin usuario), activos o no, con su tipo y sus ventas en curso.
+    POST: da de alta uno: con `user` (alguien del equipo) o sólo con `name` (no entra al sistema)."""
 
     permission_classes = PERMISSION_CLASSES
-    permission_codes = {'GET': SALES_VIEW}
+    permission_codes = {'GET': SALES_VIEW, 'POST': SETTINGS}
 
     def get(self, request):
-        users = (
-            _tenant_users(request)
-            .select_related('constructora_seller_profile')
-            .annotate(
-                active_sales=Count('constructora_sales', filter=Q(constructora_sales__status__in=ONGOING_STATUSES)),
-                all_sales=Count('constructora_sales'),
-            )
-            .filter(Q(is_active=True) | Q(all_sales__gt=0))
-        )
         full = has_perm(request.user, SETTINGS)
-        rows = [_seller_row(user, full, request) for user in users]
+        profiles = _sellers(request).annotate(
+            active_sales=Count('sales', filter=Q(sales__status__in=ONGOING_STATUSES)),
+        )
+        rows = [_seller_row(profile, full, request) for profile in profiles]
+        rows.sort(key=lambda row: (row['name'].lower(), row['id']))
+        return Response(rows)
+
+    def post(self, request):
+        if not _body_is_object(request):
+            return _not_an_object()
+        data, user = _seller_data(request)
+        try:
+            with transaction.atomic():
+                profile = SellerProfile.objects.create(
+                    **data, user=user, created_by=request.user, updated_by=request.user,
+                )
+                _seller_audit(request, profile, 'create', {
+                    field: {'old': None, 'new': data[field]} for field in SELLER_FIELDS
+                })
+        except IntegrityError as exc:  # dos altas a la vez del mismo usuario
+            raise ValidationError({'user': 'Ese usuario ya es vendedor.'}) from exc
+        return Response(_seller_row(profile, full=True, request=request), status=status.HTTP_201_CREATED)
+
+
+class SellerCandidatesView(APIView):
+    """GET: usuarios activos del equipo que todavía no son vendedores (para darlos de alta)."""
+
+    permission_classes = PERMISSION_CLASSES
+    permission_codes = {'GET': SETTINGS}
+
+    def get(self, request):
+        users = _tenant_users(request).filter(is_active=True, constructora_seller_profile__isnull=True)
+        rows = [{'id': user.pk, 'name': user.get_full_name() or user.email, 'email': user.email} for user in users]
         rows.sort(key=lambda row: (row['name'].lower(), row['id']))
         return Response(rows)
 
 
 class SellerDetailView(APIView):
-    """PUT: crea o cambia la ficha del vendedor (tipo, notas, documento, contacto y cuenta)."""
+    """PUT: reemplaza los datos del vendedor (tipo, notas, documento, contacto, cuenta, si sigue
+    activo). A uno sin usuario se le puede enlazar uno del equipo con `user`."""
 
     permission_classes = PERMISSION_CLASSES
     permission_codes = {'PUT': SETTINGS}
 
-    def put(self, request, user_id):
+    def put(self, request, pk):
         if not _body_is_object(request):
             return _not_an_object()
-        serializer = SellerProfileSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
-        if not (user_id.isascii() and user_id.isdigit()) or int(user_id) > 2**31 - 1:  # el id del usuario es un entero
-            raise Http404
-        user = get_object_or_404(_tenant_users(request), pk=int(user_id))
-        if data['email'].lower() == (user.email or '').lower():
-            data['email'] = ''  # el mismo de su usuario: no se copia, para que siga al usuario si cambia
         with transaction.atomic():
-            profile, created = SellerProfile.objects.select_for_update().get_or_create(
-                user=user, defaults={**data, 'created_by': request.user, 'updated_by': request.user},
-            )
+            profile = get_object_or_404(_sellers(request).select_for_update(of=('self',)), pk=pk)
+            had_user = profile.user_id is not None
+            data, user = _seller_data(request, profile)
             changes = {
-                field: {'old': None if created else getattr(profile, field), 'new': data[field]}
-                for field in SELLER_FIELDS
+                field: {'old': getattr(profile, field), 'new': data[field]}
+                for field in SELLER_FIELDS if getattr(profile, field) != data[field]
             }
-            if not created:
-                changes = {field: value for field, value in changes.items() if value['old'] != value['new']}
-                if changes:
-                    for field in changes:
-                        setattr(profile, field, data[field])
-                    profile.updated_by = request.user
-                    profile.save(update_fields=[*changes, 'updated_by', 'updated_at'])
-            # La cuenta del vendedor no va completa a la auditoría: sólo sus últimos 4.
-            if 'bank_account_number' in changes:
-                changes['bank_account_number'] = {
-                    k: (f'…{v[-4:]}' if v else v) for k, v in changes['bank_account_number'].items()
-                }
-            if created or changes:
-                AuditLog.log(
-                    tenant=_tenant(), user=request.user, action='create' if created else 'update',
-                    model_name='SellerProfile', object_id=profile.pk,
-                    object_repr=f'Ficha de vendedor de {user.get_full_name()}',
-                    changes=changes, extra_data={'seller': str(user.pk)},
-                )
-        active = user.constructora_sales.filter(status__in=ONGOING_STATUSES).count()
-        user.constructora_seller_profile = profile
-        user.active_sales = active
-        return Response(_seller_row(user, full=True, request=request))
+            for field in changes:
+                setattr(profile, field, data[field])
+            fields = list(changes)
+            if user is not None and not had_user:
+                profile.user = user
+                fields.append('user')
+                changes['user'] = {'old': None, 'new': user.pk}
+            if fields:
+                profile.updated_by = request.user
+                try:
+                    with transaction.atomic():
+                        profile.save(update_fields=[*fields, 'updated_by', 'updated_at'])
+                except IntegrityError as exc:
+                    raise ValidationError({'user': 'Ese usuario ya es vendedor.'}) from exc
+                _seller_audit(request, profile, 'update', changes)
+        return Response(_seller_row(_count_sales(profile), full=True, request=request))
 
 
 class SellerPhotoView(APIView):
@@ -1730,46 +1787,28 @@ class SellerPhotoView(APIView):
     permission_classes = PERMISSION_CLASSES
     permission_codes = {'POST': SETTINGS, 'DELETE': SETTINGS}
 
-    def _user(self, request, user_id):
-        if not (user_id.isascii() and user_id.isdigit()) or int(user_id) > 2**31 - 1:
-            raise Http404
-        return get_object_or_404(_tenant_users(request), pk=int(user_id))
-
-    def _respond(self, request, user, profile):
-        user.constructora_seller_profile = profile
-        user.active_sales = user.constructora_sales.filter(status__in=ONGOING_STATUSES).count()
-        return Response(_seller_row(user, full=True, request=request))
-
-    def _replace(self, request, user, upload):
+    def _replace(self, request, pk, upload):
         with transaction.atomic():
-            profile, _ = SellerProfile.objects.select_for_update().get_or_create(
-                user=user, defaults={'created_by': request.user, 'updated_by': request.user},
-            )
+            profile = get_object_or_404(_sellers(request).select_for_update(of=('self',)), pk=pk)
             old = profile.photo.name if profile.photo else ''
-            if upload is None and not old:
-                return profile
-            profile.photo = upload
-            profile.updated_by = request.user
-            profile.save(update_fields=['photo', 'updated_by', 'updated_at'])
-            if old:
-                storage = profile.photo.storage
-                transaction.on_commit(lambda: storage.delete(old))
-            AuditLog.log(
-                tenant=_tenant(), user=request.user, action='update', model_name='SellerProfile',
-                object_id=profile.pk, object_repr=f'Ficha de vendedor de {user.get_full_name()}',
-                changes={'photo': {'old': bool(old), 'new': upload is not None}}, extra_data={'seller': str(user.pk)},
-            )
-        return profile
+            if upload is not None or old:
+                profile.photo = upload
+                profile.updated_by = request.user
+                profile.save(update_fields=['photo', 'updated_by', 'updated_at'])
+                if old:
+                    storage = profile.photo.storage
+                    transaction.on_commit(lambda: storage.delete(old))
+                _seller_audit(request, profile, 'update', {'photo': {'old': bool(old), 'new': upload is not None}})
+        return Response(_seller_row(_count_sales(profile), full=True, request=request))
 
-    def post(self, request, user_id):
-        user = self._user(request, user_id)
+    def post(self, request, pk):
+        get_object_or_404(_sellers(request), pk=pk)  # 404 antes que el 400 del archivo
         serializer = ProjectPhotoUploadSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        return self._respond(request, user, self._replace(request, user, serializer.validated_data['image']))
+        return self._replace(request, pk, serializer.validated_data['image'])
 
-    def delete(self, request, user_id):
-        user = self._user(request, user_id)
-        return self._respond(request, user, self._replace(request, user, None))
+    def delete(self, request, pk):
+        return self._replace(request, pk, None)
 
 
 # ---------------------------------------------------------------------------
@@ -1866,7 +1905,7 @@ class CommissionReceiptPdfView(_PdfView):
         commission = get_object_or_404(
             Commission.objects.select_related(
                 'sale__customer', 'sale__unit__building__project', 'sale__unit__unit_type',
-                'seller__constructora_seller_profile', 'paid_by', 'bank_account',
+                'seller__user', 'paid_by', 'bank_account',
             ),
             pk=pk,
         )

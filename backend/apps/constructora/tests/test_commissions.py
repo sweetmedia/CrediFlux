@@ -144,7 +144,7 @@ def test_venta_crea_comision_pendiente_con_la_regla_copiada(admin, user_factory)
     venta = _venta(admin, seller=vendedor)
     c = _comision(venta)
     assert c.status == 'pendiente'
-    assert c.seller == vendedor
+    assert c.seller.user == vendedor and c.seller == venta.seller
     assert (c.kind, c.value, c.earned_on) == ('porcentaje', D('2.00'), 'al_firmar')
     assert c.base == Money(PRECIO, 'USD')
     assert c.amount == Money(D('2677.88'), 'USD')
@@ -161,7 +161,7 @@ def test_venta_con_comision_fija_en_pesos(admin):
 def test_fabrica_de_comision(admin):
     venta = _venta(admin, enabled=False)
     c = CommissionFactory(sale=venta)
-    assert (c.seller, c.status, c.earned_on) == (admin, 'pendiente', 'al_firmar')
+    assert (c.seller.user, c.status, c.earned_on) == (admin, 'pendiente', 'al_firmar')
     assert c.amount == Money(D('2677.88'), 'USD') and c.base == Money(PRECIO, 'USD')
 
 
@@ -605,7 +605,7 @@ def test_lista_filtra_y_trae_las_columnas(admin, auth_client, user_factory):
     assert fila['customer_name'] == venta.customer.get_full_name()
     assert fila['unit_label'] == f'{venta.unit.building.name} · {venta.unit.number}'
     assert fila['project_name'] == venta.unit.building.project.name
-    assert fila['seller'] == vendedor.pk and fila['seller_name'] == vendedor.get_full_name()
+    assert fila['seller'] == str(venta.seller_id) and fila['seller_name'] == vendedor.get_full_name()
     assert (fila['kind'], fila['value'], fila['base'], fila['amount'], fila['currency']) == (
         'porcentaje', '2.00', '133894.00', '2677.88', 'USD',
     )
@@ -613,7 +613,7 @@ def test_lista_filtra_y_trae_las_columnas(admin, auth_client, user_factory):
         assert campo in fila
 
     ids = lambda q: {f['id'] for f in auth_client.get(URL, q).json()['results']}  # noqa: E731
-    assert ids({'seller': vendedor.pk}) == {str(a.pk)}
+    assert ids({'seller': str(venta.seller_id)}) == {str(a.pk)}
     assert ids({'project': str(b.sale.unit.building.project_id)}) == {str(b.pk)}
     assert ids({'from': '2026-05-01'}) == {str(b.pk)}
     assert ids({'to': '2026-05-01'}) == {str(a.pk)}
@@ -647,7 +647,7 @@ def test_resumen_separa_por_moneda(admin, auth_client, user_factory):
     assert len(filas) == 2
     por_moneda = {f['currency']: f for f in filas}
     assert por_moneda['USD'] == {
-        'seller': vendedor.pk, 'seller_name': 'Carlos Tejada', 'seller_kind': 'oficina', 'currency': 'USD',
+        'seller': str(usd.seller_id), 'seller_name': 'Carlos Tejada', 'seller_kind': 'oficina', 'currency': 'USD',
         'pendiente': {'count': 1, 'amount': '2677.88'},
         'ganada': {'count': 1, 'amount': '2677.88'},
         'pagada': {'count': 0, 'amount': '0.00'},

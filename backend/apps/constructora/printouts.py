@@ -404,20 +404,18 @@ def commission_receipt_data(commission) -> dict:
         rule = f'Monto fijo de {fmt_money(commission.value, cur)}'
     if commission.amount_edited:
         rule += ' (monto ajustado)'
-    seller = commission.seller
-    profile = getattr(seller, 'constructora_seller_profile', None)
+    profile = commission.seller
     seller_lines, seller_account = [], ''
-    if profile is not None:
-        if profile.id_number:
-            seller_lines.append(f'{ID_TYPES.get(profile.id_type, "Documento")} {profile.id_number}')
-        if profile.phone:
-            seller_lines.append(f'Tel. {profile.phone}')
-        if profile.address:
-            seller_lines.append(profile.address)
-        if profile.bank_account_number:
-            kind = f' · {profile.get_bank_account_type_display()}' if profile.bank_account_type else ''
-            seller_account = f'{profile.bank_name}{kind} · {profile.bank_account_number}'
-    email = (profile.email if profile is not None else '') or getattr(seller, 'email', '')
+    if profile.id_number:
+        seller_lines.append(f'{ID_TYPES.get(profile.id_type, "Documento")} {profile.id_number}')
+    if profile.phone:
+        seller_lines.append(f'Tel. {profile.phone}')
+    if profile.address:
+        seller_lines.append(profile.address)
+    if profile.bank_account_number:
+        kind = f' · {profile.get_bank_account_type_display()}' if profile.bank_account_type else ''
+        seller_account = f'{profile.bank_name}{kind} · {profile.bank_account_number}'
+    email = profile.email or (profile.user.email if profile.user_id else '')
     if email:
         seller_lines.append(email)
     return {
@@ -1000,7 +998,7 @@ def render_commission_receipt(commission, *, user, tenant=None) -> bytes:
         Spacer(1, 14),
     ]
     half = (CONTENT_W - 24) / 2
-    who = [P('PAGADO A', 'eb'), P(_e(_user_name(seller)), 'name')]
+    who = [P('PAGADO A', 'eb'), P(_e(seller.display_name), 'name')]
     who += [P(_e(line), 'muted') for line in data['seller_lines']]
     what = [P('POR LA VENTA', 'eb'), _kv([
         ('Venta', P(_e(sale.number))),
@@ -1020,7 +1018,7 @@ def render_commission_receipt(commission, *, user, tenant=None) -> bytes:
         details.append(('Referencia', P(_e(data['reference']))))
     signatures = Table(
         [['', '', ''], [P(f"Pagado por {_e(_user_name(commission.paid_by))}".strip(), 'muted'), '',
-                        P(f"Recibí conforme: {_e(_user_name(seller))}", 'muted')]],
+                        P(f"Recibí conforme: {_e(seller.display_name)}", 'muted')]],
         colWidths=[(CONTENT_W - 40) / 2, 40, (CONTENT_W - 40) / 2], rowHeights=[36, None],
     )
     signatures.setStyle(TableStyle([

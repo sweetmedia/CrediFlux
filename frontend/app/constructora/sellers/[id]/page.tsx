@@ -44,6 +44,7 @@ function Ficha({ seller, canEdit, onEdit }: { seller: Seller; canEdit: boolean; 
       </div>
       <dl className="mt-3 border-t border-forest-900/[0.06] text-[13px]">
         <Row label="Tipo">{SELLER_KIND_LABELS[seller.kind]}</Row>
+        <Row label="Acceso">{seller.has_access ? 'Entra al sistema' : seller.user === null ? 'No entra al sistema' : 'Usuario inactivo'}</Row>
         <Row label="Correo">{seller.email || dash}</Row>
         {canEdit ? (
           <>
@@ -96,12 +97,13 @@ function SellerBody({ seller }: { seller: Seller }) {
   const can = useCan();
   const canEdit = can('constructora.settings');
   const canCommissions = can('constructora.commissions.view');
-  const canLeads = can('constructora.leads.view');
+  // Los prospectos se asignan a usuarios: sólo los tiene un vendedor que entra al sistema.
+  const canLeads = can('constructora.leads.view') && seller.user !== null;
   const [editing, setEditing] = useState(false);
   const salesQ = useSales({ seller: seller.id, ordering: '-reservation_date', ...PAGE });
   const commissionsQ = useCommissions({ seller: seller.id, ...PAGE }, { enabled: canCommissions });
   const summaryQ = useCommissionsSummary({ seller: seller.id }, { enabled: canCommissions });
-  const leadsQ = useLeads({ assigned_to: seller.id, ...PAGE }, { enabled: canLeads });
+  const leadsQ = useLeads({ assigned_to: seller.user ?? undefined, ...PAGE }, { enabled: canLeads });
   const now = useMemo(() => Date.now(), [salesQ.dataUpdatedAt]); // eslint-disable-line react-hooks/exhaustive-deps, react-hooks/purity
   const sales = salesQ.data?.results ?? [];
   const commissions = commissionsQ.data?.results ?? [];
@@ -171,7 +173,7 @@ export default function SellerDetailPage() {
   const { modules, pending } = useModulesState();
   const ready = !pending && modules.includes('constructora') && can('constructora.sales.view');
   const sellersQ = useSellers({ enabled: ready });
-  const seller = sellersQ.data?.find((s) => s.id === Number(id));
+  const seller = sellersQ.data?.find((s) => s.id === id);
   return (
     <ConstructoraPage
       permission="constructora.sales.view"
@@ -182,7 +184,7 @@ export default function SellerDetailPage() {
             <SellerAvatar name={seller.name} photo={seller.photo} size={56} />
             <span>{seller.name}</span>
             <span className="cf-badge cf-badge--inactivo">{SELLER_KIND_LABELS[seller.kind]}</span>
-            {!seller.is_active && <span className="cf-badge cf-badge--vencido">inactivo</span>}
+            {!seller.is_active && <span className="cf-badge cf-badge--vencido">ya no vende</span>}
           </span>
         ) : 'Vendedor'
       }
@@ -193,7 +195,7 @@ export default function SellerDetailPage() {
       ) : !sellersQ.data ? (
         <p role="status" aria-busy="true">Cargando…</p>
       ) : !seller ? (
-        <Alert variant="destructive"><AlertDescription>El vendedor no existe o ya no está en el equipo.</AlertDescription></Alert>
+        <Alert variant="destructive"><AlertDescription>El vendedor no existe.</AlertDescription></Alert>
       ) : (
         <SellerBody seller={seller} />
       )}

@@ -180,7 +180,7 @@ export interface SalePayment {
 
 export interface SaleCommissionSummary {
   id: string;
-  seller: number;
+  seller: string;
   kind: CommissionType;
   value: string;
   amount: string;
@@ -201,16 +201,22 @@ export interface CoBuyerDetail {
   email: string;
 }
 
-/** Fila de `sellers/`: un usuario del equipo que puede figurar como vendedor. */
+/** Fila de `sellers/`: un vendedor, sea del equipo (`user`) o alguien que no entra al sistema. */
 export interface Seller {
-  id: number;
+  id: string;
+  /** Su usuario del equipo; `null` si no entra al sistema. */
+  user: number | null;
   name: string;
   kind: SellerKind;
   active_sales: number;
-  has_profile: boolean;
+  /** Tiene usuario y el usuario está activo. */
+  has_access: boolean;
+  /** Puede figurar en ventas nuevas (no se dio de baja ni su usuario tampoco). */
   is_active: boolean;
+  /** Lo que marca su ficha («sigue vendiendo»), sin mirar a su usuario. */
+  is_selling: boolean;
   notes: string;
-  /** Correo de contacto de la ficha; si no tiene, el de su usuario. */
+  /** Correo de contacto; si no tiene, el de su usuario. */
   email: string;
   /** Foto de perfil (URL firmada) o `null`. */
   photo: string | null;
@@ -224,10 +230,17 @@ export interface Seller {
   bank_account_number: string;
 }
 
+/** Alguien del equipo que todavía no es vendedor (`sellers/candidates/`). */
+export interface SellerCandidate {
+  id: number;
+  name: string;
+  email: string;
+}
+
 export type SellerIdType = 'cedula' | 'rnc' | 'passport';
 
-/** Cuerpo del PUT de la ficha: la reemplaza entera. */
-export type SellerBody = Pick<Seller, 'kind' | 'notes' | 'email' | 'id_type' | 'id_number' | 'phone' | 'address' | 'bank_name' | 'bank_account_type' | 'bank_account_number'>;
+/** Cuerpo del POST (alta) y del PUT (lo reemplaza entero). Sin `user` hace falta `name`. */
+export type SellerBody = Pick<Seller, 'kind' | 'notes' | 'email' | 'id_type' | 'id_number' | 'phone' | 'address' | 'bank_name' | 'bank_account_type' | 'bank_account_number' | 'name' | 'is_active'> & { user?: number | null };
 
 /** Borrador del asistente «Nueva venta»; `data` es JSON opaco para el servidor (objeto de hasta 20 KB). */
 export interface SaleDraft {
@@ -256,7 +269,7 @@ export interface Sale {
   building_name: string;
   project: string;
   project_code: string;
-  seller: number;
+  seller: string;
   seller_name: string;
   seller_kind: SellerKind;
   /** Segundo comprador (opcional). */
@@ -361,7 +374,7 @@ export interface Commission {
   unit_label: string;
   project: string;
   project_name: string;
-  seller: number;
+  seller: string;
   seller_name: string;
   seller_kind: SellerKind;
   kind: CommissionType;
@@ -389,7 +402,7 @@ export interface CommissionSummaryBucket {
 
 /** Totales por vendedor y moneda (nunca mezcla US$ con RD$). */
 export interface CommissionSummaryRow {
-  seller: number;
+  seller: string;
   seller_name: string;
   seller_kind: SellerKind;
   currency: Currency;
@@ -513,7 +526,7 @@ export interface PlanPreviewBody {
 
 export interface SaleCreateBody extends PlanPreviewBody {
   customer: string;
-  seller?: number;
+  seller?: string;
   lead?: string | null;
   co_buyer?: string | null;
   /** Borrador que esta venta reemplaza: el servidor lo borra al crearla. */
@@ -607,7 +620,7 @@ export interface SalesListParams {
   unit?: string;
   unit__building__project?: string;
   customer?: string;
-  seller?: number;
+  seller?: string;
   seller_kind?: SellerKind;
   /** `expired`: separadas con el bloqueo vencido; `active`: las vigentes. */
   hold?: 'expired' | 'active';
@@ -628,7 +641,7 @@ export interface LeadsListParams {
 
 export interface CommissionsParams {
   status?: CommissionStatus;
-  seller?: number;
+  seller?: string;
   seller_kind?: SellerKind;
   project?: string;
   from?: string;

@@ -44,7 +44,7 @@ const RULES: ConstructoraRules = {
 function commission(over: Partial<Commission> = {}): Commission {
   return {
     id: 'c1', sale: 's1', sale_number: 'VT-2025-0031', customer_name: 'José Ureña', unit_label: 'Ed. 3 · 201',
-    project: 'p1', project_name: 'Gabriel III', seller: 7, seller_name: 'Carlos Tejada', seller_kind: 'externo',
+    project: 'p1', project_name: 'Gabriel III', seller: 's7', seller_name: 'Carlos Tejada', seller_kind: 'externo',
     kind: 'porcentaje', value: '2.00', base: '145000.00', amount: '2900.00', currency: 'USD', amount_edited: false,
     earned_on: 'al_firmar', status: 'ganada', earned_at: '2026-04-02T15:00:00Z', paid_at: null, paid_reference: '',
     paid_destination: '', bank_account: null, cancel_reason: '', created_at: '2026-04-01T12:00:00Z', updated_at: '2026-04-02T15:00:00Z',
@@ -58,14 +58,14 @@ const account = (id: string, currency: 'USD' | 'DOP', last4: string): BankAccoun
   id, bank_name: 'Banco Popular', name: 'Operaciones', number_last4: last4, currency, is_active: true, created_at: '', updated_at: '',
 });
 const summaryRow = (over: Partial<CommissionSummaryRow> = {}): CommissionSummaryRow => ({
-  seller: 7, seller_name: 'Carlos Tejada', seller_kind: 'externo', currency: 'USD',
+  seller: 's7', seller_name: 'Carlos Tejada', seller_kind: 'externo', currency: 'USD',
   pendiente: { count: 1, amount: '3050.00' }, ganada: { count: 2, amount: '5750.00' }, pagada: { count: 1, amount: '3000.00' }, ...over,
 });
 
 const FICHA = { email: '', photo: null, id_type: '', id_number: '', phone: '', address: '', bank_name: '', bank_account_type: '', bank_account_number: '' } as const;
 const SELLERS: Seller[] = [
-  { id: 7, name: 'Carlos Tejada', kind: 'externo', active_sales: 2, has_profile: true, is_active: true, notes: '', ...FICHA },
-  { id: 8, name: 'Yuli Martínez', kind: 'oficina', active_sales: 1, has_profile: false, is_active: true, notes: '', ...FICHA },
+  { id: 's7', name: 'Carlos Tejada', kind: 'externo', active_sales: 2, user: null, has_access: false, is_selling: true, is_active: true, notes: '', ...FICHA },
+  { id: 's8', name: 'Yuli Martínez', kind: 'oficina', active_sales: 1, user: null, has_access: false, is_selling: true, is_active: true, notes: '', ...FICHA },
 ];
 const PROJECTS = [
   { id: 'p1', name: 'Gabriel III', code: 'GAB', currency: 'USD', status: 'en_venta' },
@@ -105,7 +105,7 @@ describe('kpiSets', () => {
   it('suma en centavos y por moneda; cuenta vendedores por tipo', () => {
     const sets = kpiSets([
       summaryRow({ currency: 'DOP', ganada: { count: 1, amount: '0.10' } }),
-      summaryRow({ currency: 'DOP', seller: 8, seller_kind: 'oficina', ganada: { count: 1, amount: '0.20' } }),
+      summaryRow({ currency: 'DOP', seller: 's8', seller_kind: 'oficina', ganada: { count: 1, amount: '0.20' } }),
     ]);
     expect(sets).toHaveLength(1);
     expect(sets[0][0]).toMatchObject({ label: 'Ganadas por pagar', value: '0.30', currency: 'DOP' });
@@ -117,8 +117,8 @@ describe('Comisiones — cifras y filtros', () => {
   it('con resumen en US$ y RD$ hay dos juegos de KPI y ningún total mezcla monedas', async () => {
     api.commissionsSummary.mockResolvedValue([
       summaryRow(),
-      summaryRow({ seller: 8, seller_name: 'Yuli', seller_kind: 'oficina', currency: 'DOP', ganada: { count: 1, amount: '1500.00' }, pendiente: { count: 0, amount: '0.00' }, pagada: { count: 0, amount: '0.00' } }),
-      summaryRow({ seller: 9, seller_name: 'Marleny', seller_kind: 'externo', currency: 'USD', ganada: { count: 1, amount: '100.00' } }),
+      summaryRow({ seller: 's8', seller_name: 'Yuli', seller_kind: 'oficina', currency: 'DOP', ganada: { count: 1, amount: '1500.00' }, pendiente: { count: 0, amount: '0.00' }, pagada: { count: 0, amount: '0.00' } }),
+      summaryRow({ seller: 's9', seller_name: 'Marleny', seller_kind: 'externo', currency: 'USD', ganada: { count: 1, amount: '100.00' } }),
     ]);
     show();
     expect(await screen.findByText('Ganadas por pagar · US$', { selector: '.cf-kpi__label' })).toBeInTheDocument();
@@ -140,18 +140,18 @@ describe('Comisiones — cifras y filtros', () => {
     fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2026-03-01' } });
     fireEvent.change(screen.getByLabelText('Hasta'), { target: { value: '2026-03-31' } });
     fireEvent.change(screen.getByLabelText('Proyecto'), { target: { value: 'p1' } });
-    fireEvent.change(await screen.findByLabelText('Vendedor'), { target: { value: '7' } });
+    fireEvent.change(await screen.findByLabelText('Vendedor'), { target: { value: 's7' } });
     fireEvent.change(screen.getByLabelText('Tipo de vendedor'), { target: { value: 'externo' } });
     fireEvent.click(screen.getByRole('tab', { name: /Ganadas/ }));
     await waitFor(() => expect(lastList()).toEqual({
-      page_size: 500, project: 'p1', seller: 7, seller_kind: 'externo', from: '2026-03-01', to: '2026-03-31', status: 'ganada',
+      page_size: 500, project: 'p1', seller: 's7', seller_kind: 'externo', from: '2026-03-01', to: '2026-03-31', status: 'ganada',
     }));
     // El resumen lleva los mismos filtros, menos el estado.
-    expect(api.commissionsSummary).toHaveBeenLastCalledWith({ project: 'p1', seller: 7, seller_kind: 'externo', from: '2026-03-01', to: '2026-03-31' });
+    expect(api.commissionsSummary).toHaveBeenLastCalledWith({ project: 'p1', seller: 's7', seller_kind: 'externo', from: '2026-03-01', to: '2026-03-31' });
   });
 
   it('el filtro de vendedor incluye inactivos y el de proyecto, cerrados', async () => {
-    api.listSellers.mockResolvedValue([...SELLERS, { id: 9, name: 'Baja Inactiva', kind: 'oficina', active_sales: 0, has_profile: false, is_active: false, notes: '', ...FICHA }]);
+    api.listSellers.mockResolvedValue([...SELLERS, { id: 's9', name: 'Baja Inactiva', kind: 'oficina', active_sales: 0, user: null, has_access: false, is_selling: true, is_active: false, notes: '', ...FICHA }]);
     api.listProjects.mockResolvedValue({ count: 1, next: null, previous: null, results: [{ ...PROJECTS[0], id: 'p9', name: 'Torre Vieja', status: 'cerrado' }] } as never);
     show();
     expect(await screen.findByRole('option', { name: /Baja Inactiva/ })).toBeInTheDocument();

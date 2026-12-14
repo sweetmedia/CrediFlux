@@ -8,7 +8,7 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 
 /** Cifras del resumen: un juego por moneda (nunca se suman US$ y RD$) y el conteo de vendedores. */
 export function kpiSets(rows: CommissionSummaryRow[]): KpiItem[][] {
-  const sellers = new Map<number, SellerKind>();
+  const sellers = new Map<string, SellerKind>();
   for (const r of rows) sellers.set(r.seller, r.seller_kind);
   const externos = [...sellers.values()].filter((k) => k === 'externo').length;
   const oficina = sellers.size - externos;

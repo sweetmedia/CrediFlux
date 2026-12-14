@@ -13,7 +13,7 @@ from django.utils import timezone
 
 from .leads import unit_label
 from .models import Project, SellerProfile
-from .serializers import SaleSerializer, seller_kind_of
+from .serializers import SaleSerializer
 
 # Tope de filas por descarga; las pruebas lo bajan con monkeypatch.
 MAX_ROWS = 5000
@@ -42,8 +42,8 @@ def _day(value):
     return value
 
 
-def _kind(user):
-    return SellerProfile.Kind(seller_kind_of(user)).label
+def _kind(seller):
+    return SellerProfile.Kind(seller.kind).label
 
 
 def _cell(value) -> str:
@@ -83,7 +83,7 @@ def sale_rows(sales) -> list[list]:
             sale.number, sale.reservation_date, sale.get_status_display(), building.project.name,
             building.name, sale.unit.number, sale.customer.get_full_name(), sale.customer.id_number,
             sale.co_buyer.get_full_name() if sale.co_buyer_id else '',
-            sale.seller.get_full_name(), _kind(sale.seller), sale.currency,
+            sale.seller.display_name, _kind(sale.seller), sale.currency,
             sale.agreed_price.amount, sale.initial_amount.amount,
             Decimal(item['paid_total']), Decimal(item['pending_total']), Decimal(item['overdue_amount']),
             item['overdue_count'], item['next_due_date'], sale.delivery_balance.amount,
@@ -115,7 +115,7 @@ def commission_rows(commissions) -> list[list]:
     for c in commissions:
         sale = c.sale
         rows.append([
-            sale.number, sale.reservation_date, c.seller.get_full_name(), _kind(c.seller),
+            sale.number, sale.reservation_date, c.seller.display_name, _kind(c.seller),
             sale.customer.get_full_name(), sale.unit.building.project.name,
             f'{sale.unit.building.name} · {sale.unit.number}', c.amount_currency, c.base.amount, _rule(c),
             c.amount.amount, c.get_status_display(), c.earned_at, c.paid_at, c.paid_reference,

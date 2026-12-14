@@ -185,7 +185,7 @@ describe('Venta — detalle', () => {
     unmount();
     show({
       commission: {
-        id: 'c1', seller: 3, kind: 'porcentaje', value: '2.00', amount: '2677.88', currency: 'USD', amount_edited: false,
+        id: 'c1', seller: 's3', kind: 'porcentaje', value: '2.00', amount: '2677.88', currency: 'USD', amount_edited: false,
         earned_on: 'al_firmar', status: 'pagada', earned_at: null, paid_at: '2025-10-15T15:00:00Z',
       },
     });

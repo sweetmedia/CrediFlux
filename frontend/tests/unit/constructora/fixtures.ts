@@ -60,7 +60,7 @@ export function canonSale(over: Partial<SaleDetail> = {}): SaleDetail {
     building_name: 'Torre A',
     project: 'proj-1',
     project_code: 'ALB',
-    seller: 3,
+    seller: 's3',
     seller_name: 'Luis Vendedor',
     seller_kind: 'oficina',
     co_buyer: null,

@@ -311,9 +311,11 @@ CASES = [
     ('cstr_venta_exportar', 'GET', '/api/constructora/sales/export/', {}),
     ('cstr_prospecto_exportar', 'GET', '/api/constructora/leads/export/', {}),
     ('cstr_comision_exportar', 'GET', '/api/constructora/commissions/export/', {}),
-    ('cstr_vendedor_ficha', 'PUT', '/api/constructora/sellers/999999999/', {'kind': 'externo'}),
-    ('cstr_vendedor_foto_subir', 'POST', '/api/constructora/sellers/999999999/photo/', {}),
-    ('cstr_vendedor_foto_quitar', 'DELETE', '/api/constructora/sellers/999999999/photo/', {}),
+    ('cstr_vendedor_ficha', 'PUT', f'/api/constructora/sellers/{UUID_INEXISTENTE}/', {'kind': 'externo'}),
+    ('cstr_vendedor_foto_subir', 'POST', f'/api/constructora/sellers/{UUID_INEXISTENTE}/photo/', {}),
+    ('cstr_vendedor_foto_quitar', 'DELETE', f'/api/constructora/sellers/{UUID_INEXISTENTE}/photo/', {}),
+    ('cstr_vendedor_alta', 'POST', '/api/constructora/sellers/', {}),
+    ('cstr_vendedor_candidatos', 'GET', '/api/constructora/sellers/candidates/', {}),
 ]
 
 CASE_NAMES = [case[0] for case in CASES]
@@ -574,6 +576,8 @@ EXPECTED = {
     'cstr_vendedor_ficha': _matrix(CSTR_AJUSTES, {404}),
     'cstr_vendedor_foto_subir': _matrix(CSTR_AJUSTES, {404}),
     'cstr_vendedor_foto_quitar': _matrix(CSTR_AJUSTES, {404}),
+    'cstr_vendedor_alta': _matrix(CSTR_AJUSTES, {400}),
+    'cstr_vendedor_candidatos': _matrix(CSTR_AJUSTES, {200}),
 }
 
 # Casos de alcance: ¿la respuesta incluye el objeto de otro usuario?
@@ -840,6 +844,8 @@ CODE = {
     'cstr_vendedor_ficha': 'constructora.settings',
     'cstr_vendedor_foto_subir': 'constructora.settings',
     'cstr_vendedor_foto_quitar': 'constructora.settings',
+    'cstr_vendedor_alta': 'constructora.settings',
+    'cstr_vendedor_candidatos': 'constructora.settings',
 }
 
 # Respuesta que significa «denegado» cuando no es 403 (restricción por queryset).

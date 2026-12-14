@@ -10,7 +10,9 @@ from djmoney.money import Money
 
 from apps.audit.models import AuditLog
 from apps.constructora import sales as sales_service
-from apps.constructora.models import PlanItem, Sale, SaleSequence, Unit
+from uuid import uuid4
+
+from apps.constructora.models import PlanItem, Sale, SaleSequence, SellerProfile, Unit
 from apps.constructora.sales import (
     SaleError,
     cancel_sale,
@@ -97,7 +99,8 @@ def test_crear_venta_bloquea_la_unidad(auth_client, constructora_on, unidad, cli
     assert data['agreed_price'] == '133894.00'
     assert data['initial_amount'] == '33473.50'
     assert data['delivery_balance'] == '100420.50'
-    assert data['seller'] == auth_client.user.pk  # sin vendedor, el usuario del request
+    vendedor = SellerProfile.objects.get(user=auth_client.user)  # sin vendedor, el usuario del request
+    assert data['seller'] == str(vendedor.pk) and data['seller_name'] == auth_client.user.get_full_name()
     assert len(data['items']) == 45
     assert data['items'][0] == {
         'id': data['items'][0]['id'], 'kind': 'separacion', 'order': 1, 'due_date': '2026-06-01',
@@ -232,10 +235,30 @@ def test_moneda_de_la_venta_es_la_del_proyecto(auth_client, constructora_on, ten
 
 
 def test_vendedor_explicito(auth_client, constructora_on, unidad, cliente, user_factory):
-    vendedor = user_factory(role='manager')
+    vendedor = SellerProfile.for_user(user_factory(role='manager'))
     r = _crear(auth_client, unidad, cliente, seller=str(vendedor.pk))
     assert r.status_code == 201, r.json()
-    assert r.json()['seller'] == vendedor.pk
+    assert r.json()['seller'] == str(vendedor.pk)
+
+
+def test_vendedor_que_no_entra_al_sistema(auth_client, constructora_on, unidad, cliente):
+    luna = SellerProfile.objects.create(name='Corredora Luna', kind='externo')
+    r = _crear(auth_client, unidad, cliente, seller=str(luna.pk))
+    assert r.status_code == 201, r.json()
+    assert (r.json()['seller'], r.json()['seller_name'], r.json()['seller_kind']) == (
+        str(luna.pk), 'Corredora Luna', 'externo',
+    )
+
+
+def test_vendedor_dado_de_baja_ajeno_o_inexistente_no_vende(auth_client, constructora_on, unidad, cliente, user_factory):
+    baja = SellerProfile.objects.create(name='Ya No Vende', kind='externo', is_active=False)
+    sin_usuario_activo = SellerProfile.objects.create(user=user_factory(role='manager', is_active=False))
+    ajeno = SellerProfile.objects.create(user=user_factory(tenant=None, role='admin'))
+    usuario = user_factory(role='manager')  # el id de un usuario ya no sirve: va el del vendedor
+    for vendedor in (baja.pk, sin_usuario_activo.pk, ajeno.pk, usuario.pk, uuid4()):
+        r = _crear(auth_client, unidad, cliente, seller=str(vendedor))
+        assert r.status_code == 400 and 'seller' in r.json(), vendedor
+    assert not Sale.objects.exists()
 
 
 def test_parametros_omitidos_toman_los_del_proyecto(auth_client, constructora_on, unidad, cliente):

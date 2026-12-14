@@ -15,7 +15,7 @@ import type {
   CommissionsParams, ConstructoraRules, ConstructoraSettings, ConstructoraSettingsPatch, InventoryParams, Lead, LeadsListParams, ManualRate,
   NotificationChannel, PayCommissionBody, PayCommissionsBatchBody, PayCommissionsBatchResult, PlanPreview, PlanPreviewBody,
   PlanRevision, Project, ProjectPhoto, ProjectRulesPatch, ProjectSummary, RateBody, RegisterPaymentBody, ReplanBody, ReplanPreview,
-  ReplanResult, Sale, SaleCreateBody, SaleDetail, SaleDraft, SaleDraftBody, SaleNotification, SalePayment, SalesListParams, Seller, SellerBody,
+  ReplanResult, Sale, SaleCreateBody, SaleDetail, SaleDraft, SaleDraftBody, SaleNotification, SalePayment, SalesListParams, Seller, SellerBody, SellerCandidate,
   SellerKind, TodayRate, TotpAuthorization, Unit, UnitType, VoidPaymentBody,
 } from '@/types/constructora';
 
@@ -127,13 +127,15 @@ export const constructoraAPI = {
   // Vendedores y borradores del asistente (sin paginar)
   listSellers: () => apiClient.get<Seller[]>(`${BASE}/sellers/`, WRITE),
   /** Crea o cambia la ficha del vendedor (`id` es el del usuario); exige `constructora.settings`. */
-  putSeller: (id: number, body: SellerBody) => apiClient.put<Seller>(`${BASE}/sellers/${id}/`, body, WRITE),
-  uploadSellerPhoto: (id: number, file: File) => {
+  sellerCandidates: () => apiClient.get<SellerCandidate[]>(`${BASE}/sellers/candidates/`, WRITE),
+  createSeller: (body: SellerBody) => apiClient.post<Seller>(`${BASE}/sellers/`, body, WRITE),
+  putSeller: (id: string, body: SellerBody) => apiClient.put<Seller>(`${BASE}/sellers/${id}/`, body, WRITE),
+  uploadSellerPhoto: (id: string, file: File) => {
     const form = new FormData();
     form.append('image', file);
     return apiClient.post<Seller>(`${BASE}/sellers/${id}/photo/`, form, multipart);
   },
-  deleteSellerPhoto: (id: number) => apiClient.delete<Seller>(`${BASE}/sellers/${id}/photo/`, WRITE),
+  deleteSellerPhoto: (id: string) => apiClient.delete<Seller>(`${BASE}/sellers/${id}/photo/`, WRITE),
   listSaleDrafts: () => apiClient.get<SaleDraft[]>(`${BASE}/sale-drafts/`),
   getSaleDraft: (id: string) => apiClient.get<SaleDraft>(`${BASE}/sale-drafts/${id}/`),
   createSaleDraft: (body: SaleDraftBody) => apiClient.post<SaleDraft>(`${BASE}/sale-drafts/`, body, WRITE),

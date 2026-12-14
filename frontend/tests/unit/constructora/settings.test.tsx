@@ -53,7 +53,7 @@ const project: Project = {
 } as unknown as Project;
 
 const seller = (over: Partial<Seller> = {}): Seller => ({
-  id: 7, name: 'Carlos Tejada', kind: 'oficina', active_sales: 2, has_profile: false, is_active: true, notes: '',
+  id: 's7', user: 7, name: 'Carlos Tejada', kind: 'oficina', active_sales: 2, has_access: true, is_active: true, is_selling: true, notes: '',
   email: 'carlos@martinsa.test', photo: null, id_type: '', id_number: '', phone: '', address: '', bank_name: '', bank_account_type: '', bank_account_number: '', ...over,
 });
 
@@ -93,7 +93,7 @@ beforeEach(() => {
   vi.mocked(constructoraAPI.todayRate).mockResolvedValue(today);
   vi.mocked(constructoraAPI.listRates).mockResolvedValue([manual()]);
   vi.mocked(constructoraAPI.setRate).mockResolvedValue(manual());
-  vi.mocked(constructoraAPI.listSellers).mockResolvedValue([seller(), seller({ id: 8, name: 'Ana Externa', kind: 'externo', has_profile: true, notes: 'Corredora' })]);
+  vi.mocked(constructoraAPI.listSellers).mockResolvedValue([seller(), seller({ id: 's8', name: 'Ana Externa', kind: 'externo', notes: 'Corredora' })]);
   vi.mocked(constructoraAPI.putSeller).mockResolvedValue(seller());
   vi.mocked(constructoraAPI.listProjects).mockResolvedValue({ count: 1, next: null, previous: null, results: [project] } as never);
   vi.mocked(constructoraAPI.patchProject).mockResolvedValue(project);

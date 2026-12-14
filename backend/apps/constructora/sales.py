@@ -13,7 +13,7 @@ from djmoney.money import Money
 
 from apps.audit.models import AuditLog
 
-from .models import PlanItem, Sale, SalePayment, SaleSequence, Unit
+from .models import PlanItem, Sale, SalePayment, SaleSequence, SellerProfile, Unit
 from .plan import PlanError, PlanLine, validate_delivery, validate_plan
 
 CENT = Decimal('0.01')
@@ -197,6 +197,8 @@ def create_sale(
     convertido o descartado), no se crea la venta. Con `draft`, lo borra en la misma transacción
     (si la venta falla, el borrador sigue).
     """
+    if not isinstance(seller, SellerProfile):  # un usuario del equipo: su ficha de vendedor
+        seller = SellerProfile.for_user(seller, by=user)
     if co_buyer is not None and co_buyer.pk == customer.pk:
         raise SaleError(CO_BUYER_SAME)
     if agreed_price <= 0:

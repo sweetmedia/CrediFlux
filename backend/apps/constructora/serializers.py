@@ -465,7 +465,9 @@ class PlanParamsSerializer(serializers.Serializer):
 
 class SaleCreateSerializer(PlanParamsSerializer):
     customer = serializers.PrimaryKeyRelatedField(queryset=Customer.objects.all())
-    seller = serializers.PrimaryKeyRelatedField(queryset=get_user_model().objects.all(), required=False)
+    seller = serializers.PrimaryKeyRelatedField(
+        queryset=SellerProfile.objects.select_related('user'), required=False,
+    )
     # Prospecto que se convierte con esta venta (Q10); el estado y el proyecto se validan en
     # `convert_lead`, dentro de la transacción de la venta.
     lead = serializers.PrimaryKeyRelatedField(queryset=Lead.objects.all(), required=False, allow_null=True)
@@ -488,8 +490,9 @@ class SaleCreateSerializer(PlanParamsSerializer):
 
     def validate_seller(self, value):
         tenant = getattr(self.context.get('request'), 'tenant', None)
-        if not value.is_active or tenant is None or value.tenant_id != tenant.pk:
-            raise serializers.ValidationError('El vendedor no es un usuario activo de la financiera.')
+        ajeno = value.user_id is not None and value.user.tenant_id != tenant.pk if tenant is not None else True
+        if ajeno or not value.active:
+            raise serializers.ValidationError('El vendedor no está activo.')
         return value
 
 
@@ -511,24 +514,17 @@ class PlanItemSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-def seller_kind_of(user) -> str:
-    """`externo` u `oficina` del vendedor; sin ficha, `oficina`. Las vistas traen la ficha con
-    `select_related('seller__constructora_seller_profile')`: sin consulta por fila."""
-    try:
-        return user.constructora_seller_profile.kind
-    except ObjectDoesNotExist:
-        return SellerProfile.Kind.OFICINA
 
 
 class SaleSerializer(HoldFieldsMixin, serializers.ModelSerializer):
-    seller_kind = serializers.SerializerMethodField()
+    seller_kind = serializers.CharField(source='seller.kind', read_only=True)
     hold_expires_on = serializers.SerializerMethodField()
     hold_expired = serializers.SerializerMethodField()
     agreed_price = MoneyAmountField(max_digits=14, decimal_places=2)
     initial_amount = MoneyAmountField(max_digits=14, decimal_places=2)
     delivery_balance = MoneyAmountField(max_digits=14, decimal_places=2)
     customer_name = serializers.CharField(source='customer.get_full_name', read_only=True)
-    seller_name = serializers.CharField(source='seller.get_full_name', read_only=True)
+    seller_name = serializers.CharField(source='seller.display_name', read_only=True)
     unit_number = serializers.CharField(source='unit.number', read_only=True)
     building_name = serializers.CharField(source='unit.building.name', read_only=True)
     project = serializers.UUIDField(source='unit.building.project_id', read_only=True)
@@ -554,9 +550,6 @@ class SaleSerializer(HoldFieldsMixin, serializers.ModelSerializer):
 
     def _hold_sale(self, obj):
         return obj
-
-    def get_seller_kind(self, obj):
-        return seller_kind_of(obj.seller)
 
     def get_co_buyer_detail(self, obj):
         co_buyer = obj.co_buyer
@@ -759,8 +752,8 @@ class CommissionSerializer(serializers.ModelSerializer):
     unit_label = serializers.SerializerMethodField()
     project = serializers.UUIDField(source='sale.unit.building.project_id', read_only=True)
     project_name = serializers.CharField(source='sale.unit.building.project.name', read_only=True)
-    seller_name = serializers.CharField(source='seller.get_full_name', read_only=True)
-    seller_kind = serializers.SerializerMethodField()
+    seller_name = serializers.CharField(source='seller.display_name', read_only=True)
+    seller_kind = serializers.CharField(source='seller.kind', read_only=True)
     base = MoneyAmountField(max_digits=14, decimal_places=2, read_only=True)
     amount = MoneyAmountField(max_digits=14, decimal_places=2, read_only=True)
     currency = serializers.CharField(source='amount_currency', read_only=True)
@@ -779,9 +772,6 @@ class CommissionSerializer(serializers.ModelSerializer):
         from .leads import unit_label
 
         return unit_label(obj.sale.unit)
-
-    def get_seller_kind(self, obj):
-        return seller_kind_of(obj.seller)
 
 
 class CommissionAmountSerializer(serializers.Serializer):
@@ -837,10 +827,14 @@ def _texto(max_length):
 
 
 class SellerProfileSerializer(serializers.Serializer):
-    """Ficha completa: el PUT la reemplaza entera (lo que no viene queda vacío)."""
+    """Vendedor completo: el POST lo crea y el PUT lo reemplaza entero (lo que no viene queda vacío)."""
 
     kind = serializers.ChoiceField(choices=SellerProfile.Kind.choices)
     notes = _texto(255)
+    # Sin `user` (un usuario del equipo que aún no es vendedor) hace falta `name`: no entra al sistema.
+    user = serializers.IntegerField(required=False, allow_null=True, default=None, min_value=1, max_value=2**31 - 1)
+    name = _texto(150)
+    is_active = serializers.BooleanField(required=False, default=True)
     id_type = serializers.ChoiceField(
         choices=SellerProfile.IdType.choices, required=False, allow_blank=True, default='',
     )

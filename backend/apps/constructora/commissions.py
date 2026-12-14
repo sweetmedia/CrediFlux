@@ -395,7 +395,7 @@ def _apply_payment(locked, *, destination, account, session, reference, date, us
     """Crea la salida de caja o de banco de una comisión ya bloqueada y validada y la marca pagada.
     Camino único del pago: lo usan `pay_commission` y `pay_commissions_batch`."""
     sale = locked.sale
-    description = f'Comisión de {locked.seller.get_full_name()} por la venta {sale.number}'[:300]
+    description = f'Comisión de {locked.seller.display_name} por la venta {sale.number}'[:300]
     if destination == Commission.Destination.CAJA:
         locked.cash_movement = CashMovement.objects.create(
             session=session, movement_type='outflow', category='seller_commission',

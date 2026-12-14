@@ -64,6 +64,9 @@ export const useSalePayments = (saleId: string | undefined, o?: Opts) =>
 
 export const useSellers = (o?: Opts) => useRead(['sellers'], () => constructoraAPI.listSellers(), o);
 
+export const useSellerCandidates = (o?: Opts) =>
+  useRead(['seller-candidates'], () => constructoraAPI.sellerCandidates(), o);
+
 export const useSaleDrafts = (o?: Opts) => useRead(['sale-drafts'], () => constructoraAPI.listSaleDrafts(), o);
 
 export const useSaleDraft = (id: string | undefined | null, o?: Opts) =>

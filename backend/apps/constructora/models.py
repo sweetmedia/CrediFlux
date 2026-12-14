@@ -229,9 +229,7 @@ class Sale(UUIDModel, AuditModel):
         'loans.Customer', on_delete=models.PROTECT, related_name='constructora_sales',
     )
     unit = models.ForeignKey(Unit, on_delete=models.PROTECT, related_name='sales')
-    seller = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='constructora_sales',
-    )
+    seller = models.ForeignKey('constructora.SellerProfile', on_delete=models.PROTECT, related_name='sales')
     reservation_date = models.DateField()
     agreed_price = MoneyField(max_digits=14, decimal_places=2, default_currency='USD')
     initial_pct = models.DecimalField(max_digits=5, decimal_places=2)
@@ -518,16 +516,22 @@ class ConstructoraSettings(UUIDModel, AuditModel):
 
 
 class SellerProfile(UUIDModel, AuditModel):
-    """Ficha del vendedor: si es de la oficina o externo, su documento, contacto y la cuenta donde
-    cobra. Sin ficha, el vendedor es de la oficina."""
+    """Vendedor: una persona del equipo (`user`) o alguien que no entra al sistema (sólo `name`).
+    Lleva si es de la oficina o externo, su documento, contacto y la cuenta donde cobra. Las ventas
+    y las comisiones apuntan aquí, no al usuario."""
 
     class Kind(models.TextChoices):
         OFICINA = 'oficina', 'De la oficina'
         EXTERNO = 'externo', 'Externo'
 
     user = models.OneToOneField(
-        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='constructora_seller_profile',
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, null=True, blank=True,
+        related_name='constructora_seller_profile',
     )
+    # Nombre de quien no tiene usuario; con usuario manda el nombre del usuario.
+    name = models.CharField(max_length=150, blank=True, default='')
+    # Falso = ya no vende (no sale para ventas nuevas; sus ventas y comisiones se conservan).
+    is_active = models.BooleanField(default=True)
     class IdType(models.TextChoices):
         CEDULA = 'cedula', 'Cédula'
         RNC = 'rnc', 'RNC'
@@ -555,9 +559,31 @@ class SellerProfile(UUIDModel, AuditModel):
 
     class Meta:
         db_table = 'constructora_seller_profile'
+        constraints = [
+            models.CheckConstraint(
+                check=Q(user__isnull=False) | ~Q(name=''), name='constructora_vendedor_con_usuario_o_nombre',
+            ),
+        ]
 
     def __str__(self):
-        return f'Ficha de vendedor de {self.user_id}: {self.kind}'
+        return self.display_name
+
+    @property
+    def display_name(self) -> str:
+        if self.user_id is not None:
+            return (self.user.get_full_name() or '').strip() or self.user.email
+        return self.name
+
+    @property
+    def active(self) -> bool:
+        """Puede figurar en una venta nueva: no se dio de baja y, si tiene usuario, sigue activo."""
+        return self.is_active and (self.user_id is None or self.user.is_active)
+
+    @classmethod
+    def for_user(cls, user, by=None):
+        """El vendedor de un usuario del equipo; si aún no lo es, nace como «de la oficina»."""
+        profile, _ = cls.objects.get_or_create(user=user, defaults={'created_by': by, 'updated_by': by})
+        return profile
 
 
 class Lead(UUIDModel, AuditModel):
@@ -625,9 +651,7 @@ class Commission(UUIDModel, AuditModel):
         BANCO = 'banco', 'Banco'
 
     sale = models.OneToOneField(Sale, on_delete=models.PROTECT, related_name='commission')
-    seller = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='constructora_commissions',
-    )
+    seller = models.ForeignKey('constructora.SellerProfile', on_delete=models.PROTECT, related_name='commissions')
     kind = models.CharField(max_length=10, choices=Project.CommissionType.choices)
     value = models.DecimalField(max_digits=14, decimal_places=2)
     base = MoneyField(max_digits=14, decimal_places=2, default_currency='USD', help_text='Precio pactado')

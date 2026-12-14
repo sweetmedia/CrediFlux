@@ -7,8 +7,8 @@ const sellerLabel = (s: Pick<Seller, 'name' | 'kind'>) => `${s.name} · ${s.kind
 
 interface SellerSelectProps {
   /** Id del vendedor; null = quien registra la venta. */
-  value: number | null;
-  onChange: (seller: number | null) => void;
+  value: string | null;
+  onChange: (seller: string | null) => void;
   id?: string;
   /** Mensaje del servidor sobre el vendedor (un 400 al confirmar la venta). */
   error?: string;
@@ -27,8 +27,8 @@ export function SellerSelect({ value, onChange, id = 'sale-seller', error, filte
         <select
           {...p}
           className="cf-select-line"
-          value={value === null ? '' : String(value)}
-          onChange={(e) => onChange(e.target.value === '' ? null : Number(e.target.value))}
+          value={value ?? ''}
+          onChange={(e) => onChange(e.target.value === '' ? null : e.target.value)}
         >
           <option value="">{filter?.emptyLabel ?? 'Yo (quien registra la venta)'}</option>
           {active.map((s) => (

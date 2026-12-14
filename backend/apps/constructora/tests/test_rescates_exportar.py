@@ -240,7 +240,7 @@ def test_comisiones_filtros_de_la_lista(auth_client, admin, user_factory):
     assert [f['Venta'] for f in _leer(auth_client.get(f'{url}?to=2026-04-01'))] == [ext.number]
     proyecto = ofi.unit.building.project_id
     assert [f['Venta'] for f in _leer(auth_client.get(f'{url}?project={proyecto}'))] == [ofi.number]
-    assert [f['Venta'] for f in _leer(auth_client.get(f'{url}?seller={externo.pk}'))] == [ext.number]
+    assert [f['Venta'] for f in _leer(auth_client.get(f'{url}?seller={ext.seller_id}'))] == [ext.number]
     assert auth_client.get(f'{url}?seller_kind=raro').status_code == 400
 
 

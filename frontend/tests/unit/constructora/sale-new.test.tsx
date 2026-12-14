@@ -91,9 +91,9 @@ beforeEach(() => {
   api.listBuildings.mockResolvedValue({ count: 1, next: null, previous: null, results: [building] } as never);
   api.getUnit.mockResolvedValue(u201 as never);
   api.listSellers.mockResolvedValue([
-    { id: 3, name: 'Carlos Tejada', kind: 'externo', is_active: true, active_sales: 0, has_profile: true, notes: '' },
-    { id: 4, name: 'Yuli Díaz', kind: 'oficina', is_active: true, active_sales: 0, has_profile: false, notes: '' },
-    { id: 5, name: 'Baja Inactiva', kind: 'oficina', is_active: false, active_sales: 1, has_profile: false, notes: '' },
+    { id: 's3', name: 'Carlos Tejada', kind: 'externo', is_active: true, active_sales: 0, user: null, has_access: false, is_selling: true, notes: '' },
+    { id: 's4', name: 'Yuli Díaz', kind: 'oficina', is_active: true, active_sales: 0, user: null, has_access: false, is_selling: true, notes: '' },
+    { id: 's5', name: 'Baja Inactiva', kind: 'oficina', is_active: false, active_sales: 1, user: null, has_access: false, is_selling: true, notes: '' },
   ] as never);
   api.planPreview.mockResolvedValue(canonPreview() as never);
   api.createSale.mockResolvedValue(canonSale() as never);
@@ -253,7 +253,7 @@ describe('Nueva venta — paso 3 y confirmar', () => {
     await waitFor(() => expect(customersAPI.getCustomers).toHaveBeenCalledWith({ search: 'Miguel Ángel Rosario', page_size: 8 }, { skipForbiddenRedirect: true }));
     fireEvent.click(await screen.findByRole('option', { name: /María Fernández/ }));
     await screen.findByRole('option', { name: 'Carlos Tejada · externo' });
-    fireEvent.change(screen.getByLabelText('Quién cerró la venta'), { target: { value: '3' } });
+    fireEvent.change(screen.getByLabelText('Quién cerró la venta'), { target: { value: 's3' } });
     click('Siguiente · unidad');
     // La unidad del prospecto ya viene puesta.
     expect(screen.getAllByText('Ed. 1 · 201').length).toBeGreaterThan(0);
@@ -262,7 +262,7 @@ describe('Nueva venta — paso 3 y confirmar', () => {
     click('Siguiente · revisar');
     click('Confirmar venta');
     await waitFor(() => expect(api.createSale).toHaveBeenCalled());
-    expect(api.createSale.mock.calls[0][0]).toMatchObject({ lead: 'l1', seller: 3, unit: 'u201' });
+    expect(api.createSale.mock.calls[0][0]).toMatchObject({ lead: 'l1', seller: 's3', unit: 'u201' });
   });
 
   it('el detail de «unidad ya tomada» devuelve al paso 2 con el mensaje', async () => {
@@ -335,7 +335,7 @@ describe('Nueva venta — borradores', () => {
   const state3 = (): WizardState =>
     initialState({
       step: 3, customer: { id: 'cust-1', name: 'María Fernández' }, project: 'p1', unit: 'u201', unitLabel: 'Ed. 1 · 201',
-      plan: planDefaults(u201, project), seller: 3,
+      plan: planDefaults(u201, project), seller: 's3',
     });
 
   it('«Guardar borrador» crea la primera vez y actualiza después; la etiqueta es cliente + unidad', async () => {
@@ -371,7 +371,7 @@ describe('Nueva venta — borradores', () => {
     click('Siguiente · revisar');
     click('Confirmar venta');
     await waitFor(() => expect(api.createSale).toHaveBeenCalled());
-    expect(api.createSale.mock.calls[0][0]).toMatchObject({ customer: 'cust-1', unit: 'u201', seller: 3, draft: 'd1' });
+    expect(api.createSale.mock.calls[0][0]).toMatchObject({ customer: 'cust-1', unit: 'u201', seller: 's3', draft: 'd1' });
   });
 
   it('guardar de nuevo un borrador reabierto lo actualiza, no crea otro', async () => {
@@ -426,7 +426,7 @@ describe('Nueva venta — correcciones de la revisión', () => {
   });
 
   it('un borrador con un vendedor que ya no está activo lo limpia y lo avisa', async () => {
-    api.getSaleDraft.mockResolvedValue(draftAt({ seller: 5 }) as never);
+    api.getSaleDraft.mockResolvedValue(draftAt({ seller: 's5' }) as never);
     show('/constructora/sales/new?draft=d1');
     expect(await screen.findByText('El vendedor del borrador ya no está activo; elige otro.')).toBeInTheDocument();
     await screen.findByRole('option', { name: 'Carlos Tejada · externo' });

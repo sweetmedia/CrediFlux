@@ -43,7 +43,7 @@ export interface WizardState {
   customer: PickedCustomer | null;
   coBuyer: PickedCustomer | null;
   /** Id del vendedor; null = quien registra la venta. */
-  seller: number | null;
+  seller: string | null;
   project: string;
   unit: string | null;
   /** «Ed. 1 · 201»: para el resumen y la etiqueta del borrador sin volver a pedir la unidad. */
@@ -182,7 +182,7 @@ export function restoreState(data: Record<string, unknown>): WizardState {
     step: step >= 1 && step <= 4 ? (step as WizardStep) : 1,
     customer: picked(data.customer),
     coBuyer: picked(data.coBuyer),
-    seller: typeof data.seller === 'number' ? data.seller : null,
+    seller: typeof data.seller === 'string' && data.seller ? data.seller : null,
     project: str(data.project),
     unit: str(data.unit) || null,
     unitLabel: str(data.unitLabel),
