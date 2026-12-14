@@ -312,6 +312,8 @@ CASES = [
     ('cstr_prospecto_exportar', 'GET', '/api/constructora/leads/export/', {}),
     ('cstr_comision_exportar', 'GET', '/api/constructora/commissions/export/', {}),
     ('cstr_vendedor_ficha', 'PUT', '/api/constructora/sellers/999999999/', {'kind': 'externo'}),
+    ('cstr_vendedor_foto_subir', 'POST', '/api/constructora/sellers/999999999/photo/', {}),
+    ('cstr_vendedor_foto_quitar', 'DELETE', '/api/constructora/sellers/999999999/photo/', {}),
 ]
 
 CASE_NAMES = [case[0] for case in CASES]
@@ -570,6 +572,8 @@ EXPECTED = {
     'cstr_comision_pagar_lote': _matrix(CSTR_COMISIONES_GESTION, {400}),
     'cstr_vendedores_leer': _matrix(CSTR_VER, {200}),
     'cstr_vendedor_ficha': _matrix(CSTR_AJUSTES, {404}),
+    'cstr_vendedor_foto_subir': _matrix(CSTR_AJUSTES, {404}),
+    'cstr_vendedor_foto_quitar': _matrix(CSTR_AJUSTES, {404}),
 }
 
 # Casos de alcance: ¿la respuesta incluye el objeto de otro usuario?
@@ -834,6 +838,8 @@ CODE = {
     'cstr_comision_pagar_lote': 'constructora.commissions.manage',
     'cstr_vendedores_leer': 'constructora.sales.view',
     'cstr_vendedor_ficha': 'constructora.settings',
+    'cstr_vendedor_foto_subir': 'constructora.settings',
+    'cstr_vendedor_foto_quitar': 'constructora.settings',
 }
 
 # Respuesta que significa «denegado» cuando no es 403 (restricción por queryset).

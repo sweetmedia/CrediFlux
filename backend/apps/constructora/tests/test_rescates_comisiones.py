@@ -151,7 +151,7 @@ def test_lista_de_vendedores(admin, auth_client, user_factory):
     assert set(por_id) == {admin.pk, activo.pk, baja_con_ventas.pk}
     assert por_id[activo.pk] == {
         'id': activo.pk, 'name': activo.get_full_name(), 'kind': 'externo', 'notes': '',
-        'email': activo.email, 'id_type': '', 'id_number': '', 'phone': '', 'address': '',
+        'email': activo.email, 'photo': None, 'id_type': '', 'id_number': '', 'phone': '', 'address': '',
         'bank_name': '', 'bank_account_type': '', 'bank_account_number': '',
         'active_sales': 2, 'has_profile': True, 'is_active': True,
     }
@@ -212,6 +212,83 @@ def test_comprobante_de_comision_lleva_los_datos_del_vendedor(admin, auth_client
     datos = commission_receipt_data(_comision(_venta(admin)))
     assert 'Cédula 03101234567' in datos['seller_lines'] and 'Tel. 809-555-0101' in datos['seller_lines']
     assert datos['seller_account'] == 'Banco Popular · Ahorros · 790123456'
+
+
+def _foto(nombre='foto.png', formato='PNG'):
+    import io
+
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new('RGB', (8, 8), (22, 51, 0)).save(buf, formato)
+    return SimpleUploadedFile(nombre, buf.getvalue(), content_type=f'image/{formato.lower()}')
+
+
+def test_foto_del_vendedor_se_sube_se_cambia_y_se_quita(admin, auth_client, user_factory):
+    assert next(f for f in auth_client.get(SELLERS).json() if f['id'] == admin.pk)['photo'] is None
+
+    r = auth_client.post(f'{SELLERS}{admin.pk}/photo/', {'image': _foto()}, format='multipart')
+    assert r.status_code == 200, r.content
+    assert r.json()['photo'].startswith('http')
+    perfil = SellerProfile.objects.get(user=admin)
+    primera = perfil.photo.name
+    assert 'constructora/sellers' in primera and perfil.photo.storage.exists(primera)
+    assert perfil.kind == 'oficina'  # crear la ficha por la foto no cambia el tipo
+
+    # La foto la ve también quien no administra (lista de vendedores).
+    gerente = _cliente(user_factory(role='manager'))
+    assert next(f for f in gerente.get(SELLERS).json() if f['id'] == admin.pk)['photo']
+
+    r = auth_client.post(f'{SELLERS}{admin.pk}/photo/', {'image': _foto('otra.png')}, format='multipart')
+    assert r.status_code == 200
+    perfil.refresh_from_db()
+    assert perfil.photo.name != primera
+
+    r = auth_client.delete(f'{SELLERS}{admin.pk}/photo/')
+    assert r.status_code == 200 and r.json()['photo'] is None
+    perfil.refresh_from_db()
+    assert not perfil.photo
+    assert auth_client.delete(f'{SELLERS}{admin.pk}/photo/').status_code == 200  # quitar dos veces no falla
+    assert AuditLog.objects.filter(model_name='SellerProfile', changes__has_key='photo').count() == 3
+
+
+def test_foto_del_vendedor_valida_archivo_usuario_y_permiso(admin, auth_client, user_factory):
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    url = f'{SELLERS}{admin.pk}/photo/'
+    assert auth_client.post(url, {}, format='multipart').status_code == 400
+    assert auth_client.post(
+        url, {'image': SimpleUploadedFile('foto.pdf', b'%PDF-1.4')}, format='multipart',
+    ).status_code == 400
+    assert auth_client.post(f'{SELLERS}999999999/photo/', {'image': _foto()}, format='multipart').status_code == 404
+    gerente = _cliente(user_factory(role='manager'))
+    assert gerente.post(url, {'image': _foto()}, format='multipart').status_code == 403
+    assert gerente.delete(url).status_code == 403
+    assert not SellerProfile.objects.filter(user=admin).exists()
+
+
+def test_correo_de_contacto_del_vendedor(admin, auth_client):
+    fila = lambda: next(f for f in auth_client.get(SELLERS).json() if f['id'] == admin.pk)  # noqa: E731
+    assert fila()['email'] == admin.email  # sin ficha: el de su usuario
+
+    r = auth_client.put(f'{SELLERS}{admin.pk}/', {**FICHA, 'email': 'Ventas@Corredor.do'}, format='json')
+    assert r.status_code == 200 and r.json()['email'] == 'Ventas@Corredor.do'
+    assert fila()['email'] == 'Ventas@Corredor.do'
+    admin.refresh_from_db()
+    assert admin.email != 'Ventas@Corredor.do'  # el correo con que entra no se toca
+
+    # El mismo de su usuario no se copia; vacío vuelve al del usuario.
+    auth_client.put(f'{SELLERS}{admin.pk}/', {**FICHA, 'email': admin.email.upper()}, format='json')
+    assert SellerProfile.objects.get(user=admin).email == ''
+    assert fila()['email'] == admin.email
+    assert auth_client.put(f'{SELLERS}{admin.pk}/', {**FICHA, 'email': 'no-es-correo'}, format='json').status_code == 400
+
+
+def test_guardar_la_ficha_no_borra_la_foto(admin, auth_client):
+    auth_client.post(f'{SELLERS}{admin.pk}/photo/', {'image': _foto()}, format='multipart')
+    r = auth_client.put(f'{SELLERS}{admin.pk}/', FICHA, format='json')
+    assert r.status_code == 200 and r.json()['photo']
 
 
 def test_lista_de_vendedores_no_cuenta_ventas_canceladas(admin, auth_client, user_factory):

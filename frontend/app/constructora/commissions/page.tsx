@@ -15,6 +15,7 @@ import { currenciesOf, kpiSets } from '@/lib/constructora/commissions';
 import { constructoraError } from '@/lib/constructora/errors';
 import { COMMISSION_STATUS_LABELS } from '@/lib/constructora/labels';
 import { currencySymbol, formatMoneyIn, fromCents, toCents } from '@/lib/constructora/money';
+import { useSearchParams } from '@/lib/navigation';
 import { useCan } from '@/lib/permissions';
 import type {
   Commission, CommissionStatus, CommissionsParams, SellerKind,
@@ -39,7 +40,12 @@ const MAX_BATCH = 100;
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 function CommissionsContent({ canManage, canViewSale }: { canManage: boolean; canViewSale: boolean }) {
-  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+  // `?seller=<id>` (desde la ficha del vendedor) abre la lista ya filtrada.
+  const params = useSearchParams();
+  const [filters, setFilters] = useState<Filters>(() => {
+    const seller = Number(params.get('seller'));
+    return Number.isInteger(seller) && seller > 0 ? { ...NO_FILTERS, seller } : NO_FILTERS;
+  });
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [paying, setPaying] = useState<Commission[] | null>(null);
   const [amountOf, setAmountOf] = useState<Commission | null>(null);

@@ -80,9 +80,9 @@ daño, no lo evitan.
 
 ## 6. Frontend y migraciones
 
-- **Migraciones del backend** `constructora` 0011 a 0016 (comprobante de Zelle y reglas de pago, co-comprador,
+- **Migraciones del backend** `constructora` 0011 a 0018 (comprobante de Zelle y reglas de pago, co-comprador,
   borradores y promesa, galería y vencimiento del bloqueo, recordatorio de vencimiento, ficha del vendedor y
-  pago en lote, crédito de la tasa) y `users` 0012 y 0013 (permisos del módulo): correr
+  pago en lote, crédito de la tasa, ficha completa del vendedor, su foto y su correo de contacto) y `users` 0012 y 0013 (permisos del módulo): correr
   `python manage.py migrate_schemas` antes de publicar el frontend nuevo.
 - **Build**: el frontend se construye con `VITE_API_URL` y `VITE_APP_URL` (se incrustan al compilar; ver
   `frontend/Dockerfile`). No hay variable propia del módulo.

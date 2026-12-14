@@ -547,6 +547,11 @@ class SellerProfile(UUIDModel, AuditModel):
     bank_name = models.CharField(max_length=100, blank=True, default='')
     bank_account_type = models.CharField(max_length=10, choices=AccountType.choices, blank=True, default='')
     bank_account_number = models.CharField(max_length=40, blank=True, default='')
+    # Correo de contacto; vacío = el de su usuario.
+    email = models.EmailField(blank=True, default='')
+    photo = models.ImageField(
+        upload_to=tenant_upload_to('constructora/sellers'), max_length=255, blank=True, null=True,
+    )
 
     class Meta:
         db_table = 'constructora_seller_profile'

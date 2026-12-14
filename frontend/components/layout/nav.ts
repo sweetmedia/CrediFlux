@@ -6,7 +6,7 @@
 import {
   Banknote, BarChart3, Bell, Building2, Calculator, CheckSquare, ClipboardCheck, DollarSign, FilePlus,
   FileSignature, FileSpreadsheet, FileText, HandCoins, HardHat, Hash, LayoutDashboard, List, MapPin,
-  MessageSquare, PenLine, Percent, Phone, Receipt, Settings, Shield, Sparkles, UserCog, UserPlus,
+  Contact, MessageSquare, PenLine, Percent, Phone, Receipt, Settings, Shield, Sparkles, UserCog, UserPlus,
   Users, type LucideIcon,
 } from 'lucide-react';
 
@@ -60,6 +60,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { href: '/constructora/sales', label: 'Ventas', icon: HandCoins, permission: 'constructora.sales.view' },
       { href: '/constructora/leads', label: 'Prospectos', icon: UserPlus, permission: 'constructora.leads.view' },
       { href: '/constructora/commissions', label: 'Comisiones', icon: Percent, permission: 'constructora.commissions.view' },
+      { href: '/constructora/sellers', label: 'Vendedores', icon: Contact, permission: 'constructora.sales.view' },
     ],
   },
   {

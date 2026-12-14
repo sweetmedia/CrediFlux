@@ -6,7 +6,7 @@ from datetime import date as date_cls
 from datetime import timedelta
 from decimal import Decimal
 
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ObjectDoesNotExist
@@ -30,6 +30,7 @@ from rest_framework.views import APIView
 import django_filters
 from apps.audit.models import AuditLog
 from apps.cashbox.services import find_open_session
+from apps.core.media import signed_media_url
 from apps.core.permissions import ModuleEnabled
 from apps.users.authz import MENSAJE_DENEGADO, ViewPermissionRequired, has_perm
 from apps.users.totp_authorization import authorize_with_totp
@@ -1612,10 +1613,17 @@ class CommissionViewSet(
 SELLER_PRIVATE_FIELDS = (
     'id_type', 'id_number', 'phone', 'address', 'bank_name', 'bank_account_type', 'bank_account_number',
 )
-SELLER_FIELDS = ('kind', 'notes', *SELLER_PRIVATE_FIELDS)
+SELLER_FIELDS = ('kind', 'notes', 'email', *SELLER_PRIVATE_FIELDS)
 
 
-def _seller_row(user, full=False):
+def _seller_photo_url(profile, request):
+    if profile is None or not profile.photo:
+        return None
+    url = signed_media_url(profile.photo.name, connection.schema_name)
+    return request.build_absolute_uri(url) if request is not None else url
+
+
+def _seller_row(user, full=False, request=None):
     """Fila de `sellers/`: la ficha (o `oficina` sin ficha) y las ventas en curso del vendedor."""
     try:
         profile = user.constructora_seller_profile
@@ -1626,7 +1634,8 @@ def _seller_row(user, full=False):
         'name': user.get_full_name(),
         'kind': profile.kind if profile else SellerProfile.Kind.OFICINA,
         'notes': profile.notes if profile else '',
-        'email': user.email,
+        'email': (profile.email if profile else '') or user.email,
+        'photo': _seller_photo_url(profile, request),
         # Documento, contacto y cuenta: sólo para quien administra el módulo (`full`).
         **{field: (getattr(profile, field) if profile and full else '') for field in SELLER_PRIVATE_FIELDS},
         'active_sales': getattr(user, 'active_sales', 0),
@@ -1660,7 +1669,7 @@ class SellerListView(APIView):
             .filter(Q(is_active=True) | Q(all_sales__gt=0))
         )
         full = has_perm(request.user, SETTINGS)
-        rows = [_seller_row(user, full) for user in users]
+        rows = [_seller_row(user, full, request) for user in users]
         rows.sort(key=lambda row: (row['name'].lower(), row['id']))
         return Response(rows)
 
@@ -1680,6 +1689,8 @@ class SellerDetailView(APIView):
         if not (user_id.isascii() and user_id.isdigit()) or int(user_id) > 2**31 - 1:  # el id del usuario es un entero
             raise Http404
         user = get_object_or_404(_tenant_users(request), pk=int(user_id))
+        if data['email'].lower() == (user.email or '').lower():
+            data['email'] = ''  # el mismo de su usuario: no se copia, para que siga al usuario si cambia
         with transaction.atomic():
             profile, created = SellerProfile.objects.select_for_update().get_or_create(
                 user=user, defaults={**data, 'created_by': request.user, 'updated_by': request.user},
@@ -1710,7 +1721,55 @@ class SellerDetailView(APIView):
         active = user.constructora_sales.filter(status__in=ONGOING_STATUSES).count()
         user.constructora_seller_profile = profile
         user.active_sales = active
-        return Response(_seller_row(user, full=True))
+        return Response(_seller_row(user, full=True, request=request))
+
+
+class SellerPhotoView(APIView):
+    """Foto de perfil del vendedor. POST (multipart `image`): la pone o la cambia. DELETE: la quita."""
+
+    permission_classes = PERMISSION_CLASSES
+    permission_codes = {'POST': SETTINGS, 'DELETE': SETTINGS}
+
+    def _user(self, request, user_id):
+        if not (user_id.isascii() and user_id.isdigit()) or int(user_id) > 2**31 - 1:
+            raise Http404
+        return get_object_or_404(_tenant_users(request), pk=int(user_id))
+
+    def _respond(self, request, user, profile):
+        user.constructora_seller_profile = profile
+        user.active_sales = user.constructora_sales.filter(status__in=ONGOING_STATUSES).count()
+        return Response(_seller_row(user, full=True, request=request))
+
+    def _replace(self, request, user, upload):
+        with transaction.atomic():
+            profile, _ = SellerProfile.objects.select_for_update().get_or_create(
+                user=user, defaults={'created_by': request.user, 'updated_by': request.user},
+            )
+            old = profile.photo.name if profile.photo else ''
+            if upload is None and not old:
+                return profile
+            profile.photo = upload
+            profile.updated_by = request.user
+            profile.save(update_fields=['photo', 'updated_by', 'updated_at'])
+            if old:
+                storage = profile.photo.storage
+                transaction.on_commit(lambda: storage.delete(old))
+            AuditLog.log(
+                tenant=_tenant(), user=request.user, action='update', model_name='SellerProfile',
+                object_id=profile.pk, object_repr=f'Ficha de vendedor de {user.get_full_name()}',
+                changes={'photo': {'old': bool(old), 'new': upload is not None}}, extra_data={'seller': str(user.pk)},
+            )
+        return profile
+
+    def post(self, request, user_id):
+        user = self._user(request, user_id)
+        serializer = ProjectPhotoUploadSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return self._respond(request, user, self._replace(request, user, serializer.validated_data['image']))
+
+    def delete(self, request, user_id):
+        user = self._user(request, user_id)
+        return self._respond(request, user, self._replace(request, user, None))
 
 
 # ---------------------------------------------------------------------------

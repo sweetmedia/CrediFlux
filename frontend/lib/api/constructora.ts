@@ -128,6 +128,12 @@ export const constructoraAPI = {
   listSellers: () => apiClient.get<Seller[]>(`${BASE}/sellers/`, WRITE),
   /** Crea o cambia la ficha del vendedor (`id` es el del usuario); exige `constructora.settings`. */
   putSeller: (id: number, body: SellerBody) => apiClient.put<Seller>(`${BASE}/sellers/${id}/`, body, WRITE),
+  uploadSellerPhoto: (id: number, file: File) => {
+    const form = new FormData();
+    form.append('image', file);
+    return apiClient.post<Seller>(`${BASE}/sellers/${id}/photo/`, form, multipart);
+  },
+  deleteSellerPhoto: (id: number) => apiClient.delete<Seller>(`${BASE}/sellers/${id}/photo/`, WRITE),
   listSaleDrafts: () => apiClient.get<SaleDraft[]>(`${BASE}/sale-drafts/`),
   getSaleDraft: (id: string) => apiClient.get<SaleDraft>(`${BASE}/sale-drafts/${id}/`),
   createSaleDraft: (body: SaleDraftBody) => apiClient.post<SaleDraft>(`${BASE}/sale-drafts/`, body, WRITE),

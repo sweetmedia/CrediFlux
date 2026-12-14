@@ -62,7 +62,7 @@ const summaryRow = (over: Partial<CommissionSummaryRow> = {}): CommissionSummary
   pendiente: { count: 1, amount: '3050.00' }, ganada: { count: 2, amount: '5750.00' }, pagada: { count: 1, amount: '3000.00' }, ...over,
 });
 
-const FICHA = { email: '', id_type: '', id_number: '', phone: '', address: '', bank_name: '', bank_account_type: '', bank_account_number: '' } as const;
+const FICHA = { email: '', photo: null, id_type: '', id_number: '', phone: '', address: '', bank_name: '', bank_account_type: '', bank_account_number: '' } as const;
 const SELLERS: Seller[] = [
   { id: 7, name: 'Carlos Tejada', kind: 'externo', active_sales: 2, has_profile: true, is_active: true, notes: '', ...FICHA },
   { id: 8, name: 'Yuli Martínez', kind: 'oficina', active_sales: 1, has_profile: false, is_active: true, notes: '', ...FICHA },

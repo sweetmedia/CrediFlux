@@ -157,10 +157,10 @@ describe('permisos de Constructora: menú', () => {
   };
 
   it.each([
-    ['dueño', ['Proyectos', 'Ventas', 'Prospectos', 'Comisiones'], ['Constructora']],
-    ['admin', ['Proyectos', 'Ventas', 'Prospectos', 'Comisiones'], ['Constructora']],
-    ['gerente', ['Proyectos', 'Ventas', 'Prospectos', 'Comisiones'], undefined],
-    ['cajero', ['Proyectos', 'Ventas'], undefined],
+    ['dueño', ['Proyectos', 'Ventas', 'Prospectos', 'Comisiones', 'Vendedores'], ['Constructora']],
+    ['admin', ['Proyectos', 'Ventas', 'Prospectos', 'Comisiones', 'Vendedores'], ['Constructora']],
+    ['gerente', ['Proyectos', 'Ventas', 'Prospectos', 'Comisiones', 'Vendedores'], undefined],
+    ['cajero', ['Proyectos', 'Ventas', 'Vendedores'], undefined],
     ['sin permisos', undefined, undefined],
   ] as [Rol, string[] | undefined, string[] | undefined][])('%s', (rol, grupo, ajuste) => {
     expect(items(rol, 'constructora')).toEqual(grupo);

@@ -11,9 +11,9 @@ describe('menú del módulo Constructora', () => {
     expect(labels(groups, 'admin')).not.toContain('Constructora');
   });
 
-  it('con el módulo salen los cuatro ítems, después de Operación', () => {
+  it('con el módulo salen los cinco ítems, después de Operación', () => {
     const groups = visibleNavGroups(NAV_GROUPS, () => true, ['loans', 'constructora']);
-    expect(labels(groups, 'constructora')).toEqual(['Proyectos', 'Ventas', 'Prospectos', 'Comisiones']);
+    expect(labels(groups, 'constructora')).toEqual(['Proyectos', 'Ventas', 'Prospectos', 'Comisiones', 'Vendedores']);
     const ids = groups.map((g) => g.id);
     expect(ids.indexOf('constructora')).toBe(ids.indexOf('operacion') + 1);
     expect(groups.find((g) => g.id === 'admin')?.items.find((i) => i.label === 'Constructora')?.href).toBe(
@@ -23,7 +23,7 @@ describe('menú del módulo Constructora', () => {
 
   it('cada ítem pide su permiso', () => {
     const groups = visibleNavGroups(NAV_GROUPS, (c) => c === 'constructora.sales.view', ['constructora']);
-    expect(labels(groups, 'constructora')).toEqual(['Ventas']);
+    expect(labels(groups, 'constructora')).toEqual(['Ventas', 'Vendedores']);
     expect(labels(groups, 'admin') ?? []).not.toContain('Constructora');
   });
 

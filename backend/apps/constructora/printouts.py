@@ -417,8 +417,9 @@ def commission_receipt_data(commission) -> dict:
         if profile.bank_account_number:
             kind = f' · {profile.get_bank_account_type_display()}' if profile.bank_account_type else ''
             seller_account = f'{profile.bank_name}{kind} · {profile.bank_account_number}'
-    if getattr(seller, 'email', ''):
-        seller_lines.append(seller.email)
+    email = (profile.email if profile is not None else '') or getattr(seller, 'email', '')
+    if email:
+        seller_lines.append(email)
     return {
         'seller_lines': seller_lines,
         'seller_account': seller_account,

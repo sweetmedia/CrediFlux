@@ -37,7 +37,7 @@ Multi-tenant loan management SaaS. Django REST backend + Vite/React SPA frontend
 - `apps.billing` — billing/subscriptions
 - `apps.cashbox` — cash register / payments
 - `apps.ai` — AI integrations via `djangosdk`
-- `apps.constructora` — módulo opcional por tenant (`modules`): proyectos, unidades, ventas con plan de pagos y tasas de cambio; API pública `/api/public/v1/` (disponibilidad y solicitudes, clave `X-CrediFlux-Key` y CORS por orígenes del tenant, 404 con el módulo apagado), prospectos, comisiones del vendedor, impresos PDF (balance, estado, recibo) y avisos al comprador por correo/WhatsApp. Frontend: pantallas en `app/constructora/**` y `app/settings/constructora` (reglas por tenant en `settings/` y `settings/rules/`, esta última de lectura para quien vende), página pública `/disponibilidad` y e2e `tests/e2e/constructora.spec.ts`
+- `apps.constructora` — módulo opcional por tenant (`modules`): proyectos, unidades, ventas con plan de pagos y tasas de cambio; API pública `/api/public/v1/` (disponibilidad y solicitudes, clave `X-CrediFlux-Key` y CORS por orígenes del tenant, 404 con el módulo apagado), prospectos, comisiones y ficha del vendedor (documento, contacto, cuenta, foto), impresos PDF (balance, estado, recibo, comprobante de comisión) y avisos al comprador por correo/WhatsApp. Frontend: pantallas en `app/constructora/**` y `app/settings/constructora` (reglas por tenant en `settings/` y `settings/rules/`, esta última de lectura para quien vende), página pública `/disponibilidad` y e2e `tests/e2e/constructora.spec.ts`
 
 `SHARED_APPS` vs `TENANT_APPS` split is in `backend/config/settings/base.py`. Tenant apps are duplicated in shared so they exist in the public schema for single-tenant dev.
 
@@ -80,7 +80,7 @@ cd frontend && npm run typecheck
 
 ## Frontend routes (`frontend/app/`)
 
-Carpetas de páginas (cada `page.tsx` es una ruta): `(auth)`, `dashboard`, `loans`, `customers`, `payments`, `cashbox`, `collections`, `collector`, `billing`, `communications`, `contracts`, `contract-templates`, `schedules`, `tasks`, `users`, `settings`, `ai`, `audit`, `calculator`, `sign`, `select-tenant`, `login`, `register`, `forgot-password`, `reset-password`, `access-denied`, `constructora` (`projects`, `projects/new`, `projects/[id]`, `projects/[id]/edit`, `sales`, `sales/new`, `sales/[id]`, `sales/[id]/payment`, `sales/[id]/replan`, `leads`, `commissions`), `settings/constructora` y `disponibilidad` (página pública sin sesión, `?key=<clave pública>&project=<código>`).
+Carpetas de páginas (cada `page.tsx` es una ruta): `(auth)`, `dashboard`, `loans`, `customers`, `payments`, `cashbox`, `collections`, `collector`, `billing`, `communications`, `contracts`, `contract-templates`, `schedules`, `tasks`, `users`, `settings`, `ai`, `audit`, `calculator`, `sign`, `select-tenant`, `login`, `register`, `forgot-password`, `reset-password`, `access-denied`, `constructora` (`projects`, `projects/new`, `projects/[id]`, `projects/[id]/edit`, `sales`, `sales/new`, `sales/[id]`, `sales/[id]/payment`, `sales/[id]/replan`, `leads`, `commissions`, `sellers`, `sellers/[id]`), `settings/constructora` y `disponibilidad` (página pública sin sesión, `?key=<clave pública>&project=<código>`).
 
 ## Conventions / gotchas
 

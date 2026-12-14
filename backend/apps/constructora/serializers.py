@@ -852,6 +852,7 @@ class SellerProfileSerializer(serializers.Serializer):
         choices=SellerProfile.AccountType.choices, required=False, allow_blank=True, default='',
     )
     bank_account_number = _texto(40)
+    email = serializers.EmailField(required=False, allow_blank=True, default='', max_length=254)
 
     def validate(self, attrs):
         if attrs['id_number'] and not attrs['id_type']:
