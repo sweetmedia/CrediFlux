@@ -832,9 +832,42 @@ class CommissionBatchPaySerializer(CommissionPaySerializer):
         return value
 
 
+def _texto(max_length):
+    return serializers.CharField(max_length=max_length, required=False, allow_blank=True, default='')
+
+
 class SellerProfileSerializer(serializers.Serializer):
+    """Ficha completa: el PUT la reemplaza entera (lo que no viene queda vacío)."""
+
     kind = serializers.ChoiceField(choices=SellerProfile.Kind.choices)
-    notes = serializers.CharField(max_length=255, required=False, allow_blank=True, default='')
+    notes = _texto(255)
+    id_type = serializers.ChoiceField(
+        choices=SellerProfile.IdType.choices, required=False, allow_blank=True, default='',
+    )
+    id_number = _texto(30)
+    phone = _texto(30)
+    address = _texto(255)
+    bank_name = _texto(100)
+    bank_account_type = serializers.ChoiceField(
+        choices=SellerProfile.AccountType.choices, required=False, allow_blank=True, default='',
+    )
+    bank_account_number = _texto(40)
+
+    def validate(self, attrs):
+        if attrs['id_number'] and not attrs['id_type']:
+            raise serializers.ValidationError({'id_type': 'Indica el tipo de documento.'})
+        if attrs['id_type'] and not attrs['id_number']:
+            raise serializers.ValidationError({'id_number': 'Escribe el número del documento.'})
+        if attrs['id_type'] in ('cedula', 'rnc'):
+            digits = ''.join(ch for ch in attrs['id_number'] if ch.isdigit())
+            largo = 11 if attrs['id_type'] == 'cedula' else 9
+            if len(digits) != largo or not attrs['id_number'].replace('-', '').replace(' ', '').isdigit():
+                nombre = 'La cédula' if attrs['id_type'] == 'cedula' else 'El RNC'
+                raise serializers.ValidationError({'id_number': f'{nombre} lleva {largo} dígitos.'})
+            attrs['id_number'] = digits
+        if attrs['bank_account_number'] and not attrs['bank_name']:
+            raise serializers.ValidationError({'bank_name': 'Indica el banco de la cuenta.'})
+        return attrs
 
 
 class TramoSerializer(serializers.Serializer):

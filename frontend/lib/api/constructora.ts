@@ -15,7 +15,7 @@ import type {
   CommissionsParams, ConstructoraRules, ConstructoraSettings, ConstructoraSettingsPatch, InventoryParams, Lead, LeadsListParams, ManualRate,
   NotificationChannel, PayCommissionBody, PayCommissionsBatchBody, PayCommissionsBatchResult, PlanPreview, PlanPreviewBody,
   PlanRevision, Project, ProjectPhoto, ProjectRulesPatch, ProjectSummary, RateBody, RegisterPaymentBody, ReplanBody, ReplanPreview,
-  ReplanResult, Sale, SaleCreateBody, SaleDetail, SaleDraft, SaleDraftBody, SaleNotification, SalePayment, SalesListParams, Seller,
+  ReplanResult, Sale, SaleCreateBody, SaleDetail, SaleDraft, SaleDraftBody, SaleNotification, SalePayment, SalesListParams, Seller, SellerBody,
   SellerKind, TodayRate, TotpAuthorization, Unit, UnitType, VoidPaymentBody,
 } from '@/types/constructora';
 
@@ -127,7 +127,7 @@ export const constructoraAPI = {
   // Vendedores y borradores del asistente (sin paginar)
   listSellers: () => apiClient.get<Seller[]>(`${BASE}/sellers/`, WRITE),
   /** Crea o cambia la ficha del vendedor (`id` es el del usuario); exige `constructora.settings`. */
-  putSeller: (id: number, body: { kind: SellerKind; notes: string }) => apiClient.put<Seller>(`${BASE}/sellers/${id}/`, body, WRITE),
+  putSeller: (id: number, body: SellerBody) => apiClient.put<Seller>(`${BASE}/sellers/${id}/`, body, WRITE),
   listSaleDrafts: () => apiClient.get<SaleDraft[]>(`${BASE}/sale-drafts/`),
   getSaleDraft: (id: string) => apiClient.get<SaleDraft>(`${BASE}/sale-drafts/${id}/`),
   createSaleDraft: (body: SaleDraftBody) => apiClient.post<SaleDraft>(`${BASE}/sale-drafts/`, body, WRITE),

@@ -155,25 +155,25 @@ export function CommissionsTable({ commissions, canManage, canViewSale, payReady
           <div>
             <StatusBadge kind="commission" value={c.status} />
             <span className="cf-table__sub">{statusNote(c)}</span>
-            {c.status === 'pagada' && <CommissionReceiptButton commissionId={c.id} label={`Comprobante de la comisión de la venta ${c.sale_number}`} className="mt-1" />}
           </div>
         ),
         meta: { type: 'text' },
       },
     );
-    if (canManage) {
+    {
       cols.push({
         id: 'actions',
         header: () => <span className="sr-only">Acciones</span>,
         cell: ({ row: { original: c } }) => {
-          const open = c.status === 'pendiente' || c.status === 'ganada';
+          const open = canManage && (c.status === 'pendiente' || c.status === 'ganada');
           return (
             <div className="flex flex-wrap justify-end gap-1 whitespace-nowrap">
+              {c.status === 'pagada' && <CommissionReceiptButton commissionId={c.id} label={`Comprobante de la comisión de la venta ${c.sale_number}`} />}
               {open && <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" disabled={busy} onClick={() => actions.onAmount(c)}>Cambiar monto</button>}
-              {c.status === 'pendiente' && c.earned_on === 'manual' && (
+              {open && c.status === 'pendiente' && c.earned_on === 'manual' && (
                 <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" disabled={busy} onClick={() => actions.onEarn(c)}>Marcar ganada</button>
               )}
-              {c.status === 'ganada' && (
+              {open && c.status === 'ganada' && (
                 <button type="button" className="cf-btn cf-btn--secondary cf-btn--sm" disabled={busy || !payReady} onClick={() => actions.onPay(c)}>Pagar</button>
               )}
               {open && <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm" disabled={busy} onClick={() => actions.onCancel(c)}>Cancelar</button>}

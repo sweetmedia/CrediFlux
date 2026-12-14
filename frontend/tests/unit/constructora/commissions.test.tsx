@@ -62,9 +62,10 @@ const summaryRow = (over: Partial<CommissionSummaryRow> = {}): CommissionSummary
   pendiente: { count: 1, amount: '3050.00' }, ganada: { count: 2, amount: '5750.00' }, pagada: { count: 1, amount: '3000.00' }, ...over,
 });
 
+const FICHA = { email: '', id_type: '', id_number: '', phone: '', address: '', bank_name: '', bank_account_type: '', bank_account_number: '' } as const;
 const SELLERS: Seller[] = [
-  { id: 7, name: 'Carlos Tejada', kind: 'externo', active_sales: 2, has_profile: true, is_active: true, notes: '' },
-  { id: 8, name: 'Yuli Martínez', kind: 'oficina', active_sales: 1, has_profile: false, is_active: true, notes: '' },
+  { id: 7, name: 'Carlos Tejada', kind: 'externo', active_sales: 2, has_profile: true, is_active: true, notes: '', ...FICHA },
+  { id: 8, name: 'Yuli Martínez', kind: 'oficina', active_sales: 1, has_profile: false, is_active: true, notes: '', ...FICHA },
 ];
 const PROJECTS = [
   { id: 'p1', name: 'Gabriel III', code: 'GAB', currency: 'USD', status: 'en_venta' },
@@ -150,7 +151,7 @@ describe('Comisiones — cifras y filtros', () => {
   });
 
   it('el filtro de vendedor incluye inactivos y el de proyecto, cerrados', async () => {
-    api.listSellers.mockResolvedValue([...SELLERS, { id: 9, name: 'Baja Inactiva', kind: 'oficina', active_sales: 0, has_profile: false, is_active: false, notes: '' }]);
+    api.listSellers.mockResolvedValue([...SELLERS, { id: 9, name: 'Baja Inactiva', kind: 'oficina', active_sales: 0, has_profile: false, is_active: false, notes: '', ...FICHA }]);
     api.listProjects.mockResolvedValue({ count: 1, next: null, previous: null, results: [{ ...PROJECTS[0], id: 'p9', name: 'Torre Vieja', status: 'cerrado' }] } as never);
     show();
     expect(await screen.findByRole('option', { name: /Baja Inactiva/ })).toBeInTheDocument();
@@ -184,11 +185,12 @@ describe('Comisiones — cifras y filtros', () => {
 });
 
 describe('Comisiones — permisos y acciones', () => {
-  it('sin commissions.manage no hay columna de acciones, selección ni «Pagar las ganadas»', async () => {
+  it('sin commissions.manage no hay acciones de gestión, selección ni «Pagar las ganadas» (el comprobante sí)', async () => {
     auth.current = authValue({ permissions: VIEW });
     show();
     await screen.findByText('José Ureña');
-    expect(screen.queryByRole('columnheader', { name: 'Acciones' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cambiar monto' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancelar' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Pagar' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Pagar las ganadas/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();

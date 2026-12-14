@@ -404,7 +404,24 @@ def commission_receipt_data(commission) -> dict:
         rule = f'Monto fijo de {fmt_money(commission.value, cur)}'
     if commission.amount_edited:
         rule += ' (monto ajustado)'
+    seller = commission.seller
+    profile = getattr(seller, 'constructora_seller_profile', None)
+    seller_lines, seller_account = [], ''
+    if profile is not None:
+        if profile.id_number:
+            seller_lines.append(f'{ID_TYPES.get(profile.id_type, "Documento")} {profile.id_number}')
+        if profile.phone:
+            seller_lines.append(f'Tel. {profile.phone}')
+        if profile.address:
+            seller_lines.append(profile.address)
+        if profile.bank_account_number:
+            kind = f' · {profile.get_bank_account_type_display()}' if profile.bank_account_type else ''
+            seller_account = f'{profile.bank_name}{kind} · {profile.bank_account_number}'
+    if getattr(seller, 'email', ''):
+        seller_lines.append(seller.email)
     return {
+        'seller_lines': seller_lines,
+        'seller_account': seller_account,
         'number': commission_number(commission),
         'paid': fmt_money(commission.amount.amount, cur),
         'destination': destination,
@@ -983,8 +1000,7 @@ def render_commission_receipt(commission, *, user, tenant=None) -> bytes:
     ]
     half = (CONTENT_W - 24) / 2
     who = [P('PAGADO A', 'eb'), P(_e(_user_name(seller)), 'name')]
-    if getattr(seller, 'email', ''):
-        who.append(P(_e(seller.email), 'muted'))
+    who += [P(_e(line), 'muted') for line in data['seller_lines']]
     what = [P('POR LA VENTA', 'eb'), _kv([
         ('Venta', P(_e(sale.number))),
         ('Comprador', P(_e(sale.customer.get_full_name()))),
@@ -997,6 +1013,8 @@ def render_commission_receipt(commission, *, user, tenant=None) -> bytes:
         ('LEFTPADDING', (0, 0), (-1, -1), 0), ('RIGHTPADDING', (0, 0), (-1, -1), 0),
     ]))
     details = [('Cálculo', P(_e(data['rule']))), ('Pagado desde', P(_e(data['destination'])))]
+    if data['seller_account']:
+        details.append(('Cuenta del vendedor', P(_e(data['seller_account']))))
     if data['reference']:
         details.append(('Referencia', P(_e(data['reference']))))
     signatures = Table(

@@ -1609,7 +1609,13 @@ class CommissionViewSet(
         return Response(data)
 
 
-def _seller_row(user):
+SELLER_PRIVATE_FIELDS = (
+    'id_type', 'id_number', 'phone', 'address', 'bank_name', 'bank_account_type', 'bank_account_number',
+)
+SELLER_FIELDS = ('kind', 'notes', *SELLER_PRIVATE_FIELDS)
+
+
+def _seller_row(user, full=False):
     """Fila de `sellers/`: la ficha (o `oficina` sin ficha) y las ventas en curso del vendedor."""
     try:
         profile = user.constructora_seller_profile
@@ -1620,6 +1626,9 @@ def _seller_row(user):
         'name': user.get_full_name(),
         'kind': profile.kind if profile else SellerProfile.Kind.OFICINA,
         'notes': profile.notes if profile else '',
+        'email': user.email,
+        # Documento, contacto y cuenta: sólo para quien administra el módulo (`full`).
+        **{field: (getattr(profile, field) if profile and full else '') for field in SELLER_PRIVATE_FIELDS},
         'active_sales': getattr(user, 'active_sales', 0),
         'has_profile': profile is not None,
         'is_active': user.is_active,
@@ -1650,13 +1659,14 @@ class SellerListView(APIView):
             )
             .filter(Q(is_active=True) | Q(all_sales__gt=0))
         )
-        rows = [_seller_row(user) for user in users]
+        full = has_perm(request.user, SETTINGS)
+        rows = [_seller_row(user, full) for user in users]
         rows.sort(key=lambda row: (row['name'].lower(), row['id']))
         return Response(rows)
 
 
 class SellerDetailView(APIView):
-    """PUT: crea o cambia la ficha del vendedor (`kind`, `notes`)."""
+    """PUT: crea o cambia la ficha del vendedor (tipo, notas, documento, contacto y cuenta)."""
 
     permission_classes = PERMISSION_CLASSES
     permission_codes = {'PUT': SETTINGS}
@@ -1675,15 +1685,21 @@ class SellerDetailView(APIView):
                 user=user, defaults={**data, 'created_by': request.user, 'updated_by': request.user},
             )
             changes = {
-                'kind': {'old': None if created else profile.kind, 'new': data['kind']},
-                'notes': {'old': None if created else profile.notes, 'new': data['notes']},
+                field: {'old': None if created else getattr(profile, field), 'new': data[field]}
+                for field in SELLER_FIELDS
             }
             if not created:
                 changes = {field: value for field, value in changes.items() if value['old'] != value['new']}
                 if changes:
-                    profile.kind, profile.notes = data['kind'], data['notes']
+                    for field in changes:
+                        setattr(profile, field, data[field])
                     profile.updated_by = request.user
-                    profile.save(update_fields=['kind', 'notes', 'updated_by', 'updated_at'])
+                    profile.save(update_fields=[*changes, 'updated_by', 'updated_at'])
+            # La cuenta del vendedor no va completa a la auditoría: sólo sus últimos 4.
+            if 'bank_account_number' in changes:
+                changes['bank_account_number'] = {
+                    k: (f'…{v[-4:]}' if v else v) for k, v in changes['bank_account_number'].items()
+                }
             if created or changes:
                 AuditLog.log(
                     tenant=_tenant(), user=request.user, action='create' if created else 'update',
@@ -1694,7 +1710,7 @@ class SellerDetailView(APIView):
         active = user.constructora_sales.filter(status__in=ONGOING_STATUSES).count()
         user.constructora_seller_profile = profile
         user.active_sales = active
-        return Response(_seller_row(user))
+        return Response(_seller_row(user, full=True))
 
 
 # ---------------------------------------------------------------------------
@@ -1791,7 +1807,7 @@ class CommissionReceiptPdfView(_PdfView):
         commission = get_object_or_404(
             Commission.objects.select_related(
                 'sale__customer', 'sale__unit__building__project', 'sale__unit__unit_type',
-                'seller', 'paid_by', 'bank_account',
+                'seller__constructora_seller_profile', 'paid_by', 'bank_account',
             ),
             pk=pk,
         )

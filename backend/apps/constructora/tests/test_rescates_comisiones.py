@@ -151,11 +151,67 @@ def test_lista_de_vendedores(admin, auth_client, user_factory):
     assert set(por_id) == {admin.pk, activo.pk, baja_con_ventas.pk}
     assert por_id[activo.pk] == {
         'id': activo.pk, 'name': activo.get_full_name(), 'kind': 'externo', 'notes': '',
+        'email': activo.email, 'id_type': '', 'id_number': '', 'phone': '', 'address': '',
+        'bank_name': '', 'bank_account_type': '', 'bank_account_number': '',
         'active_sales': 2, 'has_profile': True, 'is_active': True,
     }
     assert por_id[baja_con_ventas.pk]['is_active'] is False and por_id[baja_con_ventas.pk]['active_sales'] == 1
     assert por_id[admin.pk]['kind'] == 'oficina' and por_id[admin.pk]['has_profile'] is False
     assert por_id[admin.pk]['active_sales'] == 0
+
+
+FICHA = {
+    'kind': 'externo', 'notes': '', 'id_type': 'cedula', 'id_number': '031-0123456-7', 'phone': '809-555-0101',
+    'address': 'Calle 5 #12, Santiago', 'bank_name': 'Banco Popular', 'bank_account_type': 'ahorros',
+    'bank_account_number': '790123456',
+}
+
+
+def test_ficha_completa_del_vendedor_se_guarda_y_la_auditoria_no_lleva_la_cuenta(admin, auth_client):
+    r = auth_client.put(f'{SELLERS}{admin.pk}/', FICHA, format='json')
+    assert r.status_code == 200, r.json()
+    fila = r.json()
+    assert fila['id_number'] == '03101234567' and fila['bank_account_number'] == '790123456'
+    ficha = SellerProfile.objects.get(user=admin)
+    assert (ficha.id_type, ficha.phone, ficha.bank_name) == ('cedula', '809-555-0101', 'Banco Popular')
+    log = AuditLog.objects.get(model_name='SellerProfile')
+    assert log.changes['bank_account_number']['new'] == '…3456'
+    # Sin tocar nada, no hay cambio ni segunda entrada de auditoría.
+    assert auth_client.put(f'{SELLERS}{admin.pk}/', FICHA, format='json').status_code == 200
+    assert AuditLog.objects.filter(model_name='SellerProfile').count() == 1
+
+
+@pytest.mark.parametrize('cambio,campo', [
+    ({'id_number': '123'}, 'id_number'),
+    ({'id_type': ''}, 'id_type'),
+    ({'id_number': ''}, 'id_number'),
+    ({'id_type': 'rnc'}, 'id_number'),
+    ({'bank_name': ''}, 'bank_name'),
+    ({'bank_account_type': 'otra'}, 'bank_account_type'),
+])
+def test_ficha_del_vendedor_valida_documento_y_cuenta(admin, auth_client, cambio, campo):
+    r = auth_client.put(f'{SELLERS}{admin.pk}/', {**FICHA, **cambio}, format='json')
+    assert r.status_code == 400 and campo in r.json()
+    assert not SellerProfile.objects.exists()
+
+
+def test_documento_y_cuenta_del_vendedor_solo_los_ve_quien_administra(admin, auth_client, user_factory):
+    auth_client.put(f'{SELLERS}{admin.pk}/', FICHA, format='json')
+    propio = next(f for f in auth_client.get(SELLERS).json() if f['id'] == admin.pk)
+    assert propio['id_number'] == '03101234567' and propio['bank_account_number'] == '790123456'
+    gerente = _cliente(user_factory(role='manager'))
+    fila = next(f for f in gerente.get(SELLERS).json() if f['id'] == admin.pk)
+    assert fila['kind'] == 'externo'
+    assert (fila['id_number'], fila['phone'], fila['address'], fila['bank_account_number']) == ('', '', '', '')
+
+
+def test_comprobante_de_comision_lleva_los_datos_del_vendedor(admin, auth_client):
+    from apps.constructora.printouts import commission_receipt_data
+
+    auth_client.put(f'{SELLERS}{admin.pk}/', FICHA, format='json')
+    datos = commission_receipt_data(_comision(_venta(admin)))
+    assert 'Cédula 03101234567' in datos['seller_lines'] and 'Tel. 809-555-0101' in datos['seller_lines']
+    assert datos['seller_account'] == 'Banco Popular · Ahorros · 790123456'
 
 
 def test_lista_de_vendedores_no_cuenta_ventas_canceladas(admin, auth_client, user_factory):

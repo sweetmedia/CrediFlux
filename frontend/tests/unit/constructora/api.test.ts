@@ -202,8 +202,9 @@ describe('constructoraAPI', () => {
     const put = vi.spyOn(apiClient, 'put').mockResolvedValue({});
     await constructoraAPI.patchSettings({ hold_days: 5 });
     expect(patch).toHaveBeenLastCalledWith(`${BASE}/settings/`, { hold_days: 5 }, SKIP);
-    await constructoraAPI.putSeller(7, { kind: 'externo', notes: 'Corredor' });
-    expect(put).toHaveBeenLastCalledWith(`${BASE}/sellers/7/`, { kind: 'externo', notes: 'Corredor' }, SKIP);
+    const ficha = { kind: 'externo', notes: 'Corredor', id_type: '', id_number: '', phone: '', address: '', bank_name: '', bank_account_type: '', bank_account_number: '' } as const;
+    await constructoraAPI.putSeller(7, ficha);
+    expect(put).toHaveBeenLastCalledWith(`${BASE}/sellers/7/`, ficha, SKIP);
     await constructoraAPI.patchProject('p1', { commission_enabled: true });
     expect(patch).toHaveBeenLastCalledWith(`${BASE}/projects/p1/`, { commission_enabled: true }, SKIP);
     await constructoraAPI.rotateKey();

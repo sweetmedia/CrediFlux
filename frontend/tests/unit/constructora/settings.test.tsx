@@ -53,7 +53,8 @@ const project: Project = {
 } as unknown as Project;
 
 const seller = (over: Partial<Seller> = {}): Seller => ({
-  id: 7, name: 'Carlos Tejada', kind: 'oficina', active_sales: 2, has_profile: false, is_active: true, notes: '', ...over,
+  id: 7, name: 'Carlos Tejada', kind: 'oficina', active_sales: 2, has_profile: false, is_active: true, notes: '',
+  email: 'carlos@martinsa.test', id_type: '', id_number: '', phone: '', address: '', bank_name: '', bank_account_type: '', bank_account_number: '', ...over,
 });
 
 const account = (over: Partial<BankAccount> = {}): BankAccount => ({
@@ -694,7 +695,30 @@ describe('Vendedores', () => {
     fireEvent.change(within(dialog).getByLabelText('Tipo'), { target: { value: 'externo' } });
     fireEvent.change(within(dialog).getByLabelText('Notas'), { target: { value: 'Corredor independiente' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Guardar' }));
-    await waitFor(() => expect(constructoraAPI.putSeller).toHaveBeenCalledWith(7, { kind: 'externo', notes: 'Corredor independiente' }));
+    await waitFor(() => expect(constructoraAPI.putSeller).toHaveBeenCalledWith(7, {
+      kind: 'externo', notes: 'Corredor independiente', id_type: '', id_number: '', phone: '', address: '',
+      bank_name: '', bank_account_type: '', bank_account_number: '',
+    }));
+  });
+
+  it('guarda la ficha completa: documento, teléfono, dirección y cuenta', async () => {
+    page();
+    const sec = await screen.findByRole('region', { name: 'Vendedores' });
+    fireEvent.click(await within(sec).findByRole('button', { name: 'Editar Carlos Tejada' }));
+    const dialog = await screen.findByRole('dialog');
+    const fill = (label: string, value: string) => fireEvent.change(within(dialog).getByLabelText(label), { target: { value } });
+    fill('Documento', 'cedula');
+    fill('Número de documento', ' 031-0123456-7 ');
+    fill('Teléfono', '809-555-0101');
+    fill('Dirección', 'Calle 5 #12, Santiago');
+    fill('Banco', 'Banco Popular');
+    fill('Tipo de cuenta', 'ahorros');
+    fill('Número de cuenta', '790123456');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => expect(constructoraAPI.putSeller).toHaveBeenCalledWith(7, {
+      kind: 'oficina', notes: '', id_type: 'cedula', id_number: '031-0123456-7', phone: '809-555-0101',
+      address: 'Calle 5 #12, Santiago', bank_name: 'Banco Popular', bank_account_type: 'ahorros', bank_account_number: '790123456',
+    }));
   });
 
   it('un 400 de las notas se ve en el diálogo', async () => {

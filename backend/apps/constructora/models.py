@@ -518,7 +518,8 @@ class ConstructoraSettings(UUIDModel, AuditModel):
 
 
 class SellerProfile(UUIDModel, AuditModel):
-    """Ficha del vendedor: si es de la oficina o externo. Sin ficha, el vendedor es de la oficina."""
+    """Ficha del vendedor: si es de la oficina o externo, su documento, contacto y la cuenta donde
+    cobra. Sin ficha, el vendedor es de la oficina."""
 
     class Kind(models.TextChoices):
         OFICINA = 'oficina', 'De la oficina'
@@ -527,8 +528,25 @@ class SellerProfile(UUIDModel, AuditModel):
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='constructora_seller_profile',
     )
+    class IdType(models.TextChoices):
+        CEDULA = 'cedula', 'Cédula'
+        RNC = 'rnc', 'RNC'
+        PASSPORT = 'passport', 'Pasaporte'
+
+    class AccountType(models.TextChoices):
+        AHORROS = 'ahorros', 'Ahorros'
+        CORRIENTE = 'corriente', 'Corriente'
+
     kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.OFICINA)
     notes = models.CharField(max_length=255, blank=True)
+    # Datos para el comprobante de la comisión y para pagarle; todos opcionales.
+    id_type = models.CharField(max_length=10, choices=IdType.choices, blank=True, default='')
+    id_number = models.CharField(max_length=30, blank=True, default='')
+    phone = models.CharField(max_length=30, blank=True, default='')
+    address = models.CharField(max_length=255, blank=True, default='')
+    bank_name = models.CharField(max_length=100, blank=True, default='')
+    bank_account_type = models.CharField(max_length=10, choices=AccountType.choices, blank=True, default='')
+    bank_account_number = models.CharField(max_length=40, blank=True, default='')
 
     class Meta:
         db_table = 'constructora_seller_profile'

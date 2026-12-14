@@ -210,7 +210,21 @@ export interface Seller {
   has_profile: boolean;
   is_active: boolean;
   notes: string;
+  email: string;
+  /** Documento, contacto y cuenta: vacíos para quien no tiene `constructora.settings`. */
+  id_type: SellerIdType | '';
+  id_number: string;
+  phone: string;
+  address: string;
+  bank_name: string;
+  bank_account_type: 'ahorros' | 'corriente' | '';
+  bank_account_number: string;
 }
+
+export type SellerIdType = 'cedula' | 'rnc' | 'passport';
+
+/** Cuerpo del PUT de la ficha: la reemplaza entera. */
+export type SellerBody = Pick<Seller, 'kind' | 'notes' | 'id_type' | 'id_number' | 'phone' | 'address' | 'bank_name' | 'bank_account_type' | 'bank_account_number'>;
 
 /** Borrador del asistente «Nueva venta»; `data` es JSON opaco para el servidor (objeto de hasta 20 KB). */
 export interface SaleDraft {
