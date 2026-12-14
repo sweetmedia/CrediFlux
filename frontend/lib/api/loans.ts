@@ -186,7 +186,7 @@ export type OverdueBoard = PaginatedResponse<OverdueRow> & {
   conteos: OverdueCounts;
 };
 
-export type FormatoRecibo = 'media-carta' | 'ticket';
+export type FormatoRecibo = 'carta' | 'ticket';
 export type FormatoBalance = 'carta' | 'ticket';
 
 export const guarantorsAPI = {
@@ -567,11 +567,12 @@ export const paymentsAPI = {
   },
 
   /** Recibo en PDF para verlo o imprimirlo (el que se abre en otra pestaña). */
-  async getReceiptPreview(id: string): Promise<Blob> {
-    return apiClient.get<Blob>(`/api/loans/payments/${id}/receipt-preview/`, { responseType: 'blob' });
+  async getReceiptPreview(id: string, formato?: FormatoRecibo): Promise<Blob> {
+    const q = formato ? `?formato=${formato}` : '';
+    return apiClient.get<Blob>(`/api/loans/payments/${id}/receipt-preview/${q}`, { responseType: 'blob' });
   },
 
-  // Download payment receipt PDF (media carta por defecto; ticket de 80 mm opcional)
+  // Download payment receipt PDF (carta por defecto; ticket de 80 mm opcional)
   async downloadReceipt(id: string, formato?: FormatoRecibo): Promise<void> {
     const q = formato ? `?formato=${formato}` : '';
     await descargarPdf(`/api/loans/payments/${id}/receipt-pdf/${q}`, `recibo_pago_${id}.pdf`, 'Error al descargar el recibo');

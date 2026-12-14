@@ -29,8 +29,8 @@ describe('descargas de impresos: URL que se llama', () => {
     expect(urlLlamada()).toBe('http://api.test/api/loans/payments/p-1/receipt-pdf/');
     await paymentsAPI.downloadReceipt('p-1', 'ticket');
     expect(urlLlamada()).toBe('http://api.test/api/loans/payments/p-1/receipt-pdf/?formato=ticket');
-    await paymentsAPI.downloadReceipt('p-1', 'media-carta');
-    expect(urlLlamada()).toBe('http://api.test/api/loans/payments/p-1/receipt-pdf/?formato=media-carta');
+    await paymentsAPI.downloadReceipt('p-1', 'carta');
+    expect(urlLlamada()).toBe('http://api.test/api/loans/payments/p-1/receipt-pdf/?formato=carta');
   });
 
   it('balance de cuotas: carta por defecto o ticket', async () => {

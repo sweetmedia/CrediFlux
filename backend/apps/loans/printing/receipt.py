@@ -1,4 +1,4 @@
-"""Recibo de pago: media carta (oficina) y ticket de 80 mm."""
+"""Recibo de pago: carta (oficina) y ticket de 80 mm."""
 from django.utils import timezone
 
 from apps.core.printing.context import letterhead
@@ -19,8 +19,11 @@ PAYMENT_METHOD_LABELS = {
 
 VOID_LABELS = {'reversed': 'REVERSADO', 'cancelled': 'ANULADO'}
 
+# El recibo de oficina fue «media carta» hasta el 14-dic-2026: los enlaces viejos siguen sirviendo y salen en carta.
+FORMATOS_ANTERIORES = {'media-carta': 'carta'}
+
 TEMPLATES = {
-    'media-carta': 'printing/loans/receipt_half_letter.html',
+    'carta': 'printing/loans/receipt_letter.html',
     'ticket': 'printing/loans/receipt_ticket.html',
 }
 
@@ -114,13 +117,13 @@ def receipt_context(payment, copia_n: int = 0, de_soporte: bool = False) -> dict
     }
 
 
-def render_receipt(payment, formato: str = 'media-carta', copia_n: int = 0, de_soporte: bool = False) -> bytes:
+def render_receipt(payment, formato: str = 'carta', copia_n: int = 0, de_soporte: bool = False) -> bytes:
     """`copia_n` >= 1: reimpresión (marca «COPIA N»); 0, el original. Sin registrar la impresión."""
     if formato not in TEMPLATES:
         raise ValueError(f'Formato de recibo no válido: {formato!r}')
     context = receipt_context(payment, copia_n, de_soporte)
     if formato == 'ticket':
-        context['doc_type'] = 'Recibo de pago'  # el ticket no tiene el ancho del membrete de media carta
+        context['doc_type'] = 'Recibo de pago'  # el ticket no tiene el ancho del membrete de carta
     return render_pdf(TEMPLATES[formato], context)
 
 

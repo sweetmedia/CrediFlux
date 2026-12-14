@@ -264,26 +264,37 @@ describe('detalle del pago', () => {
     expect(screen.queryByText(/Impreso 2 veces/)).not.toBeInTheDocument();
   });
 
-  it('«Descargar recibo» ofrece media carta y ticket de 80 mm; elegir ticket pide el ticket', async () => {
+  it('«Descargar recibo» ofrece carta y ticket de 80 mm; elegir ticket pide el ticket', async () => {
     const usuario = userEvent.setup();
     montar();
     await screen.findByRole('heading', { level: 1, name: 'RC-04418' });
-    await usuario.click(screen.getByRole('button', { name: 'Formato del recibo' }));
-    expect(screen.getByRole('button', { name: 'Media carta' })).toBeInTheDocument();
+    await usuario.click(screen.getByRole('button', { name: 'Tamaño del recibo a descargar' }));
+    expect(screen.getByRole('button', { name: 'Carta' })).toBeInTheDocument();
     await usuario.click(screen.getByRole('button', { name: 'Ticket 80 mm' }));
     expect(downloadReceipt).toHaveBeenCalledWith('p-1', 'ticket');
     expect(screen.queryByRole('button', { name: 'Ticket 80 mm' })).not.toBeInTheDocument();
   });
 
-  it('elegir «Media carta» la pide explícitamente y el clic directo sigue sin formato', async () => {
+  it('elegir «Carta» la pide explícitamente y el clic directo sigue sin formato', async () => {
     const usuario = userEvent.setup();
     montar();
     await screen.findByRole('heading', { level: 1, name: 'RC-04418' });
-    await usuario.click(screen.getByRole('button', { name: 'Formato del recibo' }));
-    await usuario.click(screen.getByRole('button', { name: 'Media carta' }));
-    expect(downloadReceipt).toHaveBeenLastCalledWith('p-1', 'media-carta');
+    await usuario.click(screen.getByRole('button', { name: 'Tamaño del recibo a descargar' }));
+    await usuario.click(screen.getByRole('button', { name: 'Carta' }));
+    expect(downloadReceipt).toHaveBeenLastCalledWith('p-1', 'carta');
     await usuario.click(screen.getByRole('button', { name: 'Descargar recibo' }));
     expect(downloadReceipt).toHaveBeenLastCalledWith('p-1');
+  });
+
+  it('«Imprimir» también trae su menú de tamaños: el ticket térmico sale al elegirlo', async () => {
+    const usuario = userEvent.setup();
+    vi.spyOn(window, 'open').mockReturnValue(null);
+    montar();
+    await screen.findByRole('heading', { level: 1, name: 'RC-04418' });
+    await usuario.click(screen.getByRole('button', { name: 'Tamaño de impresión' }));
+    expect(screen.getByRole('button', { name: 'Carta' })).toBeInTheDocument();
+    await usuario.click(screen.getByRole('button', { name: 'Ticket 80 mm' }));
+    await waitFor(() => expect(getReceiptPreview).toHaveBeenLastCalledWith('p-1', 'ticket'));
   });
 
   it('sin payments.receipt no ofrece imprimir ni descargar', async () => {

@@ -176,7 +176,7 @@ def _texto_pdf(pdf):
 def test_recibo_pdf_usd(pago_usd):
     from apps.loans.printing.receipt import render_receipt
 
-    for formato in ('media-carta', 'ticket'):
+    for formato in ('carta', 'ticket'):
         texto = _texto_pdf(render_receipt(pago_usd, formato))
         assert 'US$ 100.00' in texto
         assert 'RD$' not in texto

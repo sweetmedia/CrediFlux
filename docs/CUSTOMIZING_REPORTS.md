@@ -10,14 +10,14 @@ backend/apps/core/printing/
   context.py         letterhead(tenant): datos del membrete (nombre, RNC, logo, color, iniciales)
   assets/            print.css, fonts.css y fonts/ (fuera de STATICFILES_DIRS: no se publican)
 backend/templates/printing/
-  base.html          carta / media carta con membrete y pie
+  base.html          carta con membrete y pie
   base_ticket.html   ticket de 80 mm
   loans/, cashbox/   una plantilla HTML por documento
 backend/apps/loans/printing/*.py y backend/apps/cashbox/printing.py
                      una función por documento que arma el contexto (los montos vienen de los servicios, no de la plantilla)
 ```
 
-Documentos: recibo (media carta o ticket), estado de cuenta, balance de cuotas (carta o ticket), tabla de
+Documentos: recibo (carta o ticket), estado de cuenta, balance de cuotas (carta o ticket), tabla de
 amortización, contrato, intimación de pago, comprobante de desembolso, compromiso de pago y cierre de caja
 (carta o ticket). Las URLs de descarga y de vista previa no cambian; el formato se elige con `?formato=`.
 

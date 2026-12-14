@@ -1758,25 +1758,26 @@ class LoanPaymentViewSet(viewsets.ModelViewSet):
         from apps.core.printing.render import pdf_response
 
         from .printing import parse_formato
-        from .printing.receipt import print_receipt
+        from .printing.receipt import FORMATOS_ANTERIORES, print_receipt
 
         if request.method == 'HEAD':
             # Un HEAD no imprime: no renderiza ni gasta el original del cliente.
             return HttpResponseNotAllowed(['GET'])
         payment = self.get_object()
-        formato = parse_formato(request, 'media-carta', {'media-carta', 'ticket'})
+        formato = parse_formato(request, 'carta', {'carta', 'ticket', *FORMATOS_ANTERIORES})
+        formato = FORMATOS_ANTERIORES.get(formato, formato)
         return pdf_response(
             print_receipt(payment, formato, request.user), f'recibo-{payment.payment_number}.pdf', inline=inline
         )
 
     @action(detail=True, methods=['get'], url_path='receipt-pdf')
     def receipt_pdf(self, request, pk=None):
-        """Recibo de pago en PDF (descarga). ``?formato=media-carta|ticket``."""
+        """Recibo de pago en PDF (descarga). ``?formato=carta|ticket``."""
         return self._receipt_response(request, inline=False)
 
     @action(detail=True, methods=['get'], url_path='receipt-preview')
     def receipt_preview(self, request, pk=None):
-        """Recibo de pago en PDF (vista en el navegador). ``?formato=media-carta|ticket``."""
+        """Recibo de pago en PDF (vista en el navegador). ``?formato=carta|ticket``."""
         return self._receipt_response(request, inline=True)
 
     @action(detail=True, methods=['post'])

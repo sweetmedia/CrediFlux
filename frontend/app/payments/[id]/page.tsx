@@ -8,7 +8,7 @@ import { SplitButton } from '@/components/cf/SplitButton';
 import { KpiStrip, type KpiItem } from '@/components/cf/KpiStrip';
 import { DataTable } from '@/components/ui/data-table';
 import { ReversePaymentDialog } from '@/components/payments/ReversePaymentDialog';
-import { paymentsAPI } from '@/lib/api/loans';
+import { paymentsAPI, type FormatoRecibo } from '@/lib/api/loans';
 import { auditAPI, type AuditLog } from '@/lib/api/audit';
 import { apiFieldErrors } from '@/lib/api/errors';
 import { useCan } from '@/lib/permissions';
@@ -219,11 +219,11 @@ export default function PaymentDetailPage() {
   const columns = useMemo(() => ALLOCATION_COLUMNS(payment?.payment_date ?? ''), [payment?.payment_date]);
 
   /** Abre la pestaña al hacer clic (si no, Safari/iOS la bloquea) y le pone el PDF al llegar. */
-  const imprimir = async () => {
+  const imprimir = async (formato?: FormatoRecibo) => {
     const ventana = window.open('', '_blank');
     if (ventana) ventana.opener = null;
     try {
-      const blob = await paymentsAPI.getReceiptPreview(id);
+      const blob = await (formato ? paymentsAPI.getReceiptPreview(id, formato) : paymentsAPI.getReceiptPreview(id));
       const url = URL.createObjectURL(blob);
       if (ventana && !ventana.closed) {
         ventana.location.href = url;
@@ -244,7 +244,7 @@ export default function PaymentDetailPage() {
     }
   };
 
-  const descargar = async (formato?: 'media-carta' | 'ticket') => {
+  const descargar = async (formato?: FormatoRecibo) => {
     try {
       await (formato ? paymentsAPI.downloadReceipt(id, formato) : paymentsAPI.downloadReceipt(id));
       void cargar();
@@ -378,15 +378,23 @@ export default function PaymentDetailPage() {
           <div className="cf-page-header__actions">
             {verRecibo ? (
               <>
-                <button type="button" className="cf-btn cf-btn--secondary" onClick={() => void imprimir()}>
+                {/* Todo botón de imprimir lleva su menú de tamaños: carta (oficina) o ticket térmico. */}
+                <SplitButton
+                  onClick={() => void imprimir()}
+                  menuLabel="Tamaño de impresión"
+                  options={[
+                    { label: 'Carta', onSelect: () => void imprimir('carta') },
+                    { label: 'Ticket 80 mm', onSelect: () => void imprimir('ticket') },
+                  ]}
+                >
                   <Printer aria-hidden="true" />
                   Imprimir
-                </button>
+                </SplitButton>
                 <SplitButton
                   onClick={() => void descargar()}
-                  menuLabel="Formato del recibo"
+                  menuLabel="Tamaño del recibo a descargar"
                   options={[
-                    { label: 'Media carta', onSelect: () => void descargar('media-carta') },
+                    { label: 'Carta', onSelect: () => void descargar('carta') },
                     { label: 'Ticket 80 mm', onSelect: () => void descargar('ticket') },
                   ]}
                 >

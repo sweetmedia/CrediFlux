@@ -50,7 +50,7 @@ def test_el_primer_recibo_es_original_sin_marca(auth_client, pago):
     assert 'COPIA' not in texto
     assert 'ORIGINAL' in texto.upper()
     fila = ImpresionDocumento.objects.get()
-    assert (fila.tipo, fila.objeto_id, fila.formato) == (RECIBO, pago.pk, 'media-carta')
+    assert (fila.tipo, fila.objeto_id, fila.formato) == (RECIBO, pago.pk, 'carta')
     assert fila.impreso_por == auth_client.user and fila.de_soporte is False
 
 
@@ -75,7 +75,7 @@ def test_el_ticket_lleva_la_linea_de_copia(auth_client, pago):
 
 def test_el_formato_no_reinicia_el_conteo(auth_client, pago):
     _imprimir(auth_client, pago, formato='ticket')
-    assert 'COPIA 1' in _imprimir(auth_client, pago, formato='media-carta')
+    assert 'COPIA 1' in _imprimir(auth_client, pago, formato='carta')
 
 
 def test_superusuario_imprime_limpio_y_no_gasta_el_original(auth_client, soporte_client, pago):
@@ -119,7 +119,7 @@ def test_si_el_render_falla_no_queda_fila(pago, admin_user, monkeypatch):
 
     monkeypatch.setattr(receipt, 'render_receipt', roto)
     with pytest.raises(RuntimeError):
-        receipt.print_receipt(pago, 'media-carta', admin_user)
+        receipt.print_receipt(pago, 'carta', admin_user)
     assert ImpresionDocumento.objects.count() == 0
 
 
@@ -154,7 +154,7 @@ def test_el_conteo_del_detalle_ignora_al_soporte(auth_client, soporte_client, pa
     assert auth_client.get(f'/api/loans/payments/{pago.pk}/').json()['impresiones'] == {'count': 0, 'ultima': None}
 
 
-@pytest.mark.parametrize('formato', ['media-carta', 'ticket'])
+@pytest.mark.parametrize('formato', ['carta', 'ticket'])
 def test_la_marca_no_agrega_paginas(pago, formato):
     import io
 
@@ -187,6 +187,6 @@ def test_impresiones_solo_con_permiso_de_recibo(auth_client, pago, monkeypatch):
 
 
 def test_la_impresion_de_soporte_dice_soporte_y_no_original(auth_client, soporte_client, pago):
-    assert 'ORIGINAL' in _imprimir(auth_client, pago, formato='media-carta').upper()
-    texto = _imprimir(soporte_client, pago, formato='media-carta').upper()
+    assert 'ORIGINAL' in _imprimir(auth_client, pago, formato='carta').upper()
+    texto = _imprimir(soporte_client, pago, formato='carta').upper()
     assert 'SOPORTE' in texto and 'ORIGINAL' not in texto
