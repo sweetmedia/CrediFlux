@@ -12,7 +12,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from apps.cashbox.models import BankAccount
-from apps.constructora.models import Building, Lead, PlanItem, Project, Sale, SalePayment, Unit
+from apps.constructora.models import Building, Commission, Lead, PlanItem, Project, Sale, SalePayment, Unit
 from apps.constructora.plan import build_plan
 from apps.constructora.sales import cancel_sale, create_sale
 from apps.constructora.settings_api import get_settings, rotate_public_key
@@ -492,6 +492,62 @@ def test_demo_se_niega_sin_debug(settings, constructora_on, tenant_schema, admin
     assert not Project.objects.exists()
 
 
+def test_demo_en_produccion_solo_entra_en_la_empresa_de_demostracion(
+    settings, constructora_on, tenant_schema, admin_user, monkeypatch,
+):
+    from apps.constructora.management.commands import constructora_demo
+
+    settings.DEBUG = False
+    # Pedirlo no basta: la empresa de las pruebas no es la de demostración.
+    with pytest.raises(CommandError, match='no es una empresa de demostración'):
+        call_command('constructora_demo', schema=tenant_schema.schema_name, produccion=True)
+    assert not Project.objects.exists()
+
+    monkeypatch.setattr(constructora_demo, 'DEMO_SCHEMAS', (tenant_schema.schema_name,))
+    with pytest.raises(CommandError, match='DEBUG'):                          # sin pedirlo, sigue negándose
+        call_command('constructora_demo', schema=tenant_schema.schema_name)
+    assert not Project.objects.exists()
+
+    call_command('constructora_demo', schema=tenant_schema.schema_name, produccion=True)
+    assert Project.objects.count() == 4
+
+
+def test_demo_trae_tres_proyectos_mas_y_no_duplica(settings, constructora_on, tenant_schema, admin_user):
+    settings.DEBUG = True
+
+    call_command('constructora_demo', schema=tenant_schema.schema_name)
+    call_command('constructora_demo', schema=tenant_schema.schema_name)
+
+    proyectos = {p.code: p for p in Project.objects.all()}
+    assert set(proyectos) == {'GAB3', 'ALT1', 'BRB', 'VJ2'}
+    assert not any(p.notify_buyer for p in proyectos.values())                # la demo nunca avisa a nadie
+    assert (proyectos['ALT1'].currency, proyectos['BRB'].currency, proyectos['VJ2'].currency) == ('DOP', 'USD', 'DOP')
+    assert proyectos['VJ2'].status == 'planificado'
+    unidades = {c: Unit.objects.filter(building__project=p).count() for c, p in proyectos.items()}
+    assert unidades == {'GAB3': 72, 'ALT1': 40, 'BRB': 48, 'VJ2': 32}
+    # La moneda de cada unidad es la de su proyecto.
+    assert {str(u.list_price.currency) for u in Unit.objects.filter(building__project=proyectos['ALT1'])} == {'DOP'}
+
+    ventas = Sale.objects.exclude(unit__building__project=proyectos['GAB3'])
+    assert ventas.count() == 5 and not ventas.filter(notify_buyer=True).exists()
+    assert set(ventas.values_list('status', flat=True)) == {'activa'}
+    assert Unit.objects.filter(building__project=proyectos['ALT1'], status='vendida').count() == 3
+    assert not Sale.objects.filter(unit__building__project=proyectos['VJ2']).exists()
+
+    atrasada = ventas.get(unit__number='104')
+    assert atrasada.currency == 'DOP' and atrasada.agreed_price.amount == D('6250000.00')
+    assert atrasada.seller.user is None and atrasada.seller.name == 'Rafael Tejada'
+    assert [i.status for i in atrasada.items.filter(kind='cuota').order_by('order')[:4]] == ['pagado'] * 3 + ['pendiente']
+    pagos = SalePayment.objects.filter(sale=atrasada, status='completado')
+    assert pagos.count() == 5 and all(p.deposit_confirmed and str(p.amount.currency) == 'DOP' for p in pagos)
+
+    # ALT1 paga 3 % al firmar: ganada con la firma pagada, pendiente en la recién separada.
+    comisiones = {c.sale.unit.number: c for c in Commission.objects.filter(sale__unit__building__project=proyectos['ALT1'])}
+    assert comisiones['104'].status == 'ganada' and comisiones['104'].amount.amount == D('187500.00')
+    assert comisiones['502'].status == 'pendiente'
+    assert Lead.objects.count() == 7
+
+
 def test_demo_exige_un_schema_que_exista(settings, constructora_on, tenant_schema):
     settings.DEBUG = True
     with pytest.raises(CommandError, match='no existe'):
@@ -513,7 +569,7 @@ def test_demo_es_idempotente_y_se_niega_sin_debug(settings, constructora_on, ten
     assert Unit.objects.get(building__name='Edificio 3', number='302').status == 'vendida'
     assert Unit.objects.filter(building__project=proyecto, status='disponible').count() == 71
 
-    venta = Sale.objects.get()
+    venta = Sale.objects.get(unit__building__project=proyecto)
     assert venta.number == 'VT-2025-0042'
     assert venta.customer.get_full_name() == 'Laura Méndez Ortiz'
     assert venta.unit.number == '302' and venta.unit.building.name == 'Edificio 3'
@@ -539,5 +595,5 @@ def test_demo_es_idempotente_y_se_niega_sin_debug(settings, constructora_on, ten
     assert en_pesos[0].converted_amount.amount == D('511.84')
 
     assert Lead.objects.filter(project=proyecto).count() == 2
-    cuentas = BankAccount.objects.all()
+    cuentas = BankAccount.objects.filter(name__startswith='Cuenta Gabriel III')
     assert sorted(c.currency for c in cuentas) == ['DOP', 'USD']

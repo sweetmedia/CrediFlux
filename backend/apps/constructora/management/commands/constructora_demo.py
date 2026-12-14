@@ -1,8 +1,12 @@
-"""Datos de demostración del módulo Constructora: Residencial Gabriel III y su venta canónica.
+"""Datos de demostración del módulo Constructora: Residencial Gabriel III con su venta canónica y
+tres proyectos más (uno en pesos con comisión, uno en dólares en la costa y uno aún planificado).
 
     python manage.py constructora_demo --schema <schema>
+    python manage.py constructora_demo --schema demo --produccion     # con DEBUG=False, sólo en «demo»
 
-Sólo para desarrollo (se niega con `DEBUG=False`) y se puede repetir: lo que ya existe se reutiliza.
+Es para desarrollo: con `DEBUG=False` se niega, salvo que se pida con `--produccion` y el schema sea
+el de la empresa de demostración (`DEMO_SCHEMAS`); nunca entra en la empresa de un cliente.
+Se puede repetir: lo que ya existe se reutiliza.
 La venta pasa por los mismos servicios que la API (plan, alta, pagos, confirmación del depósito),
 no se arma a mano. Nunca avisa al comprador: el proyecto y la venta quedan con avisos apagados.
 """
@@ -26,15 +30,19 @@ from apps.constructora.models import (
     Project,
     Sale,
     SaleSequence,
+    SellerProfile,
     Unit,
     UnitType,
 )
 from apps.constructora.payments import confirm_deposit, register_payment
 from apps.constructora.plan import build_plan
 from apps.constructora.rates import PAIR
-from apps.constructora.sales import create_sale
+from apps.constructora.sales import create_sale, set_promise_signed
 from apps.loans.models import Customer
 from apps.tenants.models import Tenant
+
+# Con DEBUG=False (producción) los datos sólo entran aquí, y pidiéndolo con --produccion.
+DEMO_SCHEMAS = ('demo',)
 
 PROJECT_CODE = 'GAB3'
 BUILDINGS = ['Edificio 1', 'Edificio 2', 'Edificio 3']
@@ -59,16 +67,143 @@ DOP_INSTALLMENT = 3                                      # la tercera cuota se p
 DOP_RATE = D('62.50')
 
 
+# -- Proyectos adicionales ------------------------------------------------------------------------
+# Cada venta: unidad, comprador, quién vende ('equipo' = el usuario de la demo, 'externo' = el
+# vendedor sin usuario), fechas del plan, número de cuotas y cuántas van pagadas ('al_dia' = todas
+# las vencidas a hoy). Separación y firma se pagan si su fecha ya pasó.
+EXTERNAL_SELLER = dict(
+    name='Rafael Tejada', kind=SellerProfile.Kind.EXTERNO, id_type='cedula', id_number='001-0000077-1',
+    phone='809-555-0177', email='rafael.tejada@example.com', bank_name='Banreservas',
+    bank_account_type='ahorros', bank_account_number='9600000077', notes='Corredor independiente (demo).',
+)
+
+EXTRA_PROJECTS = [
+    dict(
+        code='ALT1', name='Altos de Arroyo Hondo', location='Arroyo Hondo, Distrito Nacional', currency='DOP',
+        status=Project.Status.EN_VENTA, delivery_date=date(2028, 3, 31),
+        base_price=D('6250000.00'), price_per_floor=D('150000.00'),
+        initial_pct=D('20'), reservation=D('50000'), signing=D('150000'), installments=15,
+        commission=(Project.CommissionType.PORCENTAJE, D('3.00'), Project.CommissionEarnedOn.AL_FIRMAR),
+        buildings=['Torre A', 'Torre B'], floors=5,
+        types={
+            '01': ('Tipo A · 2 hab', D('92.00'), 2, D('2.0')),
+            '02': ('Tipo B · 3 hab', D('124.50'), 3, D('2.5')),
+            '03': ('Tipo C · 3 hab', D('131.00'), 3, D('3.0')),
+            '04': ('Tipo D · 1 hab', D('64.00'), 1, D('1.5')),
+        },
+        account=('Banreservas', 'Cuenta Arroyo Hondo RD$', '1184'),
+        sales=[
+            dict(
+                building='Torre A', unit='104', seller='externo', installments=18,
+                reservation_date=date(2026, 2, 16), signing_date=date(2026, 3, 16), first_due=date(2026, 4, 30),
+                paid=3,                                           # se atrasó: quedan cuotas vencidas
+                customer=('001-0000051-6', 'Miguel Ángel', 'Santana Reyes', 'M', date(1979, 9, 3), '+18095550151'),
+            ),
+            dict(
+                building='Torre A', unit='301', seller='equipo', installments=15,
+                reservation_date=date(2026, 6, 8), signing_date=date(2026, 7, 8), first_due=date(2026, 8, 30),
+                paid='al_dia',
+                customer=('001-0000052-4', 'José Manuel', 'Peña Castillo', 'M', date(1985, 1, 22), '+18095550152'),
+            ),
+            dict(
+                building='Torre B', unit='502', seller='equipo', installments=15,
+                reservation_date=date(2026, 11, 20), signing_date=date(2027, 1, 20), first_due=date(2027, 2, 28),
+                paid=0,                                           # recién separada: la firma aún no vence
+                customer=('001-0000053-2', 'María Fernanda', 'Rosario Díaz', 'F', date(1991, 6, 15), '+18095550153'),
+            ),
+        ],
+        leads=[
+            ('Pedro Guzmán', '809-555-0161', 'pedro.guzman@example.com', Lead.Source.WEB, Lead.Status.NUEVO,
+             '¿Aceptan financiamiento con el banco para el saldo contra entrega?'),
+            ('Yolanda Marte', '849-555-0162', '', Lead.Source.WHATSAPP, Lead.Status.CONTACTADO,
+             'Preguntó por el Tipo B en un piso alto de la Torre B.'),
+        ],
+    ),
+    dict(
+        code='BRB', name='Brisas de Bávaro', location='Bávaro, Punta Cana', currency='USD',
+        status=Project.Status.EN_VENTA, delivery_date=date(2028, 9, 30),
+        base_price=D('168000.00'), price_per_floor=D('3500.00'),
+        initial_pct=D('30'), reservation=D('2000'), signing=D('5000'), installments=24,
+        commission=(Project.CommissionType.FIJO, D('2500.00'), Project.CommissionEarnedOn.AL_SALDAR_INICIAL),
+        buildings=['Torre 1'], floors=8,
+        types={
+            '01': ('Tipo A · 1 hab', D('58.00'), 1, D('1.0')),
+            '02': ('Tipo B · 2 hab', D('86.50'), 2, D('2.0')),
+            '03': ('Tipo B · 2 hab', D('86.50'), 2, D('2.0')),
+            '04': ('Tipo C · 3 hab', D('122.00'), 3, D('2.5')),
+            '05': ('Tipo B · 2 hab', D('86.50'), 2, D('2.0')),
+            '06': ('Tipo A · 1 hab', D('58.00'), 1, D('1.0')),
+        },
+        account=('Banco BHD', 'Cuenta Brisas de Bávaro US$', '6630'),
+        sales=[
+            dict(
+                building='Torre 1', unit='804', seller='equipo', installments=24,
+                reservation_date=date(2026, 4, 6), signing_date=date(2026, 5, 6), first_due=date(2026, 6, 30),
+                paid='al_dia',
+                customer=('001-0000054-0', 'Roberto', 'Almonte Núñez', 'M', date(1974, 11, 8), '+18095550154'),
+            ),
+            dict(
+                building='Torre 1', unit='502', seller='externo', installments=24,
+                reservation_date=date(2026, 9, 14), signing_date=date(2026, 10, 14), first_due=date(2026, 11, 30),
+                paid='al_dia',
+                customer=('001-0000055-7', 'Carolina', 'Jiménez Polanco', 'F', date(1989, 3, 27), '+18095550155'),
+            ),
+        ],
+        leads=[
+            ('Thomas Becker', '809-555-0163', 'thomas.becker@example.com', Lead.Source.WEB, Lead.Status.NUEVO,
+             'Busco un apartamento de 2 habitaciones para alquiler vacacional.'),
+            ('Luisa Fermín', '829-555-0164', 'luisa.fermin@example.com', Lead.Source.OFICINA, Lead.Status.DESCARTADO,
+             'Buscaba entrega inmediata.'),
+        ],
+    ),
+    dict(
+        code='VJ2', name='Villas del Jardín II', location='Santiago de los Caballeros', currency='DOP',
+        status=Project.Status.PLANIFICADO, delivery_date=date(2029, 6, 30),
+        base_price=D('4800000.00'), price_per_floor=D('90000.00'),
+        initial_pct=D('25'), reservation=D('25000'), signing=D('100000'), installments=30,
+        commission=None,
+        buildings=['Bloque A', 'Bloque B'], floors=4,
+        types={
+            '01': ('Tipo A · 2 hab', D('84.00'), 2, D('2.0')),
+            '02': ('Tipo B · 3 hab', D('110.00'), 3, D('2.0')),
+            '03': ('Tipo B · 3 hab', D('110.00'), 3, D('2.0')),
+            '04': ('Tipo A · 2 hab', D('84.00'), 2, D('2.0')),
+        },
+        account=None, sales=[],
+        leads=[
+            ('Franklin Cabrera', '809-555-0165', '', Lead.Source.OFICINA, Lead.Status.NUEVO,
+             'Quiere que le avisen cuando abra la venta.'),
+        ],
+    ),
+]
+
+
 class Command(BaseCommand):
-    help = 'Crea los datos de demostración de Constructora (Residencial Gabriel III) en un tenant. Sólo con DEBUG.'
+    help = (
+        'Crea los datos de demostración de Constructora (Residencial Gabriel III y tres proyectos más) en un '
+        'tenant. Con DEBUG=False sólo en la empresa de demostración y con --produccion.'
+    )
 
     def add_arguments(self, parser):
         parser.add_argument('--schema', required=True, help='Schema del tenant (p. ej. demo)')
+        parser.add_argument(
+            '--produccion', action='store_true',
+            help=f'Permite correr con DEBUG=False, sólo en la empresa de demostración ({", ".join(DEMO_SCHEMAS)}).',
+        )
 
     def handle(self, *args, **options):
-        if not settings.DEBUG:
-            raise CommandError('Los datos de demostración sólo se crean con DEBUG=True (nunca en producción).')
         schema = options['schema']
+        if not settings.DEBUG:
+            if not options.get('produccion'):
+                raise CommandError(
+                    'Los datos de demostración sólo se crean con DEBUG=True; con DEBUG=False hay que pedirlo '
+                    'con --produccion y sólo valen para la empresa de demostración.'
+                )
+            if schema not in DEMO_SCHEMAS:
+                raise CommandError(
+                    f'Con DEBUG=False los datos de demostración sólo entran en {", ".join(DEMO_SCHEMAS)}: '
+                    f'«{schema}» no es una empresa de demostración.'
+                )
         tenant = Tenant.objects.filter(schema_name=schema).first()
         if tenant is None:
             raise CommandError(f'El tenant «{schema}» no existe.')
@@ -82,10 +217,16 @@ class Command(BaseCommand):
             unit = self._inventory(project, user)
             sale_created = self._sale(project, unit, user)
             leads = self._leads(project, user)
+            extras = [self._extra_project(spec, user) for spec in EXTRA_PROJECTS]
+            units = Unit.objects.filter(building__project=project).count()
         self.stdout.write(self.style.SUCCESS(
-            f'Listo en «{schema}»: {project.name} con {Unit.objects.filter(building__project=project).count()} unidades'
+            f'Listo en «{schema}»: {project.name} con {units} unidades'
             f'{", venta nueva" if sale_created else ", la venta ya existía"} y {leads} prospectos.'
         ))
+        for name, units, new_sales, sales in extras:
+            self.stdout.write(self.style.SUCCESS(
+                f'  {name}: {units} unidades, {sales} ventas ({new_sales} nuevas).'
+            ))
 
     # -- piezas ---------------------------------------------------------------------------------
 
@@ -177,9 +318,9 @@ class Command(BaseCommand):
 
     def _pay(self, sale, item, account, when, user):
         """Paga el ítem completo por transferencia a la cuenta (en pesos, a la tasa de la demo) y confirma el depósito."""
-        amount = Money(item.amount.amount, 'USD')
+        amount = Money(item.amount.amount, sale.currency)
         rate = None
-        if account.currency == 'DOP':
+        if account.currency == 'DOP' and sale.currency != 'DOP':
             ExchangeRate.objects.get_or_create(
                 date=when, pair=PAIR, defaults=dict(buy=DOP_RATE - D('0.70'), sell=DOP_RATE, set_by=user),
             )
@@ -206,3 +347,104 @@ class Command(BaseCommand):
                 ),
             )
         return Lead.objects.filter(project=project).count()
+
+    # -- proyectos adicionales ------------------------------------------------------------------
+
+    def _extra_project(self, spec, user):
+        """Proyecto, inventario, ventas y prospectos de `spec`; devuelve (nombre, unidades, ventas nuevas, ventas)."""
+        commission = spec['commission']
+        project, _ = Project.objects.get_or_create(
+            code=spec['code'],
+            defaults=dict(
+                name=spec['name'], location=spec['location'], currency=spec['currency'], status=spec['status'],
+                delivery_date=spec['delivery_date'], base_price=spec['base_price'],
+                price_per_floor=spec['price_per_floor'], default_initial_pct=spec['initial_pct'],
+                default_reservation=spec['reservation'], default_signing=spec['signing'],
+                default_installments=spec['installments'], notify_buyer=False,
+                commission_enabled=commission is not None,
+                commission_type=commission[0] if commission else '',
+                commission_value=commission[1] if commission else None,
+                commission_earned_on=commission[2] if commission else '',
+                created_by=user, updated_by=user,
+            ),
+        )
+        types = {}
+        for suffix, (name, area, bedrooms, bathrooms) in spec['types'].items():
+            types[suffix], _ = UnitType.objects.get_or_create(
+                project=project, name=name,
+                defaults=dict(area_m2=area, bedrooms=bedrooms, bathrooms=bathrooms, created_by=user, updated_by=user),
+            )
+        for name in spec['buildings']:
+            building, _ = Building.objects.get_or_create(
+                project=project, name=name, defaults=dict(floors=spec['floors'], created_by=user, updated_by=user),
+            )
+            bulk_create_units(building, list(types.items()), user=user)
+
+        new_sales = 0
+        if spec['sales']:
+            bank, account_name, last4 = spec['account']
+            account = self._account(project.currency, bank, account_name, last4, user)
+            new_sales = sum(self._extra_sale(project, spec, sale, account, user) for sale in spec['sales'])
+        for name, phone, email, source, status, message in spec['leads']:
+            Lead.objects.get_or_create(
+                project=project, name=name,
+                defaults=dict(
+                    phone=phone, email=email, source=source, status=status, message=message,
+                    contacted_at=timezone.now() if status != Lead.Status.NUEVO else None,
+                    assigned_to=user, created_by=user, updated_by=user,
+                ),
+            )
+        return (
+            project.name, Unit.objects.filter(building__project=project).count(), new_sales,
+            Sale.objects.filter(unit__building__project=project).count(),
+        )
+
+    def _external_seller(self, user):
+        seller, _ = SellerProfile.objects.get_or_create(
+            user=None, name=EXTERNAL_SELLER['name'],
+            defaults=dict(
+                {k: v for k, v in EXTERNAL_SELLER.items() if k != 'name'}, created_by=user, updated_by=user,
+            ),
+        )
+        return seller
+
+    def _extra_sale(self, project, spec, data, account, user) -> bool:
+        """Una venta de `spec` con lo pagado a hoy; False si la unidad ya tenía una venta viva."""
+        unit = project.buildings.get(name=data['building']).units.select_related('building').get(number=data['unit'])
+        if unit.sales.exclude(status=Sale.Status.CANCELADA).exists():
+            return False
+        id_number, first_name, last_name, gender, born, phone = data['customer']
+        customer, _ = Customer.objects.get_or_create(
+            id_number=id_number,
+            defaults=dict(
+                first_name=first_name, last_name=last_name, date_of_birth=born, gender=gender,
+                email=f'cliente{id_number[9:11]}@example.com', phone=phone,
+                address_line1='Av. Principal 10', city='Santo Domingo', state='Distrito Nacional',
+                postal_code='10101', id_type='cedula', employment_status='employed',
+                created_by=user, updated_by=user,
+            ),
+        )
+        price = unit.list_price.amount
+        lines = build_plan(
+            price=price, initial_pct=spec['initial_pct'], reservation=spec['reservation'], signing=spec['signing'],
+            extras=[], installments=data['installments'], first_due=data['first_due'],
+            reservation_date=data['reservation_date'], signing_date=data['signing_date'],
+            delivery_date=spec['delivery_date'],
+        )
+        seller = self._external_seller(user) if data['seller'] == 'externo' else user
+        sale = create_sale(
+            customer=customer, unit=unit, seller=seller, agreed_price=price, initial_pct=spec['initial_pct'],
+            lines=lines, reservation_date=data['reservation_date'], user=user,
+        )
+        Sale.objects.filter(pk=sale.pk).update(notify_buyer=False)
+
+        today = timezone.localdate()
+        items = list(sale.items.order_by('order'))
+        cuotas = [i for i in items if i.kind == 'cuota']
+        paid = [i for i in cuotas if i.due_date <= today] if data['paid'] == 'al_dia' else cuotas[:data['paid']]
+        to_pay = [i for i in items if i.kind in ('separacion', 'firma') and i.due_date <= today] + paid
+        for item in to_pay:
+            self._pay(sale, item, account, min(item.due_date, today), user)
+        if data['signing_date'] <= today:
+            set_promise_signed(sale, data['signing_date'], user=user)
+        return True
