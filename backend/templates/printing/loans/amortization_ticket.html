@@ -1,0 +1,23 @@
+{% extends "printing/base_ticket.html" %}
+{% load printing %}
+{% block title %}Tabla de pagos {{ doc_number }}{% endblock %}
+{% block content %}
+<div>{{ customer_name }}</div>
+{% if customer_id_number %}<div class="mono" style="font-size:10.5px">Céd. {{ customer_id_number|cedula }}</div>{% endif %}
+<div class="mono" style="font-size:10.5px">Préstamo {{ loan.loan_number }} · {{ type }}</div>
+<div class="th-rule"></div>
+<div class="th-row"><span>Monto</span><span>{{ loan.principal_amount|monto:moneda }}</span></div>
+<div class="th-row"><span>Tasa</span><span>{{ monthly_rate }}% mensual</span></div>
+<div class="th-row"><span>Plazo</span><span>{{ count }} cuotas{% if frequency %} · {{ frequency }}{% endif %}</span></div>
+<div class="th-rule"></div>
+{% if rows %}
+<div class="th-row mono" style="font-size:10.5px;font-weight:700"><span># · VENCE</span><span>CUOTA ({{ simbolo }})</span></div>
+{% for r in rows %}<div class="th-row mono"><span>{{ r.number }} · {{ r.due_date|date:"d/m/Y" }}{% if r.paid_date %} ✓{% endif %}</span><span>{{ r.total|num }}</span></div>
+{% endfor %}
+<div class="th-rule"></div>
+<div class="th-row" style="font-weight:700"><span>Total a pagar</span><span>{{ tot_total|monto:moneda }}</span></div>
+{% else %}
+<div class="th-c">Este préstamo aún no tiene cronograma de cuotas.</div>
+{% endif %}
+<div class="th-c" style="margin-top:6px;font-size:9.5px">Una cuota atrasada puede generar mora</div>
+{% endblock %}

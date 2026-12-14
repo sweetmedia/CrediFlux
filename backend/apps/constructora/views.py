@@ -1831,7 +1831,8 @@ class PdfRenderer(BaseRenderer):
 
 
 class _PdfView(APIView):
-    """Base de los impresos: `sales.view`; `inline` salvo `?download=1` (adjunto)."""
+    """Base de los impresos: `sales.view`; `inline` salvo `?download=1` (adjunto); el balance, el recibo y
+    el comprobante de comisión admiten `?formato=ticket` (80 mm)."""
 
     permission_classes = PERMISSION_CLASSES
     permission_codes = {'GET': SALES_VIEW}
@@ -1844,6 +1845,14 @@ class _PdfView(APIView):
             request.accepted_renderer = JSONRenderer()
             request.accepted_media_type = JSONRenderer.media_type
         return super().finalize_response(request, response, *args, **kwargs)
+
+    @staticmethod
+    def _formato(request) -> str:
+        """`?formato=carta|ticket` (carta si no viene; otro valor → 400). Sólo lo leen los impresos
+        que tienen ticket de 80 mm: balance, recibo y comprobante de comisión."""
+        from apps.loans.printing import parse_formato
+
+        return parse_formato(request, 'carta', set(printouts.FORMATOS))
 
     @staticmethod
     def _pdf(request, content: bytes, filename: str) -> HttpResponse:
@@ -1874,7 +1883,8 @@ class PromisePreviewView(_PdfView):
 class SaleBalancePdfView(_PdfView):
     def get(self, request, pk):
         sale = get_object_or_404(printouts.sale_queryset(), pk=pk)
-        content = printouts.render_balance(
+        render = printouts.render_balance_ticket if self._formato(request) == 'ticket' else printouts.render_balance
+        content = render(
             sale, today=timezone.localdate(), user=request.user, tenant=getattr(request, 'tenant', None),
         )
         return self._pdf(request, content, f'balance-{sale.number}.pdf')
@@ -1892,7 +1902,8 @@ class SaleStatementPdfView(_PdfView):
 class PaymentReceiptPdfView(_PdfView):
     def get(self, request, pk):
         payment = get_object_or_404(printouts.payment_queryset(), pk=pk)
-        content = printouts.render_receipt(payment, user=request.user, tenant=getattr(request, 'tenant', None))
+        render = printouts.render_receipt_ticket if self._formato(request) == 'ticket' else printouts.render_receipt
+        content = render(payment, user=request.user, tenant=getattr(request, 'tenant', None))
         return self._pdf(request, content, f'recibo-{payment.number}.pdf')
 
 
@@ -1914,9 +1925,11 @@ class CommissionReceiptPdfView(_PdfView):
                 {'detail': 'La comisión no está pagada: todavía no tiene comprobante.', 'code': 'comision_sin_pagar'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        content = printouts.render_commission_receipt(
-            commission, user=request.user, tenant=getattr(request, 'tenant', None),
+        render = (
+            printouts.render_commission_receipt_ticket if self._formato(request) == 'ticket'
+            else printouts.render_commission_receipt
         )
+        content = render(commission, user=request.user, tenant=getattr(request, 'tenant', None))
         return self._pdf(request, content, f'comision-{commission.sale.number}.pdf')
 
 

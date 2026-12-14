@@ -1,0 +1,32 @@
+{% extends "printing/base_ticket.html" %}
+{% block title %}Recibo {{ doc_number }}{% endblock %}
+{% block content %}
+{% if data.voided %}<div class="th-c"><span class="stamp" style="color:#a3231a;border-color:#a3231a;font-size:14px">ANULADO</span></div>
+{% if voided_at %}<div class="th-row"><span>Anulado el</span><span>{{ voided_at }}</span></div>{% endif %}
+{% if data.void_reason %}<div style="font-size:10px">Motivo: {{ data.void_reason }}</div>{% endif %}
+<div class="th-c" style="font-size:9.5px">Este pago no cuenta en la venta</div>
+<div class="th-rule"></div>{% endif %}
+<div class="th-row"><span>Fecha de pago</span><span>{{ payment_date }}</span></div>
+<div class="th-row"><span>Cliente</span><span>{{ customer_name }}</span></div>
+{% if customer_id %}<div class="th-row"><span></span><span>{{ customer_id }}</span></div>{% endif %}
+<div class="th-row"><span>Venta</span><span>{{ sale_number }}</span></div>
+<div class="th-row"><span>Proyecto</span><span>{{ project }}</span></div>
+<div class="th-row"><span>Unidad</span><span>{{ unit }}</span></div>
+<div class="th-rule"></div>
+<div class="th-c mono" style="font-size:9.5px">MONTO RECIBIDO · {{ data.method|upper }}</div>
+<div class="th-big">{{ data.received }}</div>
+<div style="font-size:10px">Destino: {{ data.destination }}</div>
+{% if data.reference %}<div class="th-row"><span>Ref.</span><span>{{ data.reference }}</span></div>{% endif %}
+{% if data.rate_line %}<div style="font-size:10px">{{ data.rate_line }}</div>{% endif %}
+{% if data.credit_line %}<div style="font-size:10px">{{ data.credit_line }}</div>{% endif %}
+<div class="th-rule"></div>
+{% for a in allocations %}<div class="th-row"><span>{{ a.label }}</span><span>{{ a.amount }}</span></div>
+{% endfor %}
+<div class="th-row" style="font-weight:700"><span>Aplicado a la venta</span><span>{{ applied }}</span></div>
+{% if pending_after %}<div class="th-row"><span>Falta del inicial</span><span>{{ pending_after }}</span></div>{% endif %}
+{% if served_by %}<div class="th-row"><span>Recibido por</span><span>{{ served_by }}</span></div>{% endif %}
+<div class="th-rule"></div>
+<div class="th-c" style="margin-top:10px">_______________________</div>
+<div class="th-c mono" style="font-size:9px">Firma del cliente</div>
+<div class="th-c" style="margin-top:6px;font-size:9px">{{ note }}</div>
+{% endblock %}

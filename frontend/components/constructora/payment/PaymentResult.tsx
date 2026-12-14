@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { toast } from 'sonner';
+import { SplitButton } from '@/components/cf/SplitButton';
 import { MoneyText } from '@/components/constructora/MoneyText';
 import { constructoraAPI } from '@/lib/api/constructora';
 import { openPdf } from '@/lib/api/download';
 import { formatShortDate } from '@/lib/constructora/dates';
 import { constructoraError } from '@/lib/constructora/errors';
+import { TAMANOS_IMPRESO, type FormatoImpreso } from '@/lib/constructora/print';
 import { METHOD_LABELS } from '@/lib/constructora/labels';
 import { itemLabel } from '@/lib/constructora/plan';
 import Link from '@/lib/navigation/link';
@@ -17,11 +19,11 @@ export function PaymentResult({ sale, payment }: { sale: SaleDetail; payment: Sa
   const converted = payment.currency !== payment.converted_currency && !!payment.rate;
   const pending = payment.destination === 'banco' && !payment.deposit_confirmed;
 
-  async function printReceipt() {
+  async function printReceipt(formato?: FormatoImpreso) {
     if (busy) return;
     setBusy(true);
     try {
-      await openPdf(constructoraAPI.receiptPdfUrl(payment.id));
+      await openPdf(constructoraAPI.receiptPdfUrl(payment.id, formato));
     } catch (err) {
       toast.error(constructoraError(err, 'No se pudo obtener el recibo.'));
     } finally {
@@ -62,7 +64,14 @@ export function PaymentResult({ sale, payment }: { sale: SaleDetail; payment: Sa
       </div>
 
       <div className="mt-8 flex flex-wrap gap-3">
-        <button type="button" className="cf-btn cf-btn--secondary" disabled={busy} onClick={printReceipt}>Imprimir recibo</button>
+        <SplitButton
+          disabled={busy}
+          onClick={() => void printReceipt()}
+          menuLabel="Tamaño del recibo"
+          options={TAMANOS_IMPRESO.map(({ label, formato }) => ({ label, onSelect: () => void printReceipt(formato) }))}
+        >
+          Imprimir recibo
+        </SplitButton>
         <Link href={`/constructora/sales/${encodeURIComponent(sale.id)}`} className="cf-btn cf-btn--primary">Volver a la venta</Link>
       </div>
     </section>

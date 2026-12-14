@@ -14,7 +14,7 @@ vi.mock('@/lib/api/download', () => ({ openPdf: vi.fn(), downloadPdf: vi.fn(), d
 vi.mock('@/lib/api/constructora', () => ({
   constructoraAPI: {
     getSale: vi.fn(), getRules: vi.fn(), replanPreview: vi.fn(), replan: vi.fn(), planRevisions: vi.fn(), sendBalance: vi.fn(),
-    balancePdfUrl: (id: string) => `/api/constructora/sales/${id}/balance.pdf`,
+    balancePdfUrl: (id: string, formato?: string) => `/api/constructora/sales/${id}/balance.pdf${formato ? `?formato=${formato}` : ''}`,
   },
 }));
 

@@ -1,4 +1,4 @@
-"""Tabla de amortización de un préstamo (carta): se entrega al desembolsar."""
+"""Tabla de amortización de un préstamo (carta, o ticket de 80 mm con fecha y cuota): se entrega al desembolsar."""
 from decimal import Decimal
 
 from django.db import connection
@@ -14,6 +14,10 @@ from apps.loans.printing import (
 )
 from apps.tenants.currency import simbolo_moneda
 
+TEMPLATES = {
+    'carta': 'printing/loans/amortization.html',
+    'ticket': 'printing/loans/amortization_ticket.html',
+}
 ZERO = Decimal('0.00')
 
 
@@ -70,5 +74,7 @@ def amortization_context(loan) -> dict:
     }
 
 
-def render_amortization(loan) -> bytes:
-    return render_pdf('printing/loans/amortization.html', amortization_context(loan))
+def render_amortization(loan, formato: str = 'carta') -> bytes:
+    if formato not in TEMPLATES:
+        raise ValueError(f'Formato de amortización no válido: {formato!r}')
+    return render_pdf(TEMPLATES[formato], amortization_context(loan))

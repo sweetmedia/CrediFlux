@@ -235,7 +235,7 @@ def balance_data(sale, *, today: date) -> dict:
             status = _status(item, today)
             if flags['cancelled'] and status == ATRASADO:
                 status = PARCIAL if item.paid_amount.amount > 0 else ''
-            row.update(remaining=remaining, status=status)
+            row.update(remaining=remaining, status=status, pending=item_pending)
             paid += item.paid_amount.amount
             pending += item_pending
             if status == ATRASADO:
@@ -571,13 +571,17 @@ def _phone(value) -> str:
         return str(value)
 
 
-def _unit_text(unit) -> str:
+def _unit_parts(unit) -> list:
     parts = [unit.building.name, f'No. {unit.number}']
     if unit.unit_type_id and unit.unit_type.bedrooms:
         parts.append(f'{unit.unit_type.bedrooms} hab')
     if unit.area_m2:
         parts.append(f'{unit.area_m2:,.2f} m²')
-    return ' · '.join(_e(p) for p in parts)
+    return parts
+
+
+def _unit_text(unit) -> str:
+    return ' · '.join(_e(p) for p in _unit_parts(unit))
 
 
 def _parties(sale):
@@ -1033,6 +1037,100 @@ def render_commission_receipt(commission, *, user, tenant=None) -> bytes:
         P('Comprobante interno del pago de la comisión. No es un comprobante fiscal ni incluye retenciones.', 'note'),
     ]
     return _build(story, title=f"Comisión {data['number']}", user=user)
+
+
+# ---------------------------------------------------------------------------
+# Tickets de 80 mm (impresora térmica)
+# ---------------------------------------------------------------------------
+# Salen con la misma base de ticket que los de préstamos (WeasyPrint, `printing/base_ticket.html`):
+# membrete del tenant y alto de página ajustado al contenido. Las cifras son las de los impresos en carta.
+FORMATOS = ('carta', 'ticket')
+TICKET_NEXT = 3
+
+
+def _ticket(template: str, tenant, context: dict) -> bytes:
+    from apps.core.printing.context import letterhead
+    from apps.core.printing.render import render_pdf
+
+    tenant = tenant if tenant is not None else _tenant_from_connection()
+    return render_pdf(f'printing/constructora/{template}', {'lh': letterhead(tenant), **context})
+
+
+def _sale_ticket_context(sale) -> dict:
+    customer = sale.customer
+    return {
+        'customer_name': customer.get_full_name(),
+        'customer_id': f'{ID_TYPES.get(customer.id_type, "Documento")} {customer.id_number}'
+        if customer.id_number else '',
+        'sale_number': sale.number,
+        'project': sale.unit.building.project.name,
+        'unit': ' · '.join(_unit_parts(sale.unit)[:2]),
+    }
+
+
+def render_receipt_ticket(payment, *, user, tenant=None) -> bytes:
+    """Recibo de un pago en ticket de 80 mm: las mismas cifras que `render_receipt`."""
+    data = receipt_data(payment)
+    sale = payment.sale
+    cur = sale.currency
+    voided_at = timezone.localtime(payment.voided_at) if data['voided'] and payment.voided_at else None
+    return _ticket('receipt_ticket.html', tenant, {
+        **_sale_ticket_context(sale),
+        'doc_type': 'Recibo de pago',
+        'doc_number': payment.number,
+        'payment_date': fmt_date(payment.date),
+        'data': data,
+        'applied': fmt_money(data['applied'], cur),
+        'allocations': [
+            {'label': a['label'], 'amount': fmt_money(a['amount'], cur)} for a in data['allocations']
+        ],
+        'pending_after': fmt_money(data['pending_after'], cur) if data['pending_after'] is not None else '',
+        'voided_at': fmt_date(voided_at.date()) if voided_at else '',
+        'served_by': _user_name(payment.created_by),
+        'note': _note(sale),
+    })
+
+
+def render_commission_receipt_ticket(commission, *, user, tenant=None) -> bytes:
+    """Comprobante del pago de una comisión en ticket de 80 mm."""
+    data = commission_receipt_data(commission)
+    return _ticket('commission_ticket.html', tenant, {
+        **_sale_ticket_context(commission.sale),
+        'doc_type': 'Pago de comisión',
+        'doc_number': data['number'],
+        'paid_at': fmt_date(commission.paid_at),
+        'seller_name': commission.seller.display_name,
+        'data': data,
+        'paid_by': _user_name(commission.paid_by),
+    })
+
+
+def render_balance_ticket(sale, *, today: date, user, tenant=None) -> bytes:
+    """Consulta del balance en ticket de 80 mm: totales y los próximos vencimientos (no es un recibo)."""
+    data = balance_data(sale, today=today)
+    s, cur = data['summary'], sale.currency
+    pending_rows = [
+        r for r in data['rows']
+        if r['kind'] != PlanItem.Kind.ENTREGA and r['status'] != PAGADO
+    ]
+    return _ticket('balance_ticket.html', tenant, {
+        **_sale_ticket_context(sale),
+        'doc_type': 'Consulta de balance',
+        'doc_number': sale.number,
+        'cancelled': data['cancelled'],
+        'initial': fmt_money(sale.initial_amount.amount, cur),
+        'paid': fmt_money(s['paid'], cur),
+        'paid_pct': _pct(s['paid_pct']),
+        'pending': fmt_money(s['pending'], cur),
+        'overdue': fmt_money(s['overdue_amount'], cur) if s['overdue_count'] else '',
+        'overdue_count': s['overdue_count'],
+        'next_rows': [] if data['cancelled'] else [
+            {'label': r['label'], 'due_date': fmt_date(r['due_date']), 'late': r['status'] == ATRASADO,
+             'amount': fmt_money(r['pending'], cur)}
+            for r in pending_rows[:TICKET_NEXT]
+        ],
+        'note': _note(sale),
+    })
 
 
 # ---------------------------------------------------------------------------

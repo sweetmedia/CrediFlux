@@ -16,13 +16,19 @@ export function SplitButton({
   onClick,
   menuLabel,
   options,
+  size,
+  disabled = false,
 }: {
   children: ReactNode;
   onClick: () => void;
   /** Nombre accesible de la flecha que abre el menú. */
   menuLabel: string;
   options: SplitButtonOption[];
+  /** `sm` para filas de tabla y recuadros. */
+  size?: 'sm';
+  disabled?: boolean;
 }) {
+  const talla = size === 'sm' ? ' cf-btn--sm' : '';
   const [open, setOpen] = useState(false);
   const raiz = useRef<HTMLSpanElement>(null);
   const flecha = useRef<HTMLButtonElement>(null);
@@ -55,13 +61,14 @@ export function SplitButton({
         if (open && !raiz.current?.contains(e.relatedTarget as Node | null)) setOpen(false);
       }}
     >
-      <button type="button" className="cf-btn cf-btn--secondary rounded-r-none" onClick={onClick}>
+      <button type="button" className={`cf-btn cf-btn--secondary rounded-r-none${talla}`} disabled={disabled} onClick={onClick}>
         {children}
       </button>
       <button
         ref={flecha}
         type="button"
-        className="cf-btn cf-btn--secondary rounded-l-none border-l-0 px-2"
+        className={`cf-btn cf-btn--secondary rounded-l-none border-l-0 px-2${talla}`}
+        disabled={disabled}
         aria-label={menuLabel}
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}

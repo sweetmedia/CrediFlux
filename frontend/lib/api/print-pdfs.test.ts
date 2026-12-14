@@ -60,6 +60,15 @@ describe('descargas de impresos: URL que se llama', () => {
     expect(urlLlamada()).toBe('http://api.test/api/loans/collection-contacts/c-9/promise-ticket/');
   });
 
+  it('amortización, desembolso y compromiso de pago también llevan el tamaño elegido', async () => {
+    await loansAPI.downloadAmortization('l-1', 'ticket');
+    expect(urlLlamada()).toBe('http://api.test/api/loans/l-1/amortization-pdf/?formato=ticket');
+    await loansAPI.downloadDisbursementTicket('l-1', 'carta');
+    expect(urlLlamada()).toBe('http://api.test/api/loans/l-1/disbursement-ticket/?formato=carta');
+    await collectionsAPI.downloadPromiseTicket('c-1', 'carta');
+    expect(urlLlamada()).toBe('http://api.test/api/loans/collection-contacts/c-1/promise-ticket/?formato=carta');
+  });
+
   it('cierre de caja: carta por defecto o ticket', async () => {
     await cashboxAPI.downloadClosePdf('s-1');
     expect(urlLlamada()).toBe('http://api.test/api/cashbox/sessions/s-1/close-pdf/?formato=carta');

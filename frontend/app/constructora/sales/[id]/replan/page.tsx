@@ -242,7 +242,7 @@ function ReplanDone({ sale, result, back, canSend }: { sale: SaleDetail; result:
         {sale.number} · {sale.customer_name}. Lo que había queda guardado en «Versiones del plan».
       </p>
       <div className="flex flex-wrap items-center gap-3">
-        <PdfButtons items={[{ label: 'Imprimir balance', path: constructoraAPI.balancePdfUrl(sale.id) }]} />
+        <PdfButtons items={[{ label: 'Imprimir balance', path: constructoraAPI.balancePdfUrl(sale.id), ticketPath: constructoraAPI.balancePdfUrl(sale.id, 'ticket') }]} />
         {canSend && <button type="button" className="cf-btn cf-btn--secondary" onClick={() => setSending(true)}>Enviar balance</button>}
         <Link href={back} className="cf-btn cf-btn--primary">Volver a la venta</Link>
       </div>

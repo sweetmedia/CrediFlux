@@ -1,4 +1,4 @@
-"""Comprobante de desembolso: ticket de 80 mm con lo que el préstamo registra (monto, cuotas, primera fecha, tasa)."""
+"""Comprobante de desembolso (ticket de 80 mm o carta) con lo que el préstamo registra: monto, cuotas, primera fecha, tasa."""
 from decimal import Decimal
 
 from django.db import connection
@@ -12,7 +12,10 @@ from apps.loans.printing import (
     moneda_prestamo,
 )
 
-TEMPLATE = 'printing/loans/disbursement_ticket.html'
+TEMPLATES = {
+    'ticket': 'printing/loans/disbursement_ticket.html',
+    'carta': 'printing/loans/disbursement_letter.html',
+}
 
 
 def disbursement_context(loan) -> dict:
@@ -39,5 +42,7 @@ def disbursement_context(loan) -> dict:
     }
 
 
-def render_disbursement(loan) -> bytes:
-    return render_pdf(TEMPLATE, disbursement_context(loan))
+def render_disbursement(loan, formato: str = 'ticket') -> bytes:
+    if formato not in TEMPLATES:
+        raise ValueError(f'Formato de desembolso no válido: {formato!r}')
+    return render_pdf(TEMPLATES[formato], disbursement_context(loan))

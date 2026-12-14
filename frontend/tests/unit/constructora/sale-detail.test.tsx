@@ -17,11 +17,11 @@ vi.mock('@/lib/api/constructora', () => ({
   constructoraAPI: {
     getSale: vi.fn(), getRules: vi.fn(), planRevisions: vi.fn(), notifications: vi.fn(), cancelSale: vi.fn(),
     deliverSale: vi.fn(), sendBalance: vi.fn(), setNotifyBuyer: vi.fn(), setCoBuyer: vi.fn(), setPromiseSigned: vi.fn(),
-    balancePdfUrl: (id: string) => `/api/constructora/sales/${id}/balance.pdf`,
+    balancePdfUrl: (id: string, formato?: string) => `/api/constructora/sales/${id}/balance.pdf${formato ? `?formato=${formato}` : ''}`,
     statementPdfUrl: (id: string) => `/api/constructora/sales/${id}/statement.pdf`,
-    commissionReceiptPdfUrl: (id: string) => `/api/constructora/commissions/${id}/receipt.pdf`,
+    commissionReceiptPdfUrl: (id: string, formato?: string) => `/api/constructora/commissions/${id}/receipt.pdf${formato ? `?formato=${formato}` : ''}`,
     promisePdfUrl: (id: string) => `/api/constructora/sales/${id}/promise.pdf`,
-    receiptPdfUrl: (id: string) => `/api/constructora/payments/${id}/receipt.pdf`,
+    receiptPdfUrl: (id: string, formato?: string) => `/api/constructora/payments/${id}/receipt.pdf${formato ? `?formato=${formato}` : ''}`,
     voucherUrl: (id: string) => `/api/constructora/payments/${id}/voucher/`,
   },
 }));
@@ -263,8 +263,21 @@ describe('Venta — impresos', () => {
     show();
     await loaded();
     fireEvent.click(screen.getByRole('button', { name: 'Imprimir' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Balance de cuotas' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Balance de cuotas · Carta' }));
     await waitFor(() => expect(openPdf).toHaveBeenCalledWith('/api/constructora/sales/sale-42/balance.pdf'));
+  });
+
+  it('el balance y el recibo de un pago también salen en ticket de 80 mm', async () => {
+    show({ payments: [payment()] });
+    await loaded();
+    fireEvent.click(screen.getByRole('button', { name: 'Imprimir' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Balance de cuotas · Ticket 80 mm' }));
+    await waitFor(() => expect(openPdf).toHaveBeenCalledWith('/api/constructora/sales/sale-42/balance.pdf?formato=ticket'));
+    fireEvent.click(screen.getByRole('button', { name: 'Tamaño del recibo RC-0902' }));
+    expect(screen.getAllByRole('menuitem').map((m) => m.textContent)).toEqual(['Carta', 'Ticket 80 mm']);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Ticket 80 mm' }));
+    await waitFor(() => expect(openPdf).toHaveBeenCalledWith('/api/constructora/payments/pay-5/receipt.pdf?formato=ticket'));
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 
   it('«Descargar» del menú baja el PDF y el menú se cierra', async () => {

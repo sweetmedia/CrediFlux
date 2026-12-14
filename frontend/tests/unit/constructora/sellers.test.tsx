@@ -16,7 +16,7 @@ vi.mock('@/lib/api/roles', () => ({ rolesAPI: { list: vi.fn() } }));
 vi.mock('@/lib/api/constructora', () => ({
   constructoraAPI: {
     listSellers: vi.fn(), putSeller: vi.fn(), createSeller: vi.fn(), sellerCandidates: vi.fn(), uploadSellerPhoto: vi.fn(), deleteSellerPhoto: vi.fn(), listSales: vi.fn(), listCommissions: vi.fn(), commissionsSummary: vi.fn(), listLeads: vi.fn(),
-    commissionReceiptPdfUrl: (id: string) => `/api/constructora/commissions/${id}/receipt.pdf`,
+    commissionReceiptPdfUrl: (id: string, formato?: string) => `/api/constructora/commissions/${id}/receipt.pdf${formato ? `?formato=${formato}` : ''}`,
   },
 }));
 
@@ -314,7 +314,7 @@ describe('Vendedores — ficha', () => {
     expect(within(ficha).getByText('03101234567')).toBeInTheDocument();
     expect(within(ficha).getByText('790123456')).toBeInTheDocument();
     expect(await screen.findByText('Pedro Prospecto')).toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: /Comprobante/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Comprobante' })).toBeInTheDocument();
     expect(api.listSales).toHaveBeenCalledWith(expect.objectContaining({ seller: 's9' }));
     expect(api.listCommissions).toHaveBeenCalledWith(expect.objectContaining({ seller: 's9' }));
     expect(api.listLeads).toHaveBeenCalledWith(expect.objectContaining({ assigned_to: 9 }));

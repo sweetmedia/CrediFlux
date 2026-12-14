@@ -39,7 +39,7 @@ function HeaderMenu({ label, open, onToggle, children }: { label: string; open: 
 }
 
 /**
- * Acciones de la cabecera: el menú «Imprimir» (balance de cuotas y estado del cliente; cada uno se
+ * Acciones de la cabecera: el menú «Imprimir» (balance de cuotas en carta o en ticket de 80 mm y estado del cliente; cada uno se
  * abre en otra pestaña o se descarga), hasta tres botones (reacomodar, enviar balance, registrar
  * pago) y el menú «Más». Lo que el usuario no puede hacer por permiso o por el estado de la venta no
  * se dibuja.
@@ -54,7 +54,8 @@ export function SaleActions({ sale, can, rulesReady, onOpen }: SaleActionsProps)
   const canDeliver = status === 'inicial_saldado' && can('constructora.sales.create');
   const pick = (dialog: SaleDialog) => { setMenu(null); onOpen(dialog); };
   const prints = [
-    { label: 'Balance de cuotas', path: constructoraAPI.balancePdfUrl(sale.id) },
+    { label: 'Balance de cuotas · Carta', path: constructoraAPI.balancePdfUrl(sale.id) },
+    { label: 'Balance de cuotas · Ticket 80 mm', path: constructoraAPI.balancePdfUrl(sale.id, 'ticket') },
     { label: 'Estado del cliente', path: constructoraAPI.statementPdfUrl(sale.id) },
   ];
   const pdf = async (action: () => Promise<void>) => {
@@ -75,7 +76,7 @@ export function SaleActions({ sale, can, rulesReady, onOpen }: SaleActionsProps)
       <HeaderMenu label="Imprimir" open={menu === 'print'} onToggle={(v) => setMenu(v ? 'print' : null)}>
         {prints.map(({ label, path }) => (
           <div key={path} className="flex items-center">
-            <button type="button" role="menuitem" className={ITEM} disabled={busy} onClick={() => pdf(() => openPdf(path))}>{label}</button>
+            <button type="button" role="menuitem" className={`${ITEM} whitespace-nowrap`} disabled={busy} onClick={() => pdf(() => openPdf(path))}>{label}</button>
             <button
               type="button"
               role="menuitem"
@@ -83,7 +84,7 @@ export function SaleActions({ sale, can, rulesReady, onOpen }: SaleActionsProps)
               aria-label={`Descargar ${label}`}
               title="Descargar"
               disabled={busy}
-              onClick={() => pdf(() => downloadPdf(path, path.split('/').pop() || 'documento'))}
+              onClick={() => pdf(() => downloadPdf(path, path.split('?')[0].split('/').pop() || 'documento'))}
             >
               <Download aria-hidden="true" />
             </button>

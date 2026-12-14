@@ -1,0 +1,31 @@
+{% extends "printing/base.html" %}
+{% load printing %}
+{% block title %}Comprobante de desembolso {{ doc_number }}{% endblock %}
+{% block content %}
+<div class="blk">
+  <div class="eb">Entregado a</div>
+  <div style="font-family:var(--font-display);font-size:15px;font-weight:700;margin-top:3px">{{ customer_name }}</div>
+  {% if customer_id_number %}<div class="mono" style="font-size:10px;color:var(--ink-3)">Cédula {{ customer_id_number|cedula }}</div>{% endif %}
+</div>
+
+<div class="blk box box--ink" style="text-align:center;padding:12px">
+  <div class="eb">Monto desembolsado</div>
+  <div class="big" style="margin-top:4px">{{ principal|monto:moneda }}</div>
+  <div style="font-size:10px;color:var(--ink-2);margin-top:2px">Préstamo {{ loan.loan_number }} · {{ type }}{% if disbursement_date %} · {{ disbursement_date|date:"d/m/Y" }}{% endif %}</div>
+</div>
+
+<dl class="kv blk">
+  <dt>Cuotas</dt><dd><span class="mono">{{ installments }}</span> cuotas de <span class="mono">{{ payment_amount|monto:moneda }}</span></dd>
+  {% if frequency %}<dt>Frecuencia</dt><dd>{{ frequency|capfirst }}</dd>{% endif %}
+  {% if first_payment_date %}<dt>Primera cuota</dt><dd class="mono">{{ first_payment_date|date:"d/m/Y" }}</dd>{% endif %}
+  <dt>Tasa</dt><dd><span class="mono">{{ monthly_rate }}%</span> mensual</dd>
+  {% if interest_type %}<dt>Método</dt><dd>{{ interest_type|capfirst }}</dd>{% endif %}
+</dl>
+
+<p class="note blk">Declaro haber recibido el monto indicado, correspondiente al desembolso del préstamo {{ loan.loan_number }}, en las condiciones de mi contrato.</p>
+
+<div class="sigs sigs--2" style="margin-top:26px">
+  <div class="sig"><div class="sig__space"></div><div class="sig__line">Recibí conforme · {{ customer_name }}</div></div>
+  <div class="sig"><div class="sig__space"></div><div class="sig__line">Por la financiera</div></div>
+</div>
+{% endblock %}

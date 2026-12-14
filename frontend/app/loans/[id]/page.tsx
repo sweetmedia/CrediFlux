@@ -139,11 +139,11 @@ export default function LoanDetailPage() {
     }
   };
 
-  const imprimir = async (que: 'amortizacion' | 'intimacion' | 'desembolso') => {
+  const imprimir = async (que: 'amortizacion' | 'intimacion' | 'desembolso', formato?: 'carta' | 'ticket') => {
     try {
-      if (que === 'amortizacion') await loansAPI.downloadAmortization(id);
+      if (que === 'amortizacion') await (formato ? loansAPI.downloadAmortization(id, formato) : loansAPI.downloadAmortization(id));
       else if (que === 'intimacion') await loansAPI.downloadIntimacion(id);
-      else await loansAPI.downloadDisbursementTicket(id);
+      else await (formato ? loansAPI.downloadDisbursementTicket(id, formato) : loansAPI.downloadDisbursementTicket(id));
     } catch {
       toast.error(
         que === 'amortizacion'
@@ -441,17 +441,31 @@ export default function LoanDetailPage() {
                   <FileText aria-hidden="true" />
                   Balance de cuotas
                 </SplitButton>
-                <button type="button" className="cf-btn cf-btn--secondary" onClick={() => void imprimir('amortizacion')}>
+                <SplitButton
+                  onClick={() => void imprimir('amortizacion')}
+                  menuLabel="Formato de la tabla de amortización"
+                  options={[
+                    { label: 'Carta', onSelect: () => void imprimir('amortizacion', 'carta') },
+                    { label: 'Ticket 80 mm', onSelect: () => void imprimir('amortizacion', 'ticket') },
+                  ]}
+                >
                   <FileText aria-hidden="true" />
                   Tabla de amortización
-                </button>
+                </SplitButton>
               </>
             ) : null}
             {desembolsado ? (
-              <button type="button" className="cf-btn cf-btn--secondary" onClick={() => void imprimir('desembolso')}>
+              <SplitButton
+                onClick={() => void imprimir('desembolso')}
+                menuLabel="Formato del comprobante de desembolso"
+                options={[
+                  { label: 'Carta', onSelect: () => void imprimir('desembolso', 'carta') },
+                  { label: 'Ticket 80 mm', onSelect: () => void imprimir('desembolso', 'ticket') },
+                ]}
+              >
                 <Receipt aria-hidden="true" />
                 Comprobante de desembolso
-              </button>
+              </SplitButton>
             ) : null}
             {ABIERTO.includes(loan.status) && can('contracts.create') ? (
               <button type="button" className="cf-btn cf-btn--secondary" onClick={() => void imprimir('intimacion')}>

@@ -362,9 +362,10 @@ export const loansAPI = {
     await descargarPdf(`/api/loans/${id}/balance_report/${q}`, `balance_cuotas_${id}.pdf`, 'Error al descargar el reporte');
   },
 
-  /** Tabla de amortización en PDF (descarga). */
-  async downloadAmortization(id: string): Promise<void> {
-    await descargarPdf(`/api/loans/${id}/amortization-pdf/`, `amortizacion_${id}.pdf`, 'Error al descargar la tabla de amortización');
+  /** Tabla de amortización en PDF (descarga): carta por defecto; ticket de 80 mm opcional. */
+  async downloadAmortization(id: string, formato?: FormatoBalance): Promise<void> {
+    const q = formato ? `?formato=${formato}` : '';
+    await descargarPdf(`/api/loans/${id}/amortization-pdf/${q}`, `amortizacion_${id}.pdf`, 'Error al descargar la tabla de amortización');
   },
 
   /** Intimación de pago en PDF (descarga). Requiere contracts.create. */
@@ -372,9 +373,10 @@ export const loansAPI = {
     await descargarPdf(`/api/loans/${id}/intimacion-pdf/`, `intimacion_${id}.pdf`, 'Error al descargar la intimación');
   },
 
-  /** Comprobante de desembolso en ticket de 80 mm (400 si aún no se desembolsó). */
-  async downloadDisbursementTicket(id: string): Promise<void> {
-    await descargarPdf(`/api/loans/${id}/disbursement-ticket/`, `desembolso_${id}.pdf`, 'Error al descargar el comprobante de desembolso');
+  /** Comprobante de desembolso: ticket de 80 mm por defecto; carta opcional (400 si aún no se desembolsó). */
+  async downloadDisbursementTicket(id: string, formato?: FormatoBalance): Promise<void> {
+    const q = formato ? `?formato=${formato}` : '';
+    await descargarPdf(`/api/loans/${id}/disbursement-ticket/${q}`, `desembolso_${id}.pdf`, 'Error al descargar el comprobante de desembolso');
   },
 };
 
@@ -657,10 +659,11 @@ export const collateralsAPI = {
 };
 
 export const collectionsAPI = {
-  /** Compromiso de pago en ticket de 80 mm (400 si el contacto no trae promesa). */
-  async downloadPromiseTicket(contactId: string): Promise<void> {
+  /** Compromiso de pago: ticket de 80 mm por defecto; carta opcional (400 si el contacto no trae promesa). */
+  async downloadPromiseTicket(contactId: string, formato?: FormatoBalance): Promise<void> {
+    const q = formato ? `?formato=${formato}` : '';
     await descargarPdf(
-      `/api/loans/collection-contacts/${contactId}/promise-ticket/`,
+      `/api/loans/collection-contacts/${contactId}/promise-ticket/${q}`,
       `compromiso_pago_${contactId}.pdf`,
       'Error al descargar el compromiso de pago',
     );

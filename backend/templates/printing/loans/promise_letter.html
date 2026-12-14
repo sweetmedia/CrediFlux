@@ -1,0 +1,31 @@
+{% extends "printing/base.html" %}
+{% load printing %}
+{% block title %}Compromiso de pago {{ doc_number }}{% endblock %}
+{% block content %}
+<div class="blk">
+  <div class="eb">Cliente</div>
+  <div style="font-family:var(--font-display);font-size:15px;font-weight:700;margin-top:3px">{{ customer_name }}</div>
+  <div class="mono" style="font-size:10px;color:var(--ink-3)">{% if customer_id_number %}Cédula {{ customer_id_number|cedula }} · {% endif %}Préstamo {{ loan.loan_number }}</div>
+</div>
+
+<div class="blk box box--ink" style="text-align:center;padding:12px">
+  <div class="eb">Me comprometo a pagar</div>
+  <div class="big" style="margin-top:4px">{{ promise_amount|monto:moneda }}</div>
+  <div style="font-size:12px;font-weight:700;margin-top:2px">el {{ promise_date|date:"d/m/Y" }}</div>
+</div>
+
+<dl class="kv blk">
+  <dt>Gestión</dt><dd>{{ contact_type }}</dd>
+  <dt>Contacto</dt><dd class="mono">{{ contact_date|date:"d/m/Y H:i" }}</dd>
+  {% if collector_name %}<dt>Gestor</dt><dd>{{ collector_name }}</dd>{% endif %}
+  <dt>Vencido</dt><dd class="mono">{{ overdue_balance|monto:moneda }}</dd>
+  <dt>Mora</dt><dd class="mono">{{ pending_late_fee|monto:moneda }}</dd>
+</dl>
+
+<p class="note blk">Este compromiso no modifica las condiciones del contrato ni detiene la mora: deja constancia del monto y la fecha en que el cliente se compromete a pagar.</p>
+
+<div class="sigs sigs--2" style="margin-top:26px">
+  <div class="sig"><div class="sig__space"></div><div class="sig__line">Firma del cliente</div></div>
+  <div class="sig"><div class="sig__space"></div><div class="sig__line">{{ collector_name|default:"Gestor de cobros" }}</div></div>
+</div>
+{% endblock %}

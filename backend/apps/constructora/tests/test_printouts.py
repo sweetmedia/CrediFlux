@@ -637,3 +637,61 @@ def test_errores_de_pdf_con_accept_pdf_salen_como_json(auth_client, canonica, us
     assert r.json()['required_permission'] == 'constructora.sales.view'
     r = viewer.get(f'{BASE}/payments/{otro}/receipt.pdf', HTTP_ACCEPT='application/pdf')
     assert r.status_code == 403 and r['Content-Type'].startswith('application/json')
+
+
+# ---------------------------------------------------------------------------
+# Tickets de 80 mm
+# ---------------------------------------------------------------------------
+def _ticket_texto(pdf: bytes) -> str:
+    from pypdf import PdfReader
+
+    from apps.core.tests.printing_utils import pdf_text
+
+    lector = PdfReader(BytesIO(pdf))
+    assert len(lector.pages) == 1
+    assert abs(float(lector.pages[0].mediabox.width) - 226.8) <= 1  # 80 mm
+    return pdf_text(pdf)
+
+
+def test_recibo_en_ticket_trae_las_cifras_del_recibo(canonica, admin_user):
+    pago = SalePayment.objects.get(number='PV-2025-000004')
+    texto = _ticket_texto(printouts.render_receipt_ticket(pago, user=admin_user))
+    assert 'RECIBO DE PAGO' in texto.upper() and pago.number in texto
+    assert 'US$ 3,011.84' in texto and 'US$ 26,949.82' in texto
+    assert 'Cuota 2 / 40' in texto and 'US$ 511.84' in texto
+    assert canonica.number in texto and canonica.customer.get_full_name() in texto
+    assert 'Firma del cliente' in texto
+    assert 'ANULADO' not in texto and 'None' not in texto and 'USD' not in texto
+
+
+def test_recibo_en_ticket_con_conversion_y_anulado(canonica, admin_user):
+    pago = SalePayment.objects.filter(amount_currency='DOP').get()
+    texto = _ticket_texto(printouts.render_receipt_ticket(pago, user=admin_user))
+    assert 'RD$ 31,990.00' in texto and 'Tasa aplicada: 62.5000' in texto
+
+    void_payment(pago, user=admin_user, reason='Cheque devuelto', authorizer=admin_user)
+    pago.refresh_from_db()
+    texto = _ticket_texto(printouts.render_receipt_ticket(pago, user=admin_user))
+    assert 'ANULADO' in texto and 'Cheque devuelto' in texto
+    assert 'Falta del inicial' not in texto
+
+
+def test_balance_en_ticket(canonica, admin_user):
+    hoy = date(2026, 3, 10)
+    resumen = balance_data(canonica, today=hoy)['summary']
+    texto = _ticket_texto(printouts.render_balance_ticket(canonica, today=hoy, user=admin_user))
+    assert 'CONSULTA DE BALANCE' in texto.upper() and canonica.number in texto
+    assert printouts.fmt_money(resumen['paid'], 'USD') in texto
+    assert printouts.fmt_money(resumen['pending'], 'USD') in texto
+    assert 'PRÓXIMOS PAGOS' in texto and 'Este ticket no es un recibo' in texto
+    assert 'None' not in texto and 'USD' not in texto
+
+
+def test_formato_ticket_por_la_ruta(auth_client, canonica):
+    pago = canonica.payments.first()
+    for ruta in (f'{BASE}/sales/{canonica.id}/balance.pdf', f'{BASE}/payments/{pago.id}/receipt.pdf'):
+        r = auth_client.get(f'{ruta}?formato=ticket')
+        assert r.status_code == 200 and r['Content-Type'] == 'application/pdf'
+        _ticket_texto(r.content)
+        assert auth_client.get(f'{ruta}?formato=carta').status_code == 200
+        assert auth_client.get(f'{ruta}?formato=a4').status_code == 400

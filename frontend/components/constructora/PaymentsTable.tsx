@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
-import { MoreHorizontal } from 'lucide-react';
+import { ChevronDown, MoreHorizontal } from 'lucide-react';
 import { toast } from 'sonner';
 import { MoneyText } from '@/components/constructora/MoneyText';
 import { StatusBadge } from '@/components/constructora/StatusBadge';
 import { DataTable } from '@/components/ui/data-table';
 import { constructoraAPI } from '@/lib/api/constructora';
+import { TAMANOS_IMPRESO } from '@/lib/constructora/print';
 import { openFile, openPdf } from '@/lib/api/download';
 import { formatShortDate } from '@/lib/constructora/dates';
 import { constructoraError } from '@/lib/constructora/errors';
@@ -32,6 +33,8 @@ const MENU_ROOM = 170;
 
 interface OpenMenu {
   id: string;
+  /** `size`: el menú de tamaños del recibo; `more`: las demás acciones del pago. */
+  kind: 'more' | 'size';
   style: { top?: number; bottom?: number; right: number };
 }
 
@@ -69,13 +72,13 @@ export function PaymentsTable({ payments, currency, items, onVoid, onConfirmDepo
     };
   }, [menu]);
 
-  const toggleMenu = (id: string, e: ReactMouseEvent<HTMLButtonElement>) => {
+  const toggleMenu = (id: string, e: ReactMouseEvent<HTMLButtonElement>, kind: OpenMenu['kind'] = 'more') => {
     const trigger = e.currentTarget;
     const r = trigger.getBoundingClientRect();
     const right = Math.max(8, window.innerWidth - r.right);
     const up = r.bottom + MENU_ROOM > window.innerHeight && r.top > MENU_ROOM;
     triggerRef.current = trigger;
-    setMenu((open) => (open?.id === id ? null : { id, style: up ? { bottom: window.innerHeight - r.top + 4, right } : { top: r.bottom + 4, right } }));
+    setMenu((open) => (open?.id === id && open.kind === kind ? null : { id, kind, style: up ? { bottom: window.innerHeight - r.top + 4, right } : { top: r.bottom + 4, right } }));
   };
   /** Escape cierra y devuelve el foco al botón «Más» de la fila. */
   const escapeMenu = () => {
@@ -180,6 +183,9 @@ export function PaymentsTable({ payments, currency, items, onVoid, onConfirmDepo
               <button type="button" className="cf-btn cf-btn--ghost cf-btn--sm !px-2" disabled={busy !== null} aria-label={`Recibo ${p.number}`} onClick={() => run(`r:${p.id}`, () => openPdf(constructoraAPI.receiptPdfUrl(p.id)), 'No se pudo obtener el recibo.')}>
                 Recibo
               </button>
+              <button type="button" data-row-menu className="cf-btn cf-btn--ghost cf-btn--sm -ml-1 !px-1" title="Tamaño del recibo" aria-haspopup="menu" aria-expanded={false} aria-label={`Tamaño del recibo ${p.number}`} onClick={(e) => toggleMenu(p.id, e, 'size')}>
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
               {(actions.view || actions.voucher || actions.confirm || actions.void) && (
                 <button type="button" data-row-menu className="cf-btn cf-btn--ghost cf-btn--sm !px-2" title="Más acciones" aria-haspopup="menu" aria-expanded={false} aria-label={`Más acciones del pago ${p.number}`} onClick={(e) => toggleMenu(p.id, e)}>
                   <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
@@ -204,7 +210,14 @@ export function PaymentsTable({ payments, currency, items, onVoid, onConfirmDepo
         className="cf-table--dense"
         empty={<p className="py-4 text-center text-[13px] text-sage-600">Todavía no hay pagos.</p>}
       />
-      {menu && menuPayment && menuActions && (
+      {menu && menuPayment && menu.kind === 'size' && (
+        <div ref={menuRef} role="menu" aria-label={`Tamaño del recibo ${menuPayment.number}`} className="fixed z-30 min-w-40 rounded border border-forest-900/10 bg-white py-1 shadow-lg" style={menu.style} onKeyDown={(e) => e.key === 'Escape' && escapeMenu()}>
+          {TAMANOS_IMPRESO.map(({ label, formato }) => (
+            <button key={formato} type="button" role="menuitem" className={MENU_ITEM} disabled={busy !== null} onClick={() => { closeMenu(); void run(`r:${menuPayment.id}`, () => openPdf(constructoraAPI.receiptPdfUrl(menuPayment.id, formato)), 'No se pudo obtener el recibo.'); }}>{label}</button>
+          ))}
+        </div>
+      )}
+      {menu && menuPayment && menuActions && menu.kind === 'more' && (
         <div ref={menuRef} role="menu" aria-label={`Acciones del pago ${menuPayment.number}`} className="fixed z-30 min-w-48 rounded border border-forest-900/10 bg-white py-1 shadow-lg" style={menu.style} onKeyDown={(e) => e.key === 'Escape' && escapeMenu()}>
           {menuActions.view && (
             <button type="button" role="menuitem" className={MENU_ITEM} disabled={busy !== null} onClick={() => { closeMenu(); void run(`v:${menuPayment.id}`, () => openFile(constructoraAPI.voucherUrl(menuPayment.id)), 'No se pudo abrir el comprobante.'); }}>Ver comprobante</button>

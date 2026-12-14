@@ -17,10 +17,10 @@ vi.mock('@/lib/api/constructora', () => ({
   constructoraAPI: {
     getSale: vi.fn(), getRules: vi.fn(), planRevisions: vi.fn(), notifications: vi.fn(),
     voidPayment: vi.fn(), confirmDeposit: vi.fn(), setVoucher: vi.fn(), clearVoucher: vi.fn(),
-    balancePdfUrl: (id: string) => `/api/constructora/sales/${id}/balance.pdf`,
+    balancePdfUrl: (id: string, formato?: string) => `/api/constructora/sales/${id}/balance.pdf${formato ? `?formato=${formato}` : ''}`,
     statementPdfUrl: (id: string) => `/api/constructora/sales/${id}/statement.pdf`,
     promisePdfUrl: (id: string) => `/api/constructora/sales/${id}/promise.pdf`,
-    receiptPdfUrl: (id: string) => `/api/constructora/payments/${id}/receipt.pdf`,
+    receiptPdfUrl: (id: string, formato?: string) => `/api/constructora/payments/${id}/receipt.pdf${formato ? `?formato=${formato}` : ''}`,
     voucherUrl: (id: string) => `/api/constructora/payments/${id}/voucher/`,
   },
 }));

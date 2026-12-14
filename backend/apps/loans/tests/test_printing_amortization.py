@@ -67,3 +67,27 @@ def test_amortizacion_sin_permiso_403(api_client, user_factory, active_loan, ten
 
     assert response.status_code == 403
     assert response.json()['required_permission'] == 'loans.view'
+
+
+def test_amortizacion_en_ticket(auth_client, active_loan):
+    import io
+
+    from pypdf import PdfReader
+
+    from apps.loans.printing.amortization import render_amortization
+
+    pdf = render_amortization(active_loan, 'ticket')
+    texto = pdf_text(pdf)
+
+    assert abs(float(PdfReader(io.BytesIO(pdf)).pages[0].mediabox.width) - 226.8) <= 1
+    assert len(PdfReader(io.BytesIO(pdf)).pages) == 1
+    for s in active_loan.payment_schedules.all():
+        assert num(s.total_amount) in texto
+        assert s.due_date.strftime('%d/%m/%Y') in texto
+    assert 'Total a pagar' in texto
+    assert 'None' not in texto
+
+    por_ruta = auth_client.get(f'/api/loans/{active_loan.id}/amortization-pdf/?formato=ticket')
+    assert por_ruta.status_code == 200
+    assert abs(float(PdfReader(io.BytesIO(por_ruta.content)).pages[0].mediabox.width) - 226.8) <= 1
+    assert auth_client.get(f'/api/loans/{active_loan.id}/amortization-pdf/?formato=a4').status_code == 400

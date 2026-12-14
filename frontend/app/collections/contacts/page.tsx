@@ -79,9 +79,9 @@ const OUTCOME_LABELS: Record<string, string> = {
 
 export default function CollectionContactsPage() {
   const router = useRouter();
-  const imprimirCompromiso = async (contactId: string) => {
+  const imprimirCompromiso = async (contactId: string, formato: 'carta' | 'ticket') => {
     try {
-      await collectionsAPI.downloadPromiseTicket(contactId);
+      await collectionsAPI.downloadPromiseTicket(contactId, formato);
     } catch {
       toast.error('No se pudo descargar el compromiso de pago.');
     }
@@ -463,13 +463,26 @@ export default function CollectionContactsPage() {
                                   {contact.promise_kept === true && <p className="text-emerald-600">Cumplida</p>}
                                   {contact.promise_kept === false && <p className="text-orange-600">Incumplida</p>}
                                   {contact.promise_kept == null && <p className="text-slate-500">Pendiente</p>}
-                                  <button
-                                    type="button"
-                                    className="text-xs font-medium text-slate-600 underline underline-offset-2 hover:text-slate-900"
-                                    onClick={() => void imprimirCompromiso(contact.id)}
-                                  >
-                                    Compromiso de pago
-                                  </button>
+                                  <span className="text-xs text-slate-600">
+                                    Compromiso de pago:{' '}
+                                    <button
+                                      type="button"
+                                      className="font-medium underline underline-offset-2 hover:text-slate-900"
+                                      aria-label="Compromiso de pago en carta"
+                                      onClick={() => void imprimirCompromiso(contact.id, 'carta')}
+                                    >
+                                      Carta
+                                    </button>
+                                    {' · '}
+                                    <button
+                                      type="button"
+                                      className="font-medium underline underline-offset-2 hover:text-slate-900"
+                                      aria-label="Compromiso de pago en ticket de 80 mm"
+                                      onClick={() => void imprimirCompromiso(contact.id, 'ticket')}
+                                    >
+                                      Ticket 80 mm
+                                    </button>
+                                  </span>
                                 </div>
                               ) : (
                                 <span className="text-sm text-slate-400">-</span>

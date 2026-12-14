@@ -18,7 +18,7 @@ vi.mock('@/lib/api/cashbox', () => ({
 vi.mock('@/lib/api/constructora', () => ({
   constructoraAPI: {
     getSale: vi.fn(), getRules: vi.fn(), todayRate: vi.fn(), registerPayment: vi.fn(),
-    receiptPdfUrl: (id: string) => `/api/constructora/payments/${id}/receipt.pdf`,
+    receiptPdfUrl: (id: string, formato?: string) => `/api/constructora/payments/${id}/receipt.pdf${formato ? `?formato=${formato}` : ''}`,
   },
 }));
 
@@ -606,6 +606,10 @@ describe('Registrar pago — resultado', () => {
     expect(within(result).getByText('Sin comprobante')).toBeInTheDocument();
     fireEvent.click(within(result).getByRole('button', { name: 'Imprimir recibo' }));
     await waitFor(() => expect(openPdf).toHaveBeenCalledWith('/api/constructora/payments/pay-new/receipt.pdf'));
+    // La flecha ofrece los tamaños: el ticket de 80 mm para la impresora térmica.
+    fireEvent.click(within(result).getByRole('button', { name: 'Tamaño del recibo' }));
+    fireEvent.click(within(result).getByRole('button', { name: 'Ticket 80 mm' }));
+    await waitFor(() => expect(openPdf).toHaveBeenCalledWith('/api/constructora/payments/pay-new/receipt.pdf?formato=ticket'));
     fireEvent.click(within(result).getByRole('link', { name: 'Volver a la venta' }));
     expect(await screen.findByText('detalle de la venta')).toBeInTheDocument();
   });

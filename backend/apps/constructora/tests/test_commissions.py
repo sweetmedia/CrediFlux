@@ -773,6 +773,21 @@ def test_comprobante_de_comision_pagada_responde_pdf(admin, auth_client):
     assert r.status_code == 200 and r['Content-Type'] == 'application/pdf' and r.content.startswith(b'%PDF')
     assert r['Content-Disposition'] == f'inline; filename="comision-{venta.number}.pdf"'
 
+    # El mismo comprobante en ticket de 80 mm.
+    import io
+
+    from pypdf import PdfReader
+
+    from apps.core.tests.printing_utils import pdf_text
+
+    t = auth_client.get(f'{URL}{c.pk}/receipt.pdf?formato=ticket')
+    assert t.status_code == 200
+    assert abs(float(PdfReader(io.BytesIO(t.content)).pages[0].mediabox.width) - 226.8) <= 1
+    texto = pdf_text(t.content)
+    assert 'US$ 2,677.88' in texto and 'TRF-77' in texto and f'COM-{venta.number}' in texto
+    assert 'Recibí conforme' in texto and 'None' not in texto
+    assert auth_client.get(f'{URL}{c.pk}/receipt.pdf?formato=a4').status_code == 400
+
 
 def test_comprobante_de_comision_sin_pagar_da_400(admin, auth_client):
     c = _ganada(_venta(admin), admin)

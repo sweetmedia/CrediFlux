@@ -1,0 +1,22 @@
+{% extends "printing/base_ticket.html" %}
+{% block title %}Consulta de balance {{ doc_number }}{% endblock %}
+{% block content %}
+<div>{{ customer_name }}</div>
+<div class="mono" style="font-size:10.5px">{{ project }} · {{ unit }}</div>
+{% if cancelled %}<div class="th-c" style="font-weight:700">VENTA CANCELADA</div>{% endif %}
+<div class="th-rule"></div>
+<div class="th-row"><span>Inicial</span><span>{{ initial }}</span></div>
+<div class="th-row"><span>Pagado ({{ paid_pct }} %)</span><span>{{ paid }}</span></div>
+<div class="th-row" style="font-weight:700"><span>Falta del inicial</span><span>{{ pending }}</span></div>
+{% if overdue %}<div class="th-row"><span>Atrasado ({{ overdue_count }})</span><span>{{ overdue }}</span></div>{% endif %}
+<div class="th-rule"></div>
+{% if next_rows %}
+<div class="mono" style="font-size:10.5px;font-weight:700">PRÓXIMOS PAGOS</div>
+{% for r in next_rows %}<div style="font-size:10px;margin-top:2px">{{ r.label }}{% if r.late %} · atrasada{% endif %}</div>
+<div class="th-row"><span>{{ r.due_date }}</span><span style="white-space:nowrap">{{ r.amount }}</span></div>
+{% endfor %}
+<div class="th-rule"></div>
+{% endif %}
+<div class="th-c" style="font-size:9px">{{ note }}</div>
+<div class="th-c" style="margin-top:6px;font-size:9.5px">Este ticket no es un recibo</div>
+{% endblock %}

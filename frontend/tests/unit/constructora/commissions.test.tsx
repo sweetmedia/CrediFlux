@@ -19,7 +19,7 @@ vi.mock('@/lib/api/constructora', () => ({
     payCommission: vi.fn(), payCommissionsBatch: vi.fn(), earnCommission: vi.fn(), setCommissionAmount: vi.fn(),
     cancelCommission: vi.fn(),
     commissionsExportUrl: () => '/api/constructora/commissions/export/',
-    commissionReceiptPdfUrl: (id: string) => `/api/constructora/commissions/${id}/receipt.pdf`,
+    commissionReceiptPdfUrl: (id: string, formato?: string) => `/api/constructora/commissions/${id}/receipt.pdf${formato ? `?formato=${formato}` : ''}`,
   },
 }));
 
@@ -214,9 +214,12 @@ describe('Comisiones — permisos y acciones', () => {
     expect(names(row('Ganada G'))).toEqual(['Cambiar monto', 'Pagar', 'Cancelar']);
     expect(names(row('Manual M'))).toEqual(['Cambiar monto', 'Marcar ganada', 'Cancelar']);
     expect(names(row('Auto A'))).toEqual(['Cambiar monto', 'Cancelar']);
-    expect(names(row('Pagada P'))).toEqual(['Comprobante']);
-    fireEvent.click(within(row('Pagada P')).getByRole('button', { name: /Comprobante/ }));
+    expect(names(row('Pagada P'))).toEqual(['Comprobante', '']);  // el comprobante y la flecha de tamaños
+    fireEvent.click(within(row('Pagada P')).getByRole('button', { name: 'Comprobante' }));
     await waitFor(() => expect(openPdf).toHaveBeenCalledWith('/api/constructora/commissions/p/receipt.pdf'));
+    fireEvent.click(within(row('Pagada P')).getByRole('button', { name: /^Tamaño/ }));
+    fireEvent.click(within(row('Pagada P')).getByRole('button', { name: 'Ticket 80 mm' }));
+    await waitFor(() => expect(openPdf).toHaveBeenCalledWith('/api/constructora/commissions/p/receipt.pdf?formato=ticket'));
     expect(names(row('Cancelada X'))).toEqual([]);
   });
 

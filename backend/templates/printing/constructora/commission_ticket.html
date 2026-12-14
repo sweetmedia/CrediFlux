@@ -1,0 +1,25 @@
+{% extends "printing/base_ticket.html" %}
+{% block title %}Comisión {{ doc_number }}{% endblock %}
+{% block content %}
+<div class="th-row"><span>Pagada el</span><span>{{ paid_at }}</span></div>
+<div class="th-row"><span>Pagado a</span><span>{{ seller_name }}</span></div>
+{% for line in data.seller_lines|slice:":1" %}<div class="th-row"><span></span><span>{{ line }}</span></div>
+{% endfor %}
+<div class="th-rule"></div>
+<div class="th-row"><span>Venta</span><span>{{ sale_number }}</span></div>
+<div class="th-row"><span>Comprador</span><span>{{ customer_name }}</span></div>
+<div class="th-row"><span>Proyecto</span><span>{{ project }}</span></div>
+<div class="th-row"><span>Unidad</span><span>{{ unit }}</span></div>
+<div class="th-rule"></div>
+<div class="th-c mono" style="font-size:9.5px">MONTO PAGADO</div>
+<div class="th-big">{{ data.paid }}</div>
+<div style="font-size:10px">Cálculo: {{ data.rule }}</div>
+<div style="font-size:10px">Pagado desde: {{ data.destination }}</div>
+{% if data.seller_account %}<div style="font-size:10px">Cuenta del vendedor: {{ data.seller_account }}</div>{% endif %}
+{% if data.reference %}<div class="th-row"><span>Ref.</span><span>{{ data.reference }}</span></div>{% endif %}
+{% if paid_by %}<div class="th-row"><span>Pagado por</span><span>{{ paid_by }}</span></div>{% endif %}
+<div class="th-rule"></div>
+<div class="th-c" style="margin-top:10px">_______________________</div>
+<div class="th-c mono" style="font-size:9px">Recibí conforme · {{ seller_name }}</div>
+<div class="th-c" style="margin-top:6px;font-size:9px">Comprobante interno. No es un comprobante fiscal ni incluye retenciones.</div>
+{% endblock %}

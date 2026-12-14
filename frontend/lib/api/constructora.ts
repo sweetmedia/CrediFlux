@@ -7,6 +7,7 @@
  * Los `…PdfUrl` devuelven la ruta relativa al API: se abren con `openPdf`/`downloadPdf`
  * (`lib/api/download.ts`), que mandan el JWT.
  */
+import type { FormatoImpreso } from '@/lib/constructora/print';
 import { apiClient } from './client';
 import type { PaginatedResponse } from '@/types';
 import { paymentFormData } from '@/lib/constructora/payment';
@@ -34,6 +35,8 @@ const list = <T>(path: string, params?: object, quiet = false) =>
 export interface TeamMemberRow { id: number; full_name?: string; first_name?: string; last_name?: string; email?: string; is_active?: boolean }
 
 const TEAM_MAX_PAGES = 50;
+
+const conFormato = (formato?: FormatoImpreso) => (formato ? `?formato=${formato}` : '');
 
 export const constructoraAPI = {
   /**
@@ -225,11 +228,13 @@ export const constructoraAPI = {
     apiClient.post<Commission>(`${BASE}/commissions/${id}/cancel/`, { reason }, WRITE),
 
   // Impresos PDF (rutas para `openPdf` / `downloadPdf`)
-  balancePdfUrl: (saleId: string) => `${BASE}/sales/${saleId}/balance.pdf`,
+  /** Balance, recibo y comprobante de comisión salen en carta o, con `formato: 'ticket'`, en 80 mm. */
+  balancePdfUrl: (saleId: string, formato?: FormatoImpreso) => `${BASE}/sales/${saleId}/balance.pdf${conFormato(formato)}`,
   statementPdfUrl: (saleId: string) => `${BASE}/sales/${saleId}/statement.pdf`,
   promisePdfUrl: (saleId: string) => `${BASE}/sales/${saleId}/promise.pdf`,
-  receiptPdfUrl: (paymentId: string) => `${BASE}/payments/${paymentId}/receipt.pdf`,
-  commissionReceiptPdfUrl: (commissionId: string) => `${BASE}/commissions/${commissionId}/receipt.pdf`,
+  receiptPdfUrl: (paymentId: string, formato?: FormatoImpreso) => `${BASE}/payments/${paymentId}/receipt.pdf${conFormato(formato)}`,
+  commissionReceiptPdfUrl: (commissionId: string, formato?: FormatoImpreso) =>
+    `${BASE}/commissions/${commissionId}/receipt.pdf${conFormato(formato)}`,
   /** Comprobante del pago (PDF o imagen): se abre con `openFile`. */
   voucherUrl: (paymentId: string) => `${BASE}/payments/${paymentId}/voucher/`,
 };

@@ -67,3 +67,27 @@ def test_promise_ticket_sin_promesa_400(auth_client, contacto):
 
     assert response.status_code == 400
     assert response.json() == {'error': 'El contacto no tiene una promesa de pago'}
+
+
+def test_compromiso_en_carta(contacto):
+    from apps.loans.printing.promise import render_promise
+
+    pdf = render_promise(contacto, 'carta')
+    box = PdfReader(io.BytesIO(pdf)).pages[0].mediabox
+    texto = pdf_text(pdf)
+
+    assert (round(float(box.width)), round(float(box.height))) == (612, 792)
+    assert 'ME COMPROMETO A PAGAR' in texto.upper()
+    assert monto(contacto.promise_amount) in texto
+    assert '14/04/2026' in texto
+    assert 'Firma del cliente' in texto
+    assert 'None' not in texto
+
+
+def test_promise_endpoint_formato(auth_client, contacto):
+    carta = auth_client.get(f'/api/loans/collection-contacts/{contacto.id}/promise-ticket/?formato=carta')
+    malo = auth_client.get(f'/api/loans/collection-contacts/{contacto.id}/promise-ticket/?formato=a4')
+
+    assert carta.status_code == 200
+    assert round(float(PdfReader(io.BytesIO(carta.content)).pages[0].mediabox.width)) == 612
+    assert malo.status_code == 400

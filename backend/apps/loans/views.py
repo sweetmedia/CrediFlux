@@ -868,26 +868,32 @@ class LoanViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['get'], url_path='amortization-pdf')
     def amortization_pdf(self, request, pk=None):
-        """Tabla de amortización en PDF (se entrega al desembolsar). ``?inline=1`` la abre en el navegador."""
+        """Tabla de amortización en PDF (se entrega al desembolsar). ``?formato=carta|ticket``;
+        ``?inline=1`` la abre en el navegador."""
         from apps.core.printing.render import pdf_response
 
+        from .printing import parse_formato
         from .printing.amortization import render_amortization
 
         loan = self.get_object()
+        formato = parse_formato(request, 'carta', {'carta', 'ticket'})
         inline = request.query_params.get('inline') == '1'
-        return pdf_response(render_amortization(loan), f'amortizacion_{loan.loan_number}.pdf', inline=inline)
+        return pdf_response(render_amortization(loan, formato), f'amortizacion_{loan.loan_number}.pdf', inline=inline)
 
     @action(detail=True, methods=['get'], url_path='disbursement-ticket')
     def disbursement_ticket(self, request, pk=None):
-        """Comprobante de desembolso en ticket de 80 mm (sólo préstamos ya desembolsados)."""
+        """Comprobante de desembolso (sólo préstamos ya desembolsados). ``?formato=ticket|carta``
+        (ticket de 80 mm por defecto: la ruta nació así)."""
         from apps.core.printing.render import pdf_response
 
+        from .printing import parse_formato
         from .printing.disbursement import render_disbursement
 
         loan = self.get_object()
+        formato = parse_formato(request, 'ticket', {'carta', 'ticket'})
         if not loan.disbursement_date:
             return Response({'error': 'El préstamo aún no se ha desembolsado'}, status=status.HTTP_400_BAD_REQUEST)
-        return pdf_response(render_disbursement(loan), f'desembolso_{loan.loan_number}.pdf', inline=False)
+        return pdf_response(render_disbursement(loan, formato), f'desembolso_{loan.loan_number}.pdf', inline=False)
 
     @action(detail=True, methods=['get'], url_path='intimacion-pdf')
     def intimacion_pdf(self, request, pk=None):
@@ -2399,15 +2405,18 @@ class CollectionContactViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['get'], url_path='promise-ticket')
     def promise_ticket(self, request, pk=None):
-        """Compromiso de pago en ticket de 80 mm (sólo contactos con promesa de monto y fecha)."""
+        """Compromiso de pago (sólo contactos con promesa de monto y fecha). ``?formato=ticket|carta``
+        (ticket de 80 mm por defecto: la ruta nació así)."""
         from apps.core.printing.render import pdf_response
 
+        from .printing import parse_formato
         from .printing.promise import render_promise
 
         contact = self.get_object()
+        formato = parse_formato(request, 'ticket', {'carta', 'ticket'})
         if not contact.promise_date or not contact.promise_amount:
             return Response({'error': 'El contacto no tiene una promesa de pago'}, status=status.HTTP_400_BAD_REQUEST)
-        return pdf_response(render_promise(contact), f'compromiso_{contact.loan.loan_number}.pdf', inline=False)
+        return pdf_response(render_promise(contact, formato), f'compromiso_{contact.loan.loan_number}.pdf', inline=False)
 
     @action(detail=False, methods=['get'])
     def by_collector(self, request):
