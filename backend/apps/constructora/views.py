@@ -1782,6 +1782,30 @@ class PaymentReceiptPdfView(_PdfView):
         return self._pdf(request, content, f'recibo-{payment.number}.pdf')
 
 
+class CommissionReceiptPdfView(_PdfView):
+    """Comprobante del pago de una comisión (`commissions.view`); sólo de una pagada (400 si no)."""
+
+    permission_codes = {'GET': COMMISSIONS_VIEW}
+
+    def get(self, request, pk):
+        commission = get_object_or_404(
+            Commission.objects.select_related(
+                'sale__customer', 'sale__unit__building__project', 'sale__unit__unit_type',
+                'seller', 'paid_by', 'bank_account',
+            ),
+            pk=pk,
+        )
+        if commission.status != Commission.Status.PAGADA:
+            return Response(
+                {'detail': 'La comisión no está pagada: todavía no tiene comprobante.', 'code': 'comision_sin_pagar'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        content = printouts.render_commission_receipt(
+            commission, user=request.user, tenant=getattr(request, 'tenant', None),
+        )
+        return self._pdf(request, content, f'comision-{commission.sale.number}.pdf')
+
+
 class SalePromisePdfView(_PdfView):
     """Promesa de compraventa de la venta; no se genera para una cancelada (400)."""
 

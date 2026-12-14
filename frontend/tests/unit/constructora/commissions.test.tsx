@@ -10,7 +10,7 @@ import type { BankAccount, Commission, CommissionSummaryRow, ConstructoraRules, 
 const auth = vi.hoisted(() => ({ current: null as unknown }));
 vi.mock('@/lib/contexts/AuthContext', () => ({ useAuth: () => auth.current }));
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock('@/lib/api/download', () => ({ downloadFile: vi.fn() }));
+vi.mock('@/lib/api/download', () => ({ downloadFile: vi.fn(), openPdf: vi.fn() }));
 vi.mock('@/lib/api/cashbox', () => ({ bankAccountsAPI: { list: vi.fn() }, cashboxAPI: { getActiveSessions: vi.fn() } }));
 vi.mock('@/lib/api/loans', () => ({ paymentsAPI: { getReverseAuthorizers: vi.fn() } }));
 vi.mock('@/lib/api/constructora', () => ({
@@ -19,13 +19,14 @@ vi.mock('@/lib/api/constructora', () => ({
     payCommission: vi.fn(), payCommissionsBatch: vi.fn(), earnCommission: vi.fn(), setCommissionAmount: vi.fn(),
     cancelCommission: vi.fn(),
     commissionsExportUrl: () => '/api/constructora/commissions/export/',
+    commissionReceiptPdfUrl: (id: string) => `/api/constructora/commissions/${id}/receipt.pdf`,
   },
 }));
 
 import CommissionsPage from '@/app/constructora/commissions/page';
 import { bankAccountsAPI } from '@/lib/api/cashbox';
 import { constructoraAPI } from '@/lib/api/constructora';
-import { downloadFile } from '@/lib/api/download';
+import { downloadFile, openPdf } from '@/lib/api/download';
 import { paymentsAPI } from '@/lib/api/loans';
 import { toast } from 'sonner';
 
@@ -211,7 +212,9 @@ describe('Comisiones — permisos y acciones', () => {
     expect(names(row('Ganada G'))).toEqual(['Cambiar monto', 'Pagar', 'Cancelar']);
     expect(names(row('Manual M'))).toEqual(['Cambiar monto', 'Marcar ganada', 'Cancelar']);
     expect(names(row('Auto A'))).toEqual(['Cambiar monto', 'Cancelar']);
-    expect(names(row('Pagada P'))).toEqual([]);
+    expect(names(row('Pagada P'))).toEqual(['Comprobante']);
+    fireEvent.click(within(row('Pagada P')).getByRole('button', { name: /Comprobante/ }));
+    await waitFor(() => expect(openPdf).toHaveBeenCalledWith('/api/constructora/commissions/p/receipt.pdf'));
     expect(names(row('Cancelada X'))).toEqual([]);
   });
 

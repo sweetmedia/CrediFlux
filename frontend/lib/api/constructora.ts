@@ -221,6 +221,7 @@ export const constructoraAPI = {
   statementPdfUrl: (saleId: string) => `${BASE}/sales/${saleId}/statement.pdf`,
   promisePdfUrl: (saleId: string) => `${BASE}/sales/${saleId}/promise.pdf`,
   receiptPdfUrl: (paymentId: string) => `${BASE}/payments/${paymentId}/receipt.pdf`,
+  commissionReceiptPdfUrl: (commissionId: string) => `${BASE}/commissions/${commissionId}/receipt.pdf`,
   /** Comprobante del pago (PDF o imagen): se abre con `openFile`. */
   voucherUrl: (paymentId: string) => `${BASE}/payments/${paymentId}/voucher/`,
 };

@@ -39,7 +39,7 @@ from reportlab.platypus import (
     TableStyle,
 )
 
-from .models import PlanItem, Sale, SalePayment
+from .models import Commission, PlanItem, Sale, SalePayment
 
 logger = logging.getLogger(__name__)
 
@@ -378,6 +378,38 @@ def receipt_data(payment) -> dict:
         'pending_after': pending_after,
         'voided': voided,
         'void_reason': payment.void_reason,
+    }
+
+
+def commission_number(commission) -> str:
+    """Número del comprobante: una comisión por venta, así que sale del número de la venta."""
+    return f'COM-{commission.sale.number}'
+
+
+def commission_receipt_data(commission) -> dict:
+    """Comprobante del pago de una comisión (sólo de una pagada)."""
+    cur = str(commission.amount.currency)
+    account = commission.bank_account
+    if commission.paid_destination == Commission.Destination.CAJA:
+        destination = 'Caja'
+    elif account is None:
+        destination = 'Banco'
+    else:
+        destination = f'{account.bank_name} · {account.name}'
+        if account.number_last4:
+            destination += f' (…{account.number_last4})'
+    if commission.kind == 'porcentaje':
+        rule = f'{_pct(commission.value)} % de {fmt_money(commission.base.amount, cur)}'
+    else:
+        rule = f'Monto fijo de {fmt_money(commission.value, cur)}'
+    if commission.amount_edited:
+        rule += ' (monto ajustado)'
+    return {
+        'number': commission_number(commission),
+        'paid': fmt_money(commission.amount.amount, cur),
+        'destination': destination,
+        'reference': commission.paid_reference,
+        'rule': rule,
     }
 
 
@@ -937,6 +969,53 @@ def render_receipt(payment, *, user, tenant=None) -> bytes:
     return _build(
         story, title=f'Recibo {payment.number}', user=user, watermark='ANULADO' if data['voided'] else None,
     )
+
+
+def render_commission_receipt(commission, *, user, tenant=None) -> bytes:
+    """Comprobante del pago de una comisión al vendedor, con las dos firmas. No calcula retenciones."""
+    tenant = tenant if tenant is not None else _tenant_from_connection()
+    data = commission_receipt_data(commission)
+    sale = commission.sale
+    seller = commission.seller
+    story = [
+        _letterhead(tenant, 'Pago de comisión', data['number'], fmt_long_date(commission.paid_at)),
+        Spacer(1, 14),
+    ]
+    half = (CONTENT_W - 24) / 2
+    who = [P('PAGADO A', 'eb'), P(_e(_user_name(seller)), 'name')]
+    if getattr(seller, 'email', ''):
+        who.append(P(_e(seller.email), 'muted'))
+    what = [P('POR LA VENTA', 'eb'), _kv([
+        ('Venta', P(_e(sale.number))),
+        ('Comprador', P(_e(sale.customer.get_full_name()))),
+        ('Proyecto', P(_e(sale.unit.building.project.name))),
+        ('Unidad', P(_unit_text(sale.unit))),
+    ], [60, half - 60])]
+    parties = Table([[who, '', what]], colWidths=[half, 24, half])
+    parties.setStyle(TableStyle([
+        ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0), ('RIGHTPADDING', (0, 0), (-1, -1), 0),
+    ]))
+    details = [('Cálculo', P(_e(data['rule']))), ('Pagado desde', P(_e(data['destination'])))]
+    if data['reference']:
+        details.append(('Referencia', P(_e(data['reference']))))
+    signatures = Table(
+        [['', '', ''], [P(f"Pagado por {_e(_user_name(commission.paid_by))}".strip(), 'muted'), '',
+                        P(f"Recibí conforme: {_e(_user_name(seller))}", 'muted')]],
+        colWidths=[(CONTENT_W - 40) / 2, 40, (CONTENT_W - 40) / 2], rowHeights=[36, None],
+    )
+    signatures.setStyle(TableStyle([
+        ('LINEBELOW', (0, 0), (0, 0), 0.75, INK), ('LINEBELOW', (2, 0), (2, 0), 0.75, INK),
+        ('LEFTPADDING', (0, 0), (-1, -1), 0),
+    ]))
+    story += [
+        parties, Spacer(1, 16),
+        P('MONTO PAGADO', 'eb'), P(_e(data['paid']), 'big'), Spacer(1, 8),
+        _kv(details, [110, CONTENT_W - 110]),
+        Spacer(1, 30), KeepTogether(signatures), Spacer(1, 12),
+        P('Comprobante interno del pago de la comisión. No es un comprobante fiscal ni incluye retenciones.', 'note'),
+    ]
+    return _build(story, title=f"Comisión {data['number']}", user=user)
 
 
 # ---------------------------------------------------------------------------

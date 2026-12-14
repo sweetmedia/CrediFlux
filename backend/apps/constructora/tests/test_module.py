@@ -106,7 +106,7 @@ def test_el_barrido_ve_todas_las_rutas():
         'settings', 'settings-rotate-key', 'lead-list', 'lead-detail',
         'commission-list', 'commission-detail', 'commission-summary', 'commission-earn',
         'commission-pay', 'commission-cancel',
-        'sale-balance-pdf', 'sale-statement-pdf', 'payment-receipt-pdf',
+        'sale-balance-pdf', 'sale-statement-pdf', 'payment-receipt-pdf', 'commission-receipt-pdf',
         'sale-notifications', 'sale-send-balance', 'sale-notify-buyer',
     } <= nombres
     assert len(RUTAS) >= 30

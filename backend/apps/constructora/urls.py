@@ -13,6 +13,7 @@ from .views import (
     BuildingViewSet,
     CommissionViewSet,
     LeadViewSet,
+    CommissionReceiptPdfView,
     PaymentReceiptPdfView,
     PlanPreviewView,
     ProjectViewSet,
@@ -70,5 +71,6 @@ urlpatterns = [
     path('sales/<uuid:pk>/statement.pdf', SaleStatementPdfView.as_view(), name='sale-statement-pdf'),
     path('sales/<uuid:pk>/promise.pdf', SalePromisePdfView.as_view(), name='sale-promise-pdf'),
     path('payments/<uuid:pk>/receipt.pdf', PaymentReceiptPdfView.as_view(), name='payment-receipt-pdf'),
+    path('commissions/<uuid:pk>/receipt.pdf', CommissionReceiptPdfView.as_view(), name='commission-receipt-pdf'),
     path('', include(router.urls)),
 ]

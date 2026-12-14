@@ -19,6 +19,7 @@ vi.mock('@/lib/api/constructora', () => ({
     deliverSale: vi.fn(), sendBalance: vi.fn(), setNotifyBuyer: vi.fn(), setCoBuyer: vi.fn(), setPromiseSigned: vi.fn(),
     balancePdfUrl: (id: string) => `/api/constructora/sales/${id}/balance.pdf`,
     statementPdfUrl: (id: string) => `/api/constructora/sales/${id}/statement.pdf`,
+    commissionReceiptPdfUrl: (id: string) => `/api/constructora/commissions/${id}/receipt.pdf`,
     promisePdfUrl: (id: string) => `/api/constructora/sales/${id}/promise.pdf`,
     receiptPdfUrl: (id: string) => `/api/constructora/payments/${id}/receipt.pdf`,
     voucherUrl: (id: string) => `/api/constructora/payments/${id}/voucher/`,

@@ -747,3 +747,43 @@ def test_dos_pagos_simultaneos_de_la_comision_crean_una_sola_salida(comision_gan
     assert sorted(resultados) == ['estado', 'ok']
     assert BankMovement.objects.filter(category='seller_commission').count() == 1
     assert Commission.objects.get(pk=comision.pk).status == 'pagada'
+
+
+# --- Comprobante del pago ----------------------------------------------------
+
+
+def test_comprobante_de_comision_pagada_responde_pdf(admin, auth_client):
+    from apps.constructora.printouts import commission_receipt_data
+
+    venta = _venta(admin)
+    c = _ganada(venta, admin)
+    cuenta = _cuenta()
+    auth_client.post(
+        f'{URL}{c.pk}/pay/', {'destination': 'banco', 'bank_account': str(cuenta.pk), 'reference': 'TRF-77'},
+        format='json',
+    )
+    c.refresh_from_db()
+    datos = commission_receipt_data(c)
+    assert datos['number'] == f'COM-{venta.number}'
+    assert datos['paid'] == 'US$ 2,677.88' and datos['reference'] == 'TRF-77'
+    assert datos['rule'] == '2 % de US$ 133,894.00'
+    assert cuenta.name in datos['destination']
+    r = auth_client.get(f'{URL}{c.pk}/receipt.pdf')
+    assert r.status_code == 200 and r['Content-Type'] == 'application/pdf' and r.content.startswith(b'%PDF')
+    assert r['Content-Disposition'] == f'inline; filename="comision-{venta.number}.pdf"'
+
+
+def test_comprobante_de_comision_sin_pagar_da_400(admin, auth_client):
+    c = _ganada(_venta(admin), admin)
+    r = auth_client.get(f'{URL}{c.pk}/receipt.pdf')
+    assert r.status_code == 400 and r.json()['code'] == 'comision_sin_pagar'
+
+
+def test_comprobante_de_comision_exige_ver_comisiones(admin, user_factory):
+    from rest_framework.test import APIClient
+
+    c = _ganada(_venta(admin), admin)
+    cajero = user_factory(role='cashier')
+    cliente = APIClient(HTTP_HOST=HOST)
+    cliente.force_authenticate(cajero)
+    assert cliente.get(f'{URL}{c.pk}/receipt.pdf').status_code == 403

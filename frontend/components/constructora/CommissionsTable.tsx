@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
+import { CommissionReceiptButton } from '@/components/constructora/CommissionReceiptButton';
 import { MoneyText } from '@/components/constructora/MoneyText';
 import { StatusBadge } from '@/components/constructora/StatusBadge';
 import { DataTable } from '@/components/ui/data-table';
@@ -154,6 +155,7 @@ export function CommissionsTable({ commissions, canManage, canViewSale, payReady
           <div>
             <StatusBadge kind="commission" value={c.status} />
             <span className="cf-table__sub">{statusNote(c)}</span>
+            {c.status === 'pagada' && <CommissionReceiptButton commissionId={c.id} label={`Comprobante de la comisión de la venta ${c.sale_number}`} className="mt-1" />}
           </div>
         ),
         meta: { type: 'text' },

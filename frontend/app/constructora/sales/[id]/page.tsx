@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { CancelSaleDialog } from '@/components/constructora/CancelSaleDialog';
+import { CommissionReceiptButton } from '@/components/constructora/CommissionReceiptButton';
 import { ConstructoraPage } from '@/components/constructora/ConstructoraPage';
 import { KpiStrip, type KpiItem } from '@/components/constructora/KpiStrip';
 import { MoneyText } from '@/components/constructora/MoneyText';
@@ -124,7 +125,8 @@ function SaleBody({ sale, today }: { sale: SaleDetail; today: string }) {
                   <dt className="text-sage-600">Estado</dt>
                   <dd className="text-right">
                     <StatusBadge kind="commission" value={sale.commission.status} />
-                    {sale.commission.paid_at && <span className="cf-table__sub">pagada el {formatShortDate(localIsoDate(Date.parse(sale.commission.paid_at)))}</span>}
+                    {sale.commission.paid_at && <span className="cf-table__sub">pagada el {formatShortDate(sale.commission.paid_at)}</span>}
+                    {sale.commission.status === 'pagada' && can('constructora.commissions.view') && <CommissionReceiptButton commissionId={sale.commission.id} className="mt-2" />}
                     {can('constructora.commissions.view') && <Link href="/constructora/commissions" className="mt-1 block text-forest-900 underline decoration-forest-900/25 underline-offset-4">Ver comisiones</Link>}
                   </dd>
                 </div>
