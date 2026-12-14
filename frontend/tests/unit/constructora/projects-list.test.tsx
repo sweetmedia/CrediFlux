@@ -79,10 +79,14 @@ describe('Proyectos — lista', () => {
     );
     show();
     await screen.findAllByRole('article');
-    const rows = screen.getAllByRole('group', { name: /Total en venta/ });
+    const totales = screen.getByRole('region', { name: 'Totales de los proyectos en venta' });
+    const rows = within(totales).getAllByRole('row', { name: /Total en / });
     expect(rows).toHaveLength(2);
     expect(within(rows[0]).getByText('US$ 5,689,274.00')).toBeInTheDocument();
     expect(within(rows[1]).getByText('RD$ 1,000.00')).toBeInTheDocument();
+    // Cada fila dice qué proyectos suma.
+    expect(within(rows[1]).getByText('Torre Peso')).toBeInTheDocument();
+    expect(within(rows[0]).queryByText(/Torre Peso/)).not.toBeInTheDocument();
   });
 
   it('sin constructora.sales.view no aparecen «Por cobrar» ni «Atrasado» (ni Ventas)', async () => {
@@ -131,7 +135,7 @@ describe('Proyectos — lista', () => {
     await screen.findByRole('article');
     expect(screen.queryByText('Torre Cerrada')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: /Cerrados/ }));
-    expect(screen.getByText('Torre Cerrada')).toBeInTheDocument();
+    expect(within(screen.getByRole('article')).getByText('Torre Cerrada')).toBeInTheDocument();
     expect(screen.queryByText('Residencial Gabriel III')).not.toBeInTheDocument();
   });
 
@@ -152,7 +156,7 @@ describe('Proyectos — lista', () => {
     show();
     await screen.findByText('Zoila Peña');
     expect(constructoraAPI.listSales).toHaveBeenCalledWith({ status: 'separada', page_size: 500 });
-    const names = () => screen.getAllByRole('row').slice(1).map((r) => (within(r).getAllByRole('cell')[1].querySelector('span') as HTMLElement).textContent);
+    const names = () => within(screen.getByRole('region', { name: /Separadas por confirmar/ })).getAllByRole('row').slice(1).map((r) => (within(r).getAllByRole('cell')[1].querySelector('span') as HTMLElement).textContent);
     fireEvent.click(screen.getByRole('button', { name: /Interesado/ }));
     expect(names()).toEqual(['Ana Rosario', 'Zoila Peña']);
     fireEvent.click(screen.getByRole('button', { name: /Interesado/ }));
@@ -288,7 +292,7 @@ describe('Proyectos — borradores y separadas por confirmar', () => {
     ]);
     show();
     await screen.findByText('Con Venc');
-    const names = () => screen.getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell')[1].textContent);
+    const names = () => within(screen.getByRole('region', { name: /Separadas por confirmar/ })).getAllByRole('row').slice(1).map((r) => within(r).getAllByRole('cell')[1].textContent);
     fireEvent.click(screen.getByRole('button', { name: /Vence/ }));
     expect(names()[0]).toMatch(/Con Venc/);
     fireEvent.click(screen.getByRole('button', { name: /Vence/ }));

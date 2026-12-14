@@ -184,28 +184,50 @@ function ProjectsContent({ canManage, canSales, canCreateSale, canCancel, canCon
           </div>
         )}
 
-        {totals.map((t) => (
-          <dl
-            key={t.currency}
-            role="group"
-            aria-label={`Total en venta (${SYMBOL[t.currency]})`}
-            className="mt-4 flex flex-wrap items-baseline gap-x-8 gap-y-2 rounded border border-forest-900/10 bg-white px-6 py-4 text-[13px]"
-          >
-            <div className="flex gap-2"><dt className="text-sage-600">Total {SYMBOL[t.currency]}</dt><dd className="text-forest-900"><span className="cf-mono">{t.vendida}</span> de <span className="cf-mono">{t.total}</span> vendidas</dd></div>
-            <div className="flex gap-2"><dt className="text-sage-600">Bloqueadas</dt><dd className="cf-mono text-forest-900">{t.bloqueada}</dd></div>
-            <div className="flex gap-2"><dt className="text-sage-600">Disponibles</dt><dd className="cf-mono text-forest-900">{t.disponible}</dd></div>
+        {totals.length > 0 && (
+          <div className="mt-10" role="region" aria-labelledby="pj-tot-t">
+            <h3 id="pj-tot-t" className="cf-sec__title" style={{ fontSize: 16 }}>
+              Totales de los proyectos {TAB_LABELS[tab].toLowerCase()}
+            </h3>
+            <p className="mt-1 text-[13px] text-sage-600">
+              La suma de las tarjetas de arriba{totals.length > 1 ? ', una fila por moneda: dólares y pesos no se suman entre sí' : ''}.
+            </p>
+            <div className="mt-3 overflow-x-auto rounded border border-forest-900/10 bg-white">
+              <table className="cf-table cf-table--dense [&_td:last-child]:!pr-5 [&_th:first-child]:!pl-5 [&_th:last-child]:!pr-5">
+                <thead>
+                  <tr>
+                    <th scope="col">Moneda</th>
+                    <th scope="col">Proyectos que suma</th>
+                    <th scope="col" className="!text-right">Vendidas</th>
+                    <th scope="col" className="!text-right">Bloqueadas</th>
+                    <th scope="col" className="!text-right">Disponibles</th>
+                    {canSales && <th scope="col" className="!text-right">Vendido</th>}
+                    {canSales && <th scope="col" className="!text-right">Por cobrar del inicial</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {totals.map((t) => (
+                    <tr key={t.currency} aria-label={`Total en ${SYMBOL[t.currency]}`}>
+                      <th scope="row" className="cf-mono text-left font-medium text-forest-900">{SYMBOL[t.currency]}</th>
+                      <td className="text-sage-700">
+                        {visible.filter((p) => p.currency === t.currency).map((p) => p.name).join(' · ')}
+                      </td>
+                      <td className="!text-right"><span className="cf-mono">{t.vendida}</span> de <span className="cf-mono">{t.total}</span></td>
+                      <td className="cf-mono !text-right">{t.bloqueada}</td>
+                      <td className="cf-mono !text-right">{t.disponible}</td>
+                      {canSales && <td className="!text-right"><MoneyText amount={t.sold} currency={t.currency} /></td>}
+                      {canSales && <td className="!text-right"><MoneyText amount={t.receivable} currency={t.currency} /></td>}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
             {canSales && (
-              <>
-                <div className="flex gap-2"><dt className="text-sage-600">Vendido</dt><dd className="text-forest-900"><MoneyText amount={t.sold} currency={t.currency} /></dd></div>
-                <div className="flex gap-2"><dt className="text-sage-600">Por cobrar del inicial</dt><dd className="text-forest-900"><MoneyText amount={t.receivable} currency={t.currency} /></dd></div>
-              </>
+              <p className="mt-3 text-[12px] text-sage-600">
+                «Por cobrar del inicial» = lo que falta de separación, firma, pagos extra y cuotas. El saldo a la entrega lo paga el comprador con su banco y no entra aquí.
+              </p>
             )}
-          </dl>
-        ))}
-        {canSales && totals.length > 0 && (
-          <p className="mt-3 text-[12px] text-sage-600">
-            «Por cobrar del inicial» = lo que falta de separación, firma, pagos extra y cuotas. El saldo a la entrega lo paga el comprador con su banco y no entra aquí.
-          </p>
+          </div>
         )}
       </section>
 
